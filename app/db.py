@@ -126,6 +126,8 @@ def init() -> None:
                   "AND s.target_rel=documents.rel_path) WHERE origin='vorlage'")
     if "standard" not in cols:  # Dokumente, die es je Standard einmal gibt (z. B. Freigabeprotokoll)
         c.execute("ALTER TABLE documents ADD COLUMN standard TEXT")
+    if "auditor" not in cols:  # Dokumente, die es je Auditor einmal gibt (z. B. Notizen)
+        c.execute("ALTER TABLE documents ADD COLUMN auditor TEXT")
     acols = {r[1] for r in c.execute("PRAGMA table_info(audits)")}
     if "na" not in acols:  # Stammdatenfelder, die als „n.A.“ markiert sind
         c.execute("ALTER TABLE audits ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")

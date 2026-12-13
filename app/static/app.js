@@ -1317,7 +1317,8 @@ async function ladeVorlagen(el, nachtrag) {
     ${!nachtrag ? `<p class="muted klein">Kreuze jedes benötigte Dokument einzeln an. Die Auswahl kopiert noch nichts – kopiert wird erst beim Anlegen des Audits.</p>`
       : `<p class="muted klein">Haken setzen übernimmt das Dokument sofort in den Auditordner. Haken entfernen nimmt es nach Rückfrage wieder heraus –
         die Datei wird nicht endgültig gelöscht, sondern nach „.auditmanager/entfernt“ im Auditordner verschoben.
-        ${(S.cfg.je_standard_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_standard_vorlagen.join("“, „"))}“ im Namen werden je Standard einmal angelegt (z. B. „A00F251 - Freigabeprotokoll_ISO 9001.docx“).` : ""}</p>`}
+        ${(S.cfg.je_standard_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_standard_vorlagen.join("“, „"))}“ im Namen werden je Standard einmal angelegt (z. B. „A00F251 - Freigabeprotokoll_ISO 9001.docx“).` : ""}
+        ${(S.cfg.je_auditor_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_auditor_vorlagen.join("“, „"))}“ im Namen werden je Auditor einmal angelegt, mit den Initialen am Ende (z. B. „A00F212 - Notizen_el_BH.docx“).` : ""}</p>`}
     ${v.vorlagen.length ? `<table><thead><tr><th style="width:34px"></th><th>Dateiname</th><th>Speicherort</th><th>Typ</th><th>Befüllung</th><th>Übernahmestatus</th></tr></thead><tbody>
       ${v.vorlagen.map(x => {
         const fix = x.status === "übernommen";

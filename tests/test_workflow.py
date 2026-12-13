@@ -38,7 +38,9 @@ def setUpModule():
     fixtures.auditplan(tpl / "A00F206 - Auditplan-2.docx")
     fixtures.teilnehmerliste(tpl / "A00F203 - Teilnehmerliste.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
-    config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
+    fixtures.notizen_englisch(tpl / "A00F212 - Notizen_el.docx")
+    # „Notes 1a“ dient in den übrigen Tests als gewöhnliches Dokument; je Auditor nur „Notizen“
+    config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage"), "je_auditor_vorlagen": ["Notizen"]})
     db.init()
 
 
@@ -879,6 +881,25 @@ Audit spätestens am: 19.08.2027
         self.assertTrue(r.get("sync"))
         audits.choose_candidate(aid, "Organisation", "Beispiel AG", "beauftragung.pdf", "Anschrift Kunde")
         self.assertEqual(audits.get_audit(aid)["stammdaten"]["Organisation"], "Beispiel AG")
+
+
+    def test_28_notizen_je_auditor(self):
+        vals = {**VALS, "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F212 - Notizen_el.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        namen = sorted(p.name for p in folder.glob("*.docx"))
+        self.assertEqual(namen, ["A00F212 - Notizen_el_BH.docx", "A00F212 - Notizen_el_SH.docx"])
+        self.assertEqual(wordsync.WordDoc(folder / "A00F212 - Notizen_el_SH.docx").formfields["Auditor"][0].get_raw(), "Stefan Herz")
+        # weiterer Auditor im Stammdatenblatt -> eigenes Exemplar
+        audits.update_stammdaten(aid, {"Auditor2": "Anna Prüf"})
+        audits.sync_all(aid)
+        self.assertTrue((folder / "A00F212 - Notizen_el_AP.docx").exists())
+        # Exemplar eines Auditors im Team kann nicht einzeln entfernt werden; Haken entfernen nimmt alle
+        d = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND auditor='Stefan Herz'", (aid,)).fetchone()
+        with self.assertRaises(audits.Fehler):
+            audits.dokument_entfernen(aid, d["id"])
+        audits.set_selection(aid, "A00F212 - Notizen_el.docx", False)
+        self.assertEqual(list(folder.glob("A00F212*.docx")), [])
 
 
 if __name__ == "__main__":

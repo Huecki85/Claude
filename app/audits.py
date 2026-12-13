@@ -728,6 +728,10 @@ def dokument_entfernen(audit_id: str, doc_id: int) -> dict:
         if d["standard"] and d["vorlage"] and d["standard"] in [l for _, l in standard_labels(a["stammdaten"])]:
             raise Fehler(f"Dieses Dokument wird für „{d['standard']}“ benötigt und würde neu angelegt. "
                          "Bitte den Standard im Stammdatenblatt entfernen oder den Haken bei der Vorlage entfernen.", 409)
+        aud = d["auditor"] if "auditor" in d.keys() else None
+        if aud and d["vorlage"] and aud in [n for n, _ in auditoren(a["stammdaten"])]:
+            raise Fehler(f"Dieses Dokument gehört zu „{aud}“ und würde neu angelegt. "
+                         "Bitte den Auditor im Stammdatenblatt entfernen oder den Haken bei der Vorlage entfernen.", 409)
         _gesperrt_pruefen(folder, [d])
         res = _verschieben(audit_id, folder, d, _entfernen_ziel(folder))
         if d["vorlage"] and not _docs_der_vorlage(audit_id, d["vorlage"]):
@@ -743,6 +747,35 @@ def dokument_entfernen(audit_id: str, doc_id: int) -> dict:
 def je_standard(rel_path: str) -> bool:
     name = Path(rel_path).name.lower()
     return any(str(b).strip() and str(b).lower() in name for b in cfg().get("je_standard_vorlagen") or [])
+
+
+def je_auditor(rel_path: str) -> bool:
+    name = Path(rel_path).name.lower()
+    return any(str(b).strip() and str(b).lower() in name for b in cfg().get("je_auditor_vorlagen") or [])
+
+
+def auditoren(sd: dict) -> list[tuple[str, str]]:
+    """[(Name, Kürzel)] für Auditteamleiter und Auditteam 1–6; doppelte Kürzel werden durchnummeriert."""
+    out, kz = [], []
+    for k in ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]:
+        n = str(sd.get(k) or "").strip()
+        if not n or n in [x[0] for x in out]:
+            continue
+        k_ = planung.kuerzel(n) or n[:2].upper()
+        basis, j = k_, 2
+        while k_ in kz:
+            k_, j = f"{basis}{j}", j + 1
+        kz.append(k_)
+        out.append((n, k_))
+    return out
+
+
+def _einheiten(audit_id: str, art: str) -> list[tuple[str, str]]:
+    """(gespeicherter Wert, Dateiendung) je Standard bzw. je Auditor."""
+    sd = get_audit(audit_id)["stammdaten"]
+    if art == "auditor":
+        return auditoren(sd)
+    return [(lab, safe_name(lab)) for _, lab in standard_labels(sd)]
 
 
 def standard_label(sd: dict, i: int) -> str:
@@ -786,30 +819,34 @@ def _kopie_anlegen(src: Path, dst: Path) -> None:
 
 
 def _kopiere_je_standard(audit_id: str, rel: str, src: Path, folder: Path, action: str | None = None,
-                         automatisch: bool = False) -> tuple[list, list, list]:
-    a = get_audit(audit_id)
-    labels = standard_labels(a["stammdaten"])
+                         automatisch: bool = False, art: str = "standard") -> tuple[list, list, list]:
+    """Je Standard (Freigabeprotokoll) bzw. je Auditor (Notizen) eine Kopie „<Vorlage>_<Standard|Kürzel>.docx“."""
+    spalte = "auditor" if art == "auditor" else "standard"
+    einheiten = _einheiten(audit_id, art)
+    endung = dict(einheiten)
     kopiert, konflikte, uebersprungen = [], [], []
-    if not labels:
-        uebersprungen.append({"rel_path": rel, "grund": "noch kein Standard eingetragen – wird je Standard angelegt, "
-                                                       "sobald Standards erfasst sind"})
+    if not einheiten:
+        was = "Auditor" if art == "auditor" else "Standard"
+        uebersprungen.append({"rel_path": rel, "grund": f"noch kein {was} eingetragen – wird je {was} angelegt, "
+                                                       f"sobald {'das Auditteam' if art == 'auditor' else 'Standards'} erfasst ist"})
         return kopiert, konflikte, uebersprungen
+    labels = [(None, w) for w, _ in einheiten]
     docs = _docs_der_vorlage(audit_id, rel)
-    vorhanden = {d["standard"] for d in docs if d["standard"]}
+    vorhanden = {d[spalte] for d in docs if d[spalte]}
     # Altbestand: eine einzelne Kopie ohne Standard gehört zum ersten Standard -> umbenennen
     for d in docs:
-        if d["standard"] or labels[0][1] in vorhanden:
+        if d[spalte] or labels[0][1] in vorhanden:
             continue
         lab = labels[0][1]
         p = folder / d["rel_path"]
-        neu = p.with_name(f"{p.stem}_{safe_name(lab)}{p.suffix}")
+        neu = p.with_name(f"{p.stem}_{endung[lab]}{p.suffix}")
         if p.exists() and not wordsync.lock_file(p) and not neu.exists():
             p.rename(neu)
             nrel = neu.relative_to(folder).as_posix()
             with db.tx() as con:
-                con.execute("UPDATE documents SET rel_path=?, standard=?, vorlage=? WHERE id=?", (nrel, lab, rel, d["id"]))
+                con.execute(f"UPDATE documents SET rel_path=?, {spalte}=?, vorlage=? WHERE id=?", (nrel, lab, rel, d["id"]))
                 con.execute("UPDATE selections SET target_rel=? WHERE audit_id=? AND rel_path=?", (nrel, audit_id, rel))
-                db.log(con, audit_id, "Dokument je Standard umbenannt", f"{d['rel_path']} → {nrel}")
+                db.log(con, audit_id, f"Dokument je {spalte.capitalize()} umbenannt", f"{d['rel_path']} → {nrel}")
             vorhanden.add(lab)
         break
     suffix = ".docx" if src.suffix.lower() in wordsync.CONVERT_SUFFIXES else src.suffix
@@ -817,7 +854,7 @@ def _kopiere_je_standard(audit_id: str, rel: str, src: Path, folder: Path, actio
     for i, lab in labels:
         if lab in vorhanden:
             continue
-        dst = folder / f"{src.stem}_{safe_name(lab)}{suffix}"
+        dst = folder / f"{src.stem}_{endung[lab]}{suffix}"
         if dst.exists():
             if action == "neue_fassung":
                 dst = _unique(dst)
@@ -836,13 +873,13 @@ def _kopiere_je_standard(audit_id: str, rel: str, src: Path, folder: Path, actio
         target_rel = dst.relative_to(folder).as_posix()
         erster = erster or target_rel
         with db.tx() as con:
-            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, vorlage, standard) "
+            con.execute(f"INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, vorlage, {spalte}) "
                         "VALUES (?,?,?,?,?,?,?)", (audit_id, target_rel, "vorlage", 1, "neu", rel, lab))
-            db.log(con, audit_id, "Dokument je Standard übernommen" + (" (neuer Standard)" if automatisch else ""),
+            db.log(con, audit_id, f"Dokument je {spalte.capitalize()} übernommen" + (f" (neu im Audit)" if automatisch else ""),
                    f"{rel} → {target_rel}")
         doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, target_rel)).fetchone()
         res = sync_document(audit_id, doc["id"], initial=True)
-        kopiert.append({"rel_path": rel, "ziel": target_rel, "sync": res, "standard": lab})
+        kopiert.append({"rel_path": rel, "ziel": target_rel, "sync": res, spalte: lab})
     if kopiert or vorhanden:
         _set_sel(audit_id, rel, "übernommen", erster, src.stat().st_mtime if kopiert else None,
                  None, copied=bool(kopiert))
@@ -888,9 +925,10 @@ def je_standard_ergaenzen(audit_id: str) -> list[dict]:
                                 (audit_id,)).fetchall():
         rel = s_["rel_path"]
         src = root / rel
-        if not je_standard(rel) or not src.is_file() or not inside(root, src):
+        art = "standard" if je_standard(rel) else "auditor" if je_auditor(rel) else None
+        if not art or not src.is_file() or not inside(root, src):
             continue
-        k, _, _ = _kopiere_je_standard(audit_id, rel, src, folder, automatisch=True)
+        k, _, _ = _kopiere_je_standard(audit_id, rel, src, folder, automatisch=True, art=art)
         out.extend(k)
     return out
 
@@ -963,8 +1001,8 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
             continue
         row = db.conn().execute("SELECT * FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
         action = conflict_action.get(rel)
-        if je_standard(rel):  # z. B. Freigabeprotokoll: je Standard eine Datei „…_ISO 9001.docx“
-            k_, kf_, u_ = _kopiere_je_standard(audit_id, rel, src, folder, action)
+        if je_standard(rel) or je_auditor(rel):  # Freigabeprotokoll je Standard „…_ISO 9001.docx“, Notizen je Auditor „…_BH.docx“
+            k_, kf_, u_ = _kopiere_je_standard(audit_id, rel, src, folder, action, art="standard" if je_standard(rel) else "auditor")
             kopiert += k_
             konflikte += kf_
             uebersprungen += u_
@@ -1276,6 +1314,15 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                     continue
                 derived[b] = f"{b}{si}"
                 app_vals[b] = app_vals.get(f"{b}{si}", "")
+        aud = r["auditor"] if "auditor" in r.keys() else None
+        if aud:
+            if aud not in [n for n, _ in auditoren(a["stammdaten"])]:
+                return finish("Auditor nicht mehr im Audit",
+                              f"„{aud}“ ist nicht mehr im Auditteam eingetragen. Die Datei bleibt unverändert – "
+                              "bei Bedarf unter „⚙ Dokumente verwalten“ entfernen.")
+            derived.pop("Auditor", None)
+            fmap = {**fmap, "Auditor": {"key": "Auditor", "typ": "text", "label": "Auditor"}}
+            app_vals["Auditor"] = aud
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}
