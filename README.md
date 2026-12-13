@@ -9,10 +9,13 @@ Alle Daten bleiben auf dem Mac – es gibt keine Cloud-Übertragung.
 
 1. Ordner an einen festen Ort legen, z. B. `~/Programme/Auditmanager` oder `~/Documents/Auditmanager`.
 2. **Einmalig** im Terminal: `bash scripts/mac_app_installieren.sh`
-   → legt **Auditmanager.app** in `~/Programme` an (mit Symbol; per Spotlight, Launchpad oder Dock startbar).
-3. App-Symbol anklicken. Beim allerersten Start wird eine Python-Umgebung eingerichtet (ca. 1 Minute,
-   lädt einmalig die Bibliotheken python-docx, lxml, openpyxl, pdfplumber).
-   Danach öffnet sich der Browser mit `http://127.0.0.1:8765/`.
+   → kopiert das Programm nach `~/Library/Application Support/Auditmanager/programm`, richtet die
+   Python-Umgebung ein (ca. 1 Minute, lädt python-docx, lxml, openpyxl, pdfplumber) und legt
+   **Auditmanager.app** in `~/Programme` an (per Spotlight, Launchpad oder Dock startbar).
+   Hintergrund: macOS verbietet Apps ohne Freigabe, Skripte aus „Dokumente“/„Schreibtisch“/„Downloads“
+   auszuführen. Nach einer Code-Aktualisierung das Skript erneut ausführen.
+3. App-Symbol anklicken → der Browser öffnet `http://127.0.0.1:8765/`. Fragt macOS, ob „Auditmanager“
+   auf „Dokumente“ zugreifen darf: erlauben. Startprotokoll: `~/Library/Logs/Auditmanager.log`.
 4. Optional: In Safari „Ablage → Zum Dock hinzufügen“ bzw. in Chrome „Installieren“ – dann läuft die
    Oberfläche in einem eigenen Fenster.
 
