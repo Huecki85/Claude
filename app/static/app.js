@@ -270,6 +270,19 @@ function planZeiten(tag) {
     const r = [hhmm(cur), hhmm(cur + d)]; cur += d; return (basisR = r);
   });
 }
+// zusammenhängende angehakte Zeilen (Auditblock) um Zeile i
+function blockLauf(zeilen, i) {
+  let a = i; while (a > 0 && zeilen[a - 1].block) a--;
+  let e = i; while (e + 1 < zeilen.length && zeilen[e + 1].block) e++;
+  return [a, e];
+}
+// Textfelder wachsen mit dem Inhalt (Thema komplett lesbar)
+function autoHoch(root) {
+  $$("textarea.auto-hoch", root).forEach(ta => {
+    const f = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    f(); ta.addEventListener("input", f);
+  });
+}
 // Gruppe paralleler Sessions um Zeile i (Basiszeile + direkt folgende Parallelzeilen)
 function parallelGruppe(zeilen, i) {
   let a = i; while (a > 0 && zeilen[a].parallel) a--;
@@ -503,7 +516,7 @@ async function tabPlanung(t) {
       if (z.norm && !z.norm_sp && spAus.length) z.norm_sp = { [spAus[0]]: z.norm }; // frühere Einzelspalte
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
       const par = !!(z.parallel && i > 0);
-      return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""}">
+      return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""} ${z.block ? "block" : ""}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
       <td class="loeschen"><button type="button" class="klein ghost" data-zweg title="Session löschen">✕</button></td>
       <td class="mitte"><input type="checkbox" data-parallel ${par ? "checked" : ""} ${i === 0 ? "disabled" : ""} aria-label="Parallelsession"
@@ -512,7 +525,11 @@ async function tabPlanung(t) {
       <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
         title="${par ? "Parallelsession: Dauer wie die Session davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
-      <td><input data-k="prozess" value="${esc(z.prozess || "")}" list="dl-thema" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}"></td>
+      <td><textarea data-k="oberthema" rows="1" class="auto-hoch" aria-label="Übergeordnetes Thema" placeholder="${z.block ? "Thema des Auditblocks" : ""}"
+        title="Übergeordnetes Thema; bei angehakten Zeilen gilt es für den ganzen Auditblock">${esc(z.oberthema || "")}</textarea></td>
+      <td class="mitte"><input type="checkbox" data-block ${z.block ? "checked" : ""} aria-label="zum Auditblock"
+        title="Zum Auditblock: übernimmt das übergeordnete Thema der angehakten Nachbarzeilen; das Thema dieser Zeile wird Unterthema"></td>
+      <td class="${z.block ? "unterthema" : ""}"><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
       <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
       <td>${auditorWahl(z, belegtIn(tag, i))}</td>
@@ -521,11 +538,11 @@ async function tabPlanung(t) {
         return `<td><input data-sp="${esc(sp)}" value="${esc(v)}" placeholder="${esc(a2)}" title="${esc(eig ? v : a2)}" aria-label="${esc(spName(sp))}" class="norm ${eig ? "" : "auto"}"></td>`; }).join("")}
 </tr>`;
     };
-    const chip = x => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""}" draggable="true" data-thema="${esc(x.thema)}"
+    const chip = (x, pflicht) => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""} ${pflicht ? "pflicht" : ""}" draggable="true" data-thema="${esc(x.thema)}"
         title="${esc([...(x.inhalt || []), x.norm_text ? "Normbezug: " + x.norm_text : ""].filter(Boolean).join("\n"))}">
         <span>${esc(x.thema)}</span><span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
     const fe = document.activeElement, ftr = fe && t.contains(fe) ? fe.closest("tr[data-i]") : null;
-    const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] input[data-k="${fe.dataset.k}"]` : null;
+    const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] [data-k="${fe.dataset.k}"]` : null;
     t.innerHTML = `
     <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span>
       <span class="spacer"></span>
@@ -561,10 +578,10 @@ async function tabPlanung(t) {
           <span class="muted klein">${zt.length ? `bis ${esc(ende)} · ${esc(dauerText(summe))} h` : ""}</span>
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
-        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
+        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th title="Übergeordnetes Thema (Auditblock)">Übergeordnetes Thema</th><th title="Zum Auditblock (übergeordnetes Thema übernehmen)">Block</th><th>Prozess / Thema</th>
           <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
-            || `<tr class="leer-zeile"><td colspan="${12 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+            || `<tr class="leer-zeile"><td colspan="${14 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
       <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
@@ -582,14 +599,18 @@ async function tabPlanung(t) {
         <b>Themen</b>
         <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
         <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
+        ${(info.pflicht || []).length ? `<div class="reihe-titel pflicht" style="margin-top:8px" title="Pflicht in Überwachungsaudits (ISO/IEC 17021-1)">Pflichtthemen Überwachungsaudit (ISO/IEC 17021-1)</div>
+        ${info.pflicht.map(n => info.themen.find(x => x.thema === n) || { thema: n, art: "fachlich", dauer: 90 }).map(x => chip(x, true)).join("")}
+        ${info.ueberwachung && info.pflicht.some(n => !genutzt[n]) ? `<div class="klein" style="color:#c2410c;margin:2px 0 4px">⚠ Überwachungsaudit: noch nicht eingeplant – ${esc(info.pflicht.filter(n => !genutzt[n]).join(", "))}</div>` : ""}` : ""}
         <div class="reihe-titel" style="margin-top:8px">Ablauf</div>
-        ${info.themen.filter(x => x.art === "ablauf").map(chip).join("")}
+        ${info.themen.filter(x => x.art === "ablauf").map(x => chip(x)).join("")}
         <div class="reihe-titel" style="margin-top:8px">Fachliche Themen</div>
-        ${info.themen.filter(x => x.art !== "ablauf").map(chip).join("")}
+        ${info.themen.filter(x => x.art !== "ablauf" && !(info.pflicht || []).includes(x.thema)).map(x => chip(x)).join("")}
         <p class="muted klein" style="margin-top:8px">Die Themenliste stammt aus deiner Excel-Planung und lässt sich in den Einstellungen („planung_themen“) anpassen.</p>
       </aside>
     </div>`;
     binden(tage, stufe, von, bis);
+    autoHoch(t);
     if (fokus && $(fokus, t)) $(fokus, t).focus();
   }
 
@@ -678,7 +699,7 @@ async function tabPlanung(t) {
           e.dataTransfer.setData("text/x-zeile", JSON.stringify({ tag: tag._id, i })); e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setDragImage(tr, 10, 10);
         };
-        $$("input[data-k]", tr).forEach(inp => {
+        $$("[data-k]", tr).forEach(inp => {
           const k = inp.dataset.k;
           if (k === "dauer") inp.onchange = () => {
             const d = dauerLesen(inp.value);
@@ -687,6 +708,11 @@ async function tabPlanung(t) {
             if (i === 0 && z.von && !tag.beginn) tag.beginn = z.von;
             delete z.von; delete z.bis;
             speichern(tag, true); render();
+          };
+          else if (k === "oberthema") inp.oninput = () => {
+            z.oberthema = inp.value;
+            if (z.block) { const [a, e] = blockLauf(tag.zeilen, i); for (let j = a; j <= e; j++) tag.zeilen[j].oberthema = inp.value; }
+            speichern(tag);
           };
           else if (k === "prozess") inp.onchange = () => {
             const neu = !z.prozess && kat[inp.value];
@@ -709,6 +735,16 @@ async function tabPlanung(t) {
           delete z.norm; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag);
         });
         $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
+        $("[data-block]", tr).onchange = e => {
+          z.block = e.target.checked;
+          if (z.block) {
+            // übergeordnetes Thema des Auditblocks (angehakte Nachbarzeilen) übernehmen bzw. an den Block weitergeben
+            const [a, e2] = blockLauf(tag.zeilen, i);
+            const ot = [z.oberthema, ...tag.zeilen.slice(a, e2 + 1).map(x => x.oberthema)].map(x => String(x || "").trim()).find(Boolean) || "";
+            for (let j = a; j <= e2; j++) tag.zeilen[j].oberthema = ot;
+          }
+          aktiverTag = tag._id; speichern(tag, true); render();
+        };
         $("[data-parallel]", tr).onchange = e => {
           z.parallel = e.target.checked;
           if (z.parallel) {

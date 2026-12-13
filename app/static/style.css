@@ -313,3 +313,14 @@ main:has(.st-plausi){max-width:1760px}
 table.plan tr.parallel td { background: var(--blau-hell); }
 table.plan tr.parallel td.zeit { color: var(--grau); }
 .aud-wahl .aud.belegt { opacity: .35; cursor: not-allowed; text-decoration: line-through; }
+
+/* Auditplanung: Thema vollständig lesbar, übergeordnetes Thema / Auditblock */
+table.plan textarea.auto-hoch { width: 100%; resize: none; overflow: hidden; padding: 3px 5px; font: inherit; font-size: 13px;
+  line-height: 1.35; min-height: 26px; box-sizing: border-box; }
+table.plan textarea[data-k=prozess] { min-width: 300px; }
+table.plan textarea[data-k=oberthema] { min-width: 170px; }
+table.plan tr.block td.unterthema { padding-left: 14px; position: relative; }
+table.plan tr.block td.unterthema::before { content: "↳"; position: absolute; left: 2px; top: 5px; color: var(--blau); }
+table.plan tr.block td:first-child { box-shadow: inset 3px 0 0 var(--blau); }
+.thema-chip.pflicht { border-left-color: #c2410c; }
+.reihe-titel.pflicht { color: #c2410c; }

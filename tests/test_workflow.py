@@ -1167,6 +1167,21 @@ Audit spätestens am: 19.08.2027
                                              {"dauer": 90, "auditor": "SH", "parallel": True}, {"dauer": 60}]}
         self.assertEqual(planung.zeiten(tag), [("08:00", "08:30"), ("08:30", "10:00"), ("08:30", "10:00"), ("10:00", "11:00")])
 
+    def test_37_auditblock_mit_uebergeordnetem_thema(self):
+        einz = []
+        tag = {"beginn": "09:00", "zeilen": [
+            {"prozess": "Eröffnung", "dauer": 30},
+            {"prozess": "Kontext", "dauer": 60, "auditor": "BH", "oberthema": "Managementsystem", "block": True, "ort": "HH"},
+            {"prozess": "Risiko", "dauer": 60, "auditor": "BH, SH", "oberthema": "Managementsystem", "block": True, "ort": "HH"},
+            {"prozess": "Pause", "dauer": 30, "oberthema": "Sonstiges"}]}
+        for i, (z, (v, b)) in enumerate(zip(tag["zeilen"], planung.zeiten(tag)), 1):
+            pr = z["prozess"] if z.get("block") or not z.get("oberthema") else f"{z['oberthema']}\n• {z['prozess']}"
+            einz.append(([f"{i}.", planung._zeit(v, b), z.get("ort", ""), pr, z.get("auditor", ""), "", ""], z, v, b))
+        rows = planung._bloecke(einz)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1][:5], ["2.–3.", "09:30 - 11:30", "HH", "Managementsystem\n• Kontext\n• Risiko", "BH, SH"])
+        self.assertEqual(rows[2][3], "Sonstiges\n• Pause")
+
 
 if __name__ == "__main__":
     unittest.main()

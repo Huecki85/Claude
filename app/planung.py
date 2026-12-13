@@ -151,6 +151,8 @@ def schreibe_plan(wd, rows: list[list[str]]) -> None:
                 _ohne_nummerierung(tcs[0])  # Nr. als fester Text, damit jede Tabelle bei 1. beginnt
             for tc, v in zip(tcs, list(werte) + [""] * 7):
                 _set_cell(tc, v)
+                if "\n" in str(v):
+                    _linksbuendig(tc)  # Auditblock mit Unterthemen
 
 
 def _datum_text(d: str) -> str:
@@ -353,6 +355,8 @@ def info(audit_id: str, sd: dict) -> dict:
         "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
         "standards": standards(sd),
         "hinweise": datum_hinweise(audit_id, sd),
+        "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or []),
+        "ueberwachung": any("überwachung" in str(sd.get(f"Auditart{i}") or "").lower() for i in range(1, 5)),
     }
 
 
@@ -373,14 +377,57 @@ def plan_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[li
     for n, t in enumerate(ts, 1):
         dt = _datum_text(t.get("datum"))
         out.append([KOPF + f"{n}. Audittag" + (f": {dt}" if dt else "") + (" (Stufe 1)" if t.get("stufe1") and art is None else "")])
+        einzeln = []
         for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], zeiten(t)), 1):
             norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
                                                                   z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
             ort = str(z.get("ort") or "").strip()
             if z.get("remote") and "remote" not in ort.lower():
                 ort = f"{ort} (remote)" if ort else "Remote"
-            out.append([f"{i}.", _zeit(von, bis), ort, str(z.get("prozess") or "").strip(),
-                        str(z.get("auditor") or "").strip(), str(z.get("partner") or "").strip(), norm])
+            ober = str(z.get("oberthema") or "").strip()
+            prozess = str(z.get("prozess") or "").strip()
+            if ober and not z.get("block"):
+                prozess = f"{ober}\n• {prozess}" if prozess else ober
+            einzeln.append(([f"{i}.", _zeit(von, bis), ort, prozess, str(z.get("auditor") or "").strip(),
+                             str(z.get("partner") or "").strip(), norm], z, von, bis))
+        out.extend(_bloecke(einzeln))
+    return out
+
+
+def _vereinigt(werte, trenner=", ") -> str:
+    teile = []
+    for w in werte:
+        for x in re.split(r"\s*[,;]\s*", w or ""):
+            if x and x not in teile:
+                teile.append(x)
+    return trenner.join(teile)
+
+
+def _bloecke(einzeln: list) -> list[list[str]]:
+    """Angehakte, zusammenhängende Zeilen mit demselben übergeordneten Thema werden im Auditplan zu einem Auditblock:
+    Zeit vom ersten Beginn bis zum letzten Ende, Thema = übergeordnetes Thema mit den Themen als Unterpunkten."""
+    out, i = [], 0
+    while i < len(einzeln):
+        zeile, z, von, bis = einzeln[i]
+        ober = str(z.get("oberthema") or "").strip()
+        j = i
+        if z.get("block") and ober:
+            while j + 1 < len(einzeln) and einzeln[j + 1][1].get("block") \
+                    and str(einzeln[j + 1][1].get("oberthema") or "").strip() == ober:
+                j += 1
+        if not (z.get("block") and ober):
+            out.append(zeile)
+            i += 1
+            continue
+        teil = einzeln[i:j + 1]
+        nr = teil[0][0][0] if len(teil) == 1 else f"{teil[0][0][0].rstrip('.')}.–{teil[-1][0][0]}"
+        bis_max = max((x[3] for x in teil if x[3]), default="")
+        unter = [x[0][3] for x in teil if x[0][3]]
+        prozess = ober + "".join(f"\n• {u}" for u in unter)
+        out.append([nr, _zeit(teil[0][2], bis_max), _vereinigt(x[0][2] for x in teil), prozess,
+                    _vereinigt(x[0][4] for x in teil), _vereinigt(x[0][5] for x in teil),
+                    "; ".join(dict.fromkeys(x[0][6] for x in teil if x[0][6]))])
+        i = j + 1
     return out
 
 
