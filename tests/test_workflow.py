@@ -82,7 +82,7 @@ class Ablauf(unittest.TestCase):
         r = audits.create_audit_folder(aid)
         folder = Path(r["ordner"])
         self.assertEqual(folder.parent.name, "Muster GmbH")
-        self.assertEqual(folder.name, "2027_ÜA1 ISO 9001")
+        self.assertEqual(folder.name, "2027_Muster GmbH")
         files = sorted(p.name for p in folder.glob("*.docx"))
         self.assertEqual(files, ["A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"])
         wd = wordsync.WordDoc(folder / "A00F200 - Stammdatenblatt.docx")
@@ -253,6 +253,33 @@ class Ablauf(unittest.TestCase):
         self.assertTrue(any(e["feld"] == "PLZ" for e in v["fehler"]))
         audits.choose_candidate(aid, "PLZ", "22222", "Kalkulation.txt", "Zeile 2")
         self.assertFalse(any(e["feld"] == "PLZ" for e in audits.validate(aid)["fehler"]))
+
+
+    def test_14_auditname_und_vorausfuellen(self):
+        a = audits.create_draft()
+        aid = a["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Beta AG", "Standard1": "ISO 9001", "Standard2": "ISO 14001",
+                                       "Auditleiter": "Ben", "Vorgabe_EAC": "EA 25", "Vorgabe_Geltungsbereich": "Netzbetrieb",
+                                       "Mitarbeiter": "40", "Vorgabe_nStandorte": "2"})
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual(sd["Auditname"], "Beta AG")
+        for i in (1, 2):
+            self.assertEqual(sd[f"VerAuditor{i}"], "Ben")
+            self.assertEqual(sd[f"EAC{i}"], "EA 25")
+            self.assertEqual(sd[f"Geltungsbereich{i}"], "Netzbetrieb")
+            self.assertEqual(sd[f"nMitarbeiter{i}"], "40")
+            self.assertEqual(sd[f"nStandorte{i}"], "2")
+        self.assertFalse(sd.get("EAC3"))  # Standard 3 nicht belegt
+        # manuelle Änderung je Standard bleibt erhalten, andere folgen der gemeinsamen Angabe
+        audits.update_stammdaten(aid, {"Geltungsbereich2": "Nur Standort Nord"})
+        audits.update_stammdaten(aid, {"Vorgabe_Geltungsbereich": "Netz- und Messstellenbetrieb", "Organisation": "Beta AG & Co. KG"})
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual(sd["Geltungsbereich1"], "Netz- und Messstellenbetrieb")
+        self.assertEqual(sd["Geltungsbereich2"], "Nur Standort Nord")
+        self.assertEqual(sd["Auditname"], "Beta AG & Co. KG")
+        # später ergänzter Standard wird vorausgefüllt
+        audits.update_stammdaten(aid, {"Standard3": "ISO 45001"})
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["EAC3"], "EA 25")
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ EDITABLE_KEYS = {
     "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
     "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
     "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
-    "dokumentvariablen", "kopfzeile_ergaenzen",
+    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen",
 }
 
 

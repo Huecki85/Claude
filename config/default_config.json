@@ -779,6 +779,41 @@
    "typ": "text"
   },
   {
+   "key": "Vorgabe_EAC",
+   "label": "Industrie / Branche (EA, TB …)",
+   "gruppe": "Gemeinsame Angaben für alle Standards",
+   "typ": "text",
+   "synonyme": [
+    "EA-Code",
+    "Branche",
+    "EAC",
+    "Industrie / Branche"
+   ],
+   "hilfe": "Wird bei jedem Standard unten vorausgefüllt und kann dort geändert werden."
+  },
+  {
+   "key": "Vorgabe_nStandorte",
+   "label": "Anzahl Standorte (inkl. HQ)",
+   "gruppe": "Gemeinsame Angaben für alle Standards",
+   "typ": "zahl",
+   "synonyme": [
+    "Anzahl Standorte"
+   ],
+   "hilfe": "Wird bei jedem Standard unten vorausgefüllt."
+  },
+  {
+   "key": "Vorgabe_Geltungsbereich",
+   "label": "Geltungsbereich",
+   "gruppe": "Gemeinsame Angaben für alle Standards",
+   "typ": "textarea",
+   "synonyme": [
+    "Geltungsbereich",
+    "Scope",
+    "Anwendungsbereich"
+   ],
+   "hilfe": "Wird bei jedem Standard unten vorausgefüllt. Auditteamleiter, E-Mail und Anzahl der Personen (oben) werden ebenfalls übernommen."
+  },
+  {
    "key": "ZA1",
    "label": "Auditnummer (ZA)",
    "gruppe": "Details zu Standard 1",
@@ -850,22 +885,14 @@
    "label": "Industrie / Branche (EA, TB …)",
    "gruppe": "Details zu Standard 1",
    "typ": "text",
-   "synonyme": [
-    "EA-Code",
-    "Branche",
-    "EAC"
-   ]
+   "synonyme": []
   },
   {
    "key": "Geltungsbereich1",
    "label": "Geltungsbereich",
    "gruppe": "Details zu Standard 1",
    "typ": "textarea",
-   "synonyme": [
-    "Geltungsbereich",
-    "Scope",
-    "Anwendungsbereich"
-   ]
+   "synonyme": []
   },
   {
    "key": "ZA2",
@@ -1166,10 +1193,11 @@
  "app_felder": [
   {
    "key": "Auditname",
-   "label": "Auditname (für Übersicht und Ordner)",
+   "label": "Auditname (= Name der Organisation)",
    "gruppe": "Audit in der App",
    "typ": "text",
-   "hilfe": "Wird aus Auditart und Standard vorgeschlagen, z. B. „1. Überwachungsaudit ISO 9001“"
+   "nur_lesen": true,
+   "hilfe": "Wird automatisch aus dem Namen der Organisation übernommen."
   }
  ],
  "abgeleitete_felder": {
@@ -1205,5 +1233,14 @@
   "Auditjahr": "{Jahr}"
  },
  "_dokumentvariablen_hinweis": "Werte für die DOCVARIABLE-Felder der Kopfzeilen. Leere Teile werden samt Trennzeichen weggelassen.",
- "kopfzeile_ergaenzen": true
+ "kopfzeile_ergaenzen": true,
+ "vorausfuellen": {
+  "Auditleiter": "VerAuditor{i}",
+  "EMailAuditleiter": "EMailVerAuditor{i}",
+  "Vorgabe_EAC": "EAC{i}",
+  "Mitarbeiter": "nMitarbeiter{i}",
+  "Vorgabe_nStandorte": "nStandorte{i}",
+  "Vorgabe_Geltungsbereich": "Geltungsbereich{i}"
+ },
+ "_vorausfuellen_hinweis": "Gemeinsame Angabe -> Feld je Standard ({i} = 1..4). Vorausgefüllt wird nur, solange das Feld je Standard leer ist oder noch den bisher übernommenen Wert enthält; manuelle Änderungen bleiben erhalten."
 }

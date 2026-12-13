@@ -223,7 +223,7 @@ function feldHtml(f, sd, quellen, pruefung) {
   } else if (f.typ === "textarea") {
     input = `<textarea id="${id}" data-k="${f.key}">${esc(v)}</textarea>`;
   } else {
-    input = `<input id="${id}" data-k="${f.key}" value="${esc(v)}" ${f.typ === "zahl" ? 'inputmode="decimal"' : ""}>`;
+    input = `<input id="${id}" data-k="${f.key}" value="${esc(v)}" ${f.typ === "zahl" ? 'inputmode="decimal"' : ""} ${f.nur_lesen ? "readonly tabindex=\"-1\" style=\"background:#f1f3f5\"" : ""}>`;
   }
   let qh = "";
   if (q && !q.konflikt && q.datei) {
@@ -303,8 +303,18 @@ async function speichereFelder(werte) {
       const fehlt = neu.pruefung.fehlend.some(x => x.feld === f.key) || neu.pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
       w.classList.toggle("fehlt", fehlt);
     });
-    const vorschlag = $("#f_Auditname");
-    if (vorschlag && !neu.stammdaten.Auditname && neu.vorschlag_auditname) vorschlag.placeholder = "Vorschlag: " + neu.vorschlag_auditname;
+    // Automatisch gesetzte/vorausgefüllte Werte anzeigen (nicht das Feld, in dem gerade getippt wird)
+    felder().forEach(f => {
+      const el = $(`#f_${f.key}`);
+      if (!el || el === document.activeElement) return;
+      const v = neu.stammdaten[f.key] ?? "";
+      if (f.typ === "checkbox") el.checked = !!v;
+      else if (f.typ === "datum") el.value = deDatum(v);
+      else if (el.tagName === "SELECT") {
+        if (v && ![...el.options].some(o => o.value === v)) el.add(new Option(v, v, true, true));
+        el.value = v;
+      } else el.value = v;
+    });
     renderPruefung();
     zeigeSyncLeiste();
   } catch (e) {

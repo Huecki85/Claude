@@ -67,9 +67,38 @@ def audit_year(sd: dict) -> str:
 
 
 def suggested_name(sd: dict) -> str:
-    parts = [sd.get("Auditart1") or "", sd.get("Standard1") or ""]
-    parts = [p for p in parts if p and p != "---"]
-    return " ".join(parts)
+    """Auditname = Name der Organisation."""
+    return (sd.get("Organisation") or "").strip()
+
+
+def apply_prefill(old: dict, sd: dict) -> list[str]:
+    """Auditname aus Organisation; gemeinsame Angaben in die Felder je Standard vorausfüllen.
+    Ein Feld je Standard wird nur gesetzt, wenn es leer ist oder noch den bisher
+    übernommenen Wert enthält – manuelle Änderungen bleiben erhalten."""
+    changed = []
+    fmap = fields()
+    name = suggested_name(sd)
+    if sd.get("Auditname", "") != name:
+        sd["Auditname"] = name
+        changed.append("Auditname")
+    for src, pattern in cfg().get("vorausfuellen", {}).items():
+        new_v = sd.get(src, "")
+        old_v = old.get(src, "")
+        if src in fmap and is_empty(fmap[src], new_v):
+            new_v = ""
+        for i in range(1, 5):
+            std = sd.get(f"Standard{i}")
+            if i > 1 and (not std or std == "---"):
+                continue
+            tgt = pattern.format(i=i)
+            if tgt not in fmap:
+                continue
+            cur = sd.get(tgt, "")
+            if is_empty(fmap[tgt], cur) or str(cur) == str(old_v) or (str(cur) == str(new_v)):
+                if str(cur or "") != str(new_v or "") and new_v != "":
+                    sd[tgt] = new_v
+                    changed.append(tgt)
+    return changed
 
 
 def stammdaten_hash(sd: dict) -> str:
@@ -211,6 +240,8 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
                 if q and q.get("wert") != v:
                     # Manuell geändert: Herkunft entsprechend kennzeichnen, Konflikt gilt als entschieden
                     quellen[k] = {**q, "manuell": True, "konflikt": False}
+        prefilled = apply_prefill(dict(a["stammdaten"]), sd) if (changed or source_confirm) else []
+        changed.extend(k for k in prefilled if k not in changed)
         for k in source_confirm or []:
             if k in quellen:
                 quellen[k] = {**quellen[k], "konflikt": False, "bestaetigt": True}
@@ -358,6 +389,7 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
                 quellen[key] = {"wert": current, "datei": "", "fundstelle": "", "konflikt": True,
                                 "alternativen": list(distinct.values())}
                 konflikte.append(key)
+        apply_prefill(dict(a["stammdaten"]), sd)
         phase, status = a["phase"], a["status"]
         if phase == "bestaetigt" and (uebernommen or konflikte):
             phase, status = "entwurf", "Entwurf"
@@ -379,6 +411,7 @@ def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle:
     quellen[key] = {**q, "wert": wert, "datei": datei, "fundstelle": fundstelle, "konflikt": False, "bestaetigt": True}
     sd = dict(a["stammdaten"])
     sd[key] = wert
+    apply_prefill(dict(a["stammdaten"]), sd)
     phase, status = a["phase"], a["status"]
     if phase == "bestaetigt":
         phase, status = "entwurf", "Entwurf"
