@@ -258,3 +258,11 @@ Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisi
 - **Auditplanung**: Audittage mit Datum und Zeilen (von/bis, Standort/Schicht/OE, Prozesse, Auditor, Gesprächspartner, Normforderungen). Jeder Tag wird eine eigene Plan-Tabelle „Audittag (Datum)“ im Auditplan (weitere Tage als Kopie der Tabelle). Tage mit Haken „Stufe 1“ gehen in „Auditplan-1“, die übrigen in „Auditplan-2“ (`auditplan_zuordnung`). Solange kein Audittag geplant ist, bleibt die Tabelle der Vorlage unverändert.
 - **Teilnehmer**: Name und Funktion → Teilnehmerliste (Unterschriftsspalten bleiben leer); stehen in der Planung als Gesprächspartner zur Auswahl.
 - Wurde eine dieser Tabellen in Word geändert, wird nichts überschrieben, sondern unter „Dokumente verwalten“ zur Prüfung angeboten.
+
+## Feststellungen: Vorschlag für Bereich und Normbezug
+
+- Beim Schreiben einer Feststellung sucht die App im Text (Sachverhalt, Nachweis) nach Stichworten und schlägt für **jeden auditierten Standard** das betroffene Kapitel bzw. die Anhang-A-Maßnahme vor, z. B. „ISO 9001 8.4; ISO 27001 A.5.19“, sowie den Bereich (zuerst aus der Auditplanung, sonst aus einer Bereichsliste).
+- Leere Felder werden automatisch vorbelegt; je Standard kann eine Alternative oder „nicht betroffen“ gewählt werden. Von Hand Eingetragenes wird nicht überschrieben.
+- Rein lokal (`app/normkatalog.py`, Stichwortkatalog für die Harmonized Structure, standardspezifische Kapitel von ISO 9001/14001/45001/50001/27001 und Anhang A der ISO/IEC 27001:2022) – kein KI-Dienst, keine Daten verlassen den Mac.
+- Eigene Stichworte: `normkatalog_ergaenzung` in der Konfiguration, z. B. `{"ISO 9001": {"8.5.1": ["spritzguss"]}, "Bereiche": {"Werkzeugbau": ["werkzeug"]}}`.
+- Ein Normbezug mit mehreren Standards wird in der Ergebnistabelle je Standardspalte dem jeweiligen Kapitel zugeordnet.

@@ -1103,7 +1103,7 @@ function schema(kind) {
     notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
     pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
     nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
-    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normbezug"], ["bereich", "Bereich / Prozess"], ["sachverhalt", "Sachverhalt", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Normbezug (Standard + Kapitel/Annex)"], ["bereich", "Bereich / Prozess"], ["sachverhalt", "Sachverhalt", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
     massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
   }[kind];
 }
@@ -1133,6 +1133,51 @@ async function tabEintraege(kind, t = $("#tab")) {
   });
 }
 
+/* Feststellung: Bereich und Normbezug aus dem Text vorschlagen (lokal, Stichwortkatalog) */
+function normVorschlag(form, auditId) {
+  const grid = $(".grid", form);
+  const box = document.createElement("div");
+  box.className = "vorschlag"; box.id = "nb-vorschlag";
+  grid.after(box);
+  const fKrit = form.querySelector('[name="kriterium"]'), fBer = form.querySelector('[name="bereich"]');
+  const auto = { kriterium: fKrit.value ? null : "", bereich: fBer.value ? null : "" };  // null = von Hand ausgefüllt
+  fKrit.addEventListener("input", () => auto.kriterium = fKrit.value ? null : "");
+  fBer.addEventListener("input", () => auto.bereich = fBer.value ? null : "");
+  let timer;
+  const setze = (feld, el, wert) => {
+    el.value = wert; auto[feld] = wert;
+    el.classList.add("vorgeschlagen"); setTimeout(() => el.classList.toggle("vorgeschlagen", false), 1200);
+  };
+  const zeige = v => {
+    if (!v.je_standard.length && !v.bereich.length) {
+      box.innerHTML = `<div class="muted klein">Ein Vorschlag für Normbezug und Bereich erscheint, sobald der Sachverhalt erkennbare Stichworte enthält.</div>`; return;
+    }
+    box.innerHTML = `<div class="row" style="gap:6px"><b>Vorschlag</b><span class="muted klein">aus dem Text der Feststellung – bitte prüfen</span></div>
+      ${v.je_standard.map((x, i) => `<div class="nb-zeile"><span class="nb-std">${esc(x.standard)}</span>
+        <select data-nb="${i}">${[{ kapitel: x.kapitel, titel: x.titel }, ...x.alternativen].map(k => `<option value="${esc(k.kapitel)}">${esc(k.kapitel)} – ${esc(k.titel)}</option>`).join("")}
+          <option value="">nicht betroffen</option></select>
+        <span class="muted klein" title="Gefundene Stichworte">${esc((x.stichworte || []).slice(0, 4).join(", "))}</span></div>`).join("")}
+      ${v.bereich.length ? `<div class="nb-zeile"><span class="nb-std">Bereich</span>${v.bereich.map(b => `<button type="button" class="klein sekundaer" data-ber="${esc(b)}">${esc(b)}</button>`).join(" ")}</div>` : ""}
+      <div class="row" style="margin-top:6px"><span class="spacer"></span><button type="button" class="klein" id="nb-ueb">Normbezug übernehmen</button></div>`;
+    const text = () => v.je_standard.map((x, i) => [x.standard, $(`[data-nb="${i}"]`, box).value]).filter(p => p[1]).map(p => p.join(" ")).join("; ");
+    $("#nb-ueb", box).onclick = () => setze("kriterium", fKrit, text());
+    $$("[data-nb]", box).forEach(sel => sel.onchange = () => { if (auto.kriterium !== null) setze("kriterium", fKrit, text()); });
+    $$("[data-ber]", box).forEach(b => b.onclick = () => setze("bereich", fBer, b.dataset.ber));
+    // Leere oder bisher automatisch gefüllte Felder gleich vorbelegen
+    if (auto.kriterium !== null && v.normbezug && fKrit.value !== v.normbezug) setze("kriterium", fKrit, v.normbezug);
+    if (auto.bereich !== null && v.bereich[0] && fBer.value !== v.bereich[0]) setze("bereich", fBer, v.bereich[0]);
+  };
+  const frage = () => {
+    const t = ["sachverhalt", "nachweis"].map(n => (form.querySelector(`[name="${n}"]`) || {}).value || "").join("\n");
+    api("POST", `/api/audits/${auditId}/normbezug`, { text: t }).then(zeige).catch(() => {});
+  };
+  ["sachverhalt", "nachweis"].forEach(n => {
+    const el = form.querySelector(`[name="${n}"]`);
+    if (el) el.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(frage, 450); });
+  });
+  frage();
+}
+
 function eintragDialog(kind, daten, fs) {
   const sc = schema(kind), a = S.audit;
   const dlg = $("#modal"), form = $("#modal-form");
@@ -1154,6 +1199,7 @@ function eintragDialog(kind, daten, fs) {
     <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
     <div class="grid">${sc.felder.map(feld).join("")}</div>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
+  if (kind === "feststellung") normVorschlag(form, a.id);
   if (kind === "feststellung" && !daten._id) {
     const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
   }

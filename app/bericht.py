@@ -21,7 +21,7 @@ from pathlib import Path
 
 from docx.oxml.ns import qn
 
-from . import config, db
+from . import config, db, normkatalog
 
 W_P, W_R, W_T, W_TBL, W_TR, W_TC = (qn(x) for x in ("w:p", "w:r", "w:t", "w:tbl", "w:tr", "w:tc"))
 
@@ -86,14 +86,28 @@ def kapitel_kandidaten(text) -> list[str]:
     return [f"{a}.{b}", f"{a}"]  # Hauptkapitel, falls die Tabelle es zusammenfasst (z. B. „10“)
 
 
+def normtext(x: dict) -> str:
+    """Standard + Kriterium für Bericht/NK-Formular; enthält der Normbezug die Standards schon, nur diesen."""
+    k = str(x.get("kriterium") or "").strip()
+    if re.match(r"\s*(DIN|EN|ISO|IEC|IT-?SiKat|VDA|IATF|SCC|AZAV)", k, re.I):
+        return k
+    return " ".join(filter(None, [x.get("standard"), k]))
+
+
 def kapitel_aus(text) -> str | None:
     k = kapitel_kandidaten(text)
     return k[0] if k else None
 
 
-def zeile_fuer(x: dict, kaps: list[str]) -> str | None:
-    """Zeile (Kapitel) der Ergebnistabelle, zu der eine Feststellung gehört."""
-    for k in kapitel_kandidaten(x.get("kriterium")):
+def zeile_fuer(x: dict, kaps: list[str], spalte: int | None = None, sd: dict | None = None) -> str | None:
+    """Zeile (Kapitel) der Ergebnistabelle, zu der eine Feststellung gehört.
+    Normbezug mit mehreren Standards („ISO 9001 8.4; ISO 27001 A.5.19“): je Spalte der passende Teil."""
+    text = x.get("kriterium")
+    if spalte is not None and sd is not None:
+        teile = normkatalog.normbezug_teile(text, _standards(sd))
+        if teile:
+            text = teile.get(spalte, "")
+    for k in kapitel_kandidaten(text):
         if k in kaps:
             return k
     return None
@@ -129,6 +143,9 @@ def _standards(sd: dict) -> dict[int, str]:
 def spalten_fuer(x: dict, sd: dict, c: dict) -> list[int]:
     """Welche Standard-Spalten (1–4) betrifft eine Feststellung?"""
     st = _standards(sd)
+    teile = normkatalog.normbezug_teile(x.get("kriterium"), st)
+    if teile:  # Normbezug nennt die betroffenen Standards selbst
+        return sorted(teile)
     if x.get("standard"):
         hit = [i for i, s in st.items() if _norm(s) == _norm(x["standard"])]
         if hit:
@@ -154,7 +171,7 @@ def ergebnis_werte(audit_id: str, sd: dict) -> dict[str, str]:
             if kaps and i < len(kaps):
                 worst = 1
                 for x in fs:
-                    if stufe(x) and zeile_fuer(x, kaps) == kaps[i] and s in spalten_fuer(x, sd, c):
+                    if stufe(x) and zeile_fuer(x, kaps, s, sd) == kaps[i] and s in spalten_fuer(x, sd, c):
                         worst = max(worst, stufe(x))
                 vals[f"clause_{r}_{s}"] = kaps[i]
                 vals[f"result_{r}_{s}"] = str(worst)
@@ -181,7 +198,7 @@ def nk_werte(audit_id: str, rel_path: str) -> dict[str, str] | None:
     ms = _items(audit_id, "massnahme")
     frist = next((m.get("frist") for m in ms if str(m.get("feststellung")) == str(x["_id"]) and m.get("frist")), "")
     total = len([f for f in fs if f.get("nk_datei")])
-    norm = " ".join(filter(None, [x.get("standard"), x.get("kriterium")]))
+    norm = normtext(x)
     return {"Einstufung": NK_EINSTUFUNG[0] if is_nc_a(x) else NK_EINSTUFUNG[1],
             "Sachverhalt": x.get("sachverhalt", ""), "NCBereich": x.get("bereich", ""),
             "Anforderungen": norm, "ObjNachweise": x.get("nachweis", ""),
@@ -234,7 +251,7 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
         rows = []
         for x in fs:
             if _norm(x.get("einstufung")).startswith(_norm(einst)):
-                norm = " ".join(filter(None, [x.get("standard"), x.get("kriterium")]))
+                norm = normtext(x)
                 rows.append([str(x.get("sachverhalt") or "").strip(), str(x.get("bereich") or "").strip(), norm.strip()])
         out[key] = rows
     return out

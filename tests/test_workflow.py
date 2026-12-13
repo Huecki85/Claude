@@ -15,7 +15,7 @@ import fixtures  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
 
-from app import audits, bericht, config, db, dokfelder, planung, server, standorte, wordsync  # noqa: E402
+from app import audits, bericht, config, db, dokfelder, normkatalog, planung, server, standorte, wordsync  # noqa: E402
 
 VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
         "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
@@ -692,6 +692,36 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Hans Meier", "Leitung Produktion"]])
         audits.resolve_pending(aid, pend[0]["id"], "app")
         self.assertEqual(planung.lies_plan(wordsync.WordDoc(plan))[1][2], "Eröffnungsbesprechung")
+
+    def test_25_normbezug_vorschlag_und_mehrere_standards(self):
+        st = {1: "ISO 9001", 2: "ISO 27001", 3: "ITSiKat 1a"}
+        c = config.load()
+        v = normkatalog.vorschlag("Für die Lieferantenbewertung des IT-Dienstleisters lag kein Nachweis vor.", st, c, ["Einkauf"])
+        self.assertEqual(v["normbezug"], "ISO 9001 8.4; ISO 27001 A.5.19; ITSiKat 1a A.5.19")
+        self.assertEqual(v["bereich"][0], "Einkauf")
+        v = normkatalog.vorschlag("Prüfmittel ohne gültige Kalibrierung", st, c)
+        self.assertEqual(v["normbezug"], "ISO 9001 7.1.5")
+        v = normkatalog.vorschlag("Wiederherstellungstests der Datensicherung fehlen", {1: "ISO 9001", 2: "ISO 27001"}, c)
+        self.assertEqual(v["normbezug"], "ISO 27001 A.8.13")
+        # HS-Kapitel nur, wenn der Standard sie in der Ergebnistabelle hat (ITSiKat: nur Anhang A)
+        v = normkatalog.vorschlag("Das interne Audit wurde nicht durchgeführt", st, c)
+        self.assertEqual(v["normbezug"], "ISO 9001 9.2; ISO 27001 9.2")
+        self.assertEqual(normkatalog.normbezug_teile("ISO 9001 7.1.5; ISO/IEC 27001:2022 A.8.13", st), {1: "7.1.5", 2: "A.8.13"})
+        # Ergebnistabelle: jede Spalte erhält ihr eigenes Kapitel
+        vals = dict(VALS, Standard2="ISO 27001", Auditart2="1. Überwachungsaudit")
+        aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), vals)
+        audits.create_audit_folder(aid)
+        server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "1", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "ISO 9001 8.4; ISO 27001 A.5.19",
+            "sachverhalt": "Lieferantenbewertung"}}, {}, aid)
+        w = bericht.ergebnis_werte(aid, audits.get_audit(aid)["stammdaten"])
+        z1 = {w[f"clause_{r}_1"]: w[f"result_{r}_1"] for r in range(4, 32)}
+        z2 = {w[f"clause_{r}_2"]: w[f"result_{r}_2"] for r in range(4, 32)}
+        self.assertEqual((z1["8.4"], z1["7.5"]), ("2", "1"))
+        self.assertEqual((z2["A5"], z2["8.1"]), ("2", "1"))
+        self.assertEqual(bericht.normtext({"standard": "ISO 9001", "kriterium": "ISO 9001 8.4; ISO 27001 A.5.19"}),
+                         "ISO 9001 8.4; ISO 27001 A.5.19")
+        self.assertEqual(bericht.normtext({"standard": "ISO 9001", "kriterium": "8.4"}), "ISO 9001 8.4")
 
     def test_22_beauftragung_und_kundeninfo_auch_bei_bestehendem_audit(self):
         from app import quellen_tuevnord as tn

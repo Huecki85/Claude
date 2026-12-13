@@ -172,3 +172,10 @@ table.plan td { padding: 3px 4px; vertical-align: top; }
 table.plan input { width: 100%; min-width: 70px; padding: 5px 6px; }
 table.plan input[type=time] { min-width: 92px; }
 table.plan th { font-size: 12px; }
+
+/* Vorschlag Normbezug / Bereich im Feststellungsdialog */
+.vorschlag { margin-top: 12px; padding: 10px 12px; border: 1px dashed #9fb3cc; border-radius: 8px; background: #f7f9fc; }
+.nb-zeile { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.nb-zeile select { width: auto; max-width: 520px; }
+.nb-std { min-width: 110px; font-weight: 600; }
+input.vorgeschlagen { background: #eaf6ea; transition: background .3s; }

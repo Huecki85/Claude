@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, extract, report, vorschau
+from . import audits, bericht, config, db, dokfelder, extract, normkatalog, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer"}
@@ -288,6 +288,24 @@ def put_doc_fields(h, body, q, aid, did):
 
 
 # ------------------------------------------------------------------ Einträge der Auditdokumentation
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/normbezug")
+def post_normbezug(h, body, q, aid):
+    """Vorschlag für Bereich und Normbezug einer Feststellung (lokaler Stichwortkatalog, kein KI-Dienst)."""
+    a = audits.get_audit(aid)
+    bereiche = []
+    for t in report.items(aid, "audittag"):
+        for z in t.get("zeilen") or []:
+            for k in ("prozess", "ort"):
+                v = str(z.get(k) or "").strip()
+                if v and v not in bereiche and not re.search(r"besprechung|pause|rundgang", v, re.I):
+                    bereiche.append(v)
+    for f in report.items(aid, "feststellung"):
+        v = str(f.get("bereich") or "").strip()
+        if v and v not in bereiche:
+            bereiche.append(v)
+    return normkatalog.vorschlag(str(body.get("text") or ""), bericht._standards(a["stammdaten"]), None, bereiche)
+
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/eintraege")
 def get_items(h, body, q, aid):
