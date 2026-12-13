@@ -567,8 +567,13 @@ function tabStammdaten(t) {
       <div class="muted klein">Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
       Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.
       ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
-      <span class="spacer"></span><label class="btn sekundaer" style="border:1px solid var(--blau)">Dateien auswählen …
-      <input type="file" id="quellen" multiple hidden accept=".docx,.docm,.xlsx,.xlsm,.pdf,.txt,.csv"></label></div>
+</div>
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Quelldokumente hierher ziehen oder klicken zum Auswählen">
+        <div class="dz-icon">⇣</div>
+        <div><b>Dateien hierher ziehen</b> – auch mehrere auf einmal</div>
+        <div class="muted klein">oder klicken zum Auswählen · .docx, .xlsx, .pdf, .txt, .csv</div>
+        <input type="file" id="quellen" multiple hidden accept="${QUELL_ENDUNGEN.join(",")}"></div>
+      <div id="dz-liste"></div>
       <div id="quellen-ergebnis"></div></div>
     ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
        ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
@@ -605,7 +610,7 @@ function tabStammdaten(t) {
     await speichereFelder({}, { [k]: an });
     renderAudit();
   });
-  if ($("#quellen")) $("#quellen").onchange = e => quellenEinlesen(e.target.files);
+  if ($("#dropzone")) dropzoneEinrichten();
   standorteBinden(t);
   if (!angelegt) ladeVorlagen($("#vorlagen"), false);
   renderPruefung();
@@ -655,6 +660,51 @@ async function speichereFelder(werte, na) {
     toast(e.message, true, 6000);
     renderAudit();
   }
+}
+
+const QUELL_ENDUNGEN = [".docx", ".docm", ".xlsx", ".xlsm", ".pdf", ".txt", ".csv"];
+S.quellDateien = [];
+// Dateien, die neben die Ablagefläche fallen, nicht im Browser öffnen
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", e => e.preventDefault());
+
+function dropzoneEinrichten() {
+  const dz = $("#dropzone"), inp = $("#quellen");
+  S.quellDateien = [];
+  const hinzu = files => {
+    const abgelehnt = [];
+    for (const f of files) {
+      const ok = QUELL_ENDUNGEN.some(x => f.name.toLowerCase().endsWith(x));
+      if (!ok) { abgelehnt.push(f.name); continue; }
+      if (!S.quellDateien.some(g => g.name === f.name && g.size === f.size)) S.quellDateien.push(f);
+    }
+    if (abgelehnt.length) toast(`Nicht unterstütztes Format, ignoriert: ${abgelehnt.join(", ")}`, true, 6000);
+    zeigeListe();
+  };
+  const zeigeListe = () => {
+    const l = $("#dz-liste");
+    if (!S.quellDateien.length) { l.innerHTML = ""; return; }
+    l.innerHTML = `<ul class="dz-dateien">${S.quellDateien.map((f, i) => `<li><span>${esc(f.name)}</span>
+        <span class="muted klein">${Math.max(1, Math.round(f.size / 1024))} KB</span>
+        <button type="button" class="klein sekundaer" data-dzweg="${i}" title="Aus der Liste nehmen">✕</button></li>`).join("")}</ul>
+      <div class="row"><span class="spacer"></span><button type="button" class="sekundaer" id="dz-leeren">Liste leeren</button>
+        <button type="button" id="dz-einlesen">${S.quellDateien.length} Datei(en) einlesen</button></div>`;
+    $$("[data-dzweg]", l).forEach(b => b.onclick = () => { S.quellDateien.splice(+b.dataset.dzweg, 1); zeigeListe(); });
+    $("#dz-leeren").onclick = () => { S.quellDateien = []; zeigeListe(); };
+    $("#dz-einlesen").onclick = async () => {
+      const b = $("#dz-einlesen"); b.disabled = true; b.textContent = "Wird eingelesen …";
+      try { await quellenEinlesen(S.quellDateien); S.quellDateien = []; }
+      catch (e) { b.disabled = false; b.textContent = `${S.quellDateien.length} Datei(en) einlesen`; }
+    };
+  };
+  dz.onclick = () => inp.click();
+  dz.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } };
+  inp.onchange = e => { hinzu(e.target.files); inp.value = ""; };
+  let tiefe = 0;
+  dz.ondragenter = e => { e.preventDefault(); tiefe++; dz.classList.add("aktiv"); };
+  dz.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; };
+  dz.ondragleave = () => { if (--tiefe <= 0) { tiefe = 0; dz.classList.remove("aktiv"); } };
+  dz.ondrop = e => { e.preventDefault(); tiefe = 0; dz.classList.remove("aktiv"); hinzu(e.dataTransfer.files); };
 }
 
 async function quellenEinlesen(files) {
