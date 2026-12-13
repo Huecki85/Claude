@@ -448,27 +448,50 @@ def finde_sessions(wd):
             if not _ist_session_kopf(tr):
                 continue
             if i + 1 < len(trs):
-                return tbl, i + 1
+                return tbl, i + 1, None
             nxt, hops = tbl.getnext(), 0
             while nxt is not None and nxt.tag == W_P and not _cell_text(nxt).strip() and hops < 4:
                 nxt, hops = nxt.getnext(), hops + 1
             if nxt is not None and nxt.tag == W_TBL and nxt.findall(W_TR):
-                return nxt, 0
+                return nxt, 0, tbl
             return None
     return None
 
 
-def lies_sessions(tbl, start) -> list[list[str]]:
+def lies_sessions(tbl, start, kopf=None) -> list[list[str]]:
     rows = [[_cell_text(tc).strip() for tc in tr.findall(W_TC)[:SESSION_SPALTEN]] for tr in tbl.findall(W_TR)[start:]]
     while rows and not any(rows[-1]):
         rows.pop()
     return rows
 
 
-def schreibe_sessions(tbl, start, rows) -> None:
+def _breiten_angleichen(tbl, kopf) -> None:
+    """Spaltenbreiten der Datentabelle wie die Kopftabelle (in der Vorlage ist die letzte Spalte sehr schmal)."""
+    if kopf is None:
+        return
+    W_GRID, W_COL = qn("w:tblGrid"), qn("w:gridCol")
+    kg, dg = kopf.find(W_GRID), tbl.find(W_GRID)
+    if kg is None or dg is None:
+        return
+    kb, dcols = [c.get(qn("w:w")) for c in kg.findall(W_COL)], dg.findall(W_COL)
+    if len(kb) != len(dcols) or not all(kb):
+        return
+    for c, w in zip(dcols, kb):
+        c.set(qn("w:w"), w)
+    for tr in tbl.findall(W_TR):
+        for tc, w in zip(tr.findall(W_TC), kb):
+            tcpr = tc.find(qn("w:tcPr"))
+            tcw = tcpr.find(qn("w:tcW")) if tcpr is not None else None
+            if tcw is not None:
+                tcw.set(qn("w:w"), w)
+                tcw.set(qn("w:type"), "dxa")
+
+
+def schreibe_sessions(tbl, start, rows, kopf=None) -> None:
     trs = tbl.findall(W_TR)[start:]
     if not trs:
         return
+    _breiten_angleichen(tbl, kopf)
     while len(trs) < len(rows):
         neu = copy.deepcopy(trs[-1])
         trs[-1].addnext(neu)
@@ -572,7 +595,7 @@ def planen(audit_id: str, rel_path: str, wd, lw: dict, new_pending: list, pend_f
     se = finde_sessions(wd)
     if se:
         kandidaten.append(("_tab:Audit-Sessions", lies_sessions(*se), session_zeilen(audit_id, rel_path),
-                           lambda rows, se=se: schreibe_sessions(se[0], se[1], rows)))
+                           lambda rows, se=se: schreibe_sessions(se[0], se[1], rows, se[2])))
     write, resolved = {}, []
     for field, cur, soll, fn in kandidaten:
         vkey = "_tabvorlage:" + field[5:]
