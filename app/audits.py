@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, config, db, wordsync
+from . import bericht, config, db, dokfelder, wordsync
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -861,6 +861,18 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         app_vals, docvars = doc_values(a)
         for k in extra_fdefs:
             app_vals[k] = extra_vals.get(k, "")
+        # Werte, die im Dokument-Reiter nur für dieses Dokument eingetragen wurden
+        werte = db.pj(r["werte"], {}) if "werte" in r.keys() else {}
+        if werte:
+            fdefs_doc = {f["name"]: f for f in dokfelder.felder(path)}
+            for k, v in werte.items():
+                if k in fields():
+                    continue
+                f = fdefs_doc.get(k, {"typ": "text"})
+                fmap[k] = {"key": k, "typ": f["typ"], "label": f.get("label", k)}
+                derived.pop(k, None)
+                extra_fdefs.pop(k, None)
+                app_vals[k] = v
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}
@@ -1091,9 +1103,13 @@ def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
             if p["field"].startswith("_tab:"):
                 raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Feststellungen "
                              "in der App so anpassen, wie es in Word steht, oder „App-Wert in Word schreiben“ wählen.")
-            if p["field"] not in fmap:
-                raise Fehler("Dieses Feld kann nicht in die App übernommen werden.")
-            update_stammdaten(audit_id, {p["field"]: docv})
+            if p["field"] in fmap:
+                update_stammdaten(audit_id, {p["field"]: docv})
+            else:
+                werte = db.pj(doc["werte"], {})
+                werte[p["field"]] = docv  # dokumentbezogener Wert (Dokument-Reiter)
+                with db.tx() as con:
+                    con.execute("UPDATE documents SET werte=? WHERE id=?", (db.j(werte), doc["id"]))
             lw[p["field"]] = docv
             text = "Wert aus Word übernommen"
         elif aktion == "app":

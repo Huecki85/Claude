@@ -87,3 +87,14 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .start-aktionen .card { margin: 0; }
 .start-aktionen h2 { margin-top: 0; }
 @media (max-width: 800px) { .start-aktionen { grid-template-columns: 1fr; } }
+
+/* Dokument-Reiter */
+.doktabs { border-bottom: 1px solid var(--rand); align-items: center; }
+.doktabs a { font-size: 13px; padding: 6px 10px; }
+.doktabs-titel { font-size: 12px; color: var(--grau); margin-right: 6px; }
+.fuell { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
+.fuell-balken { width: 220px; height: 8px; background: #eef1f4; border-radius: 4px; overflow: hidden; }
+.fuell-balken div { height: 100%; background: var(--gruen); }
+.feld.unausgefuellt input:not([type=checkbox]), .feld.unausgefuellt select, .feld.unausgefuellt textarea { border-color: var(--gelb); background: var(--gelb-hell); }
+details.card summary { cursor: pointer; }
+details.card[open] summary { margin-bottom: 12px; }

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, extract, report
+from . import audits, bericht, config, db, dokfelder, extract, report
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme"}
@@ -235,6 +235,26 @@ def get_log(h, body, q, aid):
     rows = db.conn().execute("SELECT ts, action, detail FROM changelog WHERE audit_id=? ORDER BY id DESC LIMIT 300",
                              (aid,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------------------ Dokument-Reiter
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/fuellstand")
+def get_fill(h, body, q, aid):
+    return dokfelder.fuellstaende(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
+def get_doc_fields(h, body, q, aid, did):
+    return dokfelder.ansicht(aid, int(did))
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
+def put_doc_fields(h, body, q, aid, did):
+    werte = body.get("werte") or {}
+    if not isinstance(werte, dict):
+        raise audits.Fehler("Ungültige Werte.")
+    return dokfelder.speichern(aid, int(did), werte)
 
 
 # ------------------------------------------------------------------ Einträge der Auditdokumentation

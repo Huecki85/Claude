@@ -15,7 +15,7 @@ import fixtures  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
 
-from app import audits, bericht, config, db, server, wordsync  # noqa: E402
+from app import audits, bericht, config, db, dokfelder, server, wordsync  # noqa: E402
 
 VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
         "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
@@ -364,6 +364,51 @@ class Ablauf(unittest.TestCase):
         r = server.delete_item(None, {}, {}, aid, str(iid))
         self.assertTrue(nc1.exists())
         self.assertEqual(werte(rep, ["nNCB1"])["nNCB1"], "0")
+
+
+    def test_17_dokument_reiter_zeigt_und_schreibt_alle_felder(self):
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F241 - NK Management.docx"))
+        audits.create_audit_folder(aid)
+        docs = {Path(d["rel_path"]).name: d["id"] for d in audits.list_documents(aid)}
+        did = docs["A00F241 - NK Management.docx"]
+        v = dokfelder.ansicht(aid, did)
+        by = {f["name"]: f for f in v["felder"]}
+        self.assertEqual(by["Organisation"]["quelle"], "stammdaten")
+        self.assertEqual(by["Organisation"]["wert"], "Muster GmbH")
+        self.assertEqual(by["Sachverhalt"]["quelle"], "dokument")
+        self.assertTrue(by["Sachverhalt"]["leer"])
+        self.assertEqual(by["Sachverhalt"]["label"], "Sachverhalt")
+        vorher = v["gefuellt"]
+        # Dokumentbezogener Wert: nur in dieses Dokument, mit Sicherung
+        r = dokfelder.speichern(aid, did, {"Sachverhalt": "Freitext aus dem Reiter"})
+        self.assertEqual(r["ansicht"]["gefuellt"], vorher + 1)
+        p = docpath(aid, "A00F241 - NK Management.docx")
+        wd = wordsync.WordDoc(p)
+        self.assertEqual(wordsync.read_values(wd, {}, {"Sachverhalt": "Sachverhalt"})["Sachverhalt"]["wert"],
+                         "Freitext aus dem Reiter")
+        self.assertTrue(list((docpath(aid, ".auditmanager") / "sicherungen").rglob(p.name)))
+        # Stammdatenfeld aus dem Reiter: gilt für alle Dokumente
+        r = dokfelder.speichern(aid, did, {"Organisation": "Muster Zwei GmbH"})
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Organisation"], "Muster Zwei GmbH")
+        self.assertIn("auswirkung", r)
+        wd = wordsync.WordDoc(docpath(aid, "A00F200 - Stammdatenblatt.docx"))
+        self.assertEqual(wordsync.read_values(wd, audits.fields(), {})["Organisation"]["wert"], "Muster Zwei GmbH")
+        # Word-Änderung am Dokumentfeld wird zur Prüfung vorgelegt und kann übernommen werden
+        wd = wordsync.WordDoc(p)
+        wordsync.write_values(wd, {}, {"Sachverhalt": "in Word geändert"})
+        wd.save()
+        audits.sync_all(aid)
+        pend = [x for x in audits.list_pending(aid) if x["field"] == "Sachverhalt"]
+        self.assertEqual(len(pend), 1)
+        audits.resolve_pending(aid, pend[0]["id"], "word")
+        v = dokfelder.ansicht(aid, did)
+        self.assertEqual({f["name"]: f["wert"] for f in v["felder"]}["Sachverhalt"], "in Word geändert")
+        self.assertEqual(db.pj(db.conn().execute("SELECT werte FROM documents WHERE id=?", (did,)).fetchone()[0])["Sachverhalt"],
+                         "in Word geändert")
+        fs = {d["datei"]: d for d in dokfelder.fuellstaende(aid)}
+        self.assertIn("A00F241 - NK Management.docx", fs)
+        with self.assertRaises(audits.Fehler):
+            dokfelder.ansicht("anderes-audit", did)
 
 
 if __name__ == "__main__":

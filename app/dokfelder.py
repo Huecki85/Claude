@@ -1,0 +1,425 @@
+"""Alle ausfüllbaren Felder eines Word-Dokuments – für den Dokument-Reiter in der App.
+
+Für jedes Formularfeld (Text, Auswahl, Kontrollkästchen) und jedes Inhaltssteuerelement mit Tag
+wird ermittelt: Beschriftung (Text davor bzw. Tabellenzelle links/oben), Abschnitt, Typ, Optionen,
+aktueller Wert im Dokument und Herkunft des Werts in der App.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import wordsync
+
+W = wordsync.W
+_cache: dict = {}
+
+
+def _plain(el, stop=None) -> str:
+    """Text eines Elements ohne Feldbefehle und Feldergebnisse (bis zum Element 'stop')."""
+    out = []
+    depth = 0
+    in_result: list[bool] = []
+    for e in el.iter():
+        if stop is not None and e is stop:
+            break
+        tag = e.tag
+        if tag == W("w:fldChar"):
+            t = e.get(W("w:fldCharType"))
+            if t == "begin":
+                depth += 1
+                in_result.append(False)
+            elif t == "separate" and in_result:
+                in_result[-1] = True
+            elif t == "end" and in_result:
+                in_result.pop()
+                depth -= 1
+            continue
+        if depth:
+            continue
+        if tag == W("w:t") and e.text:
+            out.append(e.text)
+        elif tag in (W("w:tab"), W("w:br")):
+            out.append(" ")
+        elif tag == W("w:sdt") and stop is not None:
+            pass
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _ancestor(el, tag):
+    for a in el.iterancestors():
+        if a.tag == W(tag):
+            return a
+    return None
+
+
+def _clean(s: str) -> str:
+    s = s.strip().strip(":").strip()
+    s = re.sub(r"\s*[:–-]\s*$", "", s)
+    return s[:120]
+
+
+def _after(p, end_el) -> str:
+    """Text direkt hinter einem Feld bis zum nächsten Feld (Beschriftung von Kontrollkästchen)."""
+    out = []
+    started = False
+    for e in p.iter():
+        if e is end_el:
+            started = True
+            continue
+        if not started:
+            continue
+        if e.tag == W("w:fldChar") and e.get(W("w:fldCharType")) == "begin":
+            break
+        if e.tag == W("w:t") and e.text:
+            out.append(e.text)
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _sinnvoll(s: str) -> bool:
+    return bool(re.search(r"[A-Za-zÄÖÜäöüß]{2,}", s or ""))
+
+
+def _label_for(anchor, name: str, status: str | None, end=None, checkbox=False) -> str:
+    p = _ancestor(anchor, "w:p")
+    if p is not None:
+        if checkbox and end is not None:
+            after = _clean(_after(p, end))
+            if _sinnvoll(after):
+                return after
+        before = _plain(p, stop=anchor)
+        # nur das letzte Stück vor dem Feld (bei mehreren Feldern in einem Absatz)
+        before = _clean(re.split(r"\s{2,}|\t", before)[-1] if before else "")
+        if _sinnvoll(before):
+            return before
+    tc = _ancestor(anchor, "w:tc")
+    if tc is not None:
+        prev = tc.getprevious()
+        while prev is not None:
+            if prev.tag == W("w:tc"):
+                t = _clean(_plain(prev))
+                if _sinnvoll(t):
+                    return t
+            prev = prev.getprevious()
+        # Spaltenkopf (erste Zeile der Tabelle)
+        tr = tc.getparent()
+        tbl = _ancestor(tc, "w:tbl")
+        if tbl is not None and tr is not None:
+            col = [c for c in tr if c.tag == W("w:tc")].index(tc)
+            for r in tbl.findall(W("w:tr")):
+                if r is tr:
+                    break
+                cells = [c for c in r if c.tag == W("w:tc")]
+                if len(cells) > col:
+                    t = _clean(_plain(cells[col]))
+                    if _sinnvoll(t):
+                        return t
+    if status:
+        return _clean(status)
+    return name
+
+
+def _section_for(anchor, body) -> str:
+    """Abschnitt: Titelzeile der Tabelle (eine durchgehende Zelle) oder letzte Überschrift davor."""
+    tbl = _ancestor(anchor, "w:tbl")
+    while tbl is not None:
+        rows = tbl.findall(W("w:tr"))
+        if rows:
+            cells = [c for c in rows[0] if c.tag == W("w:tc")]
+            t = _plain(rows[0])
+            if len(cells) <= 2 and t and len(t) < 90:
+                return t
+        outer = _ancestor(tbl, "w:tbl")
+        if outer is None:
+            break
+        tbl = outer
+    # vorangehende Überschrift im Hauptteil
+    top = anchor
+    while top.getparent() is not None and top.getparent() is not body:
+        top = top.getparent()
+    prev = top.getprevious()
+    hops = 0
+    while prev is not None and hops < 60:
+        if prev.tag == W("w:p"):
+            st = prev.find(W("w:pPr") + "/" + W("w:pStyle"))
+            if st is not None and re.match(r"(berschrift|heading|Titel)", st.get(W("w:val")) or "", re.I):
+                t = _plain(prev)
+                if t:
+                    return t[:90]
+        elif prev.tag == W("w:tbl"):
+            rows = prev.findall(W("w:tr"))
+            if rows and len([c for c in rows[0] if c.tag == W("w:tc")]) <= 2:
+                t = _plain(rows[0])
+                if t and len(t) < 90:
+                    return t
+        prev = prev.getprevious()
+        hops += 1
+    return "Allgemein"
+
+
+def felder(path: Path) -> list[dict]:
+    """Liste aller ausfüllbaren Felder (gecacht je Datei und Änderungszeit)."""
+    st = path.stat()
+    key = (str(path), st.st_mtime, st.st_size)
+    if key in _cache:
+        return _cache[key]
+    wd = wordsync.WordDoc(path)
+    body = wd.doc.element.body
+    order = {id(e): i for i, e in enumerate(body.iter())}
+    out: dict[str, dict] = {}
+    for name, ffs in wd.formfields.items():
+        ff = ffs[0]
+        status = None
+        if ff.ffdata is not None:
+            for t in ("w:statusText", "w:helpText"):
+                e = ff.ffdata.find(W(t))
+                if e is not None and e.get(W("w:val")):
+                    status = e.get(W("w:val"))
+                    break
+        pos = order.get(id(ff.begin_run))
+        if pos is None:
+            continue  # Kopf-/Fußzeile
+        kind = ff.kind
+        d = {"name": name, "pos": pos, "anzahl": len(ffs)}
+        if kind == "checkbox":
+            d["typ"] = "checkbox"
+        elif kind == "dropdown":
+            d["typ"] = "auswahl"
+            d["optionen"] = ff.entries()
+        else:
+            ttype, fmt, maxlen = ff.text_type()
+            d["typ"] = "datum" if ttype == "date" else "zahl" if ttype == "number" else "text"
+            if fmt:
+                d["format"] = fmt
+            if maxlen:
+                d["maxlaenge"] = maxlen
+        d["label"] = _label_for(ff.begin_run, name, status, ff.end_run, kind == "checkbox")
+        if kind == "checkbox" and len(d["label"]) <= 25:
+            ctx = _label_for(ff.begin_run, name, None)
+            if ctx and ctx != d["label"] and ctx != name:
+                d["label"] = f"{ctx}: {d['label']}"
+        d["abschnitt"] = _section_for(ff.begin_run, body)
+        if status and status != d["label"]:
+            d["hilfe"] = status
+        out[name] = d
+    for name, sdts in wd.sdts.items():
+        if name in out:
+            continue
+        pos = order.get(id(sdts[0]))
+        if pos is None:
+            continue
+        cb = wordsync._sdt_checkbox(sdts[0])
+        d = {"name": name, "pos": pos, "anzahl": len(sdts), "typ": "checkbox" if cb is not None else "text",
+             "label": _label_for(sdts[0], name, None), "abschnitt": _section_for(sdts[0], body)}
+        out[name] = d
+    res = sorted(out.values(), key=lambda x: x["pos"])
+    if len(_cache) > 200:
+        _cache.clear()
+    _cache[key] = res
+    return res
+
+
+# ------------------------------------------------------------------ Sicht für die App
+
+STD_MUSTER = [
+    re.compile(r"^(?:Standard|Stand|Auditart|Migration|ZA|ZNR|Gueltig|RelevDat|Ausschluss|VerAuditor|EMailVerAuditor|"
+               r"nStandorte|nMitarbeiter|EAC|Geltungsbereich|cbx_Anlage|refStandard|refRevision|Audit|NCBezug|nNCA|"
+               r"nNCBPrev|nNCB|finRsltok|finRsltopn|fiRsltNok|finRcmd[A-Za-z]+|SumVNTage|SumTage)([1-4])$"),
+    re.compile(r"^DauerStd([1-4])Stufe1$"),
+    re.compile(r"^(?:clause|result)_\d+_([1-4])$"),
+]
+
+
+def std_index(name: str) -> int | None:
+    for m in STD_MUSTER:
+        hit = m.match(name)
+        if hit:
+            return int(hit.group(1))
+    return None
+
+
+def ist_leer(typ: str, v) -> bool | None:
+    if typ == "checkbox":
+        return None  # Kontrollkästchen zählen nicht zum Füllstand
+    s = "" if v is None else str(v).replace("\u2002", " ").strip()
+    if not s:
+        return True
+    if typ == "auswahl" and (re.fullmatch(r"[-–—.\s]*", s) or re.search(r"bitte|ausw[äa]hlen|select", s, re.I)):
+        return True
+    return False
+
+
+def _klassen(audit_id: str, path: Path, rel_path: str, werte: dict):
+    from . import audits, bericht
+    a = audits.get_audit(audit_id)
+    fmap = audits.fields()
+    c = audits.cfg()
+    derived = dict(c.get("abgeleitete_felder", {}))
+    og = {}
+    for k, f in fmap.items():
+        if f.get("typ") == "optionsgruppe":
+            for opt, cb in f.get("checkboxen", {}).items():
+                og[cb] = (k, opt)
+    _, extra = bericht.extra_felder(audit_id, a["stammdaten"], rel_path)
+    return a, fmap, derived, og, extra
+
+
+def quelle(name, werte, fmap, og, extra, derived) -> str:
+    if name in werte:
+        return "dokument"
+    if name in fmap and fmap[name].get("typ") != "optionsgruppe":
+        return "stammdaten"
+    if name in og:
+        return "stammdaten"
+    if name in extra:
+        return "feststellungen"
+    if name in derived:
+        return "abgeleitet"
+    return "dokument"
+
+
+def ansicht(audit_id: str, doc_id: int) -> dict:
+    """Alle Felder eines Dokuments mit aktuellem Wert, Herkunft und Füllstand."""
+    from . import audits, db
+    r = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+    if not r:
+        raise audits.Fehler("Dokument nicht gefunden.", 404)
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    path = folder / r["rel_path"]
+    if not path.exists() or path.suffix.lower() not in wordsync.EDITABLE_SUFFIXES:
+        raise audits.Fehler("Dieses Dokument kann nicht angezeigt werden (fehlt oder kein .docx).", 400)
+    werte = db.pj(r["werte"], {})
+    a, fmap, derived, og, extra = _klassen(audit_id, path, r["rel_path"], werte)
+    fl = felder(path)
+    wd = wordsync.WordDoc(path)
+    defs = {}
+    for f in fl:
+        n = f["name"]
+        base = fmap.get(n) or fmap.get(derived.get(n, ""))
+        if base and base.get("typ") != "optionsgruppe" and f["typ"] != "checkbox":
+            defs[n] = base
+        else:
+            defs[n] = {"typ": f["typ"]}
+    vals = wordsync.read_values(wd, defs, {})
+    sd = a["stammdaten"]
+    stds = {i: sd.get(f"Standard{i}") for i in range(1, 5)
+            if sd.get(f"Standard{i}") and sd.get(f"Standard{i}") != "---"}
+    pend = {p["field"]: p for p in audits.list_pending(audit_id) if p["document_id"] == doc_id}
+    out = []
+    gef = ges = 0
+    for f in fl:
+        n = f["name"]
+        q = quelle(n, werte, fmap, og, extra, derived)
+        idx = std_index(n)
+        relevant = idx is None or idx == 1 or idx in stds
+        d = {k: f[k] for k in ("name", "label", "abschnitt", "typ") if k in f}
+        if f.get("optionen"):
+            d["optionen"] = f["optionen"]
+        if q == "stammdaten" and n in fmap:
+            d["label"] = fmap[n].get("label", d["label"])
+            d["stammfeld"] = n
+            if f["typ"] != "checkbox" and fmap[n].get("typ") in ("auswahl", "datum", "zahl", "text", "textarea"):
+                d["typ"] = fmap[n]["typ"]
+                if fmap[n].get("optionen") and fmap[n]["typ"] == "auswahl":
+                    d["optionen"] = fmap[n]["optionen"]
+        elif q == "stammdaten" and n in og:
+            d["stammfeld"] = og[n][0]
+        elif q == "abgeleitet":
+            d["stammfeld"] = derived[n]
+        if idx and stds.get(idx) and stds[idx] not in d["label"]:
+            d["label"] = f"{d['label']} – {stds[idx]}"
+        v = vals.get(n, {}).get("wert", "")
+        d["wert"] = v
+        d["quelle"] = q
+        d["relevant"] = relevant
+        d["nur_lesen"] = q == "feststellungen" or bool(fmap.get(n, {}).get("nur_lesen"))
+        if n in pend:
+            d["pruefung"] = True
+        leer = ist_leer(d["typ"], v)
+        d["leer"] = leer
+        if f.get("hilfe"):
+            d["hilfe"] = f["hilfe"]
+        if relevant and leer is not None:
+            ges += 1
+            gef += 0 if leer else 1
+        out.append(d)
+    return {"id": doc_id, "datei": r["rel_path"], "felder": out, "gefuellt": gef, "gesamt": ges,
+            "status": r["sync_status"], "meldung": r["sync_message"]}
+
+
+_fs_cache: dict = {}
+
+
+def fuellstaende(audit_id: str) -> list[dict]:
+    """Füllstand je Dokument für die Reiterleiste (gecacht nach Dateistand und Standards)."""
+    from . import audits, db
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    if a["phase"] != "angelegt" or not folder:
+        return []
+    sd = a["stammdaten"]
+    stdkey = tuple(sd.get(f"Standard{i}") for i in range(1, 5))
+    out = []
+    for r in db.conn().execute("SELECT id, rel_path, managed FROM documents WHERE audit_id=? ORDER BY rel_path",
+                               (audit_id,)).fetchall():
+        p = folder / r["rel_path"]
+        if not r["managed"] or p.suffix.lower() not in wordsync.EDITABLE_SUFFIXES or not p.exists():
+            continue
+        st = p.stat()
+        key = (audit_id, r["id"], st.st_mtime, st.st_size, stdkey)
+        if key not in _fs_cache:
+            try:
+                v = ansicht(audit_id, r["id"])
+                _fs_cache[key] = (v["gefuellt"], v["gesamt"])
+            except Exception:
+                _fs_cache[key] = (0, 0)
+        g, t = _fs_cache[key]
+        out.append({"id": r["id"], "datei": r["rel_path"], "gefuellt": g, "gesamt": t})
+    return out
+
+
+def speichern(audit_id: str, doc_id: int, neu: dict) -> dict:
+    """Werte aus dem Dokument-Reiter übernehmen: Stammdaten-Felder gelten für alle Dokumente,
+    alle anderen nur für dieses Dokument. Danach wird synchronisiert (mit Sicherung)."""
+    from . import audits, db
+    r = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+    if not r:
+        raise audits.Fehler("Dokument nicht gefunden.", 404)
+    a = audits.get_audit(audit_id)
+    path = audits.audit_folder(a) / r["rel_path"]
+    werte = db.pj(r["werte"], {})
+    a, fmap, derived, og, extra = _klassen(audit_id, path, r["rel_path"], werte)
+    sd_neu = {}
+    for n, v in neu.items():
+        q = quelle(n, werte, fmap, og, extra, derived)
+        if q == "feststellungen":
+            raise audits.Fehler("Dieses Feld wird aus den Feststellungen berechnet – bitte dort ändern.")
+        if q == "stammdaten" and n in og:
+            key, opt = og[n]
+            if v:
+                sd_neu[key] = opt
+            elif a["stammdaten"].get(key) == opt:
+                sd_neu[key] = ""
+        elif q == "stammdaten":
+            if fmap[n].get("nur_lesen"):
+                raise audits.Fehler(f"{fmap[n].get('label', n)} wird automatisch gesetzt.")
+            sd_neu[n] = v
+        else:
+            werte[n] = v
+    with db.tx() as con:
+        con.execute("UPDATE documents SET werte=?, file_mtime=NULL WHERE id=? AND audit_id=?",
+                    (db.j(werte), doc_id, audit_id))
+        if set(neu) - set(sd_neu):
+            db.log(con, audit_id, "Dokumentfeld geändert", f"{r['rel_path']}: " + ", ".join(sorted(set(neu) - set(sd_neu) - set(og))))
+    res = {}
+    if sd_neu:
+        upd = audits.update_stammdaten(audit_id, sd_neu)
+        sync = audits.sync_all(audit_id)
+        if upd.get("geaendert"):
+            res["auswirkung"] = audits.betroffene_dokumente(audit_id, upd["geaendert"], sync)
+    else:
+        res["sync"] = audits.sync_document(audit_id, doc_id)
+    audits.write_snapshot(audit_id)
+    res["ansicht"] = ansicht(audit_id, doc_id)
+    return res

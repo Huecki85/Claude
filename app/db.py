@@ -115,6 +115,9 @@ def conn() -> sqlite3.Connection:
 def init() -> None:
     c = conn()
     c.executescript(SCHEMA)
+    cols = {r[1] for r in c.execute("PRAGMA table_info(documents)")}
+    if "werte" not in cols:  # Werte, die nur dieses Dokument betreffen (Dokument-Reiter)
+        c.execute("ALTER TABLE documents ADD COLUMN werte TEXT NOT NULL DEFAULT '{}'")
     c.commit()
     backup_db()
 

@@ -194,12 +194,135 @@ function renderAudit() {
       const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err">${a.offene_pruefungen}</span>` : "";
       return dis ? "" : `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}">${l}${badge}</a>`;
     }).join("")}</nav>
+    ${angelegt ? `<nav class="tabs doktabs" id="doktabs"><span class="muted klein">Dokumente werden geladen …</span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
-  ({ stammdaten: tabStammdaten, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  if (angelegt) ladeDokReiter();
+  if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
+  else ({ stammdaten: tabStammdaten, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
+}
+
+/* ---------------------------------------------------------------- Dokument-Reiter */
+const kurzName = d => d.replace(/\.docx$/i, "").replace(/^.*\//, "");
+const prozent = (g, t) => t ? Math.round(100 * g / t) : 100;
+
+async function ladeDokReiter() {
+  const a = S.audit;
+  let liste;
+  try { liste = await api("GET", `/api/audits/${a.id}/fuellstand`); } catch (e) { return; }
+  const nav = $("#doktabs");
+  if (!nav || !S.audit || S.audit.id !== a.id) return;
+  nav.innerHTML = `<span class="doktabs-titel">Dokumente:</span>` + (liste.length ? liste.map(d => {
+    const pz = prozent(d.gefuellt, d.gesamt);
+    return `<a href="#/audit/${a.id}/dok-${d.id}" class="${S.tab === "dok-" + d.id ? "aktiv" : ""}" title="${esc(d.datei)}: ${d.gefuellt} von ${d.gesamt} Feldern ausgefüllt">
+      ${esc(kurzName(d.datei))}<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`;
+  }).join("") : `<span class="muted klein">Keine bearbeitbaren Word-Dokumente im Auditordner.</span>`);
+}
+
+const QUELLE = {
+  stammdaten: ["info", "Stammdatenblatt", "Gilt für alle Dokumente des Audits"],
+  abgeleitet: ["", "vorausgefüllt", "Aus dem Stammdatenblatt vorausgefüllt – eine Änderung hier gilt nur für dieses Dokument"],
+  feststellungen: ["", "aus Feststellungen", "Wird aus den Feststellungen berechnet"],
+  dokument: ["", "", ""],
+};
+
+function dokFeldHtml(f) {
+  const id = `df_${f.name}`;
+  const attr = `id="${id}" data-n="${esc(f.name)}" ${f.nur_lesen ? "disabled" : ""}`;
+  const v = f.wert ?? "";
+  let input;
+  if (f.typ === "checkbox") {
+    input = `<label class="row" style="gap:6px;color:var(--text);font-size:14px"><input type="checkbox" ${attr} ${v ? "checked" : ""}> ja</label>`;
+  } else if (f.typ === "auswahl") {
+    const opts = f.optionen || [];
+    input = `<select ${attr}>${opts.includes(v) ? "" : `<option selected>${esc(v)}</option>`}${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  } else if (f.typ === "datum") {
+    input = datumInput(attr, v);
+  } else if (String(v).length > 60 || String(v).includes("\n") || /bemerkung|sachverhalt|kommentar|ergänzung|vereinbarung|besonderheit|nachweis/i.test(f.name + f.label)) {
+    input = `<textarea ${attr} rows="3">${esc(v)}</textarea>`;
+  } else {
+    input = `<input ${attr} value="${esc(v)}" ${f.typ === "zahl" ? 'inputmode="decimal"' : ""}>`;
+  }
+  const [cls, txt, tip] = QUELLE[f.quelle] || QUELLE.dokument;
+  const badge = txt ? ` <span class="badge ${cls}" title="${esc(tip)}">${txt}</span>` : "";
+  const pr = f.pruefung ? ` <span class="badge err" title="Word und App weichen ab – Reiter „Dokumente & Synchronisierung“">prüfen</span>` : "";
+  const breit = input.startsWith("<textarea") ? " breit" : "";
+  return `<div class="feld${f.leer ? " unausgefuellt" : ""}${breit}" data-feld="${esc(f.name)}">
+    <label for="${id}" title="Feldname in Word: ${esc(f.name)}">${esc(f.label)}${badge}${pr}</label>${input}
+    ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
+}
+
+async function tabDokument(t, did) {
+  const a = S.audit;
+  t.innerHTML = `<div class="muted">Dokument wird gelesen …</div>`;
+  let v;
+  try { v = await api("GET", `/api/audits/${a.id}/dokumente/${did}/felder`); }
+  catch (e) { t.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1" };
+  const zeichne = () => {
+    const pz = prozent(v.gefuellt, v.gesamt);
+    const sichtbar = v.felder.filter(f => (opt.alle || f.relevant) && (!opt.nurLeer || f.leer));
+    const gruppen = [];
+    for (const f of sichtbar) {
+      let g = gruppen.find(x => x.name === f.abschnitt);
+      if (!g) gruppen.push(g = { name: f.abschnitt, felder: [] });
+      g.felder.push(f);
+    }
+    const scroll = window.scrollY;
+    t.innerHTML = `<div class="card">
+        <div class="row"><h3 style="margin:0">${esc(kurzName(v.datei))}</h3><span class="spacer"></span>
+          <button class="ghost" id="dok-oeffnen">In Word öffnen</button></div>
+        <div class="fuell"><div class="fuell-balken"><div style="width:${pz}%"></div></div>
+          <b>${v.gefuellt} von ${v.gesamt}</b> Feldern ausgefüllt (${pz} %)${v.gefuellt < v.gesamt ? ` · <a href="#" id="naechstes-leer">zum nächsten leeren Feld</a>` : " ✓"}</div>
+        <div class="row klein" style="gap:16px;margin-top:8px">
+          <label class="row" style="gap:6px"><input type="checkbox" id="opt-leer" ${opt.nurLeer ? "checked" : ""}> nur leere Felder</label>
+          <label class="row" style="gap:6px"><input type="checkbox" id="opt-alle" ${opt.alle ? "checked" : ""}> auch Felder nicht gewählter Standards</label>
+          <span class="muted">Kontrollkästchen zählen nicht zum Füllstand. Änderungen werden sofort ins Dokument geschrieben (mit Sicherung).</span></div>
+        ${v.status && v.status !== "aktuell" ? `<div class="muted klein" style="margin-top:6px">Stand: ${esc(v.status)} – ${esc(v.meldung || "")}</div>` : ""}
+      </div>
+      ${gruppen.length ? gruppen.map(g => {
+        const leer = g.felder.filter(f => f.leer).length;
+        const nurBerechnet = g.felder.every(f => f.quelle === "feststellungen");
+        const inner = `<div class="grid">${g.felder.map(dokFeldHtml).join("")}</div>`;
+        const kopf = `${esc(g.name)} ${leer ? `<span class="badge warn">${leer} leer</span>` : `<span class="badge ok">vollständig</span>`}`;
+        return nurBerechnet ? `<details class="card"><summary><b>${kopf}</b> <span class="muted klein">(aus Feststellungen)</span></summary>${inner}</details>`
+          : `<div class="card"><h3 style="margin-top:0">${kopf}</h3>${inner}</div>`;
+      }).join("") : `<div class="card leer">${opt.nurLeer ? "Alle Felder sind ausgefüllt." : "Dieses Dokument enthält keine ausfüllbaren Felder."}</div>`}`;
+    window.scrollTo(0, scroll);
+    $("#opt-leer").onchange = e => { opt.nurLeer = e.target.checked; localStorage.setItem("nurLeer", opt.nurLeer ? "1" : "0"); zeichne(); };
+    $("#opt-alle").onchange = e => { opt.alle = e.target.checked; localStorage.setItem("alleStandards", opt.alle ? "1" : "0"); zeichne(); };
+    $("#dok-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
+    if ($("#naechstes-leer")) $("#naechstes-leer").onclick = e => {
+      e.preventDefault();
+      const el = $(".feld.unausgefuellt input, .feld.unausgefuellt select, .feld.unausgefuellt textarea", t);
+      if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } else toast("Leere Felder sind ausgeblendet oder gehören zu nicht gewählten Standards.");
+    };
+    $$("[data-n]", t).forEach(el => el.onchange = async () => {
+      let wert = el.type === "checkbox" ? el.checked : el.value;
+      if (el.dataset.datum) {
+        const iso = isoAusDe(el.value);
+        if (iso === null) return toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ.`, true, 6000);
+        wert = iso;
+      }
+      if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
+      const alt = v.felder.find(f => f.name === el.dataset.n);
+      if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
+      try {
+        const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [el.dataset.n]: wert } });
+        v = r.ansicht;
+        const s_ = r.sync;
+        if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
+        else toast("Gespeichert und ins Dokument geschrieben.");
+        zeichne();
+        ladeDokReiter();
+        if (r.auswirkung) { S.audit = await api("GET", `/api/audits/${a.id}`); zeigeAuswirkung(r.auswirkung); }
+      } catch (e) { toast(e.message, true, 6000); }
+    });
+  };
+  zeichne();
 }
 
 /* ---------------------------------------------------------------- Stammdatenblatt */

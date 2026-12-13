@@ -57,7 +57,16 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    Fristen). Feststellungen und Maßnahmen fließen **sofort** in die Dokumente des Auditordners
    (siehe „Feststellungen im Auditbericht“). „Ergebnis & Bericht“ erzeugt zusätzlich eine
    zusammenfassende Auditdokumentation als Word-Datei.
-7. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
+7. **Dokument-Reiter** – Nach dem Anlegen hat jedes Word-Dokument des Auditordners einen eigenen Reiter
+   (Leiste „Dokumente:“) mit **allen ausfüllbaren Feldern** dieses Dokuments, gegliedert nach den Abschnitten
+   des Formulars, und einem Füllstand in Prozent. „nur leere Felder“ und „zum nächsten leeren Feld“ helfen,
+   am Ende alles vollständig zu haben. Herkunft je Feld: *Stammdatenblatt* (Änderung gilt für alle
+   Dokumente), *vorausgefüllt* (aus dem Stammdatenblatt, Änderung gilt nur für dieses Dokument),
+   *aus Feststellungen* (berechnet, nur lesbar), ohne Kennzeichnung = nur dieses Dokument. Jede Eingabe wird
+   sofort ins Dokument geschrieben (mit Sicherung; ist es in Word geöffnet, danach). Felder nicht gewählter
+   Standards (z. B. Standard 3/4) sind ausgeblendet und zählen nicht mit; Kontrollkästchen zählen nicht
+   zum Füllstand. Die Beschriftung kommt aus dem Text neben dem Feld im Formular.
+8. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
    Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
