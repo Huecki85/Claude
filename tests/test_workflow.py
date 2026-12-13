@@ -282,5 +282,22 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(audits.get_audit(aid)["stammdaten"]["EAC3"], "EA 25")
 
 
+    def test_15_auswirkung_zeigt_betroffene_dokumente(self):
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx", "Anlagen/Betriebsstaetten.docx"))
+        w = audits.betroffene_dokumente(aid, ["Auditleiter"])
+        self.assertEqual(w["modus"], "entwurf")
+        self.assertEqual(sorted(d["datei"] for d in w["dokumente"]), ["A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"])
+        audits.create_audit_folder(aid)
+        a = audits.update_stammdaten(aid, {"Organisation": "Muster Neu GmbH"})
+        sync = audits.sync_all(aid)
+        w = audits.betroffene_dokumente(aid, a["geaendert"], sync)
+        by = {d["datei"]: d for d in w["dokumente"]}
+        self.assertIn("Betriebsstaetten.docx", by)          # nur über die Kopfzeile
+        self.assertTrue(by["Betriebsstaetten.docx"]["kopfzeile"])
+        self.assertTrue(by["A00F200 - Stammdatenblatt.docx"]["aktualisiert"])
+        w = audits.betroffene_dokumente(aid, ["Telefon"])
+        self.assertEqual(w["dokumente"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

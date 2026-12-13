@@ -291,11 +291,15 @@ async function speichereFelder(werte) {
     const vorher = a.phase;
     S.audit = neu;
     zeigeAktiv();
-    if (neu.sync) {
-      const n = neu.sync.dokumente.filter(d => d.aenderungen && d.aenderungen.length).length;
-      S.letzteSync = neu.sync.zeit;
-      toast(`Gespeichert. ${n} Dokument(e) aktualisiert.`);
-    } else toast("Gespeichert.", false, 1500);
+    if (neu.sync) S.letzteSync = neu.sync.zeit;
+    if (neu.geaendert && neu.geaendert.length) {
+      if (!auswirkungAn() && neu.sync) {
+        const n = neu.sync.dokumente.filter(d => d.aenderungen && d.aenderungen.length).length;
+        toast(`Gespeichert. ${n} Dokument(e) aktualisiert.`);
+      } else if (!auswirkungAn()) toast("Gespeichert.", false, 1500);
+      if (neu.geaendert.includes("Organisation")) ladeAuditListe().then(() => ($("#audit-switch").value = neu.id));
+    }
+    if (neu.auswirkung) zeigeAuswirkung(neu.auswirkung);
     if (vorher === "bestaetigt" && neu.phase === "entwurf") toast("Stammdaten geändert – Bestätigung aufgehoben. Bitte erneut prüfen und bestätigen.", false, 6000);
     // Markierungen aktualisieren, ohne die Seite neu aufzubauen (Fokus bleibt erhalten)
     felder().forEach(f => {
@@ -633,6 +637,10 @@ function eintragDialog(kind, daten, fs) {
     if (daten._id) await tryApi("PUT", `/api/audits/${auditId}/eintraege/${daten._id}`, { daten: d }, "Gespeichert.");
     else await tryApi("POST", `/api/audits/${auditId}/eintraege`, { art: kind, daten: d }, "Eintrag angelegt.");
     tabEintraege(kind);
+    infoFenster(`Auswirkung der Änderung: ${esc(sc.titel)}`,
+      `<p>Dieser Eintrag wird nur in der App gespeichert (und als Kopie in <span class="pfad">.auditmanager/audit.json</span> im Auditordner).
+       Bestehende Word-Dokumente werden dadurch <b>nicht</b> verändert.</p>
+       <p>Er fließt ein in: die nächste <b>Auditdokumentation</b> („Ergebnis &amp; Bericht“)${kind === "feststellung" || kind === "massnahme" ? " und – bei Einstufung NC A/NC B – in neu erstellte <b>NK-Formulare</b>" : ""}.</p>`);
   };
   dlg.returnValue = "";
   dlg.showModal();
@@ -679,6 +687,40 @@ async function tabProtokoll(t) {
     ${l.map(x => `<tr><td class="klein">${deZeit(x.ts)}</td><td>${esc(x.action)}</td><td class="klein muted">${esc(x.detail || "")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+/* ================================================================ Auswirkungsfenster */
+const auswirkungAn = () => localStorage.getItem("auswirkungAus") !== "1";
+
+function infoFenster(titel, html) {
+  if (!auswirkungAn()) return;
+  const dlg = $("#info"), form = $("#info-form");
+  form.innerHTML = `<h2 style="margin-top:0">${titel}</h2>${html}
+    <div class="row" style="margin-top:16px"><label class="row klein muted" style="gap:6px"><input type="checkbox" id="info-aus"> Dieses Fenster nicht mehr anzeigen (in den Einstellungen wieder einschaltbar)</label>
+    <span class="spacer"></span><button value="ok">OK</button></div>`;
+  dlg.onclose = () => { if ($("#info-aus").checked) localStorage.setItem("auswirkungAus", "1"); };
+  if (dlg.open) dlg.close();
+  dlg.showModal();
+}
+
+function zeigeAuswirkung(w) {
+  const docs = w.dokumente;
+  const statusBadge = d => {
+    if (w.modus !== "angelegt") return `<span class="badge info">wird beim Anlegen befüllt</span>`;
+    if (d.status && d.status.startsWith("wartet")) return `<span class="badge warn">in Word geöffnet – wird nach dem Schließen aktualisiert</span>`;
+    if (d.status === "Prüfung erforderlich") return `<span class="badge err">Abweichung prüfen</span>`;
+    if (d.aktualisiert) return `<span class="badge ok">aktualisiert (Sicherung angelegt)</span>`;
+    if (d.status === "aktuell") return `<span class="badge ok">aktuell</span>`;
+    return `<span class="badge">${esc(d.status || "")}</span>`;
+  };
+  const html = docs.length ? `
+    <p>${w.modus === "angelegt" ? "Diese Eingabe wirkt sich auf folgende Dokumente im Auditordner aus:" : "Diese Eingabe wird beim Anlegen des Audits in folgende ausgewählte Dokumente übernommen:"}</p>
+    <table><thead><tr><th>Dokument</th><th>Betroffene Angaben</th><th>Stand</th></tr></thead><tbody>
+    ${docs.map(d => `<tr><td>${esc(d.datei)}</td><td class="klein">${esc(d.felder.join(", "))}${d.kopfzeile ? ' <span class="muted">(auch Kopfzeile)</span>' : ""}</td><td>${statusBadge(d)}</td></tr>`).join("")}
+    </tbody></table>
+    ${w.nicht_betroffen ? `<p class="muted klein">${w.nicht_betroffen} weitere Dokument(e) enthalten diese Angabe nicht und bleiben unverändert.</p>` : ""}`
+    : `<p>Diese Angabe kommt in ${w.modus === "angelegt" ? "keinem Dokument des Auditordners" : "keinem der ausgewählten Dokumente"} vor. Es wird nur der Wert in der App gespeichert.</p>`;
+  infoFenster(`Auswirkung der Änderung: ${esc(w.felder.join(", "))}`, html);
+}
+
 /* ================================================================ Einstellungen */
 function einstellungen() {
   const c = S.cfg, dlg = $("#modal"), form = $("#modal-form");
@@ -698,11 +740,13 @@ function einstellungen() {
       ${c.felder.filter(f => f.typ !== "checkbox").map(f => `<label class="row klein" style="gap:6px"><input type="checkbox" name="pf" value="${f.key}" ${c.pflichtfelder.includes(f.key) ? "checked" : ""}> ${esc(f.label)} <span class="muted">(${esc(f.gruppe)})</span></label>`).join("")}</div>
     <h3>Auswahllisten</h3><div class="grid">
       ${Object.entries(c.listen).map(([k, v]) => `<div class="feld"><label>${esc(k)} (eine Zeile je Eintrag)</label><textarea name="liste_${k}" rows="5">${esc(v.join("\n"))}</textarea></div>`).join("")}</div>
+    <label class="row" style="gap:6px;margin-top:12px"><input type="checkbox" id="set-auswirkung" ${auswirkungAn() ? "checked" : ""}> Nach jeder Änderung anzeigen, welche Dokumente betroffen sind</label>
     <p class="muted klein">Datenordner (Datenbank, Sicherungen): <span class="pfad">${esc(c.datenordner)}</span></p>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok">Speichern</button></div>`;
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const fd = new FormData(form);
+    localStorage.setItem("auswirkungAus", $("#set-auswirkung").checked ? "0" : "1");
     const listen = {};
     Object.keys(c.listen).forEach(k => listen[k] = fd.get("liste_" + k).split("\n").map(s => s.trim()).filter(Boolean));
     await tryApi("PUT", "/api/config", {

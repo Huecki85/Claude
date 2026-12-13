@@ -246,6 +246,7 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
             if k in quellen:
                 quellen[k] = {**quellen[k], "konflikt": False, "bestaetigt": True}
         if not changed and not source_confirm:
+            a["geaendert"] = []
             return a
         phase = a["phase"]
         status = a["status"]
@@ -264,7 +265,9 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
                        ", ".join(f"{fmap[k]['label']}" for k in changed))
             if a["phase"] == "bestaetigt" and phase == "entwurf":
                 db.log(con, audit_id, "Bestätigung aufgehoben", "Stammdaten nach Bestätigung geändert")
-        return get_audit(audit_id)
+        res = get_audit(audit_id)
+        res["geaendert"] = changed
+        return res
 
 
 def validate(audit_id: str) -> dict:
@@ -1076,3 +1079,104 @@ def open_document(audit_id: str, doc_id: int) -> str:
         raise Fehler("Datei nicht gefunden.", 404)
     app = cfg().get("word_app") if p.suffix.lower() in (".docx", ".doc", ".docm", ".dotx") else None
     return open_path(p, app=app)
+
+
+# ============================================================ Auswirkungen einer Änderung
+
+_anchor_cache: dict = {}
+
+
+def _doc_anchors(path: Path) -> tuple[set, set]:
+    """(Formularfeld-/Steuerelementnamen, verwendete Dokumentvariablen) eines Dokuments – gecacht."""
+    try:
+        st = path.stat()
+    except OSError:
+        return set(), set()
+    key = (str(path), st.st_mtime)
+    if key not in _anchor_cache:
+        names, dvs = set(), set()
+        try:
+            if path.suffix.lower() in wordsync.CONVERT_SUFFIXES:
+                import tempfile
+                with tempfile.TemporaryDirectory() as td:
+                    t = Path(td) / "x.docx"
+                    wordsync.dotx_to_docx(path, t)
+                    wd = wordsync.WordDoc(t)
+            else:
+                wd = wordsync.WordDoc(path)
+            names = set(wd.formfields) | set(wd.sdts)
+            dvs = set(wd.docvar_fields)
+            if not wd.header_has_docvars and cfg().get("kopfzeile_ergaenzen", True):
+                dvs |= {"Organisation", "ZAListe"}  # Kopfzeile wird ergänzt
+        except Exception:
+            pass
+        _anchor_cache[key] = (names, dvs)
+    return _anchor_cache[key]
+
+
+def betroffene_dokumente(audit_id: str, keys: list[str], sync: dict | None = None) -> dict:
+    """Welche Dokumente enthalten Felder, die von den geänderten Stammdaten abhängen?"""
+    a = get_audit(audit_id)
+    fmap = fields()
+    c = cfg()
+    keys = list(dict.fromkeys(keys))
+    # Feldname im Dokument -> Stammdatenfeld
+    docnames: dict[str, str] = {}
+    for k in keys:
+        f = fmap.get(k, {})
+        if f.get("typ") == "optionsgruppe":
+            for cb in f.get("checkboxen", {}).values():
+                docnames[cb] = k
+        else:
+            docnames[k] = k
+    for d, src in c.get("abgeleitete_felder", {}).items():
+        if src in keys:
+            docnames.setdefault(d, src)
+    dv_hit: dict[str, list[str]] = {}
+    for name, tpl in c.get("dokumentvariablen", {}).items():
+        used = set(re.findall(r"\{([A-Za-z0-9_]+)\}", tpl))
+        if "Jahr" in used:
+            used.add("Von")
+        hit = [k for k in keys if k in used]
+        if hit:
+            dv_hit[name] = hit
+
+    if a["phase"] == "angelegt" and a["folder"]:
+        folder = Path(a["folder"])
+        rows = db.conn().execute("SELECT * FROM documents WHERE audit_id=? ORDER BY rel_path", (audit_id,)).fetchall()
+        docs = [(r["rel_path"], folder / r["rel_path"], r) for r in rows]
+        modus = "angelegt"
+    else:
+        root = template_root()
+        rows = db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1", (audit_id,)).fetchall()
+        docs = [(r["rel_path"], root / r["rel_path"], None) for r in rows]
+        modus = "entwurf"
+    sync_by = {d.get("datei"): d for d in (sync or {}).get("dokumente", [])}
+    out = []
+    nicht_betroffen = 0
+    for rel, path, row in docs:
+        sfx = path.suffix.lower()
+        if sfx not in wordsync.EDITABLE_SUFFIXES and sfx not in wordsync.CONVERT_SUFFIXES:
+            continue
+        if row is not None and not row["managed"]:
+            continue
+        names, dvs = _doc_anchors(path)
+        felder_hit = sorted({docnames[n] for n in names if n in docnames})
+        kopf = sorted({k for dv in dvs if dv in dv_hit for k in dv_hit[dv]})
+        if not felder_hit and not kopf:
+            nicht_betroffen += 1
+            continue
+        betr = sorted(set(felder_hit) | set(kopf))
+        entry = {"datei": rel, "felder": [fmap.get(k, {}).get("label", k) for k in betr],
+                 "kopfzeile": bool(kopf)}
+        if modus == "angelegt":
+            s_ = sync_by.get(rel) or {}
+            st = s_.get("status") or (row["sync_status"] if row is not None else "")
+            entry["status"] = st
+            entry["meldung"] = s_.get("meldung") or (row["sync_message"] if row is not None else "")
+            entry["aktualisiert"] = bool(s_.get("aenderungen"))
+        else:
+            entry["status"] = "wird beim Anlegen befüllt"
+        out.append(entry)
+    return {"modus": modus, "felder": [fmap.get(k, {}).get("label", k) for k in keys],
+            "dokumente": out, "nicht_betroffen": nicht_betroffen}

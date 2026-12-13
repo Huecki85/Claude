@@ -92,6 +92,9 @@ def put_stammdaten(h, body, q, aid):
         audits.write_snapshot(aid)
     d = _detail(aid)
     d["sync"] = sync
+    d["geaendert"] = a.get("geaendert", [])
+    if a.get("geaendert"):
+        d["auswirkung"] = audits.betroffene_dokumente(aid, [k for k in a["geaendert"] if k != "Auditname"] or a["geaendert"], sync)
     return d
 
 
