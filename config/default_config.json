@@ -1492,6 +1492,8 @@
   }
  },
  "_planung_themen_hinweis": "Themen der Auditplanung (rechte Leiste, per Drag & Drop in die Audittage). art: ablauf = organisatorisch, thema = fachlich; dauer in Minuten (Vorschlag); norm je Spalte: ISO 27001, ITSiKat, ISO 27017, ISO 27018, ISO 27019, §8a BSiG, SzA, ISO 9001, B3S SAE. Angezeigt werden nur die Normbezüge der im Audit auditierten Standards; norm_allgemein gilt für jedes Audit.",
+ "dokument_standardwerte": {"AMD1": "1", "txt9321a": "1", "txt9321b": "1", "txt9321c": "1", "txt9321d": "1", "txt9321e": "1", "txt9321f": "1", "txt9321g": "1", "txt9321h": "1", "txt9321i": "1"},
+ "_dokument_standardwerte_hinweis": "Ergebnisfelder im Auditbericht, die zunächst mit 1 vorbelegt werden (Ben); nur bei Feststellung im Dokument ändern.",
  "planung_pflicht_ueberwachung": ["Kontext und ISMS", "Führungs- und Steuerungsprozess", "Leistungsbewertung und Verbesserung"],
  "_planung_pflicht_hinweis": "Pflichtthemen in Überwachungsaudits (ISO/IEC 17021-1), wie in der Excel-Auditplanung farbig markiert.",
  "planung_themen": [

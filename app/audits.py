@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "7"
+SYNC_VERSION = "8"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1321,6 +1321,11 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 derived.pop(k, None)
                 extra_fdefs.pop(k, None)
                 app_vals[k] = v
+        # Vorbelegung einzelner Ergebnisfelder (z. B. „1“ im Auditbericht); Änderungen in Word/Dokument-Reiter bleiben
+        for k, v in (c.get("dokument_standardwerte") or {}).items():
+            if k not in werte and k not in fmap and k in wd.formfields:
+                app_vals[k] = v
+                derived[k] = k
         # Dokument je Standard: Felder ohne Nummer (Standard, Stand, ZA, ZNR, nNCA …) -> Werte dieses Standards
         std = r["standard"] if "standard" in r.keys() else None
         if std:

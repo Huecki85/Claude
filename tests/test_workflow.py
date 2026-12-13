@@ -1184,6 +1184,9 @@ Audit spätestens am: 19.08.2027
                          ["ISO 27001 A.7.1, A.7.2, A.5.15", "ISO 27019 A.7.1"])
         self.assertEqual(rows[2][3], "Sonstiges\n• Pause")
 
+    def test_38_ergebnistabelle_leere_zeilen_na(self):
+        self.assertEqual(config.load()["dokument_standardwerte"]["txt9321a"], "1")
+
 
 if __name__ == "__main__":
     unittest.main()
