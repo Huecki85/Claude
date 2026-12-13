@@ -255,6 +255,31 @@ function dokFeldHtml(f) {
     ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
 }
 
+function vsControl(f) {
+  /* Eingabefeld direkt in der Dokumentvorschau */
+  const v = f.wert ?? "";
+  let el;
+  if (f.typ === "checkbox") {
+    el = document.createElement("input"); el.type = "checkbox"; el.checked = !!v;
+  } else if (f.typ === "auswahl") {
+    el = document.createElement("select");
+    const opts = f.optionen || [];
+    el.innerHTML = (opts.includes(v) ? "" : `<option selected>${esc(v)}</option>`) + opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("");
+  } else if (f.typ === "datum") {
+    el = document.createElement("input"); el.value = deDatum(v); el.placeholder = "TT.MM.JJJJ"; el.dataset.datum = "1"; el.size = 10;
+  } else if (String(v).length > 50 || String(v).includes("\n")) {
+    el = document.createElement("textarea"); el.value = v; el.rows = Math.min(8, Math.max(2, String(v).split("\n").length + Math.floor(String(v).length / 70)));
+  } else {
+    el = document.createElement("input"); el.value = v; el.size = Math.max(6, Math.min(60, String(v).length + 2));
+    el.oninput = () => (el.size = Math.max(6, Math.min(60, el.value.length + 2)));
+  }
+  el.className = "vs-in";
+  el.dataset.n = f.name;
+  el.title = f.label + (f.quelle === "stammdaten" ? " – Stammdatenblatt, gilt für alle Dokumente" : "");
+  if (f.nur_lesen) { el.disabled = true; el.title = f.label + " – wird aus den Feststellungen berechnet"; }
+  return el;
+}
+
 async function tabDokument(t, did) {
   const a = S.audit;
   t.innerHTML = `<div class="muted">Dokument wird gelesen …</div>`;
@@ -262,40 +287,91 @@ async function tabDokument(t, did) {
   try { v = await api("GET", `/api/audits/${a.id}/dokumente/${did}/felder`); }
   catch (e) { t.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
   const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1",
-    vorschau: localStorage.getItem("vorschauAus") !== "1" };
-  t.innerHTML = `<div id="dok-kopf"></div><div class="dok-split ${opt.vorschau ? "" : "ohne"}"><div id="dok-felder"></div>
-    <div class="vorschau-rahmen"><div class="vorschau-titel">Vorschau <span class="muted klein">– Klick auf ein Feld springt zur Eingabe</span></div>
-    <div id="dok-vorschau" class="vorschau"><div class="muted">Vorschau wird erstellt …</div></div></div></div>`;
+    ansicht: localStorage.getItem("dokAnsicht") || "dokument" };
+  t.innerHTML = `<div id="dok-kopf"></div><div class="dok-split"><div id="dok-felder"></div>
+    <div class="vorschau-rahmen"><div class="vorschau-titel">Dokument <span class="muted klein">– Felder direkt hier ausfüllen; Änderungen gehen sofort in die Word-Datei</span></div>
+    <div id="dok-vorschau" class="vorschau"><div class="muted">Dokument wird aufgebaut …</div></div></div></div>`;
   const vs = $("#dok-vorschau");
+  const split = $(".dok-split", t);
+  const setzeAnsicht = () => {
+    split.classList.toggle("nur-dokument", opt.ansicht === "dokument");
+    split.classList.toggle("ohne", opt.ansicht === "liste");
+  };
+  setzeAnsicht();
   const markiere = (n, scroll) => {
     $$(".ff.aktiv", vs).forEach(x => x.classList.remove("aktiv"));
     const hits = $$(`.ff[data-n="${CSS.escape(n)}"]`, vs);
     hits.forEach(x => x.classList.add("aktiv"));
-    if (scroll && hits[0] && opt.vorschau) {
+    if (scroll && hits[0] && opt.ansicht === "beides") {
       const top = hits[0].getBoundingClientRect().top - vs.getBoundingClientRect().top + vs.scrollTop;
       vs.scrollTo({ top: top - vs.clientHeight / 3, behavior: "smooth" });
     }
   };
   let aktivFeld = null;
+
+  // Fokus über ein Neuzeichnen hinweg merken (Feldname + Vorkommen + Bereich)
+  const merkeFokus = () => {
+    const el = document.activeElement;
+    if (!el || !el.dataset || !el.dataset.n) return null;
+    const imDok = vs.contains(el);
+    const alle = $$(`${imDok ? "#dok-vorschau" : "#dok-felder"} [data-n="${CSS.escape(el.dataset.n)}"]`);
+    return { n: el.dataset.n, i: alle.indexOf(el), imDok };
+  };
+  const setzeFokus = f => {
+    if (!f) return;
+    const alle = $$(`${f.imDok ? "#dok-vorschau" : "#dok-felder"} [data-n="${CSS.escape(f.n)}"]`);
+    const el = alle[f.i] || alle[0];
+    if (el) el.focus({ preventScroll: true });
+  };
+
+  const speichere = async (name, el) => {
+    let wert = el.type === "checkbox" ? el.checked : el.value;
+    if (el.dataset.datum) {
+      const iso = isoAusDe(el.value);
+      if (iso === null) return toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ.`, true, 6000);
+      wert = iso;
+    }
+    if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
+    const alt = v.felder.find(f => f.name === name);
+    if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
+    try {
+      const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [name]: wert } });
+      v = r.ansicht;
+      const s_ = r.sync;
+      if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
+      else toast("Gespeichert und ins Dokument geschrieben.");
+      const fokus = merkeFokus();
+      zeichne();
+      await ladeVorschau();
+      setzeFokus(fokus);
+      ladeDokReiter();
+      if (r.auswirkung) { S.audit = await api("GET", `/api/audits/${a.id}`); zeigeAuswirkung(r.auswirkung); }
+    } catch (e) { toast(e.message, true, 6000); }
+  };
+
   const ladeVorschau = async () => {
-    if (!opt.vorschau) return;
+    if (opt.ansicht === "liste") return;
     try {
       const r = await api("GET", `/api/audits/${a.id}/dokumente/${did}/vorschau`);
-      const st = vs.scrollTop;
+      const st = vs.scrollTop, wy = window.scrollY;
       vs.innerHTML = r.html;
-      vs.scrollTop = st;
+      const fm = Object.fromEntries(v.felder.map(f => [f.name, f]));
+      $$(".vs-body .ff[data-n]", vs).forEach(sp => {
+        const f = fm[sp.dataset.n];
+        if (!f) return;
+        const el = vsControl(f);
+        sp.textContent = "";
+        sp.appendChild(el);
+        sp.classList.add("edit");
+        if (f.leer && f.relevant) sp.classList.add("leer"); else sp.classList.remove("leer");
+        el.onfocus = () => { aktivFeld = f.name; markiere(f.name, false); };
+        el.onchange = () => speichere(f.name, el);
+      });
+      vs.scrollTop = st; window.scrollTo(0, wy);
       if (aktivFeld) markiere(aktivFeld, false);
     } catch (e) { vs.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
   };
-  vs.onclick = e => {
-    const sp = e.target.closest(".ff");
-    if (!sp) return;
-    const el = $(`#dok-felder [data-n="${CSS.escape(sp.dataset.n)}"]`);
-    if (!el) return toast("Dieses Feld ist links gerade ausgeblendet (Filter „nur leere Felder“ oder anderer Standard).");
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.focus();
-    markiere(sp.dataset.n, false);
-  };
+
   const zeichne = () => {
     const pz = prozent(v.gefuellt, v.gesamt);
     const sichtbar = v.felder.filter(f => (opt.alle || f.relevant) && (!opt.nurLeer || f.leer));
@@ -308,17 +384,20 @@ async function tabDokument(t, did) {
     const scroll = window.scrollY;
     $("#dok-kopf").innerHTML = `<div class="card">
         <div class="row"><h3 style="margin:0">${esc(kurzName(v.datei))}</h3><span class="spacer"></span>
-          <label class="row klein" style="gap:6px"><input type="checkbox" id="opt-vorschau" ${opt.vorschau ? "checked" : ""}> Vorschau anzeigen</label>
+          <label class="row klein" style="gap:6px">Ansicht <select id="opt-ansicht" style="width:auto">
+            <option value="dokument" ${opt.ansicht === "dokument" ? "selected" : ""}>Im Dokument bearbeiten</option>
+            <option value="beides" ${opt.ansicht === "beides" ? "selected" : ""}>Feldliste + Dokument</option>
+            <option value="liste" ${opt.ansicht === "liste" ? "selected" : ""}>Nur Feldliste</option></select></label>
           <button class="ghost" id="dok-oeffnen">In Word öffnen</button></div>
         <div class="fuell"><div class="fuell-balken"><div style="width:${pz}%"></div></div>
           <b>${v.gefuellt} von ${v.gesamt}</b> Feldern ausgefüllt (${pz} %)${v.gefuellt < v.gesamt ? ` · <a href="#" id="naechstes-leer">zum nächsten leeren Feld</a>` : " ✓"}</div>
         <div class="row klein" style="gap:16px;margin-top:8px">
-          <label class="row" style="gap:6px"><input type="checkbox" id="opt-leer" ${opt.nurLeer ? "checked" : ""}> nur leere Felder</label>
-          <label class="row" style="gap:6px"><input type="checkbox" id="opt-alle" ${opt.alle ? "checked" : ""}> auch Felder nicht gewählter Standards</label>
-          <span class="muted">Kontrollkästchen zählen nicht zum Füllstand. Änderungen werden sofort ins Dokument geschrieben (mit Sicherung).</span></div>
+          ${opt.ansicht !== "dokument" ? `<label class="row" style="gap:6px"><input type="checkbox" id="opt-leer" ${opt.nurLeer ? "checked" : ""}> nur leere Felder</label>
+          <label class="row" style="gap:6px"><input type="checkbox" id="opt-alle" ${opt.alle ? "checked" : ""}> auch Felder nicht gewählter Standards</label>` : ""}
+          <span class="muted">Gelb = noch leer. Kontrollkästchen zählen nicht zum Füllstand. Felder aus dem Stammdatenblatt gelten für alle Dokumente. Vor jeder Änderung wird gesichert.</span></div>
         ${v.status && v.status !== "aktuell" ? `<div class="muted klein" style="margin-top:6px">Stand: ${esc(v.status)} – ${esc(v.meldung || "")}</div>` : ""}
       </div>`;
-    $("#dok-felder").innerHTML = gruppen.length ? gruppen.map(g => {
+    $("#dok-felder").innerHTML = opt.ansicht === "dokument" ? "" : gruppen.length ? gruppen.map(g => {
         const leer = g.felder.filter(f => f.leer).length;
         const nurBerechnet = g.felder.every(f => f.quelle === "feststellungen");
         const inner = `<div class="grid">${g.felder.map(dokFeldHtml).join("")}</div>`;
@@ -327,45 +406,22 @@ async function tabDokument(t, did) {
           : `<div class="card"><h3 style="margin-top:0">${kopf}</h3>${inner}</div>`;
       }).join("") : `<div class="card leer">${opt.nurLeer ? "Alle Felder sind ausgefüllt." : "Dieses Dokument enthält keine ausfüllbaren Felder."}</div>`;
     window.scrollTo(0, scroll);
-    $("#opt-leer").onchange = e => { opt.nurLeer = e.target.checked; localStorage.setItem("nurLeer", opt.nurLeer ? "1" : "0"); zeichne(); };
-    $("#opt-alle").onchange = e => { opt.alle = e.target.checked; localStorage.setItem("alleStandards", opt.alle ? "1" : "0"); zeichne(); };
-    $("#opt-vorschau").onchange = e => {
-      opt.vorschau = e.target.checked; localStorage.setItem("vorschauAus", opt.vorschau ? "0" : "1");
-      $(".dok-split", t).classList.toggle("ohne", !opt.vorschau);
-      ladeVorschau();
+    if ($("#opt-leer")) $("#opt-leer").onchange = e => { opt.nurLeer = e.target.checked; localStorage.setItem("nurLeer", opt.nurLeer ? "1" : "0"); zeichne(); };
+    if ($("#opt-alle")) $("#opt-alle").onchange = e => { opt.alle = e.target.checked; localStorage.setItem("alleStandards", opt.alle ? "1" : "0"); zeichne(); };
+    $("#opt-ansicht").onchange = e => {
+      opt.ansicht = e.target.value; localStorage.setItem("dokAnsicht", opt.ansicht);
+      setzeAnsicht(); zeichne(); ladeVorschau();
     };
     $("#dok-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
     if ($("#naechstes-leer")) $("#naechstes-leer").onclick = e => {
       e.preventDefault();
-      const el = $(".feld.unausgefuellt input, .feld.unausgefuellt select, .feld.unausgefuellt textarea", t);
-      if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } else toast("Leere Felder sind ausgeblendet oder gehören zu nicht gewählten Standards.");
+      const el = opt.ansicht === "dokument" ? $(".ff.leer .vs-in:not([disabled])", vs)
+        : $(".feld.unausgefuellt input, .feld.unausgefuellt select, .feld.unausgefuellt textarea", t);
+      if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } else toast("Keine leeren Felder sichtbar.");
     };
     $$("#dok-felder [data-n]").forEach(el => {
       el.onfocus = () => { aktivFeld = el.dataset.n; markiere(aktivFeld, true); };
-      el.onchange = async () => {
-        let wert = el.type === "checkbox" ? el.checked : el.value;
-        if (el.dataset.datum) {
-          const iso = isoAusDe(el.value);
-          if (iso === null) return toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ.`, true, 6000);
-          wert = iso;
-        }
-        if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
-        const alt = v.felder.find(f => f.name === el.dataset.n);
-        if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
-        try {
-          const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [el.dataset.n]: wert } });
-          v = r.ansicht;
-          const s_ = r.sync;
-          if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
-          else toast("Gespeichert und ins Dokument geschrieben.");
-          const fokus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.n : null;
-          zeichne();
-          if (fokus) { const f2 = $(`#dok-felder [data-n="${CSS.escape(fokus)}"]`); if (f2) f2.focus({ preventScroll: true }); }
-          ladeVorschau();
-          ladeDokReiter();
-          if (r.auswirkung) { S.audit = await api("GET", `/api/audits/${a.id}`); zeigeAuswirkung(r.auswirkung); }
-        } catch (e) { toast(e.message, true, 6000); }
-      };
+      el.onchange = () => speichere(el.dataset.n, el);
     });
   };
   zeichne();
