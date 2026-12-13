@@ -1003,13 +1003,59 @@ Audit spätestens am: 19.08.2027
         with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
                 mock.patch.object(ki, "transkript_auswerten", return_value=antwort):
             res = eigennotizen.analysieren(aid, r["neu"][0])
-        self.assertEqual(res["modus"], "ki")
+        self.assertEqual(res["modus"], "ollama")
         u = eigennotizen.uebersicht(aid)
         n = {x["session"]: x for x in u["notizen"]}
         self.assertIn("Rollenkonzept", n[ss[1]["id"]]["notiz"])
         self.assertEqual(n[ss[1]["id"]]["dokumente"], "Rollenkonzept v2")
         self.assertIn("Cloud-Dienstleister", n[ss[2]["id"]]["notiz"])  # anderes Thema -> andere Session
         self.assertEqual(u["vorschlaege"][0]["einstufung"], "NC B (minor)")
+
+    def test_32_claude_nur_mit_zustimmung_je_audit(self):
+        import json as _json
+        import types
+        from unittest import mock
+        from app import ki
+        aufrufe = []
+
+        class Strom:
+            def __init__(self, kw):
+                self.kw = kw
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def get_final_message(self):
+                txt = _json.dumps({"notiz": "N", "dokumente": [], "feststellungen": [], "andere_themen": []})
+                return types.SimpleNamespace(stop_reason="end_turn", content=[types.SimpleNamespace(type="text", text=txt)])
+
+        class Client:
+            def __init__(self, **kw):
+                self.beta = types.SimpleNamespace(messages=types.SimpleNamespace(stream=lambda **k: (aufrufe.append(k), Strom(k))[1]))
+
+        fake = types.SimpleNamespace(Anthropic=Client, AuthenticationError=type("A", (Exception,), {}), PermissionDeniedError=type("P", (Exception,), {}),
+                                     RateLimitError=type("R", (Exception,), {}), APIStatusError=type("S", (Exception,), {}),
+                                     APIConnectionError=type("C", (Exception,), {}))
+        a1 = new_confirmed()
+        a2 = new_confirmed()
+        with mock.patch.object(ki, "_sdk", return_value=fake):
+            self.assertFalse(ki.status(a1)["claude"])
+            with self.assertRaises(ki.KiFehler):  # ohne Zustimmung und ohne lokale KI: nichts wird gesendet
+                ki.transkript_auswerten("Text", "", [], [], a1)
+            self.assertEqual(aufrufe, [])
+            ki.schluessel_speichern("sk-test")
+            self.assertEqual(oct((config.data_dir() / "anthropic_api_key").stat().st_mode & 0o777), "0o600")
+            ki.claude_setzen(a1, True)
+            self.assertTrue(ki.status(a1)["bereit"])
+            self.assertFalse(ki.status(a2)["claude"])  # gilt nur für dieses Audit
+            r = ki.transkript_auswerten("Text", "", [], [], a1)
+            self.assertEqual(r["notiz"], "N")
+            self.assertEqual(aufrufe[0]["model"], "claude-opus-5-5")
+            self.assertEqual(aufrufe[0]["output_config"]["format"]["type"], "json_schema")
+            self.assertEqual(aufrufe[0]["fallbacks"], "default")
+            ki.claude_setzen(a1, False)
+            self.assertFalse(ki.status(a1)["claude"])
+            ki.schluessel_speichern("")
 
 
 if __name__ == "__main__":

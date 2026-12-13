@@ -287,4 +287,4 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 - **Konsolidieren**: Vorschlag zum Zusammenfassen ähnlicher Feststellungen und (nur mit KI) zum Umsortieren der Notizen; übernommen wird erst nach Bestätigung, frühere Fassungen bleiben gespeichert.
 
 Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
-KI: Einstellung `ki` → `anbieter` = `aus` (Voreinstellung) oder `ollama` (lokales Modell, z. B. `ollama pull qwen2.5:14b`). Ein Cloud-Anbieter ist bewusst nicht eingebaut.
+KI: Standard für alle Audits ist lokal – Einstellung `ki` → `anbieter` = `aus` (Stichwortsuche) oder `ollama` (lokales Modell, z. B. `ollama pull qwen2.5:14b`). Claude (Anthropic-API, Modell `claude-opus-5-5`) nur, wenn es unter „KI-Einstellung“ für das einzelne Audit ausdrücklich eingeschaltet ist; dann werden Transkripte und Notizen dieses Audits an Anthropic übertragen. Anmeldung: `ant auth login` oder API-Schlüssel (wird nur im Datenordner gespeichert, Datei `anthropic_api_key`, Rechte 600).

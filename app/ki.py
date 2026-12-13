@@ -4,8 +4,10 @@ Anbieter (Einstellung „ki“ → „anbieter“):
 - „aus“ (Voreinstellung): keine KI. Mögliche Feststellungen werden per Stichwortsuche vorgeschlagen,
   eine neutrale Notiz entsteht nicht automatisch. Nichts verlässt den Rechner.
 - „ollama“: lokales Modell über Ollama (http://127.0.0.1:11434). Nichts verlässt den Rechner.
-
-Ein Cloud-Anbieter ist bewusst nicht eingebaut, solange Ben das nicht ausdrücklich entschieden hat.
+- Claude (Anthropic-API): nur für Audits, bei denen es im Reiter „Meine Notizen“ ausdrücklich eingeschaltet wurde
+  (Entscheidung Ben, 13.12.2026: Standard lokal, Claude je Audit wählbar). Dann werden Transkript- und Notiztexte
+  an Anthropic übertragen. Der API-Schlüssel liegt nur im Datenordner (Datei anthropic_api_key, nur für den Benutzer lesbar)
+  oder kommt aus ANTHROPIC_API_KEY bzw. `ant auth login`.
 """
 from __future__ import annotations
 
@@ -14,9 +16,13 @@ import re
 import urllib.error
 import urllib.request
 
-from . import config
+import os
+from pathlib import Path
 
-STANDARD = {"anbieter": "aus", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "qwen2.5:14b", "zeitlimit": 600}
+from . import config, db
+
+STANDARD = {"anbieter": "aus", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "qwen2.5:14b", "zeitlimit": 600,
+            "claude_modell": "claude-opus-5-5", "claude_effort": "high"}
 
 
 def einstellungen() -> dict:
@@ -24,8 +30,69 @@ def einstellungen() -> dict:
     return {**STANDARD, **(k if isinstance(k, dict) else {})}
 
 
-def status() -> dict:
+# ------------------------------------------------------------------ Claude je Audit
+
+def _schluessel_datei() -> Path:
+    return config.data_dir() / "anthropic_api_key"
+
+
+def schluessel_vorhanden() -> bool:
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or (_schluessel_datei().is_file() and _schluessel_datei().read_text().strip()))
+
+
+def schluessel_speichern(schluessel: str) -> None:
+    p = _schluessel_datei()
+    schluessel = (schluessel or "").strip()
+    if not schluessel:
+        if p.is_file():
+            p.write_text("")
+        return
+    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(schluessel)
+    os.chmod(str(p), 0o600)
+
+
+def claude_fuer_audit(audit_id: str) -> bool:
+    if not audit_id:
+        return False
+    r = db.conn().execute("SELECT data FROM items WHERE audit_id=? AND kind='kieinstellung' ORDER BY id DESC LIMIT 1", (audit_id,)).fetchone()
+    return bool(r and db.pj(r["data"], {}).get("claude"))
+
+
+def claude_setzen(audit_id: str, an: bool) -> None:
+    with db.tx() as con:
+        con.execute("DELETE FROM items WHERE audit_id=? AND kind='kieinstellung'", (audit_id,))
+        con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                    (audit_id, "kieinstellung", db.j({"claude": bool(an), "geaendert": db.now()}), 1, db.now(), db.now()))
+        db.log(con, audit_id, "KI-Auswertung mit Claude (Anthropic-API) " + ("eingeschaltet" if an else "ausgeschaltet"))
+
+
+def _sdk():
+    try:
+        import anthropic
+        return anthropic
+    except ImportError:
+        return None
+
+
+def status(audit_id: str = "") -> dict:
     e = einstellungen()
+    if claude_fuer_audit(audit_id):
+        if _sdk() is None:
+            return {"anbieter": "claude", "bereit": False, "claude": True,
+                    "text": "Claude ist eingeschaltet, aber das Paket „anthropic“ fehlt – bitte das Installationsskript erneut ausführen."}
+        if not schluessel_vorhanden() and not Path.home().joinpath(".config", "anthropic").exists():
+            return {"anbieter": "claude", "bereit": False, "claude": True,
+                    "text": "Claude ist eingeschaltet, aber es ist kein API-Schlüssel hinterlegt (KI-Einstellung)."}
+        return {"anbieter": "claude", "bereit": True, "claude": True, "modell": e["claude_modell"],
+                "text": f"Claude ({e['claude_modell']}) über die Anthropic-API – Texte dieses Audits werden an Anthropic übertragen."}
+    st = _lokal_status(e)
+    st["claude"] = False
+    return st
+
+
+def _lokal_status(e: dict) -> dict:
     if e["anbieter"] == "ollama":
         try:
             with urllib.request.urlopen(e["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as r:
@@ -70,11 +137,64 @@ def _json(text: str) -> dict:
         raise KiFehler("Die KI-Antwort war kein gültiges JSON.")
 
 
-def frage(system: str, prompt: str) -> dict:
+def _claude(system: str, prompt: str, schema: dict | None) -> str:
+    anthropic = _sdk()
+    if anthropic is None:
+        raise KiFehler("Das Paket „anthropic“ ist nicht installiert.")
     e = einstellungen()
+    datei = _schluessel_datei()
+    schluessel = os.environ.get("ANTHROPIC_API_KEY") or (datei.read_text().strip() if datei.is_file() else "")
+    client = anthropic.Anthropic(api_key=schluessel) if schluessel else anthropic.Anthropic()
+    output_config = {"effort": e["claude_effort"]}
+    if schema:
+        output_config["format"] = {"type": "json_schema", "schema": schema}
+    try:
+        with client.beta.messages.stream(
+            model=e["claude_modell"], max_tokens=64000, system=system,
+            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            output_config=output_config,
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            r = stream.get_final_message()
+    except anthropic.AuthenticationError:
+        raise KiFehler("Claude: API-Schlüssel ungültig.")
+    except anthropic.PermissionDeniedError:
+        raise KiFehler("Claude: Zugriff verweigert (Berechtigung des API-Schlüssels prüfen).")
+    except anthropic.RateLimitError:
+        raise KiFehler("Claude: Anfragelimit erreicht – bitte später erneut versuchen.")
+    except anthropic.APIStatusError as ex:
+        raise KiFehler(f"Claude: Fehler {ex.status_code}: {getattr(ex, 'message', ex)}")
+    except anthropic.APIConnectionError:
+        raise KiFehler("Claude: keine Verbindung zur Anthropic-API.")
+    if r.stop_reason == "refusal":
+        raise KiFehler("Claude hat die Auswertung abgelehnt.")
+    if r.stop_reason == "max_tokens":
+        raise KiFehler("Claude: Antwort zu lang (abgeschnitten).")
+    return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
+
+
+def frage(system: str, prompt: str, audit_id: str = "", schema: dict | None = None) -> dict:
+    e = einstellungen()
+    if claude_fuer_audit(audit_id):
+        return _json(_claude(system, prompt, schema))
     if e["anbieter"] == "ollama":
         return _json(_ollama(system, prompt))
     raise KiFehler("Keine KI eingerichtet.")
+
+
+def _obj(props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+_S = {"type": "string"}
+SCHEMA_TRANSKRIPT = _obj({
+    "notiz": _S, "dokumente": {"type": "array", "items": _S},
+    "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "beleg": _S})},
+    "andere_themen": {"type": "array", "items": _obj({"thema": _S, "text": _S})}})
+SCHEMA_KONSOLIDIEREN = _obj({
+    "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S})},
+    "feststellungen": {"type": "array", "items": _obj({"ids": {"type": "array", "items": {"type": "integer"}}, "sachverhalt": _S,
+                                                        "einstufung": _S, "normbezug": _S, "session": _S})}})
 
 
 SYSTEM = ("Du bist erfahrener Zertifizierungsauditor (ISO/IEC 17021-1, ISO/IEC 27006). Du schreibst sachlich, neutral, "
@@ -82,7 +202,7 @@ SYSTEM = ("Du bist erfahrener Zertifizierungsauditor (ISO/IEC 17021-1, ISO/IEC 2
           "(nur Funktionen). Du erfindest nichts: nur, was im Material steht. Antworte ausschließlich mit JSON.")
 
 
-def transkript_auswerten(text: str, session: str, standards: list[str], einstufungen: list[str]) -> dict:
+def transkript_auswerten(text: str, session: str, standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:
     prompt = (f"Audit-Session: {session or 'nicht zugeordnet'}\nAuditierte Standards: {', '.join(standards) or '–'}\n"
               f"Mögliche Einstufungen: {', '.join(einstufungen)}\n\n"
               "Aufgabe: 1) Schreibe aus dem Transkript eine neutrale Auditnotiz (was wurde besprochen, welche Nachweise "
@@ -91,11 +211,11 @@ def transkript_auswerten(text: str, session: str, standards: list[str], einstufu
               "3) Nenne eingesehene Dokumente. 4) Inhalte, die thematisch zu einer anderen Session gehören, unter „andere_themen“.\n"
               'JSON-Format: {"notiz": "...", "dokumente": ["..."], "feststellungen": [{"sachverhalt": "...", "einstufung": "...", '
               '"normbezug": "...", "beleg": "..."}], "andere_themen": [{"thema": "...", "text": "..."}]}\n\n'
-              f"TRANSKRIPT:\n{text[:60000]}")
-    return frage(SYSTEM, prompt)
+              f"TRANSKRIPT:\n{text if claude_fuer_audit(audit_id) else text[:60000]}")
+    return frage(SYSTEM, prompt, audit_id, SCHEMA_TRANSKRIPT)
 
 
-def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str]) -> dict:
+def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:
     prompt = ("Konsolidiere die Auditnotizen und möglichen Feststellungen eines Audits.\n"
               "- Ordne Inhalte, die in einer Session besprochen wurden, aber thematisch zu einer anderen Session gehören, dort ein.\n"
               "- Fasse doppelte oder überlappende Feststellungen zusammen (Liste der zusammengefassten IDs angeben).\n"
@@ -105,7 +225,7 @@ def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: l
               '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n\n'
               f"SESSIONS:\n{json.dumps(sessions, ensure_ascii=False)[:50000]}\n\n"
               f"FESTSTELLUNGEN:\n{json.dumps(vorschlaege, ensure_ascii=False)[:20000]}")
-    return frage(SYSTEM, prompt)
+    return frage(SYSTEM, prompt, audit_id, SCHEMA_KONSOLIDIEREN)
 
 
 # ------------------------------------------------------------------ ohne KI: Stichwortsuche

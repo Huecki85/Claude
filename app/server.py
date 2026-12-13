@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, eigennotizen, extract, normkatalog, planung, report, vorschau
+from . import audits, bericht, config, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -447,6 +447,16 @@ def put_eigener_vorschlag(h, body, q, aid, iid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)/validieren")
 def post_eigener_vorschlag_validieren(h, body, q, aid, iid):
     return eigennotizen.validieren(h, aid, int(iid), post_item)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/ki")
+def put_eigene_ki(h, body, q, aid):
+    audits.get_audit(aid)
+    if "schluessel" in body:
+        ki.schluessel_speichern(str(body.get("schluessel") or ""))
+    if "claude" in body:
+        ki.claude_setzen(aid, bool(body["claude"]))
+    return {"ok": True, "ki": ki.status(aid), "ki_schluessel": ki.schluessel_vorhanden()}
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren")

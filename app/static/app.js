@@ -776,11 +776,11 @@ async function tabMeineNotizen(t) {
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Meine Notizen</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
       <label class="klein muted">Ich bin <select id="mn-ich">${D.team.map(p => `<option value="${esc(p.name)}" ${ich && p.name === ich.name ? "selected" : ""}>${esc(p.name)} (${esc(p.kuerzel)})</option>`).join("") || "<option>–</option>"}</select></label>
-      <span class="badge ${D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI: ${D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "nicht bereit"}</span>
+      <span class="badge ${D.ki.claude ? "warn" : D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI: ${D.ki.claude ? (D.ki.bereit ? "Claude (Cloud)" : "Claude – nicht bereit") : D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "lokal nicht bereit"}</span>
       <button type="button" class="sekundaer klein" id="mn-ki">KI-Einstellung</button>
       <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button></div>
     <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
-      nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
+      nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für dieses Audit ist Claude eingeschaltet: Transkripte und Notizen werden beim Auswerten/Konsolidieren an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
     <div class="mn-layout">
       <aside class="card mn-sessions">
         <label class="row klein" style="gap:6px"><input type="checkbox" id="mn-nurmeine" ${S.mnNurMeine ? "checked" : ""}> nur meine Sessions${meinKz ? ` (${esc(meinKz)})` : ""}</label>
@@ -815,7 +815,7 @@ async function tabMeineNotizen(t) {
           ${dateienVon(cur.id, "transkript").length ? `<table class="mn-tr"><tbody>${dateienVon(cur.id, "transkript").map(d => `<tr data-datei="${d._id}">
               <td><button type="button" class="klein ghost" data-dweg="${d._id}" title="Transkript löschen (wird in den Papierkorb der App verschoben)">✕</button></td>
               <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
-                <span class="muted klein">${d.fehler ? esc(d.fehler) : `${(d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}`}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : " (KI)"}` : ""}</span></td>
+                <span class="muted klein">${d.fehler ? esc(d.fehler) : `${(d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}`}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : d.modus === "claude" ? " (Claude)" : " (lokale KI)"}` : ""}</span></td>
               <td><select data-dk="session" title="Session">${sessOptions(d.session)}</select></td>
               <td><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
             : `<p class="muted klein">Keine Transkripte in dieser Session.</p>`}
@@ -886,7 +886,7 @@ async function tabMeineNotizen(t) {
   $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Wird ausgewertet …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
-    if (r) toast(`${r.vorschlaege} mögliche Feststellung(en)${r.modus === "ki" ? " und eine neutrale Auditnotiz" : ""} erzeugt.${r.hinweise.length ? " " + r.hinweise[0] : ""}`, false, 8000);
+    if (r) toast(`${r.vorschlaege} mögliche Feststellung(en)${r.modus !== "stichwort" ? " und eine neutrale Auditnotiz" : ""} erzeugt.${r.hinweise.length ? " " + r.hinweise[0] : ""}`, false, 8000);
     neu();
   });
   // Vorschläge
@@ -911,7 +911,7 @@ async function tabMeineNotizen(t) {
     await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Hinweis", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
     await neu(); const l = $$(".mn-vor textarea", t).pop(); if (l) l.focus();
   };
-  $("#mn-ki").onclick = () => kiEinstellung(D.ki, neu);
+  $("#mn-ki").onclick = () => kiEinstellung(D, neu);
   $("#mn-konsolidieren").onclick = async () => {
     const b = $("#mn-konsolidieren"); b.disabled = true; b.textContent = "Wird konsolidiert …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/konsolidieren`);
@@ -924,7 +924,7 @@ function konsolidierungZeigen(r, D, fertig) {
   const dlg = $("#modal"), form = $("#modal-form");
   const vText = id => (D.vorschlaege.find(v => v._id === id) || {}).sachverhalt || "";
   if (!r.sessions.length && !r.feststellungen.length) {
-    toast(r.modus === "ki" ? "Nichts zu konsolidieren." : "Keine doppelten Feststellungen gefunden. " + (r.hinweis || ""), false, 7000);
+    toast(r.modus !== "stichwort" ? "Nichts zu konsolidieren." : "Keine doppelten Feststellungen gefunden. " + (r.hinweis || ""), false, 7000);
     return;
   }
   form.innerHTML = `<h2 style="margin-top:0">Konsolidierung prüfen</h2>
@@ -948,21 +948,36 @@ function konsolidierungZeigen(r, D, fertig) {
   dlg.showModal();
 }
 
-function kiEinstellung(st, fertig) {
-  const dlg = $("#modal"), form = $("#modal-form");
+function kiEinstellung(D, fertig) {
+  const st = D.ki, dlg = $("#modal"), form = $("#modal-form");
   form.innerHTML = `<h2 style="margin-top:0">KI für Transkripte</h2>
     <p class="klein">Status: ${esc(st.text)}</p>
-    <label>Anbieter<select id="ki-anb">
-      <option value="aus" ${st.anbieter === "aus" ? "selected" : ""}>Keine KI (Stichwortsuche, keine automatische Notiz)</option>
-      <option value="ollama" ${st.anbieter === "ollama" ? "selected" : ""}>Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
-    <label>Modell (Ollama)<input id="ki-mod" value="${esc(st.modell || "qwen2.5:14b")}"></label>
-    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull qwen2.5:14b</span>.
-      Ein Cloud-Dienst ist nicht eingebaut.</p>
+    <h3>Standard (alle Audits)</h3>
+    <label>Lokale Auswertung<select id="ki-anb">
+      <option value="aus">Keine KI (Stichwortsuche, keine automatische Notiz)</option>
+      <option value="ollama">Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
+    <label>Modell (Ollama)<input id="ki-mod" value=""></label>
+    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull qwen2.5:14b</span>.</p>
+    <h3>Claude für dieses Audit</h3>
+    <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ki-claude" style="margin-top:3px" ${st.claude ? "checked" : ""}>
+      <span>Dieses Audit mit Claude (Anthropic-API) auswerten – Transkripte, Notizen und mögliche Feststellungen dieses Audits werden dabei an Anthropic übertragen.</span></label>
+    <label>API-Schlüssel ${D.ki_schluessel ? `<span class="badge ok">hinterlegt</span>` : `<span class="badge info">nicht hinterlegt</span>`}
+      <input id="ki-key" type="password" autocomplete="off" placeholder="${D.ki_schluessel ? "unverändert lassen" : "sk-ant-…"}"></label>
+    <p class="muted klein">Der Schlüssel wird nur im Datenordner der App auf diesem Mac gespeichert (nur für dich lesbar) und nie angezeigt.
+      Alternativ im Terminal <span class="pfad">ant auth login</span> (Anmeldung mit dem Claude-Console-Konto) – dann ist kein Schlüssel nötig.</p>
     <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button><button value="ok">Speichern</button></div>`;
+  api("GET", "/api/config").then(c => {
+    const k = c.ki || {};
+    $("#ki-anb", form).value = k.anbieter === "ollama" ? "ollama" : "aus";
+    $("#ki-mod", form).value = k.ollama_modell || "qwen2.5:14b";
+  });
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const c = await api("GET", "/api/config");
-    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "qwen2.5:14b" } }, "Gespeichert.");
+    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "qwen2.5:14b" } });
+    const body = { claude: $("#ki-claude", form).checked };
+    if ($("#ki-key", form).value.trim()) body.schluessel = $("#ki-key", form).value.trim();
+    await tryApi("PUT", `/api/audits/${S.audit.id}/eigene/ki`, body, "Gespeichert.");
     fertig();
   };
   dlg.returnValue = "";

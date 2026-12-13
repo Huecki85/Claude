@@ -115,7 +115,8 @@ def uebersicht(audit_id: str) -> dict:
             x["session_verwaist"] = True
     c = config.load()
     return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
-            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status(),
+            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status(audit_id),
+            "ki_schluessel": ki.schluessel_vorhanden(),
             "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
 
 
@@ -314,11 +315,11 @@ def analysieren(audit_id: str, iid: int) -> dict:
         if str(v.get("quelle")) == str(iid) and v.get("status") == "offen":
             with db.tx() as con:
                 con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (v["_id"], audit_id))
-    st = ki.status()
+    st = ki.status(audit_id)
     hinweise = []
     if st["bereit"]:
         try:
-            r = ki.transkript_auswerten(text, s_label, planung.standards(sd), einst)
+            r = ki.transkript_auswerten(text, s_label, planung.standards(sd), einst, audit_id)
         except ki.KiFehler as e:
             raise audits.Fehler(str(e))
         notiz = str(r.get("notiz") or "").strip()
@@ -330,7 +331,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
                 _anhaengen(audit_id, ziel, str(t["text"]), titel=f"aus Transkript „{d['name']}“, Thema {t.get('thema') or '?'}")
         if notiz or doks:
             _anhaengen(audit_id, session or ALLGEMEIN, notiz, doks, titel=f"aus Transkript „{d['name']}“")
-        modus = "ki"
+        modus = st["anbieter"]
     else:
         fs = ki.stichwort_vorschlaege(text)
         modus = "stichwort"
@@ -389,14 +390,14 @@ def konsolidieren(audit_id: str) -> dict:
     offen = [v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen"]
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
     einst = config.load().get("listen", {}).get("einstufung", [])
-    st = ki.status()
+    st = ki.status(audit_id)
     if st["bereit"]:
         eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": notizen.get(s["id"], {}).get("notiz", "")} for s in ss
                      if notizen.get(s["id"], {}).get("notiz", "").strip() or s["id"] != ALLGEMEIN]
         eingabe_f = [{"id": v["_id"], "sachverhalt": v.get("sachverhalt"), "einstufung": v.get("einstufung"),
                       "normbezug": v.get("normbezug"), "session": v.get("session")} for v in offen]
         try:
-            r = ki.konsolidieren(eingabe_s, eingabe_f, einst)
+            r = ki.konsolidieren(eingabe_s, eingabe_f, einst, audit_id)
         except ki.KiFehler as e:
             raise audits.Fehler(str(e))
         gueltig = {s["id"] for s in ss}
@@ -416,7 +417,7 @@ def konsolidieren(audit_id: str) -> dict:
                 continue
             f_neu.append({"ids": ids, "sachverhalt": str(x["sachverhalt"]).strip(), "einstufung": _einstufung(x.get("einstufung"), einst),
                           "normbezug": str(x.get("normbezug") or ""), "session": x.get("session") if x.get("session") in gueltig else ""})
-        return {"modus": "ki", "sessions": s_neu, "feststellungen": f_neu}
+        return {"modus": st["anbieter"], "sessions": s_neu, "feststellungen": f_neu}
     # ohne KI: doppelte/ähnliche Feststellungen zusammenfassen
     gruppen, rest = [], list(offen)
     while rest:
