@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "3"
+SYNC_VERSION = "4"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1276,8 +1276,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         # Standorte: Zeilen (A00F200) und Karteikarten (A00F261) an die Liste anpassen
         st_liste = standorte.liste(a["stammdaten"])
         struktur = []
-        if st_liste or any(standorte.SUFFIX.match(n) and n.startswith(standorte.zeilen_cfg(c)["anker"] + "_")
-                           for n in wd.formfields):
+        if standorte.zeilen_cfg(c)["anker"] in wd.formfields:  # auch ohne Liste: Felder der Musterzeile benennen
             m_ = standorte.zeilen_anpassen(wd, max(1, len(st_liste)), c)
             if m_:
                 struktur.append(m_)

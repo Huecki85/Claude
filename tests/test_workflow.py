@@ -1115,6 +1115,18 @@ Audit spätestens am: 19.08.2027
             srv.shutdown()
             config.save({"ki": {"stand": 2, "anbieter": "aus"}})
 
+    def test_34_zeiten_in_standorttabelle_a00f200(self):
+        sd = {"Standard1": "ISO 27001", "Standard2": "ITSiKat 1b", "Mitarbeiter": "14", "Beauftragt_Audit1": "18,5",
+              "Beauftragt_VN1": "6", "Beauftragt_Audit2": "4", "Beauftragt_VN2": "1,5"}
+        z = standorte.zeitwerte(sd)
+        self.assertEqual((z["StandortDauer"], z["StandortDauer1"], z["SumVNTage"], z["SumTage"], z["StandortPersonen"]),
+                         ("22,50", "18,50", "7,50", "30,00", "14"))
+        self.assertEqual(standorte.zeitwerte({**sd, "ZeitEinheit": "Tage"})["SumTage1"], "3,06")
+        self.assertEqual(standorte.zeitwerte({"Standard1": "ISO 9001"}), {})
+        zwei = standorte.zeitwerte({**sd, "Standorte": [{"name": "A", "ort": "X"}, {"name": "B", "ort": "Y"}]})
+        self.assertNotIn("StandortDauer1", zwei)  # Aufteilung je Standort unbekannt
+        self.assertEqual(zwei["SumTage"], "30,00")
+
 
 if __name__ == "__main__":
     unittest.main()

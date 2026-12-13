@@ -1471,7 +1471,11 @@
   },
   "spalten": {
    "3": "StandortPersonen",
-   "4": "StandortDauer"
+   "4": "StandortDauer",
+   "5": "StandortDauer1",
+   "6": "StandortDauer2",
+   "7": "StandortDauer3",
+   "8": "StandortDauer4"
   }
  },
  "_planung_themen_hinweis": "Themen der Auditplanung (rechte Leiste, per Drag & Drop in die Audittage). art: ablauf = organisatorisch, thema = fachlich; dauer in Minuten (Vorschlag); norm je Spalte: ISO 27001, ITSiKat, ISO 27017, ISO 27018, ISO 27019, §8a BSiG, SzA, ISO 9001, B3S SAE. Angezeigt werden nur die Normbezüge der im Audit auditierten Standards; norm_allgemein gilt für jedes Audit.",

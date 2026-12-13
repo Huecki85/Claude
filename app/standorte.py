@@ -54,11 +54,67 @@ def zeilen_cfg(c: dict) -> dict:
     return c.get("standort_zeilen", {"anker": "Standort", "felder": {
         "Standort": "anzeige", "TextDate1": "von", "TextDate2": "bis",
         "StandortPersonen": "personen", "StandortDauer": "dauer"},
-        "spalten": {"3": "StandortPersonen", "4": "StandortDauer"}})
+        "spalten": {"3": "StandortPersonen", "4": "StandortDauer", "5": "StandortDauer1", "6": "StandortDauer2",
+                    "7": "StandortDauer3", "8": "StandortDauer4"}})
+
+
+def _num(v) -> float | None:
+    t = str(v or "").strip().replace(" ", "")
+    if not t:
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def zeitwerte(sd: dict) -> dict:
+    """Tabelle „Auditdaten an den festgelegten Standorten“ (A00F200): Dauer je Standard (ohne Stufe 1), V/N und Summen
+    aus den Zeiten der Beauftragung im Stammdatenblatt (Stunden; bei Einheit „Tage“ geteilt durch 8)."""
+    audit = {i: _num(sd.get(f"Beauftragt_Audit{i}")) for i in range(1, 5)}
+    vn = {i: _num(sd.get(f"Beauftragt_VN{i}")) for i in range(1, 5)}
+    aktiv = [i for i in range(1, 5) if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---")]
+    if not any(audit[i] is not None or vn[i] is not None for i in aktiv):
+        return {}
+    teiler = 8.0 if str(sd.get("ZeitEinheit") or "").strip().lower().startswith("tag") else 1.0
+    fmt = lambda x: f"{x / teiler:.2f}".replace(".", ",")
+    out = {}
+    s_audit = s_vn = 0.0
+    for i in range(1, 5):
+        a_i = (audit[i] or 0.0) if i in aktiv else 0.0
+        v_i = (vn[i] or 0.0) if i in aktiv else 0.0
+        out[f"SumVNTage{i}"] = fmt(v_i)
+        out[f"SumTage{i}"] = fmt(a_i + v_i)
+        out[f"StandortDauer{i}"] = fmt(a_i)
+        s_audit += a_i
+        s_vn += v_i
+    out["SumVNTage"] = fmt(s_vn)
+    out["SumTage"] = fmt(s_audit + s_vn)
+    st = liste(sd)
+    if len(st) <= 1:
+        out["StandortDauer"] = fmt(s_audit)
+        pers = (st[0].get("personen") if st else "") or sd.get("Mitarbeiter") or ""
+        if str(pers).strip():
+            out["StandortPersonen"] = str(pers).strip()
+    else:  # mehrere Standorte: Aufteilung je Standort ist nicht bekannt -> nur Summen, Zeilen aus der Standortliste
+        for k in range(1, 5):
+            out.pop(f"StandortDauer{k}", None)
+    return out
 
 
 def feldwerte(sd: dict, c: dict) -> dict:
-    """Werte der Standort-Felder in den Dokumenten (Zeilen 1..n, Liste, Anzahl)."""
+    """Werte der Standort-Felder in den Dokumenten (Zeilen 1..n, Liste, Anzahl, Zeiten)."""
+    vals = _feldwerte(sd, c)
+    for k, v in zeitwerte(sd).items():
+        if k in ("StandortDauer", "StandortPersonen") and vals.get(k):
+            continue  # Angabe aus der Standortliste hat Vorrang
+        vals[k] = v
+    return vals
+
+
+def _feldwerte(sd: dict, c: dict) -> dict:
     st = liste(sd)
     if not st:
         # Ohne Standortliste: nur die Organisation selbst (statt „### Undefined“ aus der Vorlage)
@@ -85,7 +141,7 @@ def feldtyp(name: str) -> str:
     base = SUFFIX.match(name).group(1) if SUFFIX.match(name) else name
     if base in ("TextDate1", "TextDate2"):
         return "datum"
-    if base in ("StandortPersonen", "StandortDauer", "nSites"):
+    if base in ("StandortPersonen", "StandortDauer", "nSites") or re.fullmatch(r"(StandortDauer|SumVNTage|SumTage)\d?", base):
         return "zahl"
     return "text"
 
