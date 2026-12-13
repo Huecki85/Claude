@@ -229,3 +229,27 @@ table.plan th.normkopf { white-space: nowrap; }
 table.plan input.norm { min-width: 150px; }
 label.knopf { cursor: pointer; border: 1px solid var(--blau); color: var(--blau); border-radius: 6px; padding: 4px 10px; background: #fff; }
 @media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }
+/* Auditplanung kompakt: mehr Zeilen und Spalten auf einen Blick */
+.planinfo { margin: 4px 0 2px; }
+.planinfo summary { cursor: pointer; }
+.plan-layout.ohne-themen { grid-template-columns: 1fr; }
+.plan-tage .plantag { margin-top: 8px; padding: 8px 10px; }
+.plan-tage .plantag > .row { gap: 8px; }
+.plan-tage .plantag input[type=date], .plan-tage .plantag input[type=time] { padding: 3px 6px; font-size: 13px; }
+table.plan { margin-top: 4px; font-size: 13px; }
+table.plan th { font-size: 10.5px; padding: 4px 3px; }
+table.plan td { padding: 1px 2px; }
+table.plan input { padding: 3px 5px; font-size: 13px; min-width: 60px; }
+table.plan input[data-k=prozess] { min-width: 210px; }
+table.plan input[data-k=ort] { min-width: 130px; }
+table.plan input[data-k=partner] { min-width: 130px; }
+table.plan input.norm { min-width: 170px; }
+table.plan input.dauer { width: 52px; min-width: 52px; }
+table.plan td.zeit, table.plan td.griff, table.plan td.mitte { padding-top: 5px; }
+.aud-wahl button.aud { padding: 1px 6px; font-size: 11.5px; }
+.plan-themen .thema-chip { padding: 3px 7px; margin: 2px 0; font-size: 12.5px; }
+/* Vollbild: Kopfzeile, Reiter und Synchronisierungsleiste ausblenden */
+body.planvoll .topbar, body.planvoll nav.tabs.blaetter, body.planvoll nav.tabs.dokreihe, body.planvoll #syncleiste { display: none; }
+body.planvoll main { padding: 8px 12px; }
+body.planvoll .plan-themen { top: 8px; max-height: calc(100vh - 16px); }
+@media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }

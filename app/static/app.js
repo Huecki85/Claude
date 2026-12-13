@@ -70,6 +70,7 @@ const feldMap = () => Object.fromEntries(felder().map(f => [f.key, f]));
 const istPflicht = k => S.cfg.pflichtfelder.includes(k);
 
 /* ================================================================ Routing */
+window.addEventListener("hashchange", () => { if (!/\/planung$/.test(location.hash)) document.body.classList.toggle("planvoll", false); });
 window.addEventListener("hashchange", route);
 $("#btn-overview").onclick = () => (location.hash = "#/");
 $("#btn-settings").onclick = () => einstellungen();
@@ -335,6 +336,18 @@ async function tabPlanung(t) {
     zeigeGespeichert();
   };
 
+  function planKnoepfe() {
+    if ($("#vollbild", t)) $("#vollbild", t).onclick = () => { document.body.classList.toggle("planvoll"); render(); };
+    if ($("#themen-umschalten", t)) $("#themen-umschalten", t).onclick = () => { S.planThemenAus = !S.planThemenAus; render(); };
+  }
+  if (!S._planEsc) {
+    S._planEsc = true;
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !document.body.classList.contains("planvoll")) return;
+      document.body.classList.toggle("planvoll", false);
+      const b = $("#vollbild"); if (b) b.textContent = "⛶ Vollbild";
+    });
+  }
   function renderUebersicht(navHtml, probleme) {
     const tageVon = st => alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig));
     const stufen = noetig ? ["stufe1", "audit"] : ["audit"];
@@ -354,7 +367,10 @@ async function tabPlanung(t) {
     const enthalten = x => x.audit == null && x.vn == null && x.gruppe ? stdl.find(y => y !== x && y.gruppe === x.gruppe && (y.audit != null || y.vn != null)) : null;
     const tageInfo = st => { const l = tageVon(st); return `${l.length} Tag(e)${l.length ? ": " + l.map(x => esc(deDatum(x.datum) || "ohne Datum")).join(", ") : ""}`; };
     t.innerHTML = `
-    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span></div>
+    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span>
+      <span class="spacer"></span>
+      ${false ? `<button type="button" class="klein sekundaer" id="themen-umschalten">${S.planThemenAus ? "Themenleiste einblenden" : "Themenleiste ausblenden"}</button>` : ""}
+      <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
     <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
     ${navHtml}
@@ -413,6 +429,7 @@ async function tabPlanung(t) {
         <td title="${hDe(M.allein[p.kuerzel])} h">${proz(M.allein[p.kuerzel], M.ist[p.kuerzel])}</td></tr>`).join("")}
       </tbody></table></div></div>` : ""}`;
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
+    planKnoepfe();
     $$("[data-matrix]", t).forEach(el => el.onclick = () => { S.planMatrix = el.dataset.matrix; render(); });
     $$("[data-soll]", t).forEach(inp => inp.onchange = async () => {
       try {
@@ -487,11 +504,14 @@ async function tabPlanung(t) {
     const fe = document.activeElement, ftr = fe && t.contains(fe) ? fe.closest("tr[data-i]") : null;
     const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] input[data-k="${fe.dataset.k}"]` : null;
     t.innerHTML = `
-    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span></div>
-    <p class="muted klein">${esc(info.stufe1.grund)}.${noetig ? " Deshalb gibt es je einen Plan für Stufe 1 und Stufe 2." : ""}
+    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span>
+      <span class="spacer"></span>
+      ${true ? `<button type="button" class="klein sekundaer" id="themen-umschalten">${S.planThemenAus ? "Themenleiste einblenden" : "Themenleiste ausblenden"}</button>` : ""}
+      <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
+    <details class="muted klein planinfo"><summary>${esc(info.stufe1.grund)} – Hinweise zur Planung</summary>${noetig ? " Deshalb gibt es je einen Plan für Stufe 1 und Stufe 2." : ""}
       Themen aus der rechten Leiste in die Audittage ziehen. Beginn und Ende rechnen sich wie in deiner Excel aus der Dauer; die Normforderungen
       kommen aus der Themenliste (nur für die auditierten Standards: ${esc(info.standards.join(", ") || "–")}) und lassen sich überschreiben.
-      Alles wird sofort in die Auditpläne übertragen.</p>
+      Alles wird sofort in die Auditpläne übertragen.</details>
     ${navHtml}
     ${!von ? `<div class="hinweis warn">Im Stammdatenblatt ist für ${noetig ? STUFEN_NAME[stufe] : "das Audit"} noch kein Zeitraum eingetragen
       (${s1 ? "„Termin Stufe 1 von/bis“" : "„Audit von/bis“"}). Ohne Zeitraum kann nicht geprüft werden, ob die Audittage passen.</div>` : ""}
@@ -505,7 +525,7 @@ async function tabPlanung(t) {
     <div class="spaltenwahl card"><b class="klein">Normspalten:</b>
       ${spAlle.map(x => `<label class="klein"><input type="checkbox" data-spalte="${esc(x.key)}" ${spAus.includes(x.key) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}
       <span class="muted klein">(vorausgewählt nach den auditierten Standards; im Auditplan werden die gewählten Spalten je Zeile zusammengefasst)</span></div>
-    <div class="plan-layout">
+    <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
       ${tage.map((tag, n) => {
         const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z) => s + (zeilenDauer(z) || 0), 0);
@@ -535,7 +555,7 @@ async function tabPlanung(t) {
         ${unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}
       </div>
       </div>
-      <aside class="plan-themen card">
+      <aside class="plan-themen card" ${S.planThemenAus ? "hidden" : ""}>
         <b>Themen</b>
         <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
         <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
@@ -561,6 +581,7 @@ async function tabPlanung(t) {
 
   function binden(tage, stufe, von, bis) {
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
+    planKnoepfe();
     $$("[data-spalte]", t).forEach(cb => cb.onchange = async () => {
       await piSpeichern({ spalten: $$("[data-spalte]", t).filter(x => x.checked).map(x => x.dataset.spalte) }); planSync(); render();
     });
