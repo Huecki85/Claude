@@ -403,6 +403,24 @@ def _vereinigt(werte, trenner=", ") -> str:
     return trenner.join(teile)
 
 
+def _controls_vereinigt(normtexte) -> list[str]:
+    """„ISO 27001 A.7.1, A.7.2; ISO 27019 A.7.1“ mehrerer Zeilen je Standard zusammenführen, ohne Doppelte."""
+    namen = sorted(set(SPALTEN_ANZEIGE.values()) | set(SPALTEN_ANZEIGE) | set(THEMEN_SPALTEN), key=len, reverse=True)
+    je, sonst = {}, []
+    for txt in normtexte:
+        for teil in [t.strip() for t in str(txt or "").split(";") if t.strip()]:
+            name = next((n for n in namen if teil.startswith(n + " ") or teil.startswith(n + ":")), None)
+            if not name:
+                if teil not in sonst:
+                    sonst.append(teil)
+                continue
+            liste = je.setdefault(SPALTEN_ANZEIGE.get(name, name), [])
+            for c in re.split(r"\s*,\s*", teil[len(name):].lstrip(": ").strip()):
+                if c and c not in liste:
+                    liste.append(c)
+    return [f"{n}: {', '.join(l)}" for n, l in je.items() if l] + sonst
+
+
 def _bloecke(einzeln: list) -> list[list[str]]:
     """Angehakte, zusammenhängende Zeilen mit demselben übergeordneten Thema werden im Auditplan zu einem Auditblock:
     Zeit vom ersten Beginn bis zum letzten Ende, Thema = übergeordnetes Thema mit den Themen als Unterpunkten."""
@@ -424,9 +442,12 @@ def _bloecke(einzeln: list) -> list[list[str]]:
         bis_max = max((x[3] for x in teil if x[3]), default="")
         unter = [x[0][3] for x in teil if x[0][3]]
         prozess = ober + "".join(f"\n• {u}" for u in unter)
+        controls = _controls_vereinigt(x[0][6] for x in teil)
+        if controls:
+            prozess += "\nControls:" + "".join(f"\n{c}" for c in controls)
+        # Ben: Hauptthema, Unterthemen und alle zugeordneten Controls in einer Zelle (Normspalte bleibt leer)
         out.append([nr, _zeit(teil[0][2], bis_max), _vereinigt(x[0][2] for x in teil), prozess,
-                    _vereinigt(x[0][4] for x in teil), _vereinigt(x[0][5] for x in teil),
-                    "; ".join(dict.fromkeys(x[0][6] for x in teil if x[0][6]))])
+                    _vereinigt(x[0][4] for x in teil), _vereinigt(x[0][5] for x in teil), ""])
         i = j + 1
     return out
 
