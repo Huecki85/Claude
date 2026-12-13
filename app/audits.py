@@ -94,6 +94,12 @@ def apply_prefill(old: dict, sd: dict) -> list[str]:
     übernommenen Wert enthält – manuelle Änderungen bleiben erhalten."""
     changed = []
     fmap = fields()
+    # Ausgabestand ohne führenden Doppelpunkt (die Vorlage setzt „Standard : Stand“ selbst zusammen)
+    for i in range(1, 5):
+        v = sd.get(f"Stand{i}")
+        if isinstance(v, str) and v.lstrip().startswith(":"):
+            sd[f"Stand{i}"] = v.lstrip().lstrip(":").strip()
+            changed.append(f"Stand{i}")
     # Aus der Standortliste: erster Standort und Anzahl (nur, wenn leer oder noch automatisch gesetzt)
     alt_abl = standorte.ableitungen(old)
     for k, v in standorte.ableitungen(sd).items():
@@ -835,6 +841,11 @@ def sync_all(audit_id: str) -> dict:
     a = get_audit(audit_id)
     if a["phase"] != "angelegt":
         return {"dokumente": [], "hinweis": "Synchronisierung erst nach dem Anlegen des Audits."}
+    # Altlast: Ausgabestand mit führendem Doppelpunkt („:2022“) einmalig bereinigen
+    kaputt = {f"Stand{i}": a["stammdaten"][f"Stand{i}"].lstrip().lstrip(":").strip() for i in range(1, 5)
+              if isinstance(a["stammdaten"].get(f"Stand{i}"), str) and a["stammdaten"][f"Stand{i}"].lstrip().startswith(":")}
+    if kaputt:
+        update_stammdaten(audit_id, kaputt)
     scan_audit_folder(audit_id)
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():

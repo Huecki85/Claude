@@ -102,6 +102,16 @@ Der Ausgabestand („Stand“) wird bei Wahl eines Standards vorgeschlagen (Eins
 Der rote Hinweis „ACHTUNG! Fehler bei Von/Bis …“ (A00F200, Textmarke `DateWarning`) wird ausgeblendet,
 sobald Von/Bis (und die Daten je Standort) gültig sind, und bei Fehlern wieder eingeblendet.
 
+## Tabelle Auditergebnis (A00F207)
+
+Je gewähltem Standard werden links die Kapitel (Einstellung `ergebnis_kapitel`) und rechts das Ergebnis
+eingetragen: 1 = erfüllt, 2 bei VP/Schwachstelle, 3 bei NC. ISO 27001: Kapitel 4.1–10.2 und Anhang A5–A8.
+ITSiKat 1a/1b: ISO/IEC 27019:2024 – A5, A6, A7, A8 mit den ENR-Maßnahmen einzeln darunter (A5.38, A5.39,
+A7.15–A7.18, A8.35–A8.40). ISO 27017:2026 entsprechend mit den CLD-Maßnahmen, ISO 27018 A5–A8. Bei
+„Sonstiges“ zählt der Eintrag im Feld „Stand“ (z. B. „ISO 27017“). Die Kapitelfelder der Vorlage fassen
+höchstens 5 Zeichen, daher ohne Zusatz „ENR“. Feststellungen mit Kriterium „A.8.12“, „Anhang A 8.12“ oder
+„8.36 ENR“ werden der Anhang-Zeile zugeordnet.
+
 ## Wie die Word-Anbindung funktioniert
 
 Die vorhandenen Vorlagen (Rev 15) verwenden **Formularfelder mit Textmarkennamen** (z. B. `Organisation`,

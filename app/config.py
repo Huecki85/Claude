@@ -50,6 +50,9 @@ EDITABLE_KEYS = {
 }
 
 
+_ZUSAMMENFUEHREN = {"ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen"}
+
+
 def load() -> dict:
     cfg = load_defaults()
     uf = user_config_file()
@@ -59,7 +62,10 @@ def load() -> dict:
                 user = json.load(f)
             for k, v in user.items():
                 if k in EDITABLE_KEYS:
-                    cfg[k] = v
+                    if k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                        cfg[k] = {**cfg[k], **v}  # neue Voreinstellungen (z. B. weitere Standards) bleiben erhalten
+                    else:
+                        cfg[k] = v
         except (OSError, json.JSONDecodeError):
             pass
     return cfg

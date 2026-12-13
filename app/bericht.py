@@ -68,17 +68,39 @@ def stufe(x: dict) -> int:
     return 0
 
 
+def kapitel_kandidaten(text) -> list[str]:
+    """Mögliche Zeilen der Ergebnistabelle zu einem Kriterium, beste zuerst.
+    'ISO 9001 Kap. 7.1.5' -> ['7.1']; 'A.5.38 ENR' / '5.38 ENR' / 'Anhang A 8.12' -> ['A5.38', 'A5']."""
+    t = str(text or "")
+    m = re.search(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.\d+)*", t)
+    if not m:
+        m5 = re.search(r"\bA\.?\s?(\d{1,2})\b", t)
+        return [f"A{int(m5.group(1))}"] if m5 else []
+    a, b = int(m.group(1)), int(m.group(2))
+    anhang = bool(re.search(r"(\bA\.?\s?$|Anhang\s*A|Annex\s*A)", t[:m.start()], re.I)) or "ENR" in t.upper()
+    if anhang:
+        return [f"A{a}.{b}", f"A{a}"]
+    return [f"{a}.{b}"]
+
+
 def kapitel_aus(text) -> str | None:
-    """'ISO 9001 Kap. 7.1.5' -> '7.1' (Ergebnistabelle führt Unterkapitel der 2. Ebene)."""
-    m = re.search(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.\d+)*", str(text or ""))
-    return f"{int(m.group(1))}.{int(m.group(2))}" if m else None
+    k = kapitel_kandidaten(text)
+    return k[0] if k else None
+
+
+def zeile_fuer(x: dict, kaps: list[str]) -> str | None:
+    """Zeile (Kapitel) der Ergebnistabelle, zu der eine Feststellung gehört."""
+    for k in kapitel_kandidaten(x.get("kriterium")):
+        if k in kaps:
+            return k
+    return None
 
 
 def kapitelliste(standard: str, c: dict) -> list[str] | None:
     n = _norm(standard)
     if not n or n == "---":
         return None
-    tab = c.get("ergebnis_kapitel", {})
+    tab = {k: v for k, v in c.get("ergebnis_kapitel", {}).items() if not k.startswith("_") and isinstance(v, list)}
     for k, v in tab.items():
         if _norm(k) == n:
             return v
@@ -89,8 +111,16 @@ def kapitelliste(standard: str, c: dict) -> list[str] | None:
 
 
 def _standards(sd: dict) -> dict[int, str]:
-    return {i: sd.get(f"Standard{i}") for i in range(1, 5)
-            if sd.get(f"Standard{i}") and sd.get(f"Standard{i}") != "---"}
+    """Gewählte Standards je Spalte; bei „Sonstiges“ zählt der Eintrag im Feld Stand (z. B. ISO 27017)."""
+    out = {}
+    for i in range(1, 5):
+        v = sd.get(f"Standard{i}")
+        if not v or v == "---":
+            continue
+        if _norm(v) == "sonstiges" and sd.get(f"Stand{i}"):
+            v = sd.get(f"Stand{i}")
+        out[i] = v
+    return out
 
 
 def spalten_fuer(x: dict, sd: dict, c: dict) -> list[int]:
@@ -100,9 +130,8 @@ def spalten_fuer(x: dict, sd: dict, c: dict) -> list[int]:
         hit = [i for i, s in st.items() if _norm(s) == _norm(x["standard"])]
         if hit:
             return hit[:1]
-    kap = kapitel_aus(x.get("kriterium"))
-    if kap:
-        hit = [i for i, s in st.items() if kap in (kapitelliste(s, c) or [])]
+    if kapitel_kandidaten(x.get("kriterium")):
+        hit = [i for i, s in st.items() if zeile_fuer(x, kapitelliste(s, c) or [])]
         if hit:
             return hit
     return [min(st)] if st else [1]
@@ -121,7 +150,7 @@ def ergebnis_werte(audit_id: str, sd: dict) -> dict[str, str]:
             if kaps and i < len(kaps):
                 worst = 1
                 for x in fs:
-                    if stufe(x) and kapitel_aus(x.get("kriterium")) == kaps[i] and s in spalten_fuer(x, sd, c):
+                    if stufe(x) and zeile_fuer(x, kaps) == kaps[i] and s in spalten_fuer(x, sd, c):
                         worst = max(worst, stufe(x))
                 vals[f"clause_{r}_{s}"] = kaps[i]
                 vals[f"result_{r}_{s}"] = str(worst)

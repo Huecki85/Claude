@@ -504,5 +504,28 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(p.stat().st_mtime, m)
 
 
+    def test_20_ergebnistabelle_iso27001_und_itsikat(self):
+        v = dict(VALS, Standard1="ISO 27001", Stand1=":2022", Standard2="ITSiKat 1b", Auditart2="1. Überwachungsaudit")
+        aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), v)
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Stand1"], "2022")
+        audits.create_audit_folder(aid)
+        rep = docpath(aid, "A00F207 - Auditbericht-2.docx")
+        server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "1", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "A.8.12", "sachverhalt": "DLP"}}, {}, aid)
+        server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "2", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "7.16 ENR", "standard": "ITSiKat 1b",
+            "sachverhalt": "Technikraum"}}, {}, aid)
+        wd = wordsync.WordDoc(rep)
+        keys = [f"{a}_{r}_{s}" for a in ("clause", "result") for r in range(4, 32) for s in (1, 2)]
+        w = {k: x["wert"] for k, x in wordsync.read_values(wd, {}, {k: k for k in keys}).items()}
+        sp1 = [(w[f"clause_{r}_1"], w[f"result_{r}_1"]) for r in range(4, 32)]
+        sp2 = [(w[f"clause_{r}_2"], w[f"result_{r}_2"]) for r in range(4, 32)]
+        self.assertEqual(sp1[22:27], [("10.2", "1"), ("A5", "1"), ("A6", "1"), ("A7", "1"), ("A8", "2")])
+        self.assertEqual(sp2[:3], [("A5", "1"), ("A5.38", "1"), ("A5.39", "1")])
+        self.assertIn(("A7.16", "2"), sp2)
+        self.assertIn(("A8.40", "1"), sp2)
+        self.assertEqual(sp2[16], ("", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
