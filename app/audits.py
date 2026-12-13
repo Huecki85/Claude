@@ -709,6 +709,12 @@ def vorlage_abwaehlen(audit_id: str, rel_path: str) -> dict:
         return {"entfernt": entfernt, "ordner": str(ziel.relative_to(folder)) if entfernt else None}
 
 
+def pruefe_nicht_geoeffnet(audit_id: str, doc) -> None:
+    folder = audit_folder(get_audit(audit_id))
+    if folder:
+        _gesperrt_pruefen(folder, [doc])
+
+
 def dokument_entfernen(audit_id: str, doc_id: int) -> dict:
     """Ein einzelnes Dokument aus dem Auditordner nehmen (wiederherstellbar in .auditmanager/entfernt/)."""
     with audit_lock(audit_id):
@@ -842,6 +848,30 @@ def _kopiere_je_standard(audit_id: str, rel: str, src: Path, folder: Path, actio
         _set_sel(audit_id, rel, "konflikt", konflikte[0]["ziel"], None,
                  f"Im Auditordner gibt es bereits „{konflikte[0]['ziel']}“. Nichts wurde überschrieben.")
     return kopiert, konflikte, uebersprungen
+
+
+def nc_verwaiste_entfernen(audit_id: str) -> list[str]:
+    """NC-Dokumente, deren Feststellung gelöscht wurde (oder keine NC mehr ist), aus dem Auditordner nehmen –
+    wiederherstellbar in .auditmanager/entfernt/. In Word geöffnete Dateien bleiben bis zum Schließen liegen."""
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    if a["phase"] != "angelegt" or not folder:
+        return []
+    benutzt = set()
+    for r in db.conn().execute("SELECT data FROM items WHERE audit_id=? AND kind='feststellung'", (audit_id,)):
+        x = db.pj(r["data"], {})
+        if x.get("nk_datei") and bericht.is_nc(x):
+            benutzt.add(x["nk_datei"])
+    out = []
+    for d in db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND origin='nk-formular'", (audit_id,)).fetchall():
+        if d["rel_path"] in benutzt:
+            continue
+        p = folder / d["rel_path"]
+        if p.exists() and wordsync.lock_file(p):
+            continue
+        res = _verschieben(audit_id, folder, d, _entfernen_ziel(folder))
+        out.append(res["datei"])
+    return out
 
 
 def je_standard_ergaenzen(audit_id: str) -> list[dict]:
@@ -1142,11 +1172,13 @@ def sync_all(audit_id: str) -> dict:
     if not standorte.liste(a["stammdaten"]) and len(teile) > 1 and not any(re.search(r"\d", t) for t in teile):
         update_stammdaten(audit_id, {})
     neu_je_std = je_standard_ergaenzen(audit_id)
+    verwaist = nc_verwaiste_entfernen(audit_id)
     scan_audit_folder(audit_id)
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():
         results.append(sync_document(audit_id, r["id"]))
-    return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std]}
+    return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std],
+            "entfernt": verwaist}
 
 
 def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: bool = False,

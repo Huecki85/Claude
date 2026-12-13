@@ -365,10 +365,37 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(p), 1)
         audits.resolve_pending(aid, p[0]["id"], "app")
         self.assertEqual([row[0] for row in tab(rep, "VP")], ["Prüfmittel zentral führen", "Neu"])
-        # Gelöschte NC: Dokument bleibt erhalten
+        # Gelöschte NC: NC-Dokument wird (wiederherstellbar) entfernt, Reiter/Dokumentliste ebenso
+        folder = Path(audits.get_audit(aid)["folder"])
+        lock = folder / ("~$" + nc1.name[2:])
+        lock.write_text("x")
+        with self.assertRaises(audits.Fehler):  # in Word geöffnet -> nichts löschen
+            server.delete_item(None, {}, {}, aid, str(iid))
+        self.assertTrue(any(x["_id"] == iid for x in bericht._items(aid, "feststellung")))
+        lock.unlink()
         r = server.delete_item(None, {}, {}, aid, str(iid))
-        self.assertTrue(nc1.exists())
-        self.assertEqual(werte(rep, ["nNCB1"])["nNCB1"], "0")
+        self.assertFalse(nc1.exists())
+        self.assertTrue(list((folder / ".auditmanager" / "entfernt").rglob(nc1.name)))
+        self.assertEqual(r["auswirkung"]["entfernt"], [nc1.name])
+        self.assertNotIn(nc1.name, [d["rel_path"] for d in audits.list_documents(aid)])
+        self.assertNotIn(nc1.name, [d["datei"] for d in dokfelder.fuellstaende(aid)])
+        self.assertEqual(werte(rep, ["nNCB1", "nIssNCReports"]), {"nNCB1": "0", "nIssNCReports": "1"})
+        self.assertEqual(werte(nc2, ["nNCtotal"])["nNCtotal"], "1")
+        # Altbestand: verwaistes NC-Dokument (Feststellung früher gelöscht) wird beim Abgleich entfernt
+        with db.tx() as con:
+            con.execute("INSERT INTO documents(audit_id, rel_path, origin, managed, sync_status) VALUES (?,?,?,?,?)",
+                        (aid, "A00F241 - NK Management NC9.docx", "nk-formular", 1, "neu"))
+        shutil.copy(nc2, folder / "A00F241 - NK Management NC9.docx")
+        self.assertEqual(audits.sync_all(aid)["entfernt"], ["A00F241 - NK Management NC9.docx"])
+        self.assertFalse((folder / "A00F241 - NK Management NC9.docx").exists())
+        self.assertTrue(nc2.exists())
+        # Einstufung von NC auf VP geändert -> NC-Dokument ebenfalls entfernt
+        iid3 = [x for x in bericht._items(aid, "feststellung") if x["nr"] == "3"][0]["_id"]
+        r = server.put_item(None, {"daten": {"nr": "3", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "8.5.2",
+                                             "sachverhalt": "Keine Kennzeichnung"}}, {}, aid, str(iid3))
+        self.assertFalse(nc2.exists())
+        self.assertNotIn("nk_datei", [x for x in bericht._items(aid, "feststellung") if x["nr"] == "3"][0])
+        self.assertEqual(werte(rep, ["nNCA1", "nIssNCReports"]), {"nNCA1": "0", "nIssNCReports": "0"})
 
 
     def test_17_dokument_reiter_zeigt_und_schreibt_alle_felder(self):

@@ -347,25 +347,59 @@ def put_item(h, body, q, aid, iid):
     for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
         if k in old:
             data[k] = old[k]
+    kind = _item(aid, int(iid))["kind"]
+    nk_doc = None
+    if kind == "feststellung" and old.get("nk_datei") and not bericht.is_nc(data):
+        nk_doc = _nk_dokument(aid, old)
+        if nk_doc:
+            audits.pruefe_nicht_geoeffnet(aid, nk_doc)
+        for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):
+            data.pop(k, None)
     with db.tx() as con:
         con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(data), db.now(), int(iid), aid))
         con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
+    entfernt = audits.dokument_entfernen(aid, nk_doc["id"]) if nk_doc else None
     audits.write_snapshot(aid)
-    return {"ok": True, **_live(aid, _item(aid, int(iid))["kind"], int(iid))}
+    res = {"ok": True, **_live(aid, kind, int(iid))}
+    if entfernt and "auswirkung" in res:
+        res["auswirkung"]["entfernt"] = [entfernt["datei"]]
+        res["auswirkung"]["hinweise"].append(
+            f"Keine Nichtkonformität mehr: „{entfernt['datei']}“ wurde aus dem Auditordner entfernt"
+            + (f" (wiederherstellbar unter {entfernt['verschoben_nach']})." if entfernt.get("verschoben_nach") else "."))
+    return res
 
 
 @route("DELETE", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
 def delete_item(h, body, q, aid, iid):
     r = _item(aid, int(iid))
+    data = db.pj(r["data"], {})
+    nk_doc = _nk_dokument(aid, data) if r["kind"] == "feststellung" else None
+    if nk_doc:  # vorher prüfen: in Word geöffnet -> nichts löschen
+        audits.pruefe_nicht_geoeffnet(aid, nk_doc)
     with db.tx() as con:
         con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (int(iid), aid))
         db.log(con, aid, f"Eintrag gelöscht ({r['kind']})", r["data"][:300])
+        if r["kind"] == "feststellung":  # zugehörige Maßnahmen gehören zur Feststellung
+            for m in con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind='massnahme'", (aid,)).fetchall():
+                if str(db.pj(m["data"], {}).get("feststellung")) == str(iid):
+                    con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (m["id"], aid))
+                    db.log(con, aid, "Maßnahme mit Feststellung gelöscht", m["data"][:300])
+    entfernt = audits.dokument_entfernen(aid, nk_doc["id"]) if nk_doc else None
     audits.write_snapshot(aid)
     res = {"ok": True, **_live(aid, r["kind"], None)}
-    nk = db.pj(r["data"], {}).get("nk_datei")
-    if nk and "auswirkung" in res:
-        res["auswirkung"]["hinweise"].append(f"Das NC-Dokument „{nk}“ bleibt im Auditordner erhalten (wird nie automatisch gelöscht).")
+    if entfernt and "auswirkung" in res:
+        res["auswirkung"]["entfernt"] = [entfernt["datei"]]
+        res["auswirkung"]["hinweise"].append(
+            f"Das NC-Dokument „{entfernt['datei']}“ wurde aus dem Auditordner entfernt"
+            + (f" (wiederherstellbar unter {entfernt['verschoben_nach']})." if entfernt.get("verschoben_nach") else "."))
     return res
+
+
+def _nk_dokument(aid, data):
+    nk = data.get("nk_datei")
+    if not nk:
+        return None
+    return db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (aid, nk)).fetchone()
 
 
 def _live(aid, kind, iid):

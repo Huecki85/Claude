@@ -1067,6 +1067,10 @@ async function syncJetzt(still) {
     S.audit.offene_pruefungen = r.pruefungen.length;
     S.syncDocs = r.dokumente_liste;
     zeigeSyncLeiste();
+    if (r.entfernt && r.entfernt.length) {
+      toast(`NC-Dokument ohne zugehörige Feststellung entfernt (wiederherstellbar unter .auditmanager/entfernt): ${r.entfernt.join(", ")}`, false, 9000);
+      if (typeof ladeDokReiter === "function") ladeDokReiter();
+    }
     if (r.neu_angelegt && r.neu_angelegt.length) {
       toast(`Für den neuen Standard angelegt: ${r.neu_angelegt.join(", ")}`, false, 8000);
       if (typeof ladeDokReiter === "function") ladeDokReiter();
@@ -1126,9 +1130,12 @@ async function tabEintraege(kind, t = $("#tab")) {
     eintragDialog(kind, liste.find(x => String(x._id) === tr.dataset.id), fs);
   });
   $$("[data-del]", t).forEach(b => b.onclick = async () => {
-    if (!confirm("Eintrag wirklich löschen?")) return;
+    const x = liste.find(y => String(y._id) === b.dataset.del) || {};
+    const zus = x.nk_datei ? `\n\nDas zugehörige NC-Dokument „${x.nk_datei}“ wird ebenfalls aus dem Auditordner entfernt (in „.auditmanager/entfernt“ wiederherstellbar), sein Reiter verschwindet. Bericht, Ergebnistabelle und NC-Anzahl werden aktualisiert.` : "";
+    if (!confirm("Eintrag wirklich löschen?" + zus)) return;
     const res = await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${b.dataset.del}`, undefined, "Gelöscht.");
     if (res && res.auswirkung) zeigeEintragAuswirkung(kind === "feststellung" ? "Feststellung gelöscht" : "Eintrag gelöscht", res.auswirkung);
+    if (S.audit.phase === "angelegt") ladeDokReiter();
     tabEintraege(kind);
   });
 }
@@ -1216,6 +1223,7 @@ function eintragDialog(kind, daten, fs) {
     const res = daten._id ? await tryApi("PUT", `/api/audits/${auditId}/eintraege/${daten._id}`, { daten: d }, "Gespeichert.")
       : await tryApi("POST", `/api/audits/${auditId}/eintraege`, { art: kind, daten: d }, "Eintrag angelegt.");
     tabEintraege(kind);
+    if (S.audit && S.audit.phase === "angelegt") ladeDokReiter();
     if (res && res.auswirkung) zeigeEintragAuswirkung(sc.titel, res.auswirkung);
     else infoFenster(`Auswirkung der Änderung: ${esc(sc.titel)}`,
       `<p>Dieser Eintrag wird in der App gespeichert (Kopie in <span class="pfad">.auditmanager/audit.json</span> im Auditordner)
