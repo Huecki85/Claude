@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "4"
+SYNC_VERSION = "5"
 
 
 def _standort_teile(v) -> list[str]:

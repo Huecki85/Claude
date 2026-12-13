@@ -1124,8 +1124,13 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(standorte.zeitwerte({**sd, "ZeitEinheit": "Tage"})["SumTage1"], "3,06")
         self.assertEqual(standorte.zeitwerte({"Standard1": "ISO 9001"}), {})
         zwei = standorte.zeitwerte({**sd, "Standorte": [{"name": "A", "ort": "X"}, {"name": "B", "ort": "Y"}]})
-        self.assertNotIn("StandortDauer1", zwei)  # Aufteilung je Standort unbekannt
+        self.assertNotIn("StandortDauer1", zwei)  # noch nicht verteilt
         self.assertEqual(zwei["SumTage"], "30,00")
+        zwei = standorte.zeitwerte({**sd, "Beauftragt_S11": "6", "Standorte": [
+            {"name": "A", "ort": "X", "dauer1": "12", "dauer2": "4", "personen": "10"}, {"name": "B", "ort": "Y", "dauer1": "6,5", "personen": "4"}]})
+        self.assertEqual((zwei["StandortDauer"], zwei["StandortDauer1"], zwei["StandortDauer_2"], zwei["StandortDauer1_2"],
+                          zwei["StandortDauer2_2"], zwei["StandortPersonen_2"]), ("16,00", "12,00", "6,50", "6,50", "0,00", "4"))
+        self.assertEqual((zwei["SumTage1"], zwei["Dauer_Stufe1"], zwei["DauerVorOrt"], zwei["DauerGesamt"]), ("24,50", "6,00", "22,50", "36,00"))
 
 
 if __name__ == "__main__":

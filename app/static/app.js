@@ -1257,18 +1257,65 @@ async function tabDokument(t, did) {
 }
 
 /* ---------------------------------------------------------------- Stammdatenblatt */
-const ST_SPALTEN = [["name", "Bezeichnung / Firmierung", 18], ["strasse", "Straße", 16], ["plz", "PLZ", 6], ["ort", "Ort", 12],
-  ["land", "Land", 9], ["von", "Von", 9, "datum"], ["bis", "Bis", 9, "datum"], ["personen", "Personen", 6], ["dauer", "Dauer (PT)", 6]];
+const ST_SPALTEN_BASIS = [["name", "Bezeichnung / Firmierung", 18], ["strasse", "Straße", 16], ["plz", "PLZ", 6], ["ort", "Ort", 12],
+  ["land", "Land", 9], ["von", "Von", 9, "datum"], ["bis", "Bis", 9, "datum"], ["personen", "Personen", 6]];
+const zahlDe = v => { const t = String(v ?? "").trim(); if (!t) return null; const n = parseFloat(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t); return isNaN(n) ? null : n; };
+const fmtH = n => (Math.round(n * 100) / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 });
+function stdAktiv(sd) {
+  const out = [];
+  for (let i = 1; i <= 4; i++) {
+    let v = String(sd[`Standard${i}`] || "").trim();
+    if (!v || /^[-–—.\s]*$/.test(v)) continue;
+    if (/^sonstig/i.test(v)) v = String(sd[`Stand${i}`] || "").split(":")[0].trim() || v;
+    out.push([i, v]);
+  }
+  return out;
+}
+function stSpalten(sd) {
+  return ST_SPALTEN_BASIS.concat(stdAktiv(sd).map(([i, n]) => [`dauer${i}`, `${n} (h)`, 6, "zahl"]));
+}
+// Plausibilität: verteilte Auditzeit je Standard gegen die Beauftragung (ohne Stufe 1), Personen, Datum
+function standortPruefung(sd, liste) {
+  const stds = stdAktiv(sd);
+  const zeilen = stds.map(([i, n]) => {
+    const soll = zahlDe(sd[`Beauftragt_Audit${i}`]);
+    const ist = liste.reduce((a, s) => a + (zahlDe(s[`dauer${i}`]) || 0), 0);
+    const ok = soll == null ? null : Math.abs(ist - soll) < 0.01;
+    return `<tr><td>${esc(n)}</td><td class="zahl">${soll == null ? "–" : fmtH(soll)}</td><td class="zahl">${fmtH(ist)}</td>
+      <td>${ok == null ? `<span class="badge info">keine Beauftragung</span>` : ok ? `<span class="badge ok">✓</span>` : `<span class="badge err">${ist > soll ? "+" : ""}${fmtH(ist - soll)} h</span>`}</td></tr>`;
+  });
+  const sumSoll = stds.reduce((a, [i]) => a + (zahlDe(sd[`Beauftragt_Audit${i}`]) || 0), 0);
+  const sumIst = liste.reduce((a, s) => a + stds.reduce((b, [i]) => b + (zahlDe(s[`dauer${i}`]) || 0), 0), 0);
+  const hinweise = [];
+  const pers = liste.reduce((a, s) => a + (zahlDe(s.personen) || 0), 0), ma = zahlDe(sd.Mitarbeiter);
+  if (ma != null && pers && Math.abs(pers - ma) > 0.01) hinweise.push(`Personen an den Standorten (${fmtH(pers)}) ≠ Mitarbeiter im Geltungsbereich (${fmtH(ma)})`);
+  liste.forEach((s, k) => {
+    const h = stds.reduce((b, [i]) => b + (zahlDe(s[`dauer${i}`]) || 0), 0);
+    if (!h) hinweise.push(`Standort ${k + 1} (${s.name || s.ort || "?"}): keine Auditzeit verteilt`);
+    if (s.von && sd.Von && s.von < sd.Von) hinweise.push(`Standort ${k + 1}: Von liegt vor dem Auditbeginn`);
+    if (s.bis && sd.Bis && s.bis > sd.Bis) hinweise.push(`Standort ${k + 1}: Bis liegt nach dem Auditende`);
+  });
+  return `<div class="card st-plausi"><h3 style="margin-top:0">Plausibilität Auditzeit je Standort</h3>
+    <table><thead><tr><th>Standard</th><th>Beauftragt (h)</th><th>Verteilt (h)</th><th></th></tr></thead><tbody>${zeilen.join("")}
+    <tr class="summe"><td><b>Gesamt</b></td><td class="zahl"><b>${fmtH(sumSoll)}</b></td><td class="zahl"><b>${fmtH(sumIst)}</b></td>
+      <td>${Math.abs(sumIst - sumSoll) < 0.01 ? `<span class="badge ok">✓</span>` : `<span class="badge err">${sumIst > sumSoll ? "+" : ""}${fmtH(sumIst - sumSoll)} h</span>`}</td></tr></tbody></table>
+    <p class="muted klein">Auditzeit ohne Stufe 1 lt. Beauftragung. Bei zusammengefassten Positionen stehen die Stunden beim ersten Standard.
+      Im Stammdatenblatt-Dokument stehen unten immer die Gesamtsummen (Audit + Vor-/Nachbereitung).</p>
+    ${hinweise.length ? `<ul class="klein warnliste">${hinweise.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p class="klein ok-text">Keine Auffälligkeiten.</p>`}</div>`;
+}
 
 function standorteHtml(f, sd) {
   const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
+  const ST_SPALTEN = stSpalten(sd);
   return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
-    <div class="st-tabelle"><table><thead><tr><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th title="Hauptstandort/Zentrale – bekommt keine eigene Karteikarte in A00F261">Zentrale</th><th></th></tr></thead>
+    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Hauptstandort/Zentrale – bekommt keine eigene Karteikarte in A00F261">Zentrale</th><th></th></tr></thead>
     <tbody>${liste.map((s, i) => `<tr data-st="${i}"><td class="muted">${i + 1}</td>
-      ${ST_SPALTEN.map(c => `<td>${c[3] === "datum" ? datumInput(`data-sa="${c[0]}"`, s[c[0]] || "") : `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}">`}</td>`).join("")}
+      ${ST_SPALTEN.map(c => `<td>${c[3] === "datum" ? datumInput(`data-sa="${c[0]}"`, s[c[0]] || "") : `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}" ${c[3] === "zahl" ? 'inputmode="decimal" class="zahl"' : ""}>`}</td>`).join("")}
+      <td class="zahl">${fmtH(stdAktiv(sd).reduce((b, [k]) => b + (zahlDe(s[`dauer${k}`]) || 0), 0))}</td>
       <td style="text-align:center"><input type="checkbox" data-sa="zentrale" ${s.zentrale ? "checked" : ""}></td>
-      <td><button class="ghost klein" data-st-del="${i}" title="Standort entfernen">Entfernen</button></td></tr>`).join("")
-      || `<tr><td colspan="12" class="muted">Noch keine Standorte erfasst.</td></tr>`}</tbody></table></div>
+      <td><button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button></td></tr>`).join("")
+      || `<tr><td colspan="16" class="muted">Noch keine Standorte erfasst.</td></tr>`}</tbody></table></div>
+    ${liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null)) ? standortPruefung(sd, liste) : ""}</div>
     <div class="row" style="margin-top:6px"><button class="sekundaer" id="st-neu">+ Standort hinzufügen</button>
       ${liste.length ? "" : `<button class="ghost" id="st-org">Anschrift der Organisation als ersten Standort übernehmen</button>`}</div>
     ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;

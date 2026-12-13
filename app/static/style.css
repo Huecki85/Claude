@@ -289,3 +289,22 @@ main:has(.mn-layout){max-width:none}
 .mn-transkripte{margin-bottom:12px}
 .mn-transkripte .mn-zone{margin-top:6px}
 .mn-vor select.mn-vor-sess{max-width:100%;width:100%;margin-top:4px}
+.st-layout{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.st-layout .st-tabelle{flex:1 1 640px;min-width:0;overflow:auto}
+.st-plausi{flex:0 0 340px;margin:0}
+.st-plausi td.zahl,.st-tabelle td.zahl{text-align:right}
+.st-tabelle input.zahl{text-align:right}
+.st-plausi tr.summe td{border-top:2px solid #ccd}
+.warnliste{color:#9a3b00;margin:6px 0 0;padding-left:18px}
+.ok-text{color:#2d7a3a}
+.st-layout .st-tabelle input:not([type=checkbox]){min-width:0;width:100%}
+.st-layout .st-tabelle th{white-space:normal}
+.st-layout .st-tabelle table{table-layout:auto}
+.st-layout .st-tabelle td:nth-child(2){min-width:130px}
+.st-layout .st-tabelle td:nth-child(7),.st-layout .st-tabelle td:nth-child(8){min-width:92px}
+.st-layout .st-tabelle input.zahl{min-width:48px}
+.st-plausi{flex:0 0 300px}
+.st-layout .st-tabelle td:nth-child(5){min-width:90px}
+.st-layout .st-tabelle td:nth-child(4){min-width:58px}
+main:has(.st-plausi){max-width:1760px}
+.st-layout .st-tabelle{flex:1 1 960px}

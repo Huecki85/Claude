@@ -17,7 +17,7 @@ from docx.oxml.ns import qn
 from . import wordsync
 
 W = wordsync.W
-ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "zentrale")
+ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4", "zentrale")
 SUFFIX = re.compile(r"^(.*)_(\d+)$")
 
 
@@ -75,8 +75,9 @@ def zeitwerte(sd: dict) -> dict:
     aus den Zeiten der Beauftragung im Stammdatenblatt (Stunden; bei Einheit „Tage“ geteilt durch 8)."""
     audit = {i: _num(sd.get(f"Beauftragt_Audit{i}")) for i in range(1, 5)}
     vn = {i: _num(sd.get(f"Beauftragt_VN{i}")) for i in range(1, 5)}
+    s1 = {i: _num(sd.get(f"Beauftragt_S1{i}")) for i in range(1, 5)}
     aktiv = [i for i in range(1, 5) if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---")]
-    if not any(audit[i] is not None or vn[i] is not None for i in aktiv):
+    if not any(audit[i] is not None or vn[i] is not None or s1[i] is not None for i in aktiv):
         return {}
     teiler = 8.0 if str(sd.get("ZeitEinheit") or "").strip().lower().startswith("tag") else 1.0
     fmt = lambda x: f"{x / teiler:.2f}".replace(".", ",")
@@ -92,15 +93,39 @@ def zeitwerte(sd: dict) -> dict:
         s_vn += v_i
     out["SumVNTage"] = fmt(s_vn)
     out["SumTage"] = fmt(s_audit + s_vn)
+    # Details Stufe 1 und Zusammenfassung des Audits
+    s_s1 = 0.0
+    for i in range(1, 5):
+        w = (s1[i] or 0.0) if i in aktiv else 0.0
+        out[f"DauerStd{i}Stufe1"] = fmt(w)
+        s_s1 += w
+    out["DauerStufe1"] = out["Dauer_Stufe1"] = fmt(s_s1)
+    out["DauerVorOrt"] = fmt(s_audit)
+    out["DauerGesamt"] = fmt(s_s1 + s_audit + s_vn)
     st = liste(sd)
-    if len(st) <= 1:
-        out["StandortDauer"] = fmt(s_audit)
+    verteilt = any(_num(x.get(f"dauer{i}")) is not None for x in st for i in range(1, 5)) or (
+        len(st) > 1 and any(_num(x.get("dauer")) is not None for x in st))
+    if len(st) <= 1 and not verteilt:
+        eigene = _num(st[0].get("dauer")) if st else None
+        out["StandortDauer"] = fmt(eigene if eigene is not None else s_audit)
         pers = (st[0].get("personen") if st else "") or sd.get("Mitarbeiter") or ""
         if str(pers).strip():
             out["StandortPersonen"] = str(pers).strip()
-    else:  # mehrere Standorte: Aufteilung je Standort ist nicht bekannt -> nur Summen, Zeilen aus der Standortliste
-        for k in range(1, 5):
-            out.pop(f"StandortDauer{k}", None)
+        return out
+    # Zeiten je Standort aus der Verteilung im Stammdatenblatt (Standortliste); unten bleiben die Gesamtsummen
+    for k in range(1, 5):
+        out.pop(f"StandortDauer{k}", None)
+    for n, x in enumerate(st, 1):
+        suf = "" if n == 1 else f"_{n}"
+        teile = {i: _num(x.get(f"dauer{i}")) for i in aktiv}
+        if any(v is not None for v in teile.values()):
+            for i in range(1, 5):
+                out[f"StandortDauer{i}{suf}"] = fmt(teile.get(i) or 0.0)
+            out[f"StandortDauer{suf}"] = fmt(sum(v or 0.0 for v in teile.values()))
+        elif _num(x.get("dauer")) is not None:
+            out[f"StandortDauer{suf}"] = fmt(_num(x.get("dauer")))
+        if str(x.get("personen") or "").strip():
+            out[f"StandortPersonen{suf}"] = str(x["personen"]).strip()
     return out
 
 
@@ -108,8 +133,6 @@ def feldwerte(sd: dict, c: dict) -> dict:
     """Werte der Standort-Felder in den Dokumenten (Zeilen 1..n, Liste, Anzahl, Zeiten)."""
     vals = _feldwerte(sd, c)
     for k, v in zeitwerte(sd).items():
-        if k in ("StandortDauer", "StandortPersonen") and vals.get(k):
-            continue  # Angabe aus der Standortliste hat Vorrang
         vals[k] = v
     return vals
 
@@ -141,7 +164,7 @@ def feldtyp(name: str) -> str:
     base = SUFFIX.match(name).group(1) if SUFFIX.match(name) else name
     if base in ("TextDate1", "TextDate2"):
         return "datum"
-    if base in ("StandortPersonen", "StandortDauer", "nSites") or re.fullmatch(r"(StandortDauer|SumVNTage|SumTage)\d?", base):
+    if base in ("StandortPersonen", "StandortDauer", "nSites") or re.fullmatch(r"(StandortDauer|SumVNTage|SumTage)\d?|DauerStd\dStufe1|DauerStufe1|Dauer_Stufe1|DauerVorOrt|DauerGesamt", base):
         return "zahl"
     return "text"
 
@@ -202,6 +225,19 @@ def zeilen_anpassen(wd, anzahl: int, c: dict) -> str | None:
             break
         kopien[k] = tr
         tr = tr.getnext()
+    for k, tr_k in kopien.items():  # ältere Kopien: unbenannte Spalten nachbenennen
+        cells_k = [x for x in tr_k if x.tag == W("w:tc")]
+        for col, name in zc.get("spalten", {}).items():
+            col = int(col)
+            if col < len(cells_k):
+                for ffd, n in _ff_names(cells_k[col]):
+                    if n is None:
+                        n = ffd.makeelement(W("w:name"), {})
+                        ffd.insert(0, n)
+                    if not n.get(W("w:val")):
+                        n.set(W("w:val"), f"{name}_{k}")
+                        changed.append(f"{name}_{k}")
+                    break
     soll = set(range(2, anzahl + 1))
     for k in sorted(set(kopien) - soll):
         kopien[k].getparent().remove(kopien[k])
