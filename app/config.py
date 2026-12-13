@@ -1,0 +1,97 @@
+"""Konfiguration: Voreinstellungen + benutzerspezifische Überschreibungen.
+
+Datenordner (Datenbank, Einstellungen, Sicherungen) liegt standardmäßig unter
+~/Library/Application Support/Auditmanager (macOS) bzw. ~/.auditmanager.
+Kann mit der Umgebungsvariable AUDITMANAGER_DATA überschrieben werden.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+import threading
+from pathlib import Path
+
+APP_DIR = Path(__file__).resolve().parent
+ROOT_DIR = APP_DIR.parent
+DEFAULT_CONFIG_FILE = ROOT_DIR / "config" / "default_config.json"
+
+_lock = threading.Lock()
+
+
+def data_dir() -> Path:
+    env = os.environ.get("AUDITMANAGER_DATA")
+    if env:
+        p = Path(env).expanduser()
+    elif sys.platform == "darwin":
+        p = Path.home() / "Library" / "Application Support" / "Auditmanager"
+    else:
+        p = Path.home() / ".auditmanager"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def user_config_file() -> Path:
+    return data_dir() / "config.json"
+
+
+def load_defaults() -> dict:
+    with open(DEFAULT_CONFIG_FILE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+# Schlüssel, die der Benutzer über die Einstellungen ändern darf
+EDITABLE_KEYS = {
+    "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
+    "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
+    "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
+    "dokumentvariablen", "kopfzeile_ergaenzen",
+}
+
+
+def load() -> dict:
+    cfg = load_defaults()
+    uf = user_config_file()
+    if uf.exists():
+        try:
+            with open(uf, encoding="utf-8") as f:
+                user = json.load(f)
+            for k, v in user.items():
+                if k in EDITABLE_KEYS:
+                    cfg[k] = v
+        except (OSError, json.JSONDecodeError):
+            pass
+    return cfg
+
+
+def save(changes: dict) -> dict:
+    with _lock:
+        uf = user_config_file()
+        current = {}
+        if uf.exists():
+            try:
+                current = json.loads(uf.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                current = {}
+        for k, v in changes.items():
+            if k in EDITABLE_KEYS:
+                current[k] = copy.deepcopy(v)
+        tmp = uf.with_suffix(".tmp")
+        tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, uf)
+    return load()
+
+
+def expand(p: str) -> Path:
+    return Path(os.path.expandvars(str(p))).expanduser()
+
+
+def field_defs(cfg: dict | None = None) -> list[dict]:
+    """Alle Stammdatenfelder: App-Felder + Dokumentfelder (Schlüssel = Name des Formularfelds)."""
+    cfg = cfg or load()
+    return list(cfg.get("app_felder", [])) + list(cfg["stammdaten_felder"])
+
+
+def field_map(cfg: dict | None = None) -> dict[str, dict]:
+    return {f["key"]: f for f in field_defs(cfg)}

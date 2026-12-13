@@ -1,0 +1,402 @@
+"""Lokaler Webserver (nur 127.0.0.1). Start: python3 -m app.server"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import mimetypes
+import re
+import sys
+import threading
+import traceback
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import audits, config, db, extract, report
+
+STATIC = Path(__file__).resolve().parent / "static"
+ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme"}
+MAX_UPLOAD = 40 * 1024 * 1024
+PORT = 8765
+
+routes: list[tuple[str, re.Pattern, callable]] = []
+
+
+def route(method: str, pattern: str):
+    def deco(fn):
+        routes.append((method, re.compile("^" + pattern + "$"), fn))
+        return fn
+    return deco
+
+
+# ------------------------------------------------------------------ Einstellungen
+
+@route("GET", r"/api/config")
+def get_config(h, body, q):
+    c = config.load()
+    c["felder"] = config.field_defs(c)
+    c["datenordner"] = str(config.data_dir())
+    return c
+
+
+@route("PUT", r"/api/config")
+def put_config(h, body, q):
+    fmap = {f["key"] for f in config.field_defs()}
+    if "pflichtfelder" in body:
+        unknown = [k for k in body["pflichtfelder"] if k not in fmap]
+        if unknown:
+            raise audits.Fehler("Unbekannte Pflichtfelder: " + ", ".join(unknown))
+    return config.save(body)
+
+
+# ------------------------------------------------------------------ Audits
+
+@route("GET", r"/api/audits")
+def list_audits(h, body, q):
+    return audits.list_audits(q.get("suche", [""])[0], q.get("status", [""])[0], q.get("archiv", ["0"])[0] == "1")
+
+
+@route("POST", r"/api/audits")
+def new_audit(h, body, q):
+    return audits.create_draft()
+
+
+def _detail(aid):
+    a = audits.get_audit(aid)
+    a["pruefung"] = audits.validate(aid)
+    a["vorschlag_auditname"] = audits.suggested_name(a["stammdaten"])
+    a["offene_pruefungen"] = len(audits.list_pending(aid))
+    return a
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)")
+def get_audit(h, body, q, aid):
+    return _detail(aid)
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)")
+def delete_audit(h, body, q, aid):
+    audits.delete_draft(aid)
+    return {"ok": True}
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/stammdaten")
+def put_stammdaten(h, body, q, aid):
+    a = audits.update_stammdaten(aid, body.get("werte", {}), body.get("quellen_bestaetigen"))
+    sync = None
+    if a["phase"] == "angelegt":
+        sync = audits.sync_all(aid)
+        audits.write_snapshot(aid)
+    d = _detail(aid)
+    d["sync"] = sync
+    return d
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/status")
+def post_status(h, body, q, aid):
+    audits.set_status(aid, body.get("status", ""))
+    audits.write_snapshot(aid)
+    return _detail(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/archiv")
+def post_archiv(h, body, q, aid):
+    audits.set_archived(aid, bool(body.get("archiviert")))
+    return _detail(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bestaetigen")
+def post_confirm(h, body, q, aid):
+    audits.confirm(aid)
+    return _detail(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bestaetigung-aufheben")
+def post_unconfirm(h, body, q, aid):
+    audits.unconfirm(aid)
+    return _detail(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/quellen")
+def post_sources(h, body, q, aid):
+    audits.get_audit(aid)
+    files = body.get("dateien", [])
+    allc, notes = [], []
+    fdefs = config.field_defs()
+    for f in files:
+        data = base64.b64decode(f.get("daten", ""))
+        if len(data) > MAX_UPLOAD:
+            notes.append(f"{f.get('name')}: Datei zu groß.")
+            continue
+        c, n = extract.extract(f.get("name", "Datei"), data, fdefs)
+        allc.extend(c)
+        notes.extend(n)
+    res = audits.apply_candidates(aid, allc, notes)
+    res["audit"] = _detail(aid)
+    res["kandidaten"] = allc
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/quelle-waehlen")
+def post_choose(h, body, q, aid):
+    audits.choose_candidate(aid, body["feld"], body.get("wert", ""), body.get("datei", ""), body.get("fundstelle", ""))
+    return _detail(aid)
+
+
+# ------------------------------------------------------------------ Vorlagen & Dokumente
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/vorlagen")
+def get_templates(h, body, q, aid):
+    return audits.templates_for_audit(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/auswahl")
+def put_selection(h, body, q, aid):
+    audits.set_selection(aid, body["rel_path"], bool(body.get("ausgewaehlt")))
+    return audits.templates_for_audit(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/anlegen")
+def post_create(h, body, q, aid):
+    return audits.create_audit_folder(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente-hinzufuegen")
+def post_add_docs(h, body, q, aid):
+    res = audits.copy_templates(aid, body.get("rel_paths", []), body.get("konflikt_aktionen"))
+    audits.write_snapshot(aid)
+    return res
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dokumente")
+def get_docs(h, body, q, aid):
+    a = audits.get_audit(aid)
+    docs = audits.scan_audit_folder(aid)
+    return {"ordner": a["folder"], "dokumente": docs, "pruefungen": audits.list_pending(aid)}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/sync")
+def post_sync(h, body, q, aid):
+    res = audits.sync_all(aid)
+    res["dokumente_liste"] = audits.list_documents(aid)
+    res["pruefungen"] = audits.list_pending(aid)
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/verwalten")
+def post_manage(h, body, q, aid, did):
+    return audits.manage_document(aid, int(did))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/sync")
+def post_sync_doc(h, body, q, aid, did):
+    return audits.sync_document(aid, int(did), force=True)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/oeffnen")
+def post_open(h, body, q, aid, did):
+    return {"ergebnis": audits.open_document(aid, int(did))}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/ordner-oeffnen")
+def post_open_folder(h, body, q, aid):
+    a = audits.get_audit(aid)
+    if not a["folder"]:
+        raise audits.Fehler("Noch kein Auditordner angelegt.", 409)
+    return {"ergebnis": audits.open_path(Path(a["folder"]))}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/pruefungen/(?P<pid>\d+)")
+def post_resolve(h, body, q, aid, pid):
+    res = audits.resolve_pending(aid, int(pid), body.get("aktion", ""))
+    res["audit"] = _detail(aid)
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bericht")
+def post_report(h, body, q, aid):
+    return report.build_report(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/nk-formulare")
+def post_nk(h, body, q, aid):
+    return report.build_nk_forms(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/protokoll")
+def get_log(h, body, q, aid):
+    audits.get_audit(aid)
+    rows = db.conn().execute("SELECT ts, action, detail FROM changelog WHERE audit_id=? ORDER BY id DESC LIMIT 300",
+                             (aid,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------------------ Einträge der Auditdokumentation
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/eintraege")
+def get_items(h, body, q, aid):
+    audits.get_audit(aid)
+    kind = q.get("art", [""])[0]
+    if kind not in ITEM_KINDS:
+        raise audits.Fehler("Unbekannte Art.")
+    return report.items(aid, kind)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eintraege")
+def post_item(h, body, q, aid):
+    audits.get_audit(aid)
+    kind = body.get("art")
+    if kind not in ITEM_KINDS:
+        raise audits.Fehler("Unbekannte Art.")
+    data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
+    with db.tx() as con:
+        pos = con.execute("SELECT COALESCE(MAX(position),0)+1 FROM items WHERE audit_id=? AND kind=?", (aid, kind)).fetchone()[0]
+        cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                          (aid, kind, db.j(data), pos, db.now(), db.now()))
+        con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
+        db.log(con, aid, f"Eintrag angelegt ({kind})")
+    audits.write_snapshot(aid)
+    return {"id": cur.lastrowid}
+
+
+def _item(aid, iid):
+    r = db.conn().execute("SELECT * FROM items WHERE id=? AND audit_id=?", (iid, aid)).fetchone()
+    if not r:
+        raise audits.Fehler("Eintrag gehört nicht zu diesem Audit oder existiert nicht.", 404)
+    return r
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
+def put_item(h, body, q, aid, iid):
+    _item(aid, int(iid))
+    data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
+    with db.tx() as con:
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(data), db.now(), int(iid), aid))
+        con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
+    audits.write_snapshot(aid)
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
+def delete_item(h, body, q, aid, iid):
+    r = _item(aid, int(iid))
+    with db.tx() as con:
+        con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (int(iid), aid))
+        db.log(con, aid, f"Eintrag gelöscht ({r['kind']})", r["data"][:300])
+    audits.write_snapshot(aid)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Auditmanager"
+
+    def log_message(self, fmt, *args):  # ruhig
+        pass
+
+    def _host_ok(self) -> bool:
+        host = (self.headers.get("Host") or "").split(":")[0]
+        return host in ("127.0.0.1", "localhost")
+
+    def _send(self, status, payload, ctype="application/json; charset=utf-8"):
+        data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False, default=str).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _handle(self, method):
+        if not self._host_ok():
+            return self._send(403, {"fehler": "Nur lokaler Zugriff erlaubt."})
+        url = urlparse(self.path)
+        if not url.path.startswith("/api/"):
+            if method != "GET":
+                return self._send(405, {"fehler": "Nicht erlaubt"})
+            return self._static(url.path)
+        if method != "GET" and self.headers.get("X-Auditmanager") != "1":
+            return self._send(403, {"fehler": "Anfrage abgelehnt."})
+        body = {}
+        if method in ("POST", "PUT"):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_UPLOAD * 2:
+                return self._send(413, {"fehler": "Anfrage zu groß."})
+            raw = self.rfile.read(n) if n else b""
+            try:
+                body = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                return self._send(400, {"fehler": "Ungültige Anfrage."})
+        q = parse_qs(url.query)
+        for m, pat, fn in routes:
+            if m != method:
+                continue
+            mt = pat.match(url.path)
+            if mt:
+                try:
+                    return self._send(200, fn(self, body, q, **mt.groupdict()))
+                except audits.Fehler as e:
+                    return self._send(e.status, {"fehler": str(e), "details": e.details})
+                except Exception as e:
+                    traceback.print_exc()
+                    return self._send(500, {"fehler": f"Interner Fehler: {e}"})
+        return self._send(404, {"fehler": "Nicht gefunden."})
+
+    def _static(self, path):
+        if path in ("", "/"):
+            path = "/index.html"
+        p = (STATIC / path.lstrip("/")).resolve()
+        if not str(p).startswith(str(STATIC.resolve())) or not p.is_file():
+            return self._send(404, b"Nicht gefunden", "text/plain; charset=utf-8")
+        ctype = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+        if p.suffix == ".webmanifest":
+            ctype = "application/manifest+json"
+        if ctype.startswith("text/") or ctype in ("application/javascript",):
+            ctype += "; charset=utf-8"
+        return self._send(200, p.read_bytes(), ctype)
+
+    def do_GET(self):
+        self._handle("GET")
+
+    def do_POST(self):
+        self._handle("POST")
+
+    def do_PUT(self):
+        self._handle("PUT")
+
+    def do_DELETE(self):
+        self._handle("DELETE")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Auditmanager – lokaler Server")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--kein-browser", action="store_true", help="Browser nicht automatisch öffnen")
+    args = ap.parse_args()
+    db.init()
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    except OSError:
+        # Läuft schon: nur Browser öffnen
+        print(f"Auditmanager läuft bereits auf http://127.0.0.1:{args.port}")
+        if not args.kein_browser:
+            webbrowser.open(f"http://127.0.0.1:{args.port}/")
+        return
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"Auditmanager läuft: {url}  (Datenordner: {config.data_dir()})")
+    if not args.kein_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,106 @@
+"""Erzeugt kleine Testvorlagen im Stil der vorhandenen Formulare (Legacy-Formularfelder,
+DOCVARIABLE-Kopfzeile), damit die Tests ohne die echten Vorlagen laufen."""
+from pathlib import Path
+
+from docx import Document
+from docx.oxml import parse_xml
+
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+
+def _formtext(name, value="", fmt_type=None, fmt=None):
+    ti = "<w:textInput>"
+    if fmt_type:
+        ti += f'<w:type w:val="{fmt_type}"/>'
+    if fmt:
+        ti += f'<w:format w:val="{fmt}"/>'
+    ti += "</w:textInput>"
+    shown = value or " " * 5
+    return [
+        f'<w:r {W}><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{name}"/><w:enabled/>'
+        f'<w:calcOnExit w:val="0"/>{ti}</w:ffData></w:fldChar></w:r>',
+        f'<w:r {W}><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="separate"/></w:r>',
+        f'<w:r {W}><w:t xml:space="preserve">{shown}</w:t></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="end"/></w:r>',
+    ]
+
+
+def _dropdown(name, entries):
+    le = "".join(f'<w:listEntry w:val="{e}"/>' for e in entries)
+    return [
+        f'<w:r {W}><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{name}"/><w:enabled/>'
+        f'<w:calcOnExit w:val="0"/><w:ddList>{le}</w:ddList></w:ffData></w:fldChar></w:r>',
+        f'<w:r {W}><w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="separate"/></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="end"/></w:r>',
+    ]
+
+
+def _checkbox(name):
+    return [
+        f'<w:r {W}><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{name}"/><w:enabled/>'
+        f'<w:calcOnExit w:val="0"/><w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox></w:ffData></w:fldChar></w:r>',
+        f'<w:r {W}><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="separate"/></w:r>',
+        f'<w:r {W}><w:fldChar w:fldCharType="end"/></w:r>',
+    ]
+
+
+def _para(doc, label, runs):
+    p = doc.add_paragraph(label + ": ")
+    for r in runs:
+        p._p.append(parse_xml(r))
+
+
+def stammdatenblatt(path: Path):
+    doc = Document()
+    hdr = doc.sections[0].header
+    hp = hdr.paragraphs[0]
+    hp.text = "Organisation: "
+    hp._p.append(parse_xml(f'<w:fldSimple {W} w:instr=" DOCVARIABLE Organisation \\* MERGEFORMAT "><w:r><w:t>Leer</w:t></w:r></w:fldSimple>'))
+    hp.add_run("  Audits (ZA): ")
+    hp._p.append(parse_xml(f'<w:fldSimple {W} w:instr=" DOCVARIABLE ZAListe \\* MERGEFORMAT "><w:r><w:t>Leer</w:t></w:r></w:fldSimple>'))
+    doc.add_paragraph("Stammdatenblatt (Testvorlage)")
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Straße", _formtext("Strasse"))
+    _para(doc, "Land", _formtext("Land", "Deutschland"))
+    _para(doc, "Von", _formtext("Von", "", "date", "yyyy-MM-dd"))
+    _para(doc, "Bis", _formtext("Bis", "", "date", "yyyy-MM-dd"))
+    _para(doc, "Standard", _dropdown("Standard1", ["---", "ISO 9001", "ISO 14001"]))
+    _para(doc, "Auditart", _dropdown("Auditart1", ["---", "Voraudit", "Zertifizierungsaudit", "1. Überwachungsaudit"]))
+    _para(doc, "Stichprobe Nein", _checkbox("StichprobeAnwNein"))
+    _para(doc, "Stichprobe Ja", _checkbox("StichprobeAnwJa"))
+    _para(doc, "Mitarbeiter", _formtext("Mitarbeiter", "0", "number", "0"))
+    _para(doc, "Auditleiter", _formtext("Auditleiter"))
+    s = doc.settings.element
+    s.append(parse_xml(f'<w:docVars {W}><w:docVar w:name="Organisation" w:val="Leer"/><w:docVar w:name="ZAListe" w:val="Leer"/></w:docVars>'))
+    doc.save(path)
+
+
+def notizen_englisch(path: Path):
+    """Englische Variante: Auswahllisten mit anderen Texten in gleicher Reihenfolge."""
+    doc = Document()
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Audit type", _dropdown("Auditart1", ["---", "Preaudit", "Certification audit", "1. Surveillance audit",
+                                                    "2. Surveillance audit", "3. Surveillance audit", "4. Surveillance audit",
+                                                    "5. Surveillance audit", "Re-certification audit", "Special audit",
+                                                    "Extension audit", "Follow-up audit", "Transfer audit", "Short-notice audit"]))
+    _para(doc, "Auditor", _formtext("Auditor"))
+    doc.save(path)
+
+
+def ohne_kopfzeile(path: Path):
+    doc = Document()
+    doc.add_paragraph("Anlage ohne Kopfzeile. Organisation laut Platzhalter: {{Organisation}}.")
+    doc.save(path)
+
+
+def anlage_mit_leerer_kopftabelle(path: Path):
+    doc = Document()
+    hdr = doc.sections[0].header
+    t = hdr.add_table(rows=2, cols=2, width=doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin)
+    t.cell(0, 0).text = "Organisation"
+    t.cell(1, 0).text = "Audits (ZA)"
+    doc.add_paragraph("Betriebsstätten")
+    doc.save(path)

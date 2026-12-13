@@ -1,0 +1,187 @@
+"""SQLite-Datenhaltung. Jede auditbezogene Tabelle trägt audit_id als Pflichtfeld,
+alle Abfragen filtern darüber – Daten verschiedener Audits werden nie vermischt."""
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import threading
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, date
+from pathlib import Path
+
+from . import config
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS audits (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    phase TEXT NOT NULL DEFAULT 'entwurf',      -- entwurf | bestaetigt | angelegt
+    status TEXT NOT NULL DEFAULT 'Entwurf',     -- Bearbeitungsstatus (Liste)
+    stammdaten TEXT NOT NULL DEFAULT '{}',
+    quellen TEXT NOT NULL DEFAULT '{}',         -- feld -> {datei, fundstelle, wert}
+    kandidaten TEXT NOT NULL DEFAULT '[]',      -- ausgelesene Werte aus Quelldokumenten
+    confirmed_at TEXT,
+    confirmed_hash TEXT,
+    folder TEXT,
+    archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS selections (
+    audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+    rel_path TEXT NOT NULL,                     -- relativ zum Vorlagenordner
+    selected INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'ausgewählt',  -- ausgewählt | übernommen | konflikt | übersprungen
+    target_rel TEXT,                            -- relativ zum Auditordner
+    copied_at TEXT,
+    source_mtime REAL,
+    source_hash TEXT,
+    message TEXT,
+    PRIMARY KEY (audit_id, rel_path)
+);
+CREATE TABLE IF NOT EXISTS documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+    rel_path TEXT NOT NULL,
+    origin TEXT NOT NULL,                       -- vorlage | nachtrag | bericht | extern
+    managed INTEGER NOT NULL DEFAULT 1,
+    last_sync TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'neu',
+    sync_message TEXT,
+    last_written TEXT NOT NULL DEFAULT '{}',    -- feld -> zuletzt von der App geschriebener Wert
+    file_mtime REAL,
+    file_hash TEXT,
+    UNIQUE (audit_id, rel_path)
+);
+CREATE TABLE IF NOT EXISTS items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_items_audit ON items(audit_id, kind);
+CREATE TABLE IF NOT EXISTS pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    field TEXT NOT NULL,
+    kind TEXT NOT NULL,                         -- word_aenderung | konflikt
+    doc_value TEXT,
+    app_value TEXT,
+    last_written TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolution TEXT
+);
+CREATE TABLE IF NOT EXISTS changelog (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id TEXT NOT NULL REFERENCES audits(id) ON DELETE CASCADE,
+    ts TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT
+);
+"""
+
+_local = threading.local()
+_write_lock = threading.RLock()
+
+
+def db_path() -> Path:
+    return config.data_dir() / "auditmanager.db"
+
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def conn() -> sqlite3.Connection:
+    c = getattr(_local, "conn", None)
+    path = str(db_path())
+    if c is None or getattr(_local, "path", None) != path:
+        c = sqlite3.connect(path, timeout=30)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys = ON")
+        c.execute("PRAGMA journal_mode = WAL")
+        _local.conn = c
+        _local.path = path
+    return c
+
+
+def init() -> None:
+    c = conn()
+    c.executescript(SCHEMA)
+    c.commit()
+    backup_db()
+
+
+def backup_db() -> None:
+    """Einmal täglich eine Kopie der Datenbank sichern (max. 30 Stück)."""
+    src = db_path()
+    if not src.exists():
+        return
+    bdir = config.data_dir() / "sicherungen" / "datenbank"
+    bdir.mkdir(parents=True, exist_ok=True)
+    target = bdir / f"auditmanager_{date.today().isoformat()}.db"
+    if not target.exists():
+        b = sqlite3.connect(str(target))
+        with b:
+            conn().backup(b)
+        b.close()
+    old = sorted(bdir.glob("auditmanager_*.db"))
+    for p in old[:-30]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+@contextmanager
+def tx():
+    with _write_lock:
+        c = conn()
+        try:
+            yield c
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+
+
+def j(v) -> str:
+    return json.dumps(v, ensure_ascii=False)
+
+
+def pj(s, default=None):
+    if s is None:
+        return default
+    try:
+        return json.loads(s)
+    except (TypeError, json.JSONDecodeError):
+        return default
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def log(c: sqlite3.Connection, audit_id: str, action: str, detail: str = "") -> None:
+    c.execute("INSERT INTO changelog(audit_id, ts, action, detail) VALUES (?,?,?,?)",
+              (audit_id, now(), action, detail))
+
+
+def audit_row(audit_id: str) -> sqlite3.Row | None:
+    return conn().execute("SELECT * FROM audits WHERE id=?", (audit_id,)).fetchone()
+
+
+def audit_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    d["stammdaten"] = pj(d["stammdaten"], {})
+    d["quellen"] = pj(d["quellen"], {})
+    d["kandidaten"] = pj(d["kandidaten"], [])
+    d["archived"] = bool(d["archived"])
+    return d

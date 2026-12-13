@@ -1,0 +1,711 @@
+"use strict";
+/* Auditmanager – Bedienoberfläche (ohne externe Bibliotheken). */
+
+const S = { cfg: null, audit: null, tab: "stammdaten", syncTimer: null, letzteSync: null, auditListe: [] };
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const app = () => $("#app");
+
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function deDatum(iso) {
+  if (!iso) return "";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : String(iso);
+}
+/* Deutsches Datum (TT.MM.JJJJ) -> ISO; null bei ungültiger Eingabe, "" bei leerer Eingabe */
+function isoAusDe(s) {
+  s = String(s || "").trim();
+  if (!s) return "";
+  let m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2}|\d{4})$/);
+  if (m) {
+    let j = +m[3]; if (j < 100) j += 2000;
+    const d = new Date(j, +m[2] - 1, +m[1]);
+    if (d.getMonth() !== +m[2] - 1) return null;
+    return `${j}-${String(+m[2]).padStart(2, "0")}-${String(+m[1]).padStart(2, "0")}`;
+  }
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? s : null;
+}
+function datumInput(attr, v) {
+  return `<input ${attr} data-datum="1" value="${esc(deDatum(v))}" placeholder="TT.MM.JJJJ" inputmode="numeric" autocomplete="off">`;
+}
+function deZeit(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
+}
+function toast(msg, err = false, ms = 3500) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (err ? " err" : ""); t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), ms);
+}
+
+async function api(method, url, body) {
+  const opt = { method, headers: { "X-Auditmanager": "1" } };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(data.fehler || `Fehler ${r.status}`);
+    e.details = data.details; e.status = r.status;
+    throw e;
+  }
+  return data;
+}
+async function tryApi(method, url, body, okMsg) {
+  try {
+    const r = await api(method, url, body);
+    if (okMsg) toast(okMsg);
+    return r;
+  } catch (e) {
+    toast(e.message, true, 6000);
+    throw e;
+  }
+}
+
+const felder = () => S.cfg.felder;
+const feldMap = () => Object.fromEntries(felder().map(f => [f.key, f]));
+const istPflicht = k => S.cfg.pflichtfelder.includes(k);
+
+/* ================================================================ Routing */
+window.addEventListener("hashchange", route);
+$("#btn-overview").onclick = () => (location.hash = "#/");
+$("#btn-settings").onclick = () => einstellungen();
+$("#audit-switch").onchange = e => { if (e.target.value) location.hash = `#/audit/${e.target.value}/${S.tab || "stammdaten"}`; };
+
+async function start() {
+  S.cfg = await api("GET", "/api/config");
+  route();
+}
+
+async function route() {
+  stopSync();
+  const h = location.hash.replace(/^#\/?/, "").split("/");
+  await ladeAuditListe();
+  if (h[0] === "audit" && h[1]) {
+    try {
+      S.audit = await api("GET", `/api/audits/${h[1]}`);
+    } catch (e) { toast(e.message, true); location.hash = "#/"; return; }
+    localStorage.setItem("letztesAudit", S.audit.id);
+    S.tab = h[2] || (S.audit.phase === "angelegt" ? "dokumente" : "stammdaten");
+    zeigeAktiv();
+    renderAudit();
+    if (S.audit.phase === "angelegt") startSync();
+  } else {
+    S.audit = null;
+    zeigeAktiv();
+    renderUebersicht();
+  }
+}
+
+async function ladeAuditListe() {
+  S.auditListe = await api("GET", "/api/audits");
+  const sel = $("#audit-switch");
+  sel.innerHTML = `<option value="">Audit wechseln …</option>` + S.auditListe.map(a =>
+    `<option value="${a.id}">${esc(a.organisation || "(ohne Organisation)")} – ${esc(a.auditname || "Entwurf")}</option>`).join("");
+}
+
+function zeigeAktiv() {
+  const el = $("#active-audit");
+  const sel = $("#audit-switch");
+  if (!S.audit) { el.hidden = true; sel.value = ""; return; }
+  const sd = S.audit.stammdaten;
+  el.hidden = false;
+  el.innerHTML = `Aktives Audit: <b>${esc(sd.Organisation || "(ohne Organisation)")}</b> · ${esc(sd.Auditname || "Entwurf")}`
+    + (sd.Von ? ` · ${deDatum(sd.Von)}–${deDatum(sd.Bis)}` : "") + ` · <span class="badge">${esc(S.audit.status)}</span>`;
+  sel.value = S.audit.id;
+  document.title = `${sd.Organisation || "Entwurf"} – Auditmanager`;
+}
+
+/* ================================================================ Übersicht */
+async function renderUebersicht(filter = {}) {
+  document.title = "Auditmanager";
+  const status = S.cfg.listen.auditstatus;
+  app().innerHTML = `
+  <h1>Auditübersicht</h1>
+  <div class="start-aktionen">
+    <div class="card"><h2>Neues Audit anlegen</h2>
+      <p class="muted">Legt einen Entwurf an. Zuerst füllst du das Audit-Stammdatenblatt aus und wählst die Dokumente –
+      der Auditordner entsteht erst nach Prüfung und Bestätigung.</p>
+      <button id="neu">Neues Audit anlegen</button></div>
+    <div class="card"><h2>Bestehendes Audit öffnen</h2>
+      <p class="muted">Audit in der Liste unten anklicken. Der gespeicherte Arbeitsstand wird geladen; es wird nichts neu angelegt oder kopiert.</p>
+      ${localStorage.getItem("letztesAudit") && S.auditListe.find(a => a.id === localStorage.getItem("letztesAudit"))
+        ? `<button class="sekundaer" id="zuletzt">Zuletzt bearbeitetes Audit öffnen</button>` : ""}</div>
+  </div>
+  <div class="card">
+    <div class="row">
+      <input id="suche" placeholder="Suchen: Organisation, Auditname, Standard, Auditnummer …" style="flex:2" value="${esc(filter.suche || "")}">
+      <select id="status" style="flex:1"><option value="">Alle Status</option>${status.map(s => `<option ${filter.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <label class="row" style="gap:6px;flex:0 0 auto"><input type="checkbox" id="archiv" ${filter.archiv ? "checked" : ""}> Archiv</label>
+    </div>
+    <div id="liste" style="margin-top:12px"></div>
+  </div>`;
+  $("#neu").onclick = async () => {
+    const a = await tryApi("POST", "/api/audits");
+    location.hash = `#/audit/${a.id}/stammdaten`;
+  };
+  if ($("#zuletzt")) $("#zuletzt").onclick = () => (location.hash = `#/audit/${localStorage.getItem("letztesAudit")}`);
+  const lade = async () => {
+    const q = new URLSearchParams({ suche: $("#suche").value, status: $("#status").value, archiv: $("#archiv").checked ? "1" : "0" });
+    const liste = await api("GET", "/api/audits?" + q);
+    $("#liste").innerHTML = liste.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
+      <th>Standard</th><th>Auditnr. (ZA)</th><th>Status</th><th>Zuletzt bearbeitet</th></tr></thead><tbody>
+      ${liste.map(a => `<tr class="klickbar" data-id="${a.id}">
+        <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
+        <td>${a.von ? deDatum(a.von) + " – " + deDatum(a.bis) : ""}</td><td>${esc(a.standard === "---" ? "" : a.standard)}</td>
+        <td>${esc(a.za)}</td>
+        <td><span class="badge ${a.phase === "angelegt" ? "ok" : "warn"}">${esc(a.status)}</span>
+          ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
+        <td class="muted">${deZeit(a.updated_at)}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="leer">Keine Audits gefunden.</div>`;
+    $$("#liste tr[data-id]").forEach(tr => (tr.onclick = () => (location.hash = `#/audit/${tr.dataset.id}`)));
+  };
+  let t;
+  $("#suche").oninput = () => { clearTimeout(t); t = setTimeout(lade, 200); };
+  $("#status").onchange = lade; $("#archiv").onchange = lade;
+  lade();
+}
+
+/* ================================================================ Auditansicht */
+const TABS = [
+  ["stammdaten", "Stammdatenblatt"], ["dokumente", "Dokumente & Synchronisierung"], ["kontakt", "Ansprechpartner"],
+  ["notiz", "Notizen & Protokolle"], ["pruefbereich", "Prüfbereiche & Checkliste"], ["nachweis", "Nachweise"],
+  ["feststellung", "Feststellungen"], ["massnahme", "Maßnahmen"], ["ergebnis", "Ergebnis & Bericht"], ["protokoll", "Änderungsprotokoll"],
+];
+
+function renderAudit() {
+  const a = S.audit;
+  const angelegt = a.phase === "angelegt";
+  const p = a.pruefung;
+  const steps = [
+    ["1. Stammdaten erfassen", p.vollstaendig || a.phase !== "entwurf"],
+    ["2. Dokumente auswählen", a.phase !== "entwurf" || !p.warnungen.some(w => w.text.includes("keine Dokumente"))],
+    ["3. Prüfen & bestätigen", a.phase !== "entwurf"],
+    ["4. Auditordner anlegen", angelegt],
+  ];
+  const cur = steps.findIndex(s => !s[1]);
+  app().innerHTML = `
+    ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
+    <nav class="tabs">${TABS.map(([k, l]) => {
+      const dis = k === "dokumente" && !angelegt;
+      const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err">${a.offene_pruefungen}</span>` : "";
+      return dis ? "" : `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}">${l}${badge}</a>`;
+    }).join("")}</nav>
+    <div id="syncleiste" class="syncleiste"></div>
+    <div id="tab"></div>`;
+  const t = $("#tab");
+  ({ stammdaten: tabStammdaten, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+    || (() => tabEintraege(S.tab)))(t);
+  zeigeSyncLeiste();
+}
+
+/* ---------------------------------------------------------------- Stammdatenblatt */
+function feldHtml(f, sd, quellen, pruefung) {
+  const v = sd[f.key] ?? "";
+  const fehlt = pruefung.fehlend.some(x => x.feld === f.key) || pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
+  const q = quellen[f.key];
+  const cls = ["feld", istPflicht(f.key) ? "pflicht" : "", fehlt ? "fehlt" : "", q && q.konflikt ? "konflikt" : "",
+    f.typ === "textarea" ? "breit" : ""].join(" ");
+  let input;
+  const id = `f_${f.key}`;
+  if (f.typ === "auswahl" || f.typ === "optionsgruppe") {
+    const opts = f.optionen || [];
+    const frei = f.frei && v && !opts.includes(v);
+    input = `<select id="${id}" data-k="${f.key}"><option value=""></option>${opts.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}
+      ${frei ? `<option selected>${esc(v)}</option>` : ""}${f.frei ? `<option value="__frei">Anderer Wert …</option>` : ""}</select>`;
+  } else if (f.typ === "checkbox") {
+    input = `<label class="row" style="gap:6px;color:var(--text);font-size:14px"><input type="checkbox" id="${id}" data-k="${f.key}" ${v ? "checked" : ""}> ja</label>`;
+  } else if (f.typ === "datum") {
+    input = datumInput(`id="${id}" data-k="${f.key}"`, v);
+  } else if (f.typ === "textarea") {
+    input = `<textarea id="${id}" data-k="${f.key}">${esc(v)}</textarea>`;
+  } else {
+    input = `<input id="${id}" data-k="${f.key}" value="${esc(v)}" ${f.typ === "zahl" ? 'inputmode="decimal"' : ""}>`;
+  }
+  let qh = "";
+  if (q && !q.konflikt && q.datei) {
+    qh = q.manuell ? `<div class="quelle manuell">manuell geändert (ursprünglich aus ${esc(q.datei)})</div>`
+      : `<div class="quelle">übernommen aus <b>${esc(q.datei)}</b>${q.fundstelle ? ", " + esc(q.fundstelle) : ""}</div>`;
+  }
+  if (q && q.konflikt) {
+    qh = `<div class="konfliktbox"><b>Widersprüchliche Angaben – bitte gültigen Wert wählen:</b>
+      ${(q.alternativen || []).map((c, i) => `<label><input type="radio" name="k_${f.key}" data-wahl="${f.key}" data-i="${i}">
+        „${esc(f.typ === "datum" ? deDatum(c.wert) : c.wert)}“ <span class="muted">– ${esc(c.datei)}${c.fundstelle ? ", " + esc(c.fundstelle) : ""}</span></label>`).join("")}
+      <div class="muted">oder oben einen anderen Wert eintragen.</div></div>`;
+  }
+  const hilfe = f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : "";
+  return `<div class="${cls}" id="wrap_${f.key}"><label for="${id}">${esc(f.label)}</label>${input}${hilfe}${qh}</div>`;
+}
+
+function tabStammdaten(t) {
+  const a = S.audit, sd = a.stammdaten, p = a.pruefung, angelegt = a.phase === "angelegt";
+  const gruppen = {};
+  felder().forEach(f => (gruppen[f.gruppe] ||= []).push(f));
+  const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
+  t.innerHTML = `
+    ${!angelegt ? `<div class="card"><div class="row"><div><h3 style="margin:0">Aus Quelldokumenten vorbefüllen</h3>
+      <div class="muted klein">Kalkulation, Beauftragung, Kundeninformation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
+      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.</div></div>
+      <span class="spacer"></span><label class="btn sekundaer" style="border:1px solid var(--blau)">Dateien auswählen …
+      <input type="file" id="quellen" multiple hidden accept=".docx,.docm,.xlsx,.xlsm,.pdf,.txt,.csv"></label></div>
+      <div id="quellen-ergebnis"></div></div>` : `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>`}
+    ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
+       ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
+       <div class="grid">${fs.map(f => feldHtml(f, sd, a.quellen, p)).join("")}</div></details>`).join("")}
+    ${!angelegt ? `<h2>Dokumente für dieses Audit auswählen</h2><div class="card" id="vorlagen"><div class="leer">Vorlagen werden gelesen …</div></div>` : ""}
+    <h2>Vollständigkeit</h2><div class="card" id="pruefung"></div>
+    <div class="sticky-aktionen" id="aktionen"></div>`;
+  // Eingaben speichern (sofort beim Verlassen des Feldes)
+  $$("[data-k]", t).forEach(el => {
+    el.addEventListener("change", async () => {
+      let v = el.type === "checkbox" ? el.checked : el.value;
+      if (el.dataset.datum) {
+        const iso = isoAusDe(v);
+        if (iso === null) { toast("Bitte Datum als TT.MM.JJJJ eingeben.", true); el.focus(); return; }
+        v = iso; el.value = deDatum(iso);
+      }
+      if (v === "__frei") {
+        v = prompt("Wert eingeben:") || "";
+        if (!v) { el.value = sd[el.dataset.k] || ""; return; }
+      }
+      await speichereFelder({ [el.dataset.k]: v });
+    });
+  });
+  $$("[data-wahl]", t).forEach(el => el.addEventListener("change", async () => {
+    const k = el.dataset.wahl, c = a.quellen[k].alternativen[+el.dataset.i];
+    S.audit = await tryApi("POST", `/api/audits/${a.id}/quelle-waehlen`, { feld: k, wert: c.wert, datei: c.datei, fundstelle: c.fundstelle });
+    renderAudit();
+  }));
+  if ($("#quellen")) $("#quellen").onchange = e => quellenEinlesen(e.target.files);
+  if (!angelegt) ladeVorlagen($("#vorlagen"), false);
+  renderPruefung();
+}
+
+async function speichereFelder(werte) {
+  const a = S.audit;
+  try {
+    const neu = await api("PUT", `/api/audits/${a.id}/stammdaten`, { werte });
+    const vorher = a.phase;
+    S.audit = neu;
+    zeigeAktiv();
+    if (neu.sync) {
+      const n = neu.sync.dokumente.filter(d => d.aenderungen && d.aenderungen.length).length;
+      S.letzteSync = neu.sync.zeit;
+      toast(`Gespeichert. ${n} Dokument(e) aktualisiert.`);
+    } else toast("Gespeichert.", false, 1500);
+    if (vorher === "bestaetigt" && neu.phase === "entwurf") toast("Stammdaten geändert – Bestätigung aufgehoben. Bitte erneut prüfen und bestätigen.", false, 6000);
+    // Markierungen aktualisieren, ohne die Seite neu aufzubauen (Fokus bleibt erhalten)
+    felder().forEach(f => {
+      const w = $(`#wrap_${f.key}`); if (!w) return;
+      const fehlt = neu.pruefung.fehlend.some(x => x.feld === f.key) || neu.pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
+      w.classList.toggle("fehlt", fehlt);
+    });
+    const vorschlag = $("#f_Auditname");
+    if (vorschlag && !neu.stammdaten.Auditname && neu.vorschlag_auditname) vorschlag.placeholder = "Vorschlag: " + neu.vorschlag_auditname;
+    renderPruefung();
+    zeigeSyncLeiste();
+  } catch (e) {
+    toast(e.message, true, 6000);
+    renderAudit();
+  }
+}
+
+async function quellenEinlesen(files) {
+  const dateien = [];
+  for (const f of files) {
+    const buf = await f.arrayBuffer();
+    let bin = ""; const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    dateien.push({ name: f.name, daten: btoa(bin) });
+  }
+  const r = await tryApi("POST", `/api/audits/${S.audit.id}/quellen`, { dateien });
+  S.audit = r.audit;
+  renderAudit();
+  const fm = feldMap();
+  $("#quellen-ergebnis").innerHTML = `<div class="hinweis ${r.konflikte.length ? "warn" : "ok"}">
+    ${r.uebernommen.length} Angabe(n) übernommen${r.uebernommen.length ? ": " + r.uebernommen.map(k => esc(fm[k]?.label || k)).join(", ") : ""}.
+    ${r.konflikte.length ? `<br><b>${r.konflikte.length} widersprüchliche Angabe(n)</b> – bitte bei den markierten Feldern den gültigen Wert wählen: ${r.konflikte.map(k => esc(fm[k]?.label || k)).join(", ")}` : ""}
+    ${r.hinweise.length ? `<ul>${r.hinweise.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}</div>`;
+}
+
+function renderPruefung() {
+  const a = S.audit, p = a.pruefung, el = $("#pruefung"), akt = $("#aktionen");
+  if (!el) return;
+  const fm = feldMap();
+  el.innerHTML = `
+    ${p.vollstaendig ? `<div class="hinweis ok">Alle Pflichtangaben sind vorhanden und es gibt keine widersprüchlichen Angaben.</div>` : ""}
+    ${p.fehlend.length ? `<div class="hinweis err"><b>Fehlende Pflichtangaben (${p.fehlend.length}):</b>
+       <ul>${p.fehlend.map(f => `<li><a href="#" data-goto="${f.feld}">${esc(f.label)}</a> <span class="muted">(${esc(f.gruppe)})</span></li>`).join("")}</ul></div>` : ""}
+    ${p.fehler.length ? `<div class="hinweis err"><b>Zu klären:</b><ul>${p.fehler.map(f => `<li><a href="#" data-goto="${f.feld}">${esc(f.text)}</a></li>`).join("")}</ul></div>` : ""}
+    ${p.warnungen.length ? `<div class="hinweis warn"><b>Hinweise:</b><ul>${p.warnungen.map(f => `<li>${esc(f.text)}</li>`).join("")}</ul></div>` : ""}
+    <details class="klein muted"><summary>Warum sind diese Felder Pflicht?</summary><p>${esc(p.pflichtfelder_begruendung)}</p>
+      <p>Pflichtfelder: ${S.cfg.pflichtfelder.map(k => esc(fm[k]?.label || k)).join(", ")}. Anpassbar unter „Einstellungen“.</p></details>`;
+  $$("[data-goto]", el).forEach(x => x.onclick = ev => {
+    ev.preventDefault();
+    const w = $(`#wrap_${x.dataset.goto}`);
+    if (w) { w.closest("details").open = true; w.scrollIntoView({ block: "center" }); $("input,select,textarea", w)?.focus(); }
+  });
+  if (a.phase === "angelegt") {
+    akt.innerHTML = `<span class="muted">Auditordner: <span class="pfad">${esc(a.folder)}</span></span><span class="spacer"></span>
+      <button class="sekundaer" id="ordner">Ordner im Finder öffnen</button>`;
+    $("#ordner").onclick = () => tryApi("POST", `/api/audits/${a.id}/ordner-oeffnen`);
+    return;
+  }
+  const bestaetigt = a.phase === "bestaetigt";
+  akt.innerHTML = `
+    <span>${bestaetigt ? `<span class="badge ok">Stammdaten bestätigt am ${deZeit(a.confirmed_at)}</span>` :
+      p.vollstaendig ? `<span class="badge info">Bereit zur Bestätigung</span>` : `<span class="badge err">Noch nicht vollständig</span>`}</span>
+    <span class="spacer"></span>
+    <button class="ghost" id="loeschen" title="Entwurf verwerfen">Entwurf löschen</button>
+    ${bestaetigt ? `<button class="sekundaer" id="aufheben">Bestätigung aufheben</button>
+      <button id="anlegen">Audit anlegen – Ordner erstellen und Dokumente kopieren</button>`
+      : `<button id="bestaetigen" ${p.vollstaendig ? "" : "disabled"}>Stammdaten geprüft – bestätigen</button>`}`;
+  $("#loeschen").onclick = async () => {
+    if (!confirm("Diesen Entwurf wirklich löschen? Es wurden noch keine Dateien angelegt.")) return;
+    await tryApi("DELETE", `/api/audits/${a.id}`, undefined, "Entwurf gelöscht.");
+    location.hash = "#/";
+  };
+  if ($("#bestaetigen")) $("#bestaetigen").onclick = async () => {
+    S.audit = await tryApi("POST", `/api/audits/${a.id}/bestaetigen`, {}, "Stammdaten bestätigt.");
+    renderAudit(); zeigeAktiv();
+  };
+  if ($("#aufheben")) $("#aufheben").onclick = async () => {
+    S.audit = await tryApi("POST", `/api/audits/${a.id}/bestaetigung-aufheben`, {});
+    renderAudit(); zeigeAktiv();
+  };
+  if ($("#anlegen")) $("#anlegen").onclick = async () => {
+    const v = await api("GET", `/api/audits/${a.id}/vorlagen`);
+    const n = v.vorlagen.filter(x => x.ausgewaehlt).length;
+    if (!confirm(`Audit jetzt anlegen?\n\nDer Auditordner wird erstellt und ${n} ausgewählte(s) Dokument(e) werden kopiert und mit den Stammdaten befüllt. Die Vorlagen bleiben unverändert.`)) return;
+    const r = await tryApi("POST", `/api/audits/${a.id}/anlegen`, {});
+    let msg = `Audit angelegt:\n${r.ordner}\n${r.kopiert.length} Dokument(e) kopiert.`;
+    if (r.konflikte.length) msg += `\n${r.konflikte.length} Konflikt(e) – siehe „Dokumente“.`;
+    toast(msg, false, 8000);
+    location.hash = `#/audit/${a.id}/dokumente`;
+  };
+}
+
+/* ---------------------------------------------------------------- Vorlagenliste */
+async function ladeVorlagen(el, nachtrag) {
+  const a = S.audit;
+  let v;
+  try { v = await api("GET", `/api/audits/${a.id}/vorlagen`); } catch (e) { el.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const statusBadge = x => {
+    if (x.status === "übernommen") return `<span class="badge ok">übernommen ${x.kopiert_am ? deZeit(x.kopiert_am) : ""}</span>${x.neuere_fassung ? ` <span class="badge warn" title="Die Vorlage wurde nach der Übernahme geändert">neuere Vorlagenfassung</span>` : ""}`;
+    if (x.status === "konflikt") return `<span class="badge err" title="${esc(x.meldung || "")}">Konflikt</span>`;
+    if (x.status === "übersprungen") return `<span class="badge">übersprungen</span>`;
+    if (x.ausgewaehlt) return `<span class="badge info">${nachtrag ? "ausgewählt" : "wird beim Anlegen übernommen"}</span>`;
+    return `<span class="muted klein">nicht ausgewählt</span>`;
+  };
+  el.innerHTML = `
+    <div class="row"><div class="muted klein">Vorlagenordner: <span class="pfad">${esc(v.ordner)}</span>
+      ${S.cfg.vorlagen_unterordner_durchsuchen ? "(inkl. Unterordner)" : ""}</div><span class="spacer"></span>
+      <button class="sekundaer klein" id="vl-neu">Liste aktualisieren</button></div>
+    ${v.fehler ? `<div class="hinweis err">${esc(v.fehler)}</div>` : ""}
+    ${!nachtrag ? `<p class="muted klein">Kreuze jedes benötigte Dokument einzeln an. Die Auswahl kopiert noch nichts – kopiert wird erst beim Anlegen des Audits.</p>`
+      : `<p class="muted klein">Bereits übernommene Dokumente sind gekennzeichnet und werden nicht erneut kopiert.</p>`}
+    ${v.vorlagen.length ? `<table><thead><tr><th style="width:34px"></th><th>Dateiname</th><th>Speicherort</th><th>Typ</th><th>Befüllung</th><th>Übernahmestatus</th></tr></thead><tbody>
+      ${v.vorlagen.map(x => {
+        const fix = x.status === "übernommen";
+        const checked = nachtrag ? (fix || x.status === "konflikt") : x.ausgewaehlt;
+        return `<tr>
+        <td><input type="checkbox" data-rel="${esc(x.rel_path)}" ${checked ? "checked" : ""} ${fix ? "disabled" : ""}></td>
+        <td>${esc(x.name)}</td><td class="muted">${esc(x.ordner || "–")}</td><td>${esc(x.typ)}</td>
+        <td class="klein">${esc(x.unterstuetzung)}${x.felder ? ` <span class="muted">(${x.felder} Stammdatenfelder erkannt)</span>` : x.felder === 0 ? ` <span class="muted">(nur Kopfzeile)</span>` : ""}</td>
+        <td>${statusBadge(x)}${x.status === "konflikt" && nachtrag ? `<div class="klein" style="margin-top:4px">
+          <button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="ueberspringen">Vorhandene behalten</button>
+          <button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="neue_fassung">Zusätzlich als neue Fassung</button></div>` : ""}
+          ${fix && x.neuere_fassung && nachtrag ? `<div style="margin-top:4px"><button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="neue_fassung">Neue Fassung zusätzlich übernehmen</button></div>` : ""}</td></tr>`;
+      }).join("")}</tbody></table>` : `<div class="leer">Keine Dokumente im Vorlagenordner gefunden.</div>`}
+    ${v.nicht_mehr_vorhanden.length ? `<div class="hinweis warn">Nicht mehr im Vorlagenordner: ${v.nicht_mehr_vorhanden.map(x => esc(x.name)).join(", ")}</div>` : ""}
+    ${nachtrag ? `<div class="row" style="margin-top:10px"><span class="spacer"></span><button id="vl-kopieren">Ausgewählte Dokumente übernehmen</button></div>` : ""}`;
+  $("#vl-neu", el).onclick = () => ladeVorlagen(el, nachtrag);
+  if (!nachtrag) {
+    $$("input[data-rel]", el).forEach(cb => cb.onchange = async () => {
+      await tryApi("PUT", `/api/audits/${a.id}/auswahl`, { rel_path: cb.dataset.rel, ausgewaehlt: cb.checked });
+      S.audit = await api("GET", `/api/audits/${a.id}`);
+      ladeVorlagen(el, nachtrag); renderPruefung();
+    });
+  } else {
+    $("#vl-kopieren", el).onclick = async () => {
+      const rels = $$("input[data-rel]:checked:not(:disabled)", el).map(c => c.dataset.rel);
+      if (!rels.length) return toast("Bitte mindestens ein Dokument auswählen.", true);
+      const r = await tryApi("POST", `/api/audits/${a.id}/dokumente-hinzufuegen`, { rel_paths: rels });
+      zeigeKopierErgebnis(r);
+      tabDokumente($("#tab"));
+    };
+    $$("[data-konf]", el).forEach(b => b.onclick = async () => {
+      const r = await tryApi("POST", `/api/audits/${a.id}/dokumente-hinzufuegen`,
+        { rel_paths: [b.dataset.konf], konflikt_aktionen: { [b.dataset.konf]: b.dataset.akt } });
+      zeigeKopierErgebnis(r);
+      tabDokumente($("#tab"));
+    });
+  }
+}
+
+function zeigeKopierErgebnis(r) {
+  let m = `${r.kopiert.length} Dokument(e) übernommen und mit Stammdaten ergänzt.`;
+  if (r.uebersprungen.length) m += `\nÜbersprungen: ` + r.uebersprungen.map(u => `${u.rel_path} (${u.grund})`).join("; ");
+  if (r.konflikte.length) m += `\nKonflikte: ` + r.konflikte.map(k => k.text).join("; ") + "\nNichts wurde überschrieben – bitte in der Liste entscheiden.";
+  toast(m, r.konflikte.length > 0, 9000);
+}
+
+/* ---------------------------------------------------------------- Dokumente & Sync */
+const SYNC_BADGE = { "aktuell": "ok", "Prüfung erforderlich": "err", "nicht verwaltet": "", "nicht unterstützt": "warn", "fehlt": "err", "Fehler": "err", "neu": "info" };
+
+async function tabDokumente(t) {
+  const a = S.audit;
+  const d = await api("GET", `/api/audits/${a.id}/dokumente`);
+  const origin = { vorlage: "aus Vorlage", extern: "im Ordner abgelegt", nachweis: "Nachweis", arbeitsfassung: "Arbeitsfassung", bericht: "Auditdokumentation", "nk-formular": "NK-Formular" };
+  t.innerHTML = `
+    <div class="card"><div class="row"><div>Auditordner: <span class="pfad">${esc(d.ordner)}</span></div><span class="spacer"></span>
+      <button class="sekundaer" id="ordner">Im Finder öffnen</button><button id="sync">Jetzt synchronisieren</button></div></div>
+    ${d.pruefungen.length ? `<h2>Abweichungen zwischen Word und App prüfen (${d.pruefungen.length})</h2>
+    <div class="card"><p class="muted klein">Diese Werte wurden in Word geändert oder gleichzeitig in App und Word verändert. Nichts wurde überschrieben.
+      Entscheide je Feld; vor jedem Schreiben in Word wird eine Sicherung angelegt.</p>
+      <table><thead><tr><th>Feld</th><th>Dokument</th><th>Wert in Word</th><th>Wert in der App</th><th>Art</th><th></th></tr></thead><tbody>
+      ${d.pruefungen.map(p => {
+        const f = x => typeof x === "boolean" ? (x ? "angekreuzt" : "nicht angekreuzt") : (p.typ === "datum" ? deDatum(x) : (x ?? ""));
+        return `<tr><td><b>${esc(p.label)}</b></td><td class="klein">${esc(p.rel_path)}</td><td>${esc(f(p.doc_value)) || '<span class="muted">(leer)</span>'}</td>
+        <td>${esc(f(p.app_value)) || '<span class="muted">(leer)</span>'}</td>
+        <td>${p.kind === "konflikt" ? `<span class="badge err">beidseitig geändert</span>` : `<span class="badge warn">in Word geändert</span>`}</td>
+        <td><button class="klein" data-p="${p.id}" data-a="word">Word-Wert übernehmen</button>
+            <button class="klein sekundaer" data-p="${p.id}" data-a="app">App-Wert behalten</button></td></tr>`;
+      }).join("")}</tbody></table></div>` : ""}
+    <h2>Dokumente im Auditordner</h2>
+    <div class="card">${d.dokumente.length ? `<table><thead><tr><th>Datei</th><th>Herkunft</th><th>Synchronisierung</th><th>Letzte Synchronisierung</th><th></th></tr></thead><tbody>
+      ${d.dokumente.map(x => `<tr><td>${esc(x.rel_path)}</td><td class="klein">${esc(origin[x.origin] || x.origin)}</td>
+        <td><span class="badge ${SYNC_BADGE[x.sync_status] ?? "warn"}">${esc(x.sync_status)}</span>
+          ${x.sync_message ? `<div class="muted klein">${esc(x.sync_message)}</div>` : ""}</td>
+        <td class="klein">${deZeit(x.last_sync)}</td>
+        <td style="white-space:nowrap">${x.bearbeitbar || /\.(doc|pdf|xlsx?)$/i.test(x.rel_path) ? `<button class="klein sekundaer" data-open="${x.id}">Öffnen</button>` : ""}
+          ${!x.managed && x.bearbeitbar ? `<button class="klein" data-manage="${x.id}" title="${x.origin === "nachweis" ? "Original bleibt unverändert; es entsteht eine gekennzeichnete Arbeitsfassung" : "Original wird vorher gesichert"}">Kopfzeile/Stammdaten ergänzen</button>` : ""}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="leer">Noch keine Dokumente.</div>`}
+      <p class="muted klein">Dateien, die du selbst in den Auditordner legst, erscheinen hier automatisch. Word-Dokumente werden erst nach „Kopfzeile/Stammdaten ergänzen“ von der App verändert.
+      Nachweise im Ordner „${esc(S.cfg.nachweis_unterordner)}“ bleiben immer unverändert. Alte .doc-Dateien bitte in Word als .docx speichern.</p></div>
+    <h2>Weitere Dokumente aus dem Vorlagenordner hinzufügen</h2>
+    <div class="card" id="nachtrag"><div class="leer">Vorlagen werden gelesen …</div></div>`;
+  $("#ordner").onclick = () => tryApi("POST", `/api/audits/${a.id}/ordner-oeffnen`);
+  $("#sync").onclick = async () => { await syncJetzt(false); tabDokumente(t); };
+  $$("[data-open]", t).forEach(b => b.onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${b.dataset.open}/oeffnen`));
+  $$("[data-manage]", t).forEach(b => b.onclick = async () => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/dokumente/${b.dataset.manage}/verwalten`, {});
+    toast(`${r.datei}: ${r.meldung || r.status}`);
+    tabDokumente(t);
+  });
+  $$("[data-p]", t).forEach(b => b.onclick = async () => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/pruefungen/${b.dataset.p}`, { aktion: b.dataset.a },
+      b.dataset.a === "word" ? "Wert aus Word übernommen; andere Dokumente werden aktualisiert." : "App-Wert in Word geschrieben (Sicherung angelegt).");
+    S.audit = r.audit; zeigeAktiv(); S.letzteSync = r.zeit;
+    renderAudit();
+  });
+  ladeVorlagen($("#nachtrag"), true);
+}
+
+/* ---------------------------------------------------------------- Synchronisierung im Hintergrund */
+function startSync() {
+  stopSync();
+  const sek = Math.max(10, +S.cfg.sync_intervall_sekunden || 30);
+  S.syncTimer = setInterval(() => syncJetzt(true), sek * 1000);
+  syncJetzt(true);
+}
+function stopSync() { if (S.syncTimer) clearInterval(S.syncTimer); S.syncTimer = null; }
+
+async function syncJetzt(still) {
+  if (!S.audit || S.audit.phase !== "angelegt") return;
+  const id = S.audit.id;
+  try {
+    const r = await api("POST", `/api/audits/${id}/sync`, {});
+    if (!S.audit || S.audit.id !== id) return; // inzwischen gewechselt
+    S.letzteSync = r.zeit;
+    const vorher = S.audit.offene_pruefungen;
+    S.audit.offene_pruefungen = r.pruefungen.length;
+    S.syncDocs = r.dokumente_liste;
+    zeigeSyncLeiste();
+    const geaendert = r.dokumente.filter(d => d.aenderungen && d.aenderungen.length);
+    if (!still) toast(`Synchronisiert. ${geaendert.length} Dokument(e) aktualisiert, ${r.pruefungen.length} Abweichung(en) offen.`);
+    else if (r.pruefungen.length > vorher) toast(`In Word wurden Änderungen erkannt – bitte unter „Dokumente“ prüfen.`, false, 6000);
+    if (r.pruefungen.length !== vorher && S.tab !== "stammdaten") {
+      const nav = $$(".tabs a").find(x => x.href.endsWith("/dokumente"));
+      if (nav) nav.innerHTML = "Dokumente & Synchronisierung" + (r.pruefungen.length ? `<span class="badge err">${r.pruefungen.length}</span>` : "");
+    }
+  } catch (e) { if (!still) toast(e.message, true); }
+}
+
+function zeigeSyncLeiste() {
+  const el = $("#syncleiste");
+  if (!el || !S.audit) return;
+  if (S.audit.phase !== "angelegt") { el.innerHTML = `Entwurf – noch kein Auditordner. Gespeichert werden nur Stammdaten, Dokumentauswahl und Einträge in der App.`; return; }
+  const docs = S.syncDocs || [];
+  const ok = docs.filter(d => d.sync_status === "aktuell").length;
+  el.innerHTML = `Synchronisierung: ${S.letzteSync ? "zuletzt " + deZeit(S.letzteSync) : "läuft …"}
+    ${docs.length ? ` · ${ok} von ${docs.filter(d => d.managed).length} verwalteten Dokumenten aktuell` : ""}
+    ${S.audit.offene_pruefungen ? ` · <a href="#/audit/${S.audit.id}/dokumente"><b>${S.audit.offene_pruefungen} Abweichung(en) prüfen</b></a>` : ""}
+    ${docs.some(d => d.sync_status.startsWith("wartet")) ? " · Dokument in Word geöffnet – Aktualisierung folgt nach dem Schließen" : ""}`;
+}
+
+/* ---------------------------------------------------------------- Einträge (Notizen, Feststellungen …) */
+function schema(kind) {
+  const L = S.cfg.listen;
+  const sd = S.audit.stammdaten;
+  const standards = [1, 2, 3, 4].map(i => sd["Standard" + i]).filter(s => s && s !== "---");
+  return {
+    kontakt: { titel: "Ansprechpartner", felder: [["name", "Name"], ["funktion", "Funktion / Rolle", "auswahl", L.rolle, true], ["email", "E-Mail"], ["telefon", "Telefon"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["name", "funktion", "email", "telefon"] },
+    notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
+    pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
+    nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normbezug"], ["bereich", "Bereich / Prozess"], ["sachverhalt", "Sachverhalt", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
+  }[kind];
+}
+
+async function tabEintraege(kind, t = $("#tab")) {
+  const a = S.audit, sc = schema(kind);
+  const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=${kind}`);
+  const fs = kind === "massnahme" ? await api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`) : [];
+  const fsName = id => { const f = fs.find(x => String(x._id) === String(id)); return f ? `${f.nr || ""} ${f.einstufung || ""} – ${(f.sachverhalt || "").slice(0, 40)}` : ""; };
+  const anzeige = (k, v, typ) => typ === "datum" ? deDatum(v) : k === "feststellung" ? fsName(v) : String(v ?? "").slice(0, 160);
+  const typen = Object.fromEntries(sc.felder.map(f => [f[0], f[2]]));
+  t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2><span class="spacer"></span><button id="neu">Neuer Eintrag</button></div>
+    <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
+    ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}</td>`).join("")}
+      <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
+      : `<div class="leer">Noch keine Einträge.</div>`}</div>`;
+  $("#neu").onclick = () => eintragDialog(kind, {}, fs);
+  $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
+    if (ev.target.dataset.del) return;
+    eintragDialog(kind, liste.find(x => String(x._id) === tr.dataset.id), fs);
+  });
+  $$("[data-del]", t).forEach(b => b.onclick = async () => {
+    if (!confirm("Eintrag wirklich löschen?")) return;
+    await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${b.dataset.del}`, undefined, "Gelöscht.");
+    tabEintraege(kind);
+  });
+}
+
+function eintragDialog(kind, daten, fs) {
+  const sc = schema(kind), a = S.audit;
+  const dlg = $("#modal"), form = $("#modal-form");
+  const feld = ([k, label, typ, opts, frei]) => {
+    const v = daten[k] ?? "";
+    let input;
+    if (typ === "auswahl") {
+      const o = (opts || []).slice(); if (v && !o.includes(v)) o.push(v);
+      input = `<select name="${k}"><option value=""></option>${o.map(x => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+      if (frei) input = `<input name="${k}" list="dl_${k}" value="${esc(v)}"><datalist id="dl_${k}">${o.map(x => `<option value="${esc(x)}">`).join("")}</datalist>`;
+    } else if (typ === "feststellung") {
+      input = `<select name="${k}"><option value=""></option>${fs.map(f => `<option value="${f._id}" ${String(f._id) === String(v) ? "selected" : ""}>${esc((f.nr || "") + " " + (f.einstufung || "") + " – " + (f.sachverhalt || "").slice(0, 50))}</option>`).join("")}</select>`;
+    } else if (typ === "datum") input = datumInput(`name="${k}"`, v);
+    else if (typ === "textarea") input = `<textarea name="${k}" rows="5">${esc(v)}</textarea>`;
+    else input = `<input name="${k}" value="${esc(v)}">`;
+    return `<div class="feld ${typ === "textarea" ? "breit" : ""}"><label>${esc(label)}</label>${input}</div>`;
+  };
+  form.innerHTML = `<h2 style="margin-top:0">${esc(sc.titel)} – ${daten._id ? "bearbeiten" : "neu"}</h2>
+    <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
+    <div class="grid">${sc.felder.map(feld).join("")}</div>
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
+  if (kind === "feststellung" && !daten._id) {
+    const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
+  }
+  const auditId = a.id;
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    if (!S.audit || S.audit.id !== auditId) return toast("Audit wurde gewechselt – Eintrag nicht gespeichert.", true);
+    const d = Object.fromEntries(new FormData(form).entries());
+    for (const el of $$("[data-datum]", form)) {
+      const iso = isoAusDe(el.value);
+      if (iso === null) { toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ. Eintrag nicht gespeichert.`, true, 6000); return; }
+      d[el.name] = iso;
+    }
+    if (daten._id) await tryApi("PUT", `/api/audits/${auditId}/eintraege/${daten._id}`, { daten: d }, "Gespeichert.");
+    else await tryApi("POST", `/api/audits/${auditId}/eintraege`, { art: kind, daten: d }, "Eintrag angelegt.");
+    tabEintraege(kind);
+  };
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+/* ---------------------------------------------------------------- Ergebnis & Bericht */
+async function tabErgebnis(t) {
+  const a = S.audit;
+  const [fs, ms, pb] = await Promise.all(["feststellung", "massnahme", "pruefbereich"].map(k => api("GET", `/api/audits/${a.id}/eintraege?art=${k}`)));
+  const zaehle = (arr, k) => arr.reduce((m, x) => (m[x[k] || "ohne Angabe"] = (m[x[k] || "ohne Angabe"] || 0) + 1, m), {});
+  const tab = o => Object.keys(o).length ? `<table>${Object.entries(o).map(([k, v]) => `<tr><td>${esc(k)}</td><td style="width:60px"><b>${v}</b></td></tr>`).join("")}</table>` : `<div class="muted">–</div>`;
+  const angelegt = a.phase === "angelegt";
+  t.innerHTML = `<div class="grid">
+      <div class="card"><h3 style="margin-top:0">Feststellungen</h3>${tab(zaehle(fs, "einstufung"))}</div>
+      <div class="card"><h3 style="margin-top:0">Checkliste</h3>${tab(zaehle(pb, "status"))}</div>
+      <div class="card"><h3 style="margin-top:0">Maßnahmen</h3>${tab(zaehle(ms, "status"))}</div></div>
+    <div class="card"><h3 style="margin-top:0">Bearbeitungsstatus</h3><div class="row">
+      <select id="status" style="max-width:280px">${S.cfg.listen.auditstatus.map(s => `<option ${s === a.status ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
+      <button class="sekundaer" id="status-ok" ${angelegt ? "" : "disabled"}>Status setzen</button>
+      <span class="spacer"></span><button class="ghost" id="archiv">${a.archived ? "Aus dem Archiv holen" : "Audit archivieren"}</button></div>
+      ${angelegt ? "" : `<p class="muted klein">Der Status kann nach dem Anlegen des Audits gesetzt werden.</p>`}</div>
+    <div class="card"><h3 style="margin-top:0">Auditdokumentation erstellen</h3>
+      <p class="muted">Führt Stammdaten, Ansprechpartner, Checkliste, Nachweise, Feststellungen, Maßnahmen und Notizen in einem neuen Word-Dokument im Auditordner zusammen.
+      Vorhandene Fassungen werden nicht überschrieben – jede Erstellung erzeugt eine neue Datei.</p>
+      <button id="bericht" ${angelegt ? "" : "disabled"}>Auditdokumentation erstellen</button>
+      <h3>NK-Formulare</h3><p class="muted">Erstellt je Feststellung mit Einstufung NC A oder NC B eine befüllte Kopie des NK-Formulars (Vorlage A00F241) im Auditordner. Bereits vorhandene Formulare werden nicht überschrieben.</p>
+      <button class="sekundaer" id="nk" ${angelegt ? "" : "disabled"}>NK-Formulare erstellen</button>
+      <div id="erg"></div></div>`;
+  $("#status-ok").onclick = async () => { S.audit = await tryApi("POST", `/api/audits/${a.id}/status`, { status: $("#status").value }, "Status gesetzt."); zeigeAktiv(); };
+  $("#archiv").onclick = async () => { S.audit = await tryApi("POST", `/api/audits/${a.id}/archiv`, { archiviert: !a.archived }, a.archived ? "Aus dem Archiv geholt." : "Archiviert. Der Auditordner bleibt unverändert."); renderAudit(); };
+  $("#bericht").onclick = async () => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/bericht`, {});
+    $("#erg").innerHTML = `<div class="hinweis ok">Erstellt: <span class="pfad">${esc(r.datei)}</span> (unter „Dokumente“ zu öffnen)</div>`;
+  };
+  $("#nk").onclick = async () => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/nk-formulare`, {});
+    $("#erg").innerHTML = `<div class="hinweis ok">Vorlage ${esc(r.vorlage)}:<ul>${r.formulare.map(f => `<li>${esc(f.datei)} – ${esc(f.status)}</li>`).join("")}</ul></div>`;
+  };
+}
+
+async function tabProtokoll(t) {
+  const l = await api("GET", `/api/audits/${S.audit.id}/protokoll`);
+  t.innerHTML = `<div class="card"><table><thead><tr><th style="width:170px">Zeitpunkt</th><th>Aktion</th><th>Details</th></tr></thead><tbody>
+    ${l.map(x => `<tr><td class="klein">${deZeit(x.ts)}</td><td>${esc(x.action)}</td><td class="klein muted">${esc(x.detail || "")}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+/* ================================================================ Einstellungen */
+function einstellungen() {
+  const c = S.cfg, dlg = $("#modal"), form = $("#modal-form");
+  const fm = feldMap();
+  form.innerHTML = `<h2 style="margin-top:0">Einstellungen</h2>
+    <div class="grid">
+      <div class="feld breit"><label>Vorlagen- bzw. Dokumentenordner</label><input name="vorlagen_ordner" value="${esc(c.vorlagen_ordner)}">
+        <div class="muted klein">Neue Vorlagen einfach in diesen Ordner legen und „Liste aktualisieren“ klicken. Formularfelder mit denselben Namen wie im Stammdatenblatt (z. B. Organisation, ZA1, Standard1) werden automatisch befüllt.</div></div>
+      <div class="feld"><label>Unterordner durchsuchen</label><select name="vorlagen_unterordner_durchsuchen"><option value="1" ${c.vorlagen_unterordner_durchsuchen ? "selected" : ""}>ja</option><option value="0" ${c.vorlagen_unterordner_durchsuchen ? "" : "selected"}>nein</option></select></div>
+      <div class="feld breit"><label>Audit-Ablage (darin: Organisation / Jahr_Auditname)</label><input name="audit_ablage" value="${esc(c.audit_ablage)}"></div>
+      <div class="feld"><label>Unterordner für Nachweise (werden nie verändert)</label><input name="nachweis_unterordner" value="${esc(c.nachweis_unterordner)}"></div>
+      <div class="feld"><label>Programm für Word-Dokumente</label><input name="word_app" value="${esc(c.word_app)}"></div>
+      <div class="feld"><label>Synchronisierung alle … Sekunden</label><input name="sync_intervall_sekunden" type="number" min="10" value="${esc(c.sync_intervall_sekunden)}"></div>
+    </div>
+    <h3>Pflichtfelder</h3><p class="muted klein">${esc(c._pflichtfelder_begruendung)}</p>
+    <div class="grid" style="max-height:220px;overflow:auto;border:1px solid var(--rand);padding:8px;border-radius:6px">
+      ${c.felder.filter(f => f.typ !== "checkbox").map(f => `<label class="row klein" style="gap:6px"><input type="checkbox" name="pf" value="${f.key}" ${c.pflichtfelder.includes(f.key) ? "checked" : ""}> ${esc(f.label)} <span class="muted">(${esc(f.gruppe)})</span></label>`).join("")}</div>
+    <h3>Auswahllisten</h3><div class="grid">
+      ${Object.entries(c.listen).map(([k, v]) => `<div class="feld"><label>${esc(k)} (eine Zeile je Eintrag)</label><textarea name="liste_${k}" rows="5">${esc(v.join("\n"))}</textarea></div>`).join("")}</div>
+    <p class="muted klein">Datenordner (Datenbank, Sicherungen): <span class="pfad">${esc(c.datenordner)}</span></p>
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok">Speichern</button></div>`;
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const fd = new FormData(form);
+    const listen = {};
+    Object.keys(c.listen).forEach(k => listen[k] = fd.get("liste_" + k).split("\n").map(s => s.trim()).filter(Boolean));
+    await tryApi("PUT", "/api/config", {
+      vorlagen_ordner: fd.get("vorlagen_ordner"), audit_ablage: fd.get("audit_ablage"),
+      vorlagen_unterordner_durchsuchen: fd.get("vorlagen_unterordner_durchsuchen") === "1",
+      nachweis_unterordner: fd.get("nachweis_unterordner"), word_app: fd.get("word_app"),
+      sync_intervall_sekunden: +fd.get("sync_intervall_sekunden") || 30, pflichtfelder: fd.getAll("pf"), listen,
+    }, "Einstellungen gespeichert.");
+    S.cfg = await api("GET", "/api/config");
+    route();
+  };
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+start();

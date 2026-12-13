@@ -1,0 +1,1209 @@
+{
+ "_hinweis": "Voreinstellungen. Eigene Anpassungen werden in <Datenordner>/config.json gespeichert und überschreiben diese Werte.",
+ "vorlagen_ordner": "~/Documents/Audit-Vorlagen",
+ "vorlagen_unterordner_durchsuchen": true,
+ "audit_ablage": "~/Documents/Audits",
+ "nachweis_unterordner": "Nachweise",
+ "word_app": "Microsoft Word",
+ "sync_intervall_sekunden": 30,
+ "stammdaten_felder": [
+  {
+   "key": "Organisation",
+   "label": "Name der Organisation",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Name der Organisation",
+    "Organisation",
+    "Firma",
+    "Unternehmen",
+    "Kunde",
+    "Firmenname",
+    "Auftraggeber"
+   ]
+  },
+  {
+   "key": "Konzern",
+   "label": "Übergeordnete Gruppe (nur Multi-Standort)",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Konzern",
+    "Übergeordnete Gruppe",
+    "Unternehmensgruppe"
+   ]
+  },
+  {
+   "key": "Strasse",
+   "label": "Straße",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Straße",
+    "Strasse",
+    "Str.",
+    "Anschrift"
+   ]
+  },
+  {
+   "key": "PLZ",
+   "label": "PLZ",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "PLZ",
+    "Postleitzahl"
+   ]
+  },
+  {
+   "key": "Ort",
+   "label": "Ort",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Ort",
+    "Stadt"
+   ]
+  },
+  {
+   "key": "Land",
+   "label": "Land",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "vorbelegung": "Deutschland",
+   "synonyme": [
+    "Land"
+   ]
+  },
+  {
+   "key": "Auditbeauftragter",
+   "label": "Ansprechpartner",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Ansprechpartner",
+    "Auditbeauftragter",
+    "Kontaktperson",
+    "Managementbeauftragter",
+    "QMB"
+   ]
+  },
+  {
+   "key": "EMail",
+   "label": "E-Mail",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "E-Mail",
+    "Email",
+    "Mail"
+   ]
+  },
+  {
+   "key": "Telefon",
+   "label": "Telefon",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Telefon",
+    "Tel.",
+    "Telefonnummer"
+   ]
+  },
+  {
+   "key": "Revisionsstand",
+   "label": "Systemdokumentation (Revision / Ausgabe)",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Revisionsstand",
+    "Systemdokumentation",
+    "Revision"
+   ]
+  },
+  {
+   "key": "Schichtbetrieb",
+   "label": "Schichtbetrieb",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "auswahl",
+   "optionen": [
+    "kein Schichtbetrieb",
+    "2-Schicht-Betrieb",
+    "3-Schicht-Betrieb",
+    "kontinuierlicher Mehrschicht-Betrieb"
+   ],
+   "synonyme": [
+    "Schichtbetrieb"
+   ]
+  },
+  {
+   "key": "Schichten",
+   "label": "Anzahl Schichten / Bemerkung",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "synonyme": [
+    "Schichten"
+   ]
+  },
+  {
+   "key": "Sprache",
+   "label": "Sprache",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "text",
+   "vorbelegung": "Deutsch",
+   "synonyme": [
+    "Sprache",
+    "Auditsprache"
+   ]
+  },
+  {
+   "key": "Besonderheiten",
+   "label": "Besonderheiten",
+   "gruppe": "Stammdaten der Organisation",
+   "typ": "textarea",
+   "vorbelegung": "Keine",
+   "synonyme": [
+    "Besonderheiten"
+   ]
+  },
+  {
+   "key": "StichprobeAnw",
+   "label": "Stichprobenverfahren zur Standortauswahl angewendet",
+   "gruppe": "Multi-Standort-Organisation",
+   "typ": "optionsgruppe",
+   "optionen": [
+    "Nein",
+    "Ja",
+    "n.z."
+   ],
+   "checkboxen": {
+    "Nein": "StichprobeAnwNein",
+    "Ja": "StichprobeAnwJa",
+    "n.z.": "StichprobeAnwNZ"
+   }
+  },
+  {
+   "key": "StandortlisteVorhanden",
+   "label": "Geeignete Auflistung aller Standorte im Geltungsbereich",
+   "gruppe": "Multi-Standort-Organisation",
+   "typ": "optionsgruppe",
+   "optionen": [
+    "Ja",
+    "n.z."
+   ],
+   "checkboxen": {
+    "Ja": "StandortlisteJa",
+    "n.z.": "StandortlisteNZ"
+   }
+  },
+  {
+   "key": "ZE",
+   "label": "Vertragsnummer (ZE)",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "synonyme": [
+    "Vertragsnummer",
+    "ZE",
+    "Vertrags-Nr.",
+    "Auftragsnummer"
+   ]
+  },
+  {
+   "key": "Standard1",
+   "label": "Standard 1",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "ISO 9001",
+    "ISO 14001",
+    "ISO 45001",
+    "ITSiKat 1a",
+    "ISO 50001",
+    "ISO 29001",
+    "AZAV Träger",
+    "ISO 29993",
+    "SCC**",
+    "SCC*",
+    "ISO 22301",
+    "ISO 20000-1",
+    "ISO 27001",
+    "SA 8000",
+    "systemQM 2.0",
+    "MAAS BGW",
+    "SCC (P)",
+    "SCP",
+    "ISO 21001",
+    "ITSiKat 1b",
+    "AWO Tandem",
+    "ISO 19443",
+    "Sonstiges"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "frei": true,
+   "synonyme": [
+    "Standard",
+    "Norm",
+    "Regelwerk"
+   ]
+  },
+  {
+   "key": "Stand1",
+   "label": "Ausgabe/Stand Standard 1",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "leerwerte": [
+    "---"
+   ],
+   "hilfe": "z. B. 2015",
+   "synonyme": [
+    "Ausgabe",
+    "Normausgabe"
+   ]
+  },
+  {
+   "key": "Auditart1",
+   "label": "Auditart Standard 1",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "Voraudit",
+    "Zertifizierungsaudit",
+    "1. Überwachungsaudit",
+    "2. Überwachungsaudit",
+    "3. Überwachungsaudit",
+    "4. Überwachungsaudit",
+    "5. Überwachungsaudit",
+    "Re-Zertifizierungsaudit",
+    "Audit aus besonderem Anlass",
+    "Erweiterungsaudit",
+    "Nachaudit",
+    "Transfer Audit",
+    "Sonderaudit"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "synonyme": [
+    "Auditart",
+    "Art des Audits"
+   ]
+  },
+  {
+   "key": "Migration1",
+   "label": "Umstellungsaudit Standard 1",
+   "gruppe": "Auditprofil",
+   "typ": "checkbox"
+  },
+  {
+   "key": "Standard2",
+   "label": "Standard 2",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "ISO 9001",
+    "ISO 14001",
+    "ISO 45001",
+    "ITSiKat 1a",
+    "ISO 50001",
+    "ISO 29001",
+    "AZAV Träger",
+    "ISO 29993",
+    "SCC**",
+    "SCC*",
+    "ISO 22301",
+    "ISO 20000-1",
+    "ISO 27001",
+    "SA 8000",
+    "systemQM 2.0",
+    "MAAS BGW",
+    "SCC (P)",
+    "SCP",
+    "ISO 21001",
+    "ITSiKat 1b",
+    "AWO Tandem",
+    "ISO 19443",
+    "Sonstiges"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "frei": true,
+   "synonyme": []
+  },
+  {
+   "key": "Stand2",
+   "label": "Ausgabe/Stand Standard 2",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "leerwerte": [
+    "---"
+   ],
+   "hilfe": "z. B. 2015",
+   "synonyme": []
+  },
+  {
+   "key": "Auditart2",
+   "label": "Auditart Standard 2",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "Voraudit",
+    "Zertifizierungsaudit",
+    "1. Überwachungsaudit",
+    "2. Überwachungsaudit",
+    "3. Überwachungsaudit",
+    "4. Überwachungsaudit",
+    "5. Überwachungsaudit",
+    "Re-Zertifizierungsaudit",
+    "Audit aus besonderem Anlass",
+    "Erweiterungsaudit",
+    "Nachaudit",
+    "Transfer Audit",
+    "Sonderaudit"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "synonyme": []
+  },
+  {
+   "key": "Migration2",
+   "label": "Umstellungsaudit Standard 2",
+   "gruppe": "Auditprofil",
+   "typ": "checkbox"
+  },
+  {
+   "key": "Standard3",
+   "label": "Standard 3",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "ISO 9001",
+    "ISO 14001",
+    "ISO 45001",
+    "ITSiKat 1a",
+    "ISO 50001",
+    "ISO 29001",
+    "AZAV Träger",
+    "ISO 29993",
+    "SCC**",
+    "SCC*",
+    "ISO 22301",
+    "ISO 20000-1",
+    "ISO 27001",
+    "SA 8000",
+    "systemQM 2.0",
+    "MAAS BGW",
+    "SCC (P)",
+    "SCP",
+    "ISO 21001",
+    "ITSiKat 1b",
+    "AWO Tandem",
+    "ISO 19443",
+    "Sonstiges"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "frei": true,
+   "synonyme": []
+  },
+  {
+   "key": "Stand3",
+   "label": "Ausgabe/Stand Standard 3",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "leerwerte": [
+    "---"
+   ],
+   "hilfe": "z. B. 2015",
+   "synonyme": []
+  },
+  {
+   "key": "Auditart3",
+   "label": "Auditart Standard 3",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "Voraudit",
+    "Zertifizierungsaudit",
+    "1. Überwachungsaudit",
+    "2. Überwachungsaudit",
+    "3. Überwachungsaudit",
+    "4. Überwachungsaudit",
+    "5. Überwachungsaudit",
+    "Re-Zertifizierungsaudit",
+    "Audit aus besonderem Anlass",
+    "Erweiterungsaudit",
+    "Nachaudit",
+    "Transfer Audit",
+    "Sonderaudit"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "synonyme": []
+  },
+  {
+   "key": "Migration3",
+   "label": "Umstellungsaudit Standard 3",
+   "gruppe": "Auditprofil",
+   "typ": "checkbox"
+  },
+  {
+   "key": "Standard4",
+   "label": "Standard 4",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "ISO 9001",
+    "ISO 14001",
+    "ISO 45001",
+    "ITSiKat 1a",
+    "ISO 50001",
+    "ISO 29001",
+    "AZAV Träger",
+    "ISO 29993",
+    "SCC**",
+    "SCC*",
+    "ISO 22301",
+    "ISO 20000-1",
+    "ISO 27001",
+    "SA 8000",
+    "systemQM 2.0",
+    "MAAS BGW",
+    "SCC (P)",
+    "SCP",
+    "ISO 21001",
+    "ITSiKat 1b",
+    "AWO Tandem",
+    "ISO 19443",
+    "Sonstiges"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "frei": true,
+   "synonyme": []
+  },
+  {
+   "key": "Stand4",
+   "label": "Ausgabe/Stand Standard 4",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "leerwerte": [
+    "---"
+   ],
+   "hilfe": "z. B. 2015",
+   "synonyme": []
+  },
+  {
+   "key": "Auditart4",
+   "label": "Auditart Standard 4",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "Voraudit",
+    "Zertifizierungsaudit",
+    "1. Überwachungsaudit",
+    "2. Überwachungsaudit",
+    "3. Überwachungsaudit",
+    "4. Überwachungsaudit",
+    "5. Überwachungsaudit",
+    "Re-Zertifizierungsaudit",
+    "Audit aus besonderem Anlass",
+    "Erweiterungsaudit",
+    "Nachaudit",
+    "Transfer Audit",
+    "Sonderaudit"
+   ],
+   "leerwerte": [
+    "---"
+   ],
+   "synonyme": []
+  },
+  {
+   "key": "Migration4",
+   "label": "Umstellungsaudit Standard 4",
+   "gruppe": "Auditprofil",
+   "typ": "checkbox"
+  },
+  {
+   "key": "AuditZyklus",
+   "label": "Auditzyklus (Monate)",
+   "gruppe": "Auditprofil",
+   "typ": "auswahl",
+   "optionen": [
+    "Ohne Angabe",
+    "3",
+    "6",
+    "9",
+    "12",
+    "18",
+    "24",
+    "36",
+    "48",
+    "60"
+   ],
+   "synonyme": [
+    "Auditzyklus"
+   ]
+  },
+  {
+   "key": "Auditleiter",
+   "label": "Auditteamleiter",
+   "gruppe": "Auditteam",
+   "typ": "text",
+   "synonyme": [
+    "Auditteamleiter",
+    "Auditleiter",
+    "Leitender Auditor",
+    "Lead Auditor"
+   ]
+  },
+  {
+   "key": "EMailAuditleiter",
+   "label": "E-Mail Auditteamleiter",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor1",
+   "label": "Auditteam 1",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor2",
+   "label": "Auditteam 2",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor3",
+   "label": "Auditteam 3",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor4",
+   "label": "Auditteam 4",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor5",
+   "label": "Auditteam 5",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Auditor6",
+   "label": "Auditteam 6",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte1",
+   "label": "Fachexperte/in 1",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte2",
+   "label": "Fachexperte/in 2",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte3",
+   "label": "Trainee 1",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte4",
+   "label": "Trainee 2",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte5",
+   "label": "Beobachter 1",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Experte6",
+   "label": "Beobachter 2",
+   "gruppe": "Auditteam",
+   "typ": "text"
+  },
+  {
+   "key": "Von",
+   "label": "Audit von (erster Audittag)",
+   "gruppe": "Auditzeiten",
+   "typ": "datum",
+   "leerwerte": [
+    "2100-12-31"
+   ],
+   "synonyme": [
+    "Audit von",
+    "Auditbeginn",
+    "Anfangsdatum",
+    "Auditdatum",
+    "Termin",
+    "Beginn"
+   ]
+  },
+  {
+   "key": "Bis",
+   "label": "Audit bis (letzter Audittag)",
+   "gruppe": "Auditzeiten",
+   "typ": "datum",
+   "leerwerte": [
+    "2000-01-01"
+   ],
+   "synonyme": [
+    "Audit bis",
+    "Auditende",
+    "Abschlussdatum",
+    "Ende"
+   ]
+  },
+  {
+   "key": "ZeitEinheit",
+   "label": "Einheit für Dauern",
+   "gruppe": "Auditzeiten",
+   "typ": "auswahl",
+   "optionen": [
+    "Tage",
+    "Stunden"
+   ]
+  },
+  {
+   "key": "ddAuditStufe1",
+   "label": "Stufe 1",
+   "gruppe": "Auditzeiten",
+   "typ": "auswahl",
+   "optionen": [
+    "nicht erforderlich",
+    "Vor-Ort-Besuch",
+    "Durch die Bewertung der Vorperiode ersetzt"
+   ]
+  },
+  {
+   "key": "Stufe1Von",
+   "label": "Termin Stufe 1 von",
+   "gruppe": "Auditzeiten",
+   "typ": "datum"
+  },
+  {
+   "key": "Stufe1Bis",
+   "label": "Termin Stufe 1 bis",
+   "gruppe": "Auditzeiten",
+   "typ": "datum"
+  },
+  {
+   "key": "Standort",
+   "label": "Auditierte(r) Standort(e)",
+   "gruppe": "Auditzeiten",
+   "typ": "textarea",
+   "synonyme": [
+    "Standort",
+    "Standorte",
+    "Auditierte Standorte"
+   ]
+  },
+  {
+   "key": "Mitarbeiter",
+   "label": "Anzahl der Personen",
+   "gruppe": "Auditzeiten",
+   "typ": "zahl",
+   "leerwerte": [
+    "0"
+   ],
+   "synonyme": [
+    "Mitarbeiter",
+    "Anzahl Mitarbeiter",
+    "Beschäftigte",
+    "Anzahl der Personen"
+   ]
+  },
+  {
+   "key": "Remote",
+   "label": "Auditdurchführung als Remote-Audit",
+   "gruppe": "Remote-Audit",
+   "typ": "optionsgruppe",
+   "optionen": [
+    "Nein",
+    "Teilweise",
+    "Vollständig"
+   ],
+   "checkboxen": {
+    "Nein": "RemoteNein",
+    "Teilweise": "RemoteTeilweise",
+    "Vollständig": "RemoteVollständig"
+   }
+  },
+  {
+   "key": "RemoteMSTeams",
+   "label": "Technik: MS Teams",
+   "gruppe": "Remote-Audit",
+   "typ": "checkbox"
+  },
+  {
+   "key": "RemoteWebEx",
+   "label": "Technik: Cisco WebEx",
+   "gruppe": "Remote-Audit",
+   "typ": "checkbox"
+  },
+  {
+   "key": "RemoteZoom",
+   "label": "Technik: Zoom",
+   "gruppe": "Remote-Audit",
+   "typ": "checkbox"
+  },
+  {
+   "key": "RemoteSonstiges",
+   "label": "Technik: Sonstiges",
+   "gruppe": "Remote-Audit",
+   "typ": "checkbox"
+  },
+  {
+   "key": "RemoteWerkzeug",
+   "label": "Sonstiges Werkzeug",
+   "gruppe": "Remote-Audit",
+   "typ": "text"
+  },
+  {
+   "key": "ZA1",
+   "label": "Auditnummer (ZA)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "text",
+   "synonyme": [
+    "Auditnummer",
+    "ZA",
+    "Audit-Nr."
+   ]
+  },
+  {
+   "key": "ZNR1",
+   "label": "Zertifikatsnummer (TP)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "text",
+   "synonyme": [
+    "Zertifikatsnummer",
+    "Zertifikat-Nr."
+   ]
+  },
+  {
+   "key": "Gueltig1",
+   "label": "Zertifikat gültig bis",
+   "gruppe": "Details zu Standard 1",
+   "typ": "datum",
+   "synonyme": [
+    "gültig bis",
+    "Zertifikat gültig bis"
+   ]
+  },
+  {
+   "key": "RelevDat1",
+   "label": "Planungsrelevantes Datum",
+   "gruppe": "Details zu Standard 1",
+   "typ": "datum"
+  },
+  {
+   "key": "Ausschluss1",
+   "label": "Nicht zutreffende Elemente",
+   "gruppe": "Details zu Standard 1",
+   "typ": "textarea"
+  },
+  {
+   "key": "VerAuditor1",
+   "label": "Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "text"
+  },
+  {
+   "key": "EMailVerAuditor1",
+   "label": "E-Mail Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "text"
+  },
+  {
+   "key": "nStandorte1",
+   "label": "Anzahl Standorte (inkl. HQ)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "zahl"
+  },
+  {
+   "key": "nMitarbeiter1",
+   "label": "Anzahl berücksichtigter Personen",
+   "gruppe": "Details zu Standard 1",
+   "typ": "zahl"
+  },
+  {
+   "key": "EAC1",
+   "label": "Industrie / Branche (EA, TB …)",
+   "gruppe": "Details zu Standard 1",
+   "typ": "text",
+   "synonyme": [
+    "EA-Code",
+    "Branche",
+    "EAC"
+   ]
+  },
+  {
+   "key": "Geltungsbereich1",
+   "label": "Geltungsbereich",
+   "gruppe": "Details zu Standard 1",
+   "typ": "textarea",
+   "synonyme": [
+    "Geltungsbereich",
+    "Scope",
+    "Anwendungsbereich"
+   ]
+  },
+  {
+   "key": "ZA2",
+   "label": "Auditnummer (ZA)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "ZNR2",
+   "label": "Zertifikatsnummer (TP)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Gueltig2",
+   "label": "Zertifikat gültig bis",
+   "gruppe": "Details zu Standard 2",
+   "typ": "datum",
+   "synonyme": []
+  },
+  {
+   "key": "RelevDat2",
+   "label": "Planungsrelevantes Datum",
+   "gruppe": "Details zu Standard 2",
+   "typ": "datum"
+  },
+  {
+   "key": "Ausschluss2",
+   "label": "Nicht zutreffende Elemente",
+   "gruppe": "Details zu Standard 2",
+   "typ": "textarea"
+  },
+  {
+   "key": "VerAuditor2",
+   "label": "Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "text"
+  },
+  {
+   "key": "EMailVerAuditor2",
+   "label": "E-Mail Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "text"
+  },
+  {
+   "key": "nStandorte2",
+   "label": "Anzahl Standorte (inkl. HQ)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "zahl"
+  },
+  {
+   "key": "nMitarbeiter2",
+   "label": "Anzahl berücksichtigter Personen",
+   "gruppe": "Details zu Standard 2",
+   "typ": "zahl"
+  },
+  {
+   "key": "EAC2",
+   "label": "Industrie / Branche (EA, TB …)",
+   "gruppe": "Details zu Standard 2",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Geltungsbereich2",
+   "label": "Geltungsbereich",
+   "gruppe": "Details zu Standard 2",
+   "typ": "textarea",
+   "synonyme": []
+  },
+  {
+   "key": "ZA3",
+   "label": "Auditnummer (ZA)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "ZNR3",
+   "label": "Zertifikatsnummer (TP)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Gueltig3",
+   "label": "Zertifikat gültig bis",
+   "gruppe": "Details zu Standard 3",
+   "typ": "datum",
+   "synonyme": []
+  },
+  {
+   "key": "RelevDat3",
+   "label": "Planungsrelevantes Datum",
+   "gruppe": "Details zu Standard 3",
+   "typ": "datum"
+  },
+  {
+   "key": "Ausschluss3",
+   "label": "Nicht zutreffende Elemente",
+   "gruppe": "Details zu Standard 3",
+   "typ": "textarea"
+  },
+  {
+   "key": "VerAuditor3",
+   "label": "Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "text"
+  },
+  {
+   "key": "EMailVerAuditor3",
+   "label": "E-Mail Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "text"
+  },
+  {
+   "key": "nStandorte3",
+   "label": "Anzahl Standorte (inkl. HQ)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "zahl"
+  },
+  {
+   "key": "nMitarbeiter3",
+   "label": "Anzahl berücksichtigter Personen",
+   "gruppe": "Details zu Standard 3",
+   "typ": "zahl"
+  },
+  {
+   "key": "EAC3",
+   "label": "Industrie / Branche (EA, TB …)",
+   "gruppe": "Details zu Standard 3",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Geltungsbereich3",
+   "label": "Geltungsbereich",
+   "gruppe": "Details zu Standard 3",
+   "typ": "textarea",
+   "synonyme": []
+  },
+  {
+   "key": "ZA4",
+   "label": "Auditnummer (ZA)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "ZNR4",
+   "label": "Zertifikatsnummer (TP)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Gueltig4",
+   "label": "Zertifikat gültig bis",
+   "gruppe": "Details zu Standard 4",
+   "typ": "datum",
+   "synonyme": []
+  },
+  {
+   "key": "RelevDat4",
+   "label": "Planungsrelevantes Datum",
+   "gruppe": "Details zu Standard 4",
+   "typ": "datum"
+  },
+  {
+   "key": "Ausschluss4",
+   "label": "Nicht zutreffende Elemente",
+   "gruppe": "Details zu Standard 4",
+   "typ": "textarea"
+  },
+  {
+   "key": "VerAuditor4",
+   "label": "Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "text"
+  },
+  {
+   "key": "EMailVerAuditor4",
+   "label": "E-Mail Auditleiter (Standard)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "text"
+  },
+  {
+   "key": "nStandorte4",
+   "label": "Anzahl Standorte (inkl. HQ)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "zahl"
+  },
+  {
+   "key": "nMitarbeiter4",
+   "label": "Anzahl berücksichtigter Personen",
+   "gruppe": "Details zu Standard 4",
+   "typ": "zahl"
+  },
+  {
+   "key": "EAC4",
+   "label": "Industrie / Branche (EA, TB …)",
+   "gruppe": "Details zu Standard 4",
+   "typ": "text",
+   "synonyme": []
+  },
+  {
+   "key": "Geltungsbereich4",
+   "label": "Geltungsbereich",
+   "gruppe": "Details zu Standard 4",
+   "typ": "textarea",
+   "synonyme": []
+  },
+  {
+   "key": "Vereinbarungen",
+   "label": "Sonstige Vereinbarungen, Informationen und Bemerkungen",
+   "gruppe": "Sonstiges",
+   "typ": "textarea",
+   "vorbelegung": "keine"
+  },
+  {
+   "key": "Pfleger",
+   "label": "Bearbeiter",
+   "gruppe": "Sonstiges",
+   "typ": "text"
+  },
+  {
+   "key": "AStandEingabe",
+   "label": "Bearbeitungsdatum",
+   "gruppe": "Sonstiges",
+   "typ": "datum"
+  }
+ ],
+ "pflichtfelder": [
+  "Auditname",
+  "Organisation",
+  "Strasse",
+  "PLZ",
+  "Ort",
+  "Auditbeauftragter",
+  "ZE",
+  "Standard1",
+  "Auditart1",
+  "Auditleiter",
+  "Von",
+  "Bis",
+  "ZA1",
+  "Geltungsbereich1"
+ ],
+ "_pflichtfelder_begruendung": "Die Vorlagen kennzeichnen keine Pflichtfelder. Voreinstellung: Angaben, die in Kopfzeile (Organisation, Auditnummer), Ordnername (Organisation, Jahr, Auditname) und in fast allen Formularen (Anschrift, Ansprechpartner, Vertrag, Standard, Auditart, Auditleiter, Zeitraum, Geltungsbereich) gebraucht werden. Unter Einstellungen änderbar.",
+ "listen": {
+  "einstufung": [
+   "NC A (major)",
+   "NC B (minor)",
+   "Verbesserungspotenzial (VP)",
+   "Positive Feststellung",
+   "Hinweis"
+  ],
+  "pruefstatus": [
+   "offen",
+   "OK",
+   "NC B",
+   "NC A",
+   "VP",
+   "nicht zutreffend (--)"
+  ],
+  "massnahmenstatus": [
+   "offen",
+   "in Bearbeitung",
+   "umgesetzt",
+   "verifiziert",
+   "nicht wirksam"
+  ],
+  "notiztyp": [
+   "Notiz",
+   "Gesprächsprotokoll",
+   "Eröffnungsgespräch",
+   "Abschlussgespräch",
+   "Begehung"
+  ],
+  "auditstatus": [
+   "Entwurf",
+   "Stammdaten bestätigt",
+   "Angelegt",
+   "In Durchführung",
+   "Bericht in Arbeit",
+   "Abgeschlossen"
+  ],
+  "rolle": [
+   "Geschäftsführung",
+   "Managementbeauftragte(r)",
+   "Prozessverantwortliche(r)",
+   "Mitarbeiter(in)",
+   "Sonstige"
+  ]
+ },
+ "app_felder": [
+  {
+   "key": "Auditname",
+   "label": "Auditname (für Übersicht und Ordner)",
+   "gruppe": "Audit in der App",
+   "typ": "text",
+   "hilfe": "Wird aus Auditart und Standard vorgeschlagen, z. B. „1. Überwachungsaudit ISO 9001“"
+  }
+ ],
+ "abgeleitete_felder": {
+  "Standard": "Standard1",
+  "Stand": "Stand1",
+  "ZA": "ZA1",
+  "ZNR": "ZNR1",
+  "VerAuditor": "Auditleiter",
+  "EMailVerAuditor": "EMailAuditleiter",
+  "Geltungsbereich": "Geltungsbereich1",
+  "TextDate1": "Von",
+  "TextDate2": "Bis",
+  "Auditor": "Auditleiter",
+  "ZustAuditleiter1": "Auditleiter",
+  "EMailZustAuditleiter": "EMailAuditleiter",
+  "refStandard1": "Standard1",
+  "refRevision1": "Stand1",
+  "Audit1": "Auditart1",
+  "refStandard2": "Standard2",
+  "refRevision2": "Stand2",
+  "Audit2": "Auditart2",
+  "refStandard3": "Standard3",
+  "refRevision3": "Stand3",
+  "Audit3": "Auditart3",
+  "refStandard4": "Standard4",
+  "refRevision4": "Stand4",
+  "Audit4": "Auditart4"
+ },
+ "_abgeleitete_felder_hinweis": "Formularfelder anderer Vorlagen, die aus einem Stammdatenfeld befüllt werden (Dokumentfeld: Stammdatenfeld). Sie werden nur geschrieben, solange sie in Word nicht abweichend geändert wurden.",
+ "dokumentvariablen": {
+  "Organisation": "{Organisation}",
+  "ZAListe": "{ZA1}, {ZA2}, {ZA3}, {ZA4}",
+  "Auditjahr": "{Jahr}"
+ },
+ "_dokumentvariablen_hinweis": "Werte für die DOCVARIABLE-Felder der Kopfzeilen. Leere Teile werden samt Trennzeichen weggelassen.",
+ "kopfzeile_ergaenzen": true
+}

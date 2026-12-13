@@ -1,0 +1,133 @@
+# Auditmanager
+
+Lokale App für die Auditdokumentation auf dem Mac. Audits werden in der App bearbeitet,
+die Word-Dokumente im jeweiligen Auditordner werden im Hintergrund mit den Stammdaten
+aktualisiert und können jederzeit direkt in Word geöffnet und bearbeitet werden.
+Alle Daten bleiben auf dem Mac – es gibt keine Cloud-Übertragung.
+
+## Starten auf dem Mac
+
+1. Ordner an einen festen Ort legen, z. B. `~/Programme/Auditmanager` oder `~/Documents/Auditmanager`.
+2. **Einmalig** im Terminal: `bash scripts/mac_app_installieren.sh`
+   → legt **Auditmanager.app** in `~/Programme` an (mit Symbol; per Spotlight, Launchpad oder Dock startbar).
+3. App-Symbol anklicken. Beim allerersten Start wird eine Python-Umgebung eingerichtet (ca. 1 Minute,
+   lädt einmalig die Bibliotheken python-docx, lxml, openpyxl, pdfplumber).
+   Danach öffnet sich der Browser mit `http://127.0.0.1:8765/`.
+4. Optional: In Safari „Ablage → Zum Dock hinzufügen“ bzw. in Chrome „Installieren“ – dann läuft die
+   Oberfläche in einem eigenen Fenster.
+
+Alternativ: Doppelklick auf `Auditmanager starten.command` (öffnet ein Terminalfenster mit dem Server).
+Beenden: `scripts/server_beenden.sh` oder Terminalfenster schließen.
+Voraussetzung: `python3` (bei Bedarf einmalig `xcode-select --install`).
+macOS fragt beim ersten Zugriff auf „Dokumente“ evtl. nach einer Berechtigung – bitte erlauben.
+
+Beim ersten Start unter **Einstellungen** festlegen:
+- **Vorlagenordner** (Standard `~/Documents/Audit-Vorlagen`) – hier liegen z. B. die Rev-15-Formulare.
+- **Audit-Ablage** (Standard `~/Documents/Audits`).
+
+## Warum eine lokale Web-App?
+
+Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Browser-Oberfläche:
+- zuverlässiger Zugriff auf lokale Ordner und Word-Dateien (eine reine Browser-/PWA-App darf das nicht dauerhaft),
+- Word-Dateien werden mit python-docx/lxml strukturiert bearbeitet, ohne Word fernzusteuern,
+- kein Build-Prozess, keine Cloud, keine Installation von Electron & Co.
+
+## Ablauf
+
+1. **Auditübersicht** – „Neues Audit anlegen“ oder ein bestehendes Audit in der Liste öffnen
+   (Suche über Organisation, Auditname, Standard, Auditnummer; Filter nach Status; Archiv).
+   Das aktive Audit steht immer oben in der blauen Leiste; über die Auswahl rechts wird gewechselt.
+2. **Stammdatenblatt** (Felder wie A00F200 – Auditstammdatenblatt). Optional Quelldokumente
+   (Kalkulation, Beauftragung, Kundeninformation, Vorjahres-Stammdatenblatt; .docx/.xlsx/.pdf/.txt)
+   einlesen: Jeder übernommene Wert zeigt Datei und Fundstelle. Widersprüchliche Werte werden nicht
+   übernommen, sondern zur Auswahl angezeigt. Quelldateien werden nur gelesen, nie kopiert.
+3. **Dokumente auswählen** – Ankreuzliste aller Dateien im Vorlagenordner (inkl. Unterordner mit
+   Speicherort, Typ, Befüllbarkeit und Übernahmestatus). Kein Standard, keine Sammelauswahl.
+   „Liste aktualisieren“ zeigt neu hinzugekommene Vorlagen.
+4. **Vollständigkeit prüfen und bestätigen** – fehlende Pflichtfelder und Widersprüche sind rot markiert;
+   „Bestätigen“ ist erst möglich, wenn alles vollständig ist. Jede spätere Änderung hebt die Bestätigung auf.
+5. **Audit anlegen** – erst jetzt entsteht `<Audit-Ablage>/<Organisation>/<Jahr>_<Auditname>/`
+   (bei Namensgleichheit mit eindeutigem Zusatz „(2)“) und nur die angekreuzten Dokumente werden kopiert
+   und befüllt. Die Vorlagen bleiben unverändert; vorhandene Dateien werden nie überschrieben.
+6. **Dokumentieren** – Ansprechpartner, Notizen/Gesprächsprotokolle, Prüfbereiche & Checkliste,
+   Nachweise, Feststellungen (Einstufung, Kriterium, Sachverhalt, Nachweis), Maßnahmen (Verantwortliche,
+   Fristen). „Ergebnis & Bericht“ erzeugt die Auditdokumentation als Word-Datei und je NC ein befülltes
+   NK-Formular (A00F241).
+7. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
+   Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
+   wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
+   Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
+
+## Wie die Word-Anbindung funktioniert
+
+Die vorhandenen Vorlagen (Rev 15) verwenden **Formularfelder mit Textmarkennamen** (z. B. `Organisation`,
+`Strasse`, `ZA1`, `Standard1`, `Auditart1`, `Von`, `Bis`) und **Dokumentvariablen** in der Kopfzeile
+(`Organisation`, `ZAListe`, `Auditjahr`). Genau diese Anker nutzt die App – keine freie Textersetzung:
+
+| Anker | Verhalten |
+|---|---|
+| Formularfeld (Text, Auswahl, Kontrollkästchen) mit Namen eines Stammdatenfelds | wird geschrieben und wieder gelesen |
+| Formularfeld aus `abgeleitete_felder` (z. B. `VerAuditor` ← Auditleiter, `ZA` ← ZA1) | wird befüllt, Änderungen in Word bleiben erhalten |
+| `DOCVARIABLE Organisation / ZAListe / Auditjahr` | Kopfzeile, wird gesetzt und sofort angezeigt |
+| Inhaltssteuerelement mit Tag = Feldname (oder `AM:Feldname`) | für neue Vorlagen |
+| Platzhalter `{{Feldname}}` | wird beim Übernehmen in ein Inhaltssteuerelement umgewandelt |
+
+Kopfzeile: Fehlt sie, wird sie ergänzt – entweder in eine vorhandene Kopfzeilentabelle mit leeren
+Zellen „Organisation“ / „Audits (ZA)“ (wie bei A50-01F208/F209) oder als kleine Standardtabelle.
+Doppelte Kopfzeilen entstehen nicht.
+
+**Neue Vorlagen einbauen:** Datei in den Vorlagenordner legen → „Liste aktualisieren“. Felder werden
+automatisch befüllt, wenn sie wie im Stammdatenblatt heißen (Word: Entwicklertools → Vorversion-Formulare →
+Textfeld → Optionen → Textmarke, z. B. `Organisation`), oder `{{Organisation}}` als Platzhalter schreiben.
+Die Liste erkannter Felder steht in der Spalte „Befüllung“.
+
+### Synchronisierung und Konflikte
+- Bei jeder Stammdatenänderung und alle 30 Sekunden (einstellbar) prüft die App die Dokumente des aktiven Audits.
+- Vor jedem Schreiben wird die Datei nach `.auditmanager/sicherungen/<Zeitpunkt>/` gesichert.
+- Ist ein Dokument in Word geöffnet (Sperrdatei `~$…`), schreibt die App nicht, sondern wartet.
+- Ein in Word geänderter Feldwert wird **nicht still übernommen**: Er erscheint unter „Abweichungen prüfen“
+  mit „Word-Wert übernehmen“ (geht dann in alle anderen Dokumente) oder „App-Wert behalten“.
+- Wurde ein Feld in App **und** Word geändert, ist das ein Konflikt; nichts wird überschrieben, bis du entscheidest.
+- Selbst abgelegte Word-Dateien erscheinen automatisch, werden aber erst nach „Kopfzeile/Stammdaten ergänzen“
+  verändert (Original wird nach `.auditmanager/originale/` gesichert). Dateien im Unterordner `Nachweise`
+  bleiben immer unverändert – es entsteht eine gekennzeichnete „(Arbeitsfassung)“.
+
+### Grenzen
+- Rückübernahme aus Word gibt es nur für **verwaltete Felder** (Formularfelder/Inhaltssteuerelemente mit
+  bekanntem Namen). Freier Text, Tabellen und Bilder in Word werden nicht in die App übertragen – sie
+  bleiben aber bei jeder Aktualisierung unverändert erhalten.
+- Notizen, Feststellungen usw. aus der App fließen in die erzeugte Auditdokumentation und in NK-Formulare,
+  aber nicht laufend in die Rev-15-Formulare (z. B. Auditbericht-2). Deren Inhalte bearbeitest du in Word.
+- Berechnete Felder und Makro-Schaltflächen der Vorlagen (Summen, „Gesamt“, „Formulare erzeugen“) werden
+  nicht ausgeführt. Feldergebnisse (REF/IF) aktualisiert Word beim Drucken oder mit ⌘A, dann fn+F9.
+  Einfache Verweise (`REF Standard1`) aktualisiert die App selbst.
+- `.doc` (altes Format) und `.docm` werden nur kopiert. In Word als `.docx` speichern, dann befüllbar.
+- `ZAListe` wird als „ZA1, ZA2, …“ gebildet (Format in `config` → `dokumentvariablen` änderbar).
+
+## Ablage der Daten
+
+| Was | Wo |
+|---|---|
+| App-Datenbank (alle Audits, Einträge, Protokoll) | `~/Library/Application Support/Auditmanager/auditmanager.db` |
+| Tägliche Datenbanksicherung (30 Tage) | `…/Auditmanager/sicherungen/datenbank/` |
+| Eigene Einstellungen | `…/Auditmanager/config.json` |
+| Auditdokumente | `<Audit-Ablage>/<Organisation>/<Jahr>_<Auditname>/` |
+| Sicherungen vor jeder Word-Aktualisierung | `<Auditordner>/.auditmanager/sicherungen/` |
+| Originale vor dem Ergänzen fremder Dokumente | `<Auditordner>/.auditmanager/originale/` |
+| Kopie der App-Daten je Audit | `<Auditordner>/.auditmanager/audit.json` |
+
+Daten verschiedener Audits werden nie vermischt: Jeder Datensatz trägt die Audit-ID, jede Anfrage
+läuft über `/api/audits/<id>/…`, jeder Auditordner enthält `.auditmanager/audit-id`, und Einträge eines
+anderen Audits werden abgewiesen.
+
+## Entwicklung
+
+```bash
+pip install -r requirements.txt
+python3 -m app.server            # http://127.0.0.1:8765
+python3 -m unittest discover -s tests
+```
+
+Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisierung),
+`app/wordsync.py` (Word-Felder), `app/extract.py` (Quelldokumente), `app/report.py` (Bericht, NK-Formulare),
+`app/static/` (Oberfläche), `config/default_config.json` (Felder, Pflichtfelder, Listen, Zuordnungen).

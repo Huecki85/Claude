@@ -1,0 +1,1045 @@
+"""Fachlogik: Audits, Stammdaten, Vollständigkeit, Vorlagen, Ordneranlage, Dokumente,
+Synchronisierung. Alle Funktionen arbeiten immer mit genau einer audit_id."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from datetime import date, datetime
+from pathlib import Path
+
+from . import config, db, wordsync
+
+MANAGED_DIR = ".auditmanager"
+TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
+                     ".pdf", ".pptx", ".txt", ".md", ".odt", ".rtf"}
+_audit_locks: dict[str, threading.RLock] = {}
+_locks_guard = threading.Lock()
+
+
+class Fehler(Exception):
+    """Fachlicher Fehler mit verständlicher Meldung (HTTP 400/409)."""
+
+    def __init__(self, msg: str, status: int = 400, details=None):
+        super().__init__(msg)
+        self.status = status
+        self.details = details
+
+
+def audit_lock(audit_id: str) -> threading.RLock:
+    with _locks_guard:
+        return _audit_locks.setdefault(audit_id, threading.RLock())
+
+
+# ============================================================ Hilfen
+
+def cfg() -> dict:
+    return config.load()
+
+
+def fields() -> dict[str, dict]:
+    return {f["key"]: f for f in config.field_defs()}
+
+
+def is_empty(field: dict, value) -> bool:
+    if field.get("typ") == "checkbox":
+        return False
+    if value is None:
+        return True
+    s = str(value).strip()
+    return s == "" or s in field.get("leerwerte", [])
+
+
+def safe_name(s: str, maxlen: int = 80) -> str:
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-", str(s or "")).strip().strip(".")
+    s = re.sub(r"\s+", " ", s)
+    return (s[:maxlen].strip() or "Unbenannt")
+
+
+def audit_year(sd: dict) -> str:
+    d = wordsync.parse_date(str(sd.get("Von") or ""))
+    return str(d.year) if d else str(date.today().year)
+
+
+def suggested_name(sd: dict) -> str:
+    parts = [sd.get("Auditart1") or "", sd.get("Standard1") or ""]
+    parts = [p for p in parts if p and p != "---"]
+    return " ".join(parts)
+
+
+def stammdaten_hash(sd: dict) -> str:
+    return hashlib.sha256(json.dumps(sd, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def get_audit(audit_id: str) -> dict:
+    row = db.audit_row(audit_id)
+    if row is None:
+        raise Fehler("Audit nicht gefunden.", 404)
+    return db.audit_dict(row)
+
+
+def audit_folder(a: dict) -> Path | None:
+    return Path(a["folder"]) if a.get("folder") else None
+
+
+def inside(base: Path, p: Path) -> bool:
+    try:
+        p.resolve().relative_to(base.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def write_snapshot(audit_id: str) -> None:
+    """Nachvollziehbare Kopie der App-Daten im Auditordner (.auditmanager/audit.json)."""
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    if not folder or not folder.exists():
+        return
+    items = [dict(r) for r in db.conn().execute(
+        "SELECT kind, data, created_at, updated_at FROM items WHERE audit_id=? ORDER BY kind, position, id",
+        (audit_id,))]
+    for it in items:
+        it["data"] = db.pj(it["data"], {})
+    snap = {"audit_id": a["id"], "stand": db.now(), "status": a["status"], "phase": a["phase"],
+            "stammdaten": a["stammdaten"], "quellen": a["quellen"], "eintraege": items}
+    target = folder / MANAGED_DIR / "audit.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, target)
+
+
+# ============================================================ Audits
+
+def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list[dict]:
+    rows = db.conn().execute("SELECT * FROM audits WHERE archived=? ORDER BY updated_at DESC",
+                             (1 if archiv else 0,)).fetchall()
+    out = []
+    s = suche.lower().strip()
+    for r in rows:
+        a = db.audit_dict(r)
+        sd = a["stammdaten"]
+        entry = {
+            "id": a["id"], "organisation": sd.get("Organisation") or "", "auditname": sd.get("Auditname") or "",
+            "von": sd.get("Von") or "", "bis": sd.get("Bis") or "", "standard": sd.get("Standard1") or "",
+            "za": sd.get("ZA1") or "", "status": a["status"], "phase": a["phase"],
+            "updated_at": a["updated_at"], "folder": a["folder"],
+        }
+        hay = " ".join(str(v) for v in entry.values()).lower()
+        if s and s not in hay:
+            continue
+        if status and a["status"] != status:
+            continue
+        pend = db.conn().execute("SELECT COUNT(*) FROM pending WHERE audit_id=? AND resolved_at IS NULL",
+                                 (a["id"],)).fetchone()[0]
+        entry["offene_pruefungen"] = pend
+        out.append(entry)
+    return out
+
+
+def create_draft() -> dict:
+    c = cfg()
+    sd = {}
+    for f in config.field_defs(c):
+        if "vorbelegung" in f:
+            sd[f["key"]] = f["vorbelegung"]
+    aid = db.new_id()
+    with db.tx() as con:
+        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten) VALUES (?,?,?,?,?,?)",
+                    (aid, db.now(), db.now(), "entwurf", "Entwurf", db.j(sd)))
+        db.log(con, aid, "Audit-Entwurf angelegt")
+    return get_audit(aid)
+
+
+def set_status(audit_id: str, status: str) -> dict:
+    a = get_audit(audit_id)
+    if a["phase"] != "angelegt" and status not in ("Entwurf", "Stammdaten bestätigt"):
+        raise Fehler("Der Bearbeitungsstatus kann erst nach dem Anlegen des Audits frei gesetzt werden.")
+    with db.tx() as con:
+        con.execute("UPDATE audits SET status=?, updated_at=? WHERE id=?", (status, db.now(), audit_id))
+        db.log(con, audit_id, "Status geändert", status)
+    return get_audit(audit_id)
+
+
+def set_archived(audit_id: str, archived: bool) -> dict:
+    get_audit(audit_id)
+    with db.tx() as con:
+        con.execute("UPDATE audits SET archived=?, updated_at=? WHERE id=?", (1 if archived else 0, db.now(), audit_id))
+        db.log(con, audit_id, "Archiviert" if archived else "Aus Archiv geholt")
+    return get_audit(audit_id)
+
+
+def delete_draft(audit_id: str) -> None:
+    a = get_audit(audit_id)
+    if a["phase"] == "angelegt":
+        raise Fehler("Angelegte Audits können nicht gelöscht werden – bitte archivieren. "
+                     "Der Auditordner bleibt immer erhalten.", 409)
+    with db.tx() as con:
+        con.execute("DELETE FROM audits WHERE id=?", (audit_id,))
+
+
+# ============================================================ Stammdaten
+
+def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | None = None) -> dict:
+    """Speichert geänderte Stammdatenwerte. Nach dem Anlegen werden die Dokumente
+    anschließend synchronisiert (Aufrufer)."""
+    fmap = fields()
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        sd = dict(a["stammdaten"])
+        quellen = dict(a["quellen"])
+        changed = []
+        for k, v in values.items():
+            if k not in fmap:
+                continue
+            if fmap[k].get("typ") == "checkbox":
+                v = bool(v)
+            elif v is None:
+                v = ""
+            else:
+                v = str(v).strip() if fmap[k].get("typ") != "textarea" else str(v).rstrip()
+            if sd.get(k) != v:
+                changed.append(k)
+                sd[k] = v
+                q = quellen.get(k)
+                if q and q.get("wert") != v:
+                    # Manuell geändert: Herkunft entsprechend kennzeichnen, Konflikt gilt als entschieden
+                    quellen[k] = {**q, "manuell": True, "konflikt": False}
+        for k in source_confirm or []:
+            if k in quellen:
+                quellen[k] = {**quellen[k], "konflikt": False, "bestaetigt": True}
+        if not changed and not source_confirm:
+            return a
+        phase = a["phase"]
+        status = a["status"]
+        if phase == "angelegt":
+            pflicht = set(cfg()["pflichtfelder"])
+            emptied = [fmap[k]["label"] for k in changed if k in pflicht and is_empty(fmap[k], sd.get(k))]
+            if emptied:
+                raise Fehler("Pflichtfelder dürfen nach dem Anlegen nicht geleert werden: " + ", ".join(emptied))
+        elif phase == "bestaetigt" and changed:
+            phase, status = "entwurf", "Entwurf"  # erneute Prüfung/Bestätigung nötig
+        with db.tx() as con:
+            con.execute("UPDATE audits SET stammdaten=?, quellen=?, phase=?, status=?, updated_at=? WHERE id=?",
+                        (db.j(sd), db.j(quellen), phase, status, db.now(), audit_id))
+            if changed:
+                db.log(con, audit_id, "Stammdaten geändert",
+                       ", ".join(f"{fmap[k]['label']}" for k in changed))
+            if a["phase"] == "bestaetigt" and phase == "entwurf":
+                db.log(con, audit_id, "Bestätigung aufgehoben", "Stammdaten nach Bestätigung geändert")
+        return get_audit(audit_id)
+
+
+def validate(audit_id: str) -> dict:
+    a = get_audit(audit_id)
+    sd = a["stammdaten"]
+    c = cfg()
+    fmap = fields()
+    fehlend, fehler, warnungen = [], [], []
+    for k in c["pflichtfelder"]:
+        f = fmap.get(k)
+        if f and is_empty(f, sd.get(k)):
+            fehlend.append({"feld": k, "label": f["label"], "gruppe": f.get("gruppe", "")})
+    for k, q in a["quellen"].items():
+        if q.get("konflikt"):
+            werte = ", ".join(f"„{x['wert']}“ ({x['datei']})" for x in q.get("alternativen", []))
+            fehler.append({"feld": k, "text": f"{fmap.get(k, {}).get('label', k)}: widersprüchliche Angaben in den "
+                                              f"Quelldokumenten – bitte gültigen Wert bestätigen. {werte}"})
+
+    def d(key):
+        return wordsync.parse_date(str(sd.get(key) or ""))
+    if d("Von") and d("Bis") and d("Von") > d("Bis"):
+        fehler.append({"feld": "Bis", "text": "Audit bis liegt vor Audit von."})
+    if d("Stufe1Von") and d("Stufe1Bis") and d("Stufe1Von") > d("Stufe1Bis"):
+        fehler.append({"feld": "Stufe1Bis", "text": "Termin Stufe 1: Ende liegt vor Beginn."})
+    for k in fmap:
+        if fmap[k].get("typ") == "datum" and sd.get(k) and not is_empty(fmap[k], sd.get(k)) and not d(k):
+            fehler.append({"feld": k, "text": f"{fmap[k]['label']}: kein gültiges Datum."})
+    for k in ("EMail", "EMailAuditleiter"):
+        v = (sd.get(k) or "").strip()
+        if v and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", v):
+            warnungen.append({"feld": k, "text": f"{fmap[k]['label']}: Format prüfen."})
+    if (sd.get("Land") or "").lower() == "deutschland" and sd.get("PLZ") and not re.fullmatch(r"\d{5}", sd["PLZ"]):
+        warnungen.append({"feld": "PLZ", "text": "PLZ: in Deutschland fünfstellig."})
+    for i in range(1, 5):
+        std, art = sd.get(f"Standard{i}"), sd.get(f"Auditart{i}")
+        if std and std != "---" and (not art or art == "---"):
+            fehler.append({"feld": f"Auditart{i}", "text": f"Standard {i} ist gesetzt, aber die Auditart fehlt."})
+        if art and art != "---" and (not std or std == "---"):
+            fehler.append({"feld": f"Standard{i}", "text": f"Auditart {i} ist gesetzt, aber der Standard fehlt."})
+    if d("Gueltig1") and d("Von") and d("Gueltig1") < d("Von"):
+        warnungen.append({"feld": "Gueltig1", "text": "Zertifikat läuft vor dem Audittermin ab – bitte prüfen."})
+    sel = db.conn().execute("SELECT COUNT(*) FROM selections WHERE audit_id=? AND selected=1", (audit_id,)).fetchone()[0]
+    if sel == 0 and a["phase"] != "angelegt":
+        warnungen.append({"feld": "", "text": "Es sind noch keine Dokumente zur Übernahme ausgewählt."})
+    return {"vollstaendig": not fehlend and not fehler, "fehlend": fehlend, "fehler": fehler,
+            "warnungen": warnungen, "phase": a["phase"],
+            "bestaetigt": a["phase"] in ("bestaetigt", "angelegt"),
+            "pflichtfelder_begruendung": c.get("_pflichtfelder_begruendung", "")}
+
+
+def confirm(audit_id: str) -> dict:
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        if a["phase"] == "angelegt":
+            raise Fehler("Das Audit ist bereits angelegt.", 409)
+        v = validate(audit_id)
+        if not v["vollstaendig"]:
+            raise Fehler("Die Stammdaten sind nicht vollständig oder widersprüchlich.", 400, v)
+        with db.tx() as con:
+            con.execute("UPDATE audits SET phase='bestaetigt', status='Stammdaten bestätigt', confirmed_at=?, "
+                        "confirmed_hash=?, updated_at=? WHERE id=?",
+                        (db.now(), stammdaten_hash(a["stammdaten"]), db.now(), audit_id))
+            db.log(con, audit_id, "Stammdaten bestätigt")
+        return get_audit(audit_id)
+
+
+def unconfirm(audit_id: str) -> dict:
+    a = get_audit(audit_id)
+    if a["phase"] != "bestaetigt":
+        raise Fehler("Nur bestätigte, noch nicht angelegte Audits können zurückgesetzt werden.", 409)
+    with db.tx() as con:
+        con.execute("UPDATE audits SET phase='entwurf', status='Entwurf', updated_at=? WHERE id=?", (db.now(), audit_id))
+        db.log(con, audit_id, "Bestätigung aufgehoben")
+    return get_audit(audit_id)
+
+
+# ============================================================ Quelldokumente
+
+def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) -> dict:
+    """Ausgelesene Werte übernehmen: eindeutige Werte füllen leere Felder (mit Herkunft),
+    widersprüchliche Werte werden als Konflikt markiert und nicht übernommen."""
+    fmap = fields()
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        if a["phase"] == "angelegt":
+            raise Fehler("Nach dem Anlegen werden Stammdaten direkt im Stammdatenblatt geändert.", 409)
+        sd = dict(a["stammdaten"])
+        quellen = dict(a["quellen"])
+        kand = [k for k in a["kandidaten"] if not any(
+            k["datei"] == c["datei"] and k["feld"] == c["feld"] for c in candidates)]
+        kand.extend(candidates)
+        by_field: dict[str, list[dict]] = {}
+        for c in kand:
+            by_field.setdefault(c["feld"], []).append(c)
+        uebernommen, konflikte = [], []
+        for key, cands in by_field.items():
+            f = fmap.get(key)
+            if not f:
+                continue
+            distinct = {}
+            for c in cands:
+                distinct.setdefault(wordsync.canonical(f, c["wert"]), c)
+            current = sd.get(key)
+            q = quellen.get(key, {})
+            if q.get("bestaetigt") or q.get("manuell"):
+                continue  # vom Benutzer entschieden – nicht erneut anfassen
+            vorbelegt = "vorbelegung" in f and current == f["vorbelegung"]
+            if len(distinct) == 1:
+                c = next(iter(distinct.values()))
+                cur_c = wordsync.canonical(f, current)
+                if is_empty(f, current) or vorbelegt or cur_c == wordsync.canonical(f, c["wert"]) or q.get("datei"):
+                    sd[key] = c["wert"]
+                    quellen[key] = {"wert": c["wert"], "datei": c["datei"], "fundstelle": c["fundstelle"],
+                                    "konflikt": False, "alternativen": cands}
+                    uebernommen.append(key)
+                else:
+                    quellen[key] = {"wert": current, "datei": "manuelle Eingabe", "fundstelle": "",
+                                    "konflikt": True,
+                                    "alternativen": [{"wert": current, "datei": "manuelle Eingabe", "fundstelle": ""}] + cands}
+                    konflikte.append(key)
+            else:
+                quellen[key] = {"wert": current, "datei": "", "fundstelle": "", "konflikt": True,
+                                "alternativen": list(distinct.values())}
+                konflikte.append(key)
+        phase, status = a["phase"], a["status"]
+        if phase == "bestaetigt" and (uebernommen or konflikte):
+            phase, status = "entwurf", "Entwurf"
+        with db.tx() as con:
+            con.execute("UPDATE audits SET stammdaten=?, quellen=?, kandidaten=?, phase=?, status=?, updated_at=? WHERE id=?",
+                        (db.j(sd), db.j(quellen), db.j(kand), phase, status, db.now(), audit_id))
+            files = sorted({c["datei"] for c in candidates})
+            db.log(con, audit_id, "Quelldokumente ausgelesen",
+                   f"{', '.join(files)}: {len(uebernommen)} übernommen, {len(konflikte)} Konflikte")
+        return {"audit": get_audit(audit_id), "uebernommen": uebernommen, "konflikte": konflikte, "hinweise": notes}
+
+
+def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle: str) -> dict:
+    a = get_audit(audit_id)
+    if a["phase"] == "angelegt":
+        raise Fehler("Nach dem Anlegen werden Stammdaten direkt im Stammdatenblatt geändert.", 409)
+    quellen = dict(a["quellen"])
+    q = quellen.get(key, {})
+    quellen[key] = {**q, "wert": wert, "datei": datei, "fundstelle": fundstelle, "konflikt": False, "bestaetigt": True}
+    sd = dict(a["stammdaten"])
+    sd[key] = wert
+    phase, status = a["phase"], a["status"]
+    if phase == "bestaetigt":
+        phase, status = "entwurf", "Entwurf"
+    with db.tx() as con:
+        con.execute("UPDATE audits SET stammdaten=?, quellen=?, phase=?, status=?, updated_at=? WHERE id=?",
+                    (db.j(sd), db.j(quellen), phase, status, db.now(), audit_id))
+        db.log(con, audit_id, "Wert aus Quelle bestätigt", f"{key}: {wert} ({datei})")
+    return get_audit(audit_id)
+
+
+# ============================================================ Vorlagen
+
+_field_cache: dict[tuple[str, float], int] = {}
+
+
+def template_root() -> Path:
+    return config.expand(cfg()["vorlagen_ordner"])
+
+
+def scan_templates() -> tuple[Path, list[dict], str | None]:
+    root = template_root()
+    if not root.exists():
+        return root, [], f"Der Vorlagenordner „{root}“ existiert nicht. Bitte unter Einstellungen festlegen."
+    recursive = cfg().get("vorlagen_unterordner_durchsuchen", True)
+    it = root.rglob("*") if recursive else root.glob("*")
+    out = []
+    fmap = fields()
+    derived = cfg().get("abgeleitete_felder", {})
+    for p in sorted(it, key=lambda x: str(x).lower()):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root)
+        if any(part.startswith(".") or part.startswith("~$") for part in rel.parts):
+            continue
+        if p.suffix.lower() not in TEMPLATE_SUFFIXES:
+            continue
+        st = p.stat()
+        sfx = p.suffix.lower()
+        if sfx in wordsync.EDITABLE_SUFFIXES or sfx in wordsync.CONVERT_SUFFIXES:
+            support = "Felder werden befüllt"
+        elif sfx in (".doc", ".dot"):
+            support = "Nur Kopie (altes Word-Format – in Word als .docx speichern, dann befüllbar)"
+        elif sfx == ".docm":
+            support = "Nur Kopie (Dokument mit Makros wird nicht verändert)"
+        else:
+            support = "Nur Kopie"
+        n = None
+        if support == "Felder werden befüllt":
+            ck = (str(p), st.st_mtime)
+            if ck not in _field_cache:
+                try:
+                    wd = wordsync.WordDoc(p) if sfx == ".docx" else None
+                    if wd is None:
+                        import tempfile
+                        with tempfile.TemporaryDirectory() as td:
+                            t = Path(td) / "x.docx"
+                            wordsync.dotx_to_docx(p, t)
+                            wd = wordsync.WordDoc(t)
+                            _field_cache[ck] = len(wordsync.anchors_in(wd, fmap, derived))
+                    else:
+                        _field_cache[ck] = len(wordsync.anchors_in(wd, fmap, derived))
+                except Exception:
+                    _field_cache[ck] = -1
+            n = _field_cache[ck]
+            if n == -1:
+                support = "Datei konnte nicht gelesen werden – nur Kopie"
+                n = None
+        out.append({"rel_path": rel.as_posix(), "name": p.name, "ordner": rel.parent.as_posix() if rel.parent.as_posix() != "." else "",
+                    "typ": sfx.lstrip(".").upper(), "groesse": st.st_size, "geaendert": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                    "mtime": st.st_mtime, "unterstuetzung": support, "felder": n})
+    return root, out, None
+
+
+def templates_for_audit(audit_id: str) -> dict:
+    a = get_audit(audit_id)
+    root, tpls, err = scan_templates()
+    sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
+    known = set()
+    for t in tpls:
+        s = sel.get(t["rel_path"])
+        known.add(t["rel_path"])
+        t["ausgewaehlt"] = bool(s and s["selected"])
+        if not s or (not s["selected"] and s["status"] == "ausgewählt"):
+            t["status"] = "nicht ausgewählt"
+        else:
+            t["status"] = s["status"]
+            t["ziel"] = s["target_rel"]
+            t["kopiert_am"] = s["copied_at"]
+            t["meldung"] = s["message"]
+            if s["status"] == "übernommen" and s["source_mtime"] and abs(s["source_mtime"] - t["mtime"]) > 1:
+                t["neuere_fassung"] = True
+        if t["status"] == "ausgewählt" and a["phase"] == "angelegt":
+            t["status"] = "ausgewählt"
+    missing = [{"rel_path": k, "status": v["status"], "fehlt_im_vorlagenordner": True, "name": Path(k).name,
+                "ziel": v["target_rel"], "kopiert_am": v["copied_at"]}
+               for k, v in sel.items() if k not in known and v["selected"]]
+    return {"ordner": str(root), "fehler": err, "vorlagen": tpls, "nicht_mehr_vorhanden": missing, "phase": a["phase"]}
+
+
+def set_selection(audit_id: str, rel_path: str, selected: bool) -> None:
+    a = get_audit(audit_id)
+    row = db.conn().execute("SELECT * FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
+    if row and row["status"] == "übernommen":
+        raise Fehler("Dieses Dokument wurde bereits in das Audit übernommen.", 409)
+    root = template_root()
+    if not (root / rel_path).is_file() or not inside(root, root / rel_path):
+        raise Fehler("Vorlage nicht gefunden – bitte Liste aktualisieren.", 404)
+    with db.tx() as con:
+        if row:
+            con.execute("UPDATE selections SET selected=?, status='ausgewählt', message=NULL WHERE audit_id=? AND rel_path=?",
+                        (1 if selected else 0, audit_id, rel_path))
+        else:
+            con.execute("INSERT INTO selections(audit_id, rel_path, selected, status) VALUES (?,?,?, 'ausgewählt')",
+                        (audit_id, rel_path, 1 if selected else 0))
+        con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), audit_id))
+
+
+# ============================================================ Anlegen / Kopieren
+
+def _target_folder(a: dict) -> Path:
+    sd = a["stammdaten"]
+    root = config.expand(cfg()["audit_ablage"])
+    org = safe_name(sd.get("Organisation"))
+    name = safe_name(f"{audit_year(sd)}_{sd.get('Auditname') or suggested_name(sd) or 'Audit'}")
+    base = root / org / name
+    cand = base
+    i = 2
+    while cand.exists():
+        marker = cand / MANAGED_DIR / "audit-id"
+        if marker.exists() and marker.read_text(encoding="utf-8").strip() == a["id"]:
+            return cand  # gehört zu diesem Audit (z. B. nach Abbruch)
+        cand = base.parent / f"{base.name} ({i})"
+        i += 1
+    return cand
+
+
+def create_audit_folder(audit_id: str) -> dict:
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        if a["phase"] == "angelegt":
+            raise Fehler("Das Audit ist bereits angelegt.", 409)
+        if a["phase"] != "bestaetigt":
+            raise Fehler("Bitte zuerst die Stammdaten vollständig erfassen und bestätigen.", 409)
+        if a["confirmed_hash"] != stammdaten_hash(a["stammdaten"]):
+            raise Fehler("Die Stammdaten wurden nach der Bestätigung geändert – bitte erneut bestätigen.", 409)
+        v = validate(audit_id)
+        if not v["vollstaendig"]:
+            raise Fehler("Die Stammdaten sind nicht vollständig.", 400, v)
+        folder = _target_folder(a)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / MANAGED_DIR).mkdir(exist_ok=True)
+        (folder / MANAGED_DIR / "audit-id").write_text(a["id"], encoding="utf-8")
+        nachweis = cfg().get("nachweis_unterordner")
+        if nachweis:
+            (folder / nachweis).mkdir(exist_ok=True)
+        with db.tx() as con:
+            con.execute("UPDATE audits SET folder=?, phase='angelegt', status='Angelegt', updated_at=? WHERE id=?",
+                        (str(folder), db.now(), audit_id))
+            db.log(con, audit_id, "Audit angelegt", str(folder))
+        rel_paths = [r["rel_path"] for r in db.conn().execute(
+            "SELECT rel_path FROM selections WHERE audit_id=? AND selected=1 AND status='ausgewählt'", (audit_id,))]
+        result = copy_templates(audit_id, rel_paths)
+        write_snapshot(audit_id)
+        return {"audit": get_audit(audit_id), "ordner": str(folder), **result}
+
+
+def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | None = None) -> dict:
+    """Kopiert ausschließlich die angegebenen Vorlagen in den Ordner des Audits.
+    Vorhandene Dateien werden nie still überschrieben."""
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    if a["phase"] != "angelegt" or not folder:
+        raise Fehler("Dokumente können erst nach dem Anlegen des Audits kopiert werden.", 409)
+    if not folder.exists():
+        raise Fehler(f"Der Auditordner „{folder}“ wurde nicht gefunden.", 409)
+    root = template_root()
+    conflict_action = conflict_action or {}
+    kopiert, konflikte, uebersprungen = [], [], []
+    for rel in rel_paths:
+        src = root / rel
+        if not src.is_file() or not inside(root, src):
+            uebersprungen.append({"rel_path": rel, "grund": "Vorlage nicht gefunden"})
+            continue
+        row = db.conn().execute("SELECT * FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
+        action = conflict_action.get(rel)
+        if row and row["status"] == "übernommen" and action not in ("neue_fassung",):
+            uebersprungen.append({"rel_path": rel, "grund": f"bereits übernommen als {row['target_rel']}"})
+            continue
+        name = src.name
+        if src.suffix.lower() in wordsync.CONVERT_SUFFIXES:
+            name = src.stem + ".docx"
+        dst = folder / name
+        if action == "neue_fassung":
+            dst = _unique(folder / f"{Path(name).stem} (Vorlage {date.today().strftime('%d.%m.%Y')}){Path(name).suffix}")
+        elif dst.exists():
+            if action == "ueberspringen":
+                _set_sel(audit_id, rel, "übersprungen", None, None, "Vom Benutzer übersprungen – vorhandene Datei bleibt")
+                uebersprungen.append({"rel_path": rel, "grund": "übersprungen"})
+                continue
+            if action == "ersetzen":
+                bdir = folder / MANAGED_DIR / "sicherungen"
+                b = wordsync.backup_file(dst, bdir, dst.name)
+                _log(audit_id, "Vorhandene Datei vor Ersetzen gesichert", f"{dst.name} → {b.relative_to(folder)}")
+                dst.unlink()
+            else:
+                _set_sel(audit_id, rel, "konflikt", name, None,
+                         f"Im Auditordner gibt es bereits „{name}“. Nichts wurde überschrieben.")
+                konflikte.append({"rel_path": rel, "ziel": name,
+                                  "text": f"„{name}“ existiert bereits im Auditordner."})
+                continue
+        try:
+            if src.suffix.lower() in wordsync.CONVERT_SUFFIXES:
+                wordsync.dotx_to_docx(src, dst)
+            else:
+                with open(src, "rb") as fi, open(dst, "xb") as fo:  # 'x': niemals überschreiben
+                    shutil.copyfileobj(fi, fo)
+                shutil.copystat(src, dst)
+        except FileExistsError:
+            konflikte.append({"rel_path": rel, "ziel": dst.name, "text": "Zieldatei ist zwischenzeitlich entstanden."})
+            continue
+        target_rel = dst.relative_to(folder).as_posix()
+        _set_sel(audit_id, rel, "übernommen", target_rel, src.stat().st_mtime, None, copied=True)
+        with db.tx() as con:
+            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status) VALUES (?,?,?,?,?)",
+                        (audit_id, target_rel, "vorlage", 1, "neu"))
+            db.log(con, audit_id, "Dokument übernommen", f"{rel} → {target_rel}")
+        doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, target_rel)).fetchone()
+        res = sync_document(audit_id, doc["id"], initial=True)
+        kopiert.append({"rel_path": rel, "ziel": target_rel, "sync": res})
+    return {"kopiert": kopiert, "konflikte": konflikte, "uebersprungen": uebersprungen}
+
+
+def _unique(p: Path) -> Path:
+    if not p.exists():
+        return p
+    i = 2
+    while True:
+        c = p.with_name(f"{p.stem} ({i}){p.suffix}")
+        if not c.exists():
+            return c
+        i += 1
+
+
+def _log(audit_id, action, detail=""):
+    with db.tx() as con:
+        db.log(con, audit_id, action, detail)
+
+
+def _set_sel(audit_id, rel, status, target, mtime, msg, copied=False):
+    with db.tx() as con:
+        row = con.execute("SELECT 1 FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
+        if not row:
+            con.execute("INSERT INTO selections(audit_id, rel_path, selected, status) VALUES (?,?,1,?)", (audit_id, rel, status))
+        con.execute("UPDATE selections SET selected=1, status=?, target_rel=COALESCE(?, target_rel), "
+                    "source_mtime=COALESCE(?, source_mtime), message=?, copied_at=CASE WHEN ? THEN ? ELSE copied_at END "
+                    "WHERE audit_id=? AND rel_path=?",
+                    (status, target, mtime, msg, 1 if copied else 0, db.now(), audit_id, rel))
+
+
+# ============================================================ Dokumente im Auditordner
+
+def scan_audit_folder(audit_id: str) -> list[dict]:
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    if not folder or not folder.exists():
+        return []
+    nachweis = cfg().get("nachweis_unterordner") or ""
+    found = set()
+    for p in folder.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(folder)
+        if any(part.startswith(".") or part.startswith("~$") for part in rel.parts):
+            continue
+        found.add(rel.as_posix())
+    known = {r["rel_path"]: r for r in db.conn().execute("SELECT * FROM documents WHERE audit_id=?", (audit_id,))}
+    with db.tx() as con:
+        for rel in sorted(found - set(known)):
+            is_evidence = bool(nachweis) and rel.split("/")[0] == nachweis
+            sfx = Path(rel).suffix.lower()
+            status = "nicht verwaltet" if sfx in wordsync.EDITABLE_SUFFIXES else "nicht unterstützt"
+            con.execute("INSERT INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
+                        (audit_id, rel, "nachweis" if is_evidence else "extern", 0, status,
+                         "Neu im Auditordner erkannt"))
+            db.log(con, audit_id, "Neue Datei im Auditordner erkannt", rel)
+        for rel, r in known.items():
+            if rel not in found and r["sync_status"] != "fehlt":
+                con.execute("UPDATE documents SET sync_status='fehlt', sync_message='Datei nicht mehr im Auditordner' WHERE id=?", (r["id"],))
+            elif rel in found and r["sync_status"] == "fehlt":
+                con.execute("UPDATE documents SET sync_status='neu', sync_message=NULL, file_mtime=NULL WHERE id=?", (r["id"],))
+    return list_documents(audit_id)
+
+
+def list_documents(audit_id: str) -> list[dict]:
+    rows = db.conn().execute("SELECT * FROM documents WHERE audit_id=? ORDER BY origin, rel_path", (audit_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d.pop("last_written", None)
+        d["offen"] = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
+                                       (r["id"],)).fetchone()[0]
+        sfx = Path(r["rel_path"]).suffix.lower()
+        d["bearbeitbar"] = sfx in wordsync.EDITABLE_SUFFIXES
+        out.append(d)
+    return out
+
+
+def manage_document(audit_id: str, doc_id: int) -> dict:
+    """Externe Datei in die Verwaltung aufnehmen (Kopfzeile/Stammdaten ergänzen).
+    Nachweise: Original bleibt unverändert, es entsteht eine gekennzeichnete Arbeitsfassung.
+    Sonstige Dokumente: Original wird vorher gesichert."""
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        folder = audit_folder(a)
+        r = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+        if not r:
+            raise Fehler("Dokument nicht gefunden.", 404)
+        if r["managed"]:
+            raise Fehler("Dokument wird bereits verwaltet.", 409)
+        path = folder / r["rel_path"]
+        if path.suffix.lower() not in wordsync.EDITABLE_SUFFIXES:
+            raise Fehler("Nur .docx-Dokumente können automatisch ergänzt werden. Bitte in Word als .docx speichern.")
+        if wordsync.lock_file(path):
+            raise Fehler("Das Dokument ist in Word geöffnet. Bitte schließen und erneut versuchen.", 409)
+        if r["origin"] == "nachweis":
+            work = _unique(path.with_name(f"{path.stem} (Arbeitsfassung){path.suffix}"))
+            shutil.copy2(path, work)
+            rel = work.relative_to(folder).as_posix()
+            with db.tx() as con:
+                con.execute("INSERT INTO documents(audit_id, rel_path, origin, managed, sync_status) VALUES (?,?,?,?,?)",
+                            (audit_id, rel, "arbeitsfassung", 1, "neu"))
+                con.execute("UPDATE documents SET sync_message=? WHERE id=?",
+                            (f"Original unverändert; Arbeitsfassung: {rel}", doc_id))
+                db.log(con, audit_id, "Arbeitsfassung eines Nachweises erstellt", f"{r['rel_path']} → {rel}")
+            new_id = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()[0]
+            return sync_document(audit_id, new_id, activate=True)
+        b = wordsync.backup_file(path, folder / MANAGED_DIR / "originale", r["rel_path"])
+        with db.tx() as con:
+            con.execute("UPDATE documents SET managed=1, sync_status='neu' WHERE id=?", (doc_id,))
+            db.log(con, audit_id, "Dokument in Verwaltung aufgenommen",
+                   f"{r['rel_path']} (Original gesichert: {b.relative_to(folder).as_posix()})")
+        return sync_document(audit_id, doc_id, activate=True)
+
+
+# ============================================================ Synchronisierung
+
+def doc_values(a: dict) -> tuple[dict, dict]:
+    """(Werte für Formularfelder inkl. abgeleiteter Felder, Werte für Dokumentvariablen)."""
+    c = cfg()
+    sd = dict(a["stammdaten"])
+    vals = dict(sd)
+    for docfield, src in c.get("abgeleitete_felder", {}).items():
+        vals.setdefault(docfield, sd.get(src, ""))
+        if docfield not in sd:
+            vals[docfield] = sd.get(src, "")
+    ctx = dict(sd)
+    ctx["Jahr"] = audit_year(sd)
+    dv = {}
+    for name, tpl in c.get("dokumentvariablen", {}).items():
+        dv[name] = _render_docvar(tpl, ctx)
+    return vals, dv
+
+
+def _render_docvar(tpl: str, ctx: dict) -> str:
+    # Platzhalter ersetzen; leere Teile samt Trennzeichen weglassen
+    parts = re.split(r"(\{[A-Za-z0-9_]+\})", tpl)
+    if len([p for p in parts if p.startswith("{")]) > 1 and re.fullmatch(r"(\{[A-Za-z0-9_]+\}[^{}]*)+", tpl):
+        tokens = re.findall(r"\{([A-Za-z0-9_]+)\}([^{}]*)", tpl)
+        vals = []
+        sep = tokens[0][1] if tokens else ""
+        for key, s in tokens:
+            v = str(ctx.get(key) or "").strip()
+            if v and v != "---":
+                vals.append(v)
+        return sep.join(vals) if vals else "Leer"
+    out = re.sub(r"\{([A-Za-z0-9_]+)\}", lambda m: str(ctx.get(m.group(1)) or ""), tpl).strip()
+    return out or "Leer"
+
+
+def sync_all(audit_id: str) -> dict:
+    a = get_audit(audit_id)
+    if a["phase"] != "angelegt":
+        return {"dokumente": [], "hinweis": "Synchronisierung erst nach dem Anlegen des Audits."}
+    scan_audit_folder(audit_id)
+    results = []
+    for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():
+        results.append(sync_document(audit_id, r["id"]))
+    return {"dokumente": results, "zeit": db.now()}
+
+
+def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: bool = False,
+                  force: bool = False) -> dict:
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        folder = audit_folder(a)
+        r = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+        if not r:
+            raise Fehler("Dokument nicht gefunden.", 404)
+        path = folder / r["rel_path"]
+        res = {"id": doc_id, "datei": r["rel_path"], "aenderungen": [], "hinweise": []}
+
+        def finish(status, msg=None, **upd):
+            sets = {"sync_status": status, "sync_message": msg, "last_sync": db.now(), **upd}
+            with db.tx() as con:
+                con.execute("UPDATE documents SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?",
+                            (*sets.values(), doc_id))
+            res.update(status=status, meldung=msg)
+            return res
+
+        if not path.exists():
+            return finish("fehlt", "Datei nicht im Auditordner gefunden")
+        if path.suffix.lower() not in wordsync.EDITABLE_SUFFIXES:
+            return finish("nicht unterstützt", "Dieses Format wird nicht automatisch bearbeitet. "
+                                               "In Word öffnen und als .docx speichern, um es einzubinden.")
+        if not r["managed"]:
+            return finish("nicht verwaltet", r["sync_message"])
+        mtime = path.stat().st_mtime
+        stamp = stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
+        open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
+                                         (doc_id,)).fetchone()[0]
+        locked = wordsync.lock_file(path)
+        # Nichts geändert seit der letzten Synchronisierung? (Word-Datei und Stammdaten unverändert)
+        if (not initial and not activate and not force and r["file_mtime"] == mtime and r["file_hash"]
+                and r["file_hash"].endswith("|" + hashlib.md5(stamp.encode()).hexdigest())
+                and r["sync_status"] in ("aktuell", "Prüfung erforderlich") and not locked):
+            return {**res, "status": r["sync_status"], "meldung": r["sync_message"], "unveraendert": True}
+
+        fmap = fields()
+        c = cfg()
+        derived = {k: v for k, v in c.get("abgeleitete_felder", {}).items() if k not in fmap}
+        try:
+            wd = wordsync.WordDoc(path)
+        except Exception as e:
+            return finish("Fehler", f"Dokument konnte nicht gelesen werden: {e}")
+        labels = {k: f["label"] for k, f in fmap.items()}
+        converted = wd.convert_placeholders(labels) if (initial or activate) else 0
+        app_vals, docvars = doc_values(a)
+        lw: dict = db.pj(r["last_written"], {})
+        docread = wordsync.read_values(wd, fmap, derived)
+        to_write: dict = {}
+        new_pending = []
+        for key, info in docread.items():
+            fdef = fmap.get(key) or fmap.get(derived.get(key, ""), {}) or {}
+            is_derived = key in derived
+            appv = app_vals.get(key, "")
+            docv = info["wert"]
+            c_app = wordsync.canonical(fdef, appv)
+            c_doc = wordsync.canonical(fdef, docv)
+            lwv = lw.get(key)
+            app_empty = audits_empty(fdef, appv)
+            if initial and app_empty:
+                # Vorbelegung der Vorlage bleibt stehen, bis in der App ein Wert erfasst wird
+                lw[key] = {"vorlage": docv}
+                continue
+            if isinstance(lwv, dict):
+                c_tpl = wordsync.canonical(fdef, lwv.get("vorlage"))
+                if c_doc == c_app and not app_empty:
+                    lw[key] = appv
+                    continue
+                if app_empty:
+                    if c_doc != c_tpl and not is_derived:
+                        new_pending.append((key, "word_aenderung", docv, appv, None))
+                    continue
+                if c_doc == c_tpl:
+                    to_write[key] = appv
+                elif not is_derived:
+                    new_pending.append((key, "konflikt", docv, appv, None))
+                continue
+            c_lw = wordsync.canonical(fdef, lwv) if key in lw else None
+            if info.get("abweichend") and not initial:
+                res["hinweise"].append(f"{fdef.get('label', key)}: kommt mehrfach mit unterschiedlichen Werten vor")
+                if c_lw is not None and c_doc == c_lw:
+                    c_doc = "\x00abweichend"  # mindestens ein Vorkommen wurde in Word geändert
+            if c_doc == c_app:
+                lw[key] = appv
+                continue
+            if initial:
+                to_write[key] = appv
+                continue
+            if c_lw is None:
+                if app_empty:
+                    lw[key] = {"vorlage": docv}
+                    continue
+                if c_doc in ("", False) or (fdef.get("leerwerte") and str(docv) in fdef["leerwerte"]):
+                    to_write[key] = appv
+                elif is_derived:
+                    res["hinweise"].append(f"{key}: im Dokument abweichend ausgefüllt – bleibt erhalten")
+                else:
+                    new_pending.append((key, "konflikt", docv, appv, None))
+            elif c_doc == c_lw:
+                to_write[key] = appv
+            elif c_app == c_lw:
+                if is_derived:
+                    res["hinweise"].append(f"{key}: in Word geändert – bleibt erhalten (abgeleitetes Feld)")
+                else:
+                    new_pending.append((key, "word_aenderung", docv, appv, lw.get(key)))
+            else:
+                if is_derived:
+                    res["hinweise"].append(f"{key}: in Word geändert – bleibt erhalten (abgeleitetes Feld)")
+                else:
+                    new_pending.append((key, "konflikt", docv, appv, lw.get(key)))
+        # Offene Prüfungen für diese Felder nicht überschreiben
+        pend_fields = {p[0] for p in new_pending}
+        for row in db.conn().execute("SELECT field FROM pending WHERE document_id=? AND resolved_at IS NULL", (doc_id,)):
+            pend_fields.add(row["field"])
+        for k in list(to_write):
+            if k in pend_fields:
+                to_write.pop(k)
+        cur_dv = wd.get_docvars()
+        dv_changes = {k: v for k, v in docvars.items() if cur_dv.get(k) != v
+                      and (k in cur_dv or wd.docvar_fields.get(k) or not wd.header_has_docvars)}
+        need_header = c.get("kopfzeile_ergaenzen", True) and not wd.header_has_docvars
+        needs_write = bool(to_write or dv_changes or need_header or converted)
+
+        if needs_write and locked:
+            _store_pending(audit_id, doc_id, new_pending)
+            msg = ("In Word geöffnet – Aktualisierung folgt, sobald das Dokument geschlossen ist "
+                   f"({len(to_write) + len(dv_changes)} Änderung(en) ausstehend).")
+            return finish("wartet (in Word geöffnet)", msg, last_written=db.j(lw))
+        if needs_write:
+            if not initial:
+                b = wordsync.backup_file(path, folder / MANAGED_DIR / "sicherungen", r["rel_path"])
+                res["sicherung"] = b.relative_to(folder).as_posix()
+            if need_header:
+                h = wd.ensure_standard_header(Path(r["rel_path"]).stem)
+                if h:
+                    res["aenderungen"].append(h)
+                    # nach Einfügen der Kopfzeile alle Variablen setzen
+                    dv_changes = dict(docvars)
+            n, notes = wordsync.write_values(wd, fmap, to_write)
+            res["hinweise"].extend(notes)
+            for k, v in dv_changes.items():
+                wd.set_docvar(k, v)
+            if to_write:
+                wd.refresh_refs()
+            if converted:
+                res["aenderungen"].append(f"{converted} Platzhalter in Felder umgewandelt")
+            try:
+                wd.save(expected_mtime=mtime)
+            except Exception as e:
+                return finish("Fehler", str(e))
+            for k, v in to_write.items():
+                lw[k] = v
+            if to_write:
+                res["aenderungen"].append(f"{len(to_write)} Feld(er) aktualisiert: " + ", ".join(sorted(to_write)))
+            if dv_changes:
+                res["aenderungen"].append("Kopfzeile: " + ", ".join(sorted(dv_changes)))
+            with db.tx() as con:
+                db.log(con, audit_id, "Dokument aktualisiert", f"{r['rel_path']}: " + "; ".join(res["aenderungen"]))
+        _store_pending(audit_id, doc_id, new_pending)
+        # Erledigte Prüfungen automatisch schließen (Word- und App-Wert wieder gleich)
+        with db.tx() as con:
+            for p in con.execute("SELECT * FROM pending WHERE document_id=? AND resolved_at IS NULL", (doc_id,)).fetchall():
+                info = docread.get(p["field"])
+                fdef = fmap.get(p["field"], {})
+                if info and wordsync.canonical(fdef, info["wert"]) == wordsync.canonical(fdef, app_vals.get(p["field"])):
+                    con.execute("UPDATE pending SET resolved_at=?, resolution='automatisch (Werte stimmen überein)' WHERE id=?",
+                                (db.now(), p["id"]))
+        open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
+                                         (doc_id,)).fetchone()[0]
+        newm = path.stat().st_mtime
+        status = "Prüfung erforderlich" if open_pending else "aktuell"
+        msg = f"{open_pending} Abweichung(en) zwischen Word und App prüfen" if open_pending else (
+            "; ".join(res["aenderungen"]) if res["aenderungen"] else "Keine Änderungen nötig")
+        fh = wordsync.file_hash(path) + "|" + hashlib.md5(stamp.encode()).hexdigest()
+        res["felder_im_dokument"] = len(docread)
+        return finish(status, msg, last_written=db.j(lw), file_mtime=newm, file_hash=fh)
+
+
+def audits_empty(fdef: dict, v) -> bool:
+    if fdef.get("typ") == "checkbox" or isinstance(v, bool):
+        return not v
+    return is_empty(fdef, v)
+
+
+def _store_pending(audit_id, doc_id, items):
+    with db.tx() as con:
+        for key, kind, docv, appv, lwv in items:
+            ex = con.execute("SELECT id FROM pending WHERE document_id=? AND field=? AND resolved_at IS NULL",
+                             (doc_id, key)).fetchone()
+            vals = (kind, db.j(docv), db.j(appv), db.j(lwv))
+            if ex:
+                con.execute("UPDATE pending SET kind=?, doc_value=?, app_value=?, last_written=? WHERE id=?", (*vals, ex["id"]))
+            else:
+                con.execute("INSERT INTO pending(audit_id, document_id, field, kind, doc_value, app_value, last_written, created_at) "
+                            "VALUES (?,?,?,?,?,?,?,?)", (audit_id, doc_id, key, *vals, db.now()))
+                db.log(con, audit_id, "Abweichung in Word erkannt", f"Dokument {doc_id}, Feld {key}")
+
+
+def list_pending(audit_id: str) -> list[dict]:
+    fmap = fields()
+    rows = db.conn().execute(
+        "SELECT p.*, d.rel_path FROM pending p JOIN documents d ON d.id=p.document_id "
+        "WHERE p.audit_id=? AND p.resolved_at IS NULL ORDER BY p.created_at", (audit_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for k in ("doc_value", "app_value", "last_written"):
+            d[k] = db.pj(d[k])
+        d["label"] = fmap.get(r["field"], {}).get("label", r["field"])
+        d["typ"] = fmap.get(r["field"], {}).get("typ", "text")
+        out.append(d)
+    return out
+
+
+def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
+    """aktion: 'word' (Wert aus Word in die App übernehmen) oder 'app' (App-Wert in Word schreiben)."""
+    with audit_lock(audit_id):
+        p = db.conn().execute("SELECT * FROM pending WHERE id=? AND audit_id=? AND resolved_at IS NULL",
+                              (pid, audit_id)).fetchone()
+        if not p:
+            raise Fehler("Prüfpunkt nicht gefunden oder bereits erledigt.", 404)
+        doc = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (p["document_id"], audit_id)).fetchone()
+        lw = db.pj(doc["last_written"], {})
+        docv = db.pj(p["doc_value"])
+        if aktion == "word":
+            fmap = fields()
+            if p["field"] not in fmap:
+                raise Fehler("Dieses Feld kann nicht in die App übernommen werden.")
+            update_stammdaten(audit_id, {p["field"]: docv})
+            lw[p["field"]] = docv
+            text = "Wert aus Word übernommen"
+        elif aktion == "app":
+            lw[p["field"]] = docv  # Dokumentwert gilt als 'zuletzt geschrieben' -> App-Wert wird geschrieben
+            text = "App-Wert in Word geschrieben (vorherige Fassung gesichert)"
+        else:
+            raise Fehler("Unbekannte Aktion.")
+        with db.tx() as con:
+            con.execute("UPDATE documents SET last_written=?, file_mtime=NULL WHERE id=?", (db.j(lw), doc["id"]))
+            con.execute("UPDATE pending SET resolved_at=?, resolution=? WHERE id=?", (db.now(), text, pid))
+            db.log(con, audit_id, "Abweichung entschieden", f"{doc['rel_path']} / {p['field']}: {text}")
+        result = sync_all(audit_id)
+        write_snapshot(audit_id)
+        return result
+
+
+# ============================================================ Öffnen im Finder / in Word
+
+def open_path(path: Path, reveal: bool = False, app: str | None = None) -> str:
+    if sys.platform != "darwin":
+        return f"Öffnen wird nur auf dem Mac unterstützt: {path}"
+    if reveal:
+        cmd = ["open", "-R", str(path)]
+    elif app:
+        cmd = ["open", "-a", app, str(path)]
+    else:
+        cmd = ["open", str(path)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 and app:
+        subprocess.run(["open", str(path)])
+    return "geöffnet"
+
+
+def open_document(audit_id: str, doc_id: int) -> str:
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    r = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+    if not r or not folder:
+        raise Fehler("Dokument nicht gefunden.", 404)
+    p = folder / r["rel_path"]
+    if not inside(folder, p) or not p.exists():
+        raise Fehler("Datei nicht gefunden.", 404)
+    app = cfg().get("word_app") if p.suffix.lower() in (".docx", ".doc", ".docm", ".dotx") else None
+    return open_path(p, app=app)

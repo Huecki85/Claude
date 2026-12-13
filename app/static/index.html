@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auditmanager</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-512.png">
+<meta name="theme-color" content="#1f4e79">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/" title="Zur Auditübersicht">Auditmanager</a>
+  <div id="active-audit" class="active-audit" hidden></div>
+  <div class="topbar-right">
+    <select id="audit-switch" title="Zwischen offenen Audits wechseln"></select>
+    <button id="btn-overview" class="ghost">Übersicht</button>
+    <button id="btn-settings" class="ghost">Einstellungen</button>
+  </div>
+</header>
+<main id="app"></main>
+<div id="toast" class="toast" hidden></div>
+<dialog id="modal"><form method="dialog" id="modal-form"></form></dialog>
+<script src="/app.js"></script>
+</body>
+</html>

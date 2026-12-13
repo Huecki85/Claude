@@ -1,0 +1,259 @@
+"""Ende-zu-Ende-Tests des Ablaufs. Ausführen: python3 -m unittest discover -s tests"""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fixtures  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
+os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
+
+from app import audits, config, db, wordsync  # noqa: E402
+
+VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+        "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
+        "Auditleiter": "Ben", "Von": "2027-02-10", "Bis": "2027-02-11", "ZA1": "ZA-100", "Geltungsbereich1": "Alles",
+        "Auditname": "ÜA1 ISO 9001", "StichprobeAnw": "Ja", "Mitarbeiter": "85"}
+
+
+def setUpModule():
+    tpl = TMP / "vorlagen"
+    (tpl / "Anlagen").mkdir(parents=True)
+    fixtures.stammdatenblatt(tpl / "A00F200 - Stammdatenblatt.docx")
+    fixtures.notizen_englisch(tpl / "A00F211 - Notes 1a.docx")
+    fixtures.ohne_kopfzeile(tpl / "Anlagen" / "Anlage 1b.docx")
+    fixtures.anlage_mit_leerer_kopftabelle(tpl / "Anlagen" / "Betriebsstaetten.docx")
+    (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
+    config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
+    db.init()
+
+
+def tearDownModule():
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+def new_confirmed(selected=("A00F200 - Stammdatenblatt.docx",), vals=VALS):
+    a = audits.create_draft()
+    aid = a["id"]
+    for rel in selected:
+        audits.set_selection(aid, rel, True)
+    audits.update_stammdaten(aid, vals)
+    audits.confirm(aid)
+    return aid
+
+
+def docpath(aid, name):
+    return Path(audits.get_audit(aid)["folder"]) / name
+
+
+class Ablauf(unittest.TestCase):
+
+    def test_01_reihenfolge_erzwungen(self):
+        a = audits.create_draft()
+        aid = a["id"]
+        audits.set_selection(aid, "A00F200 - Stammdatenblatt.docx", True)
+        v = audits.validate(aid)
+        self.assertFalse(v["vollstaendig"])
+        self.assertTrue(any(f["feld"] == "Organisation" for f in v["fehlend"]))
+        with self.assertRaises(audits.Fehler):
+            audits.confirm(aid)
+        with self.assertRaises(audits.Fehler):
+            audits.create_audit_folder(aid)
+        self.assertFalse((TMP / "ablage").exists() and any((TMP / "ablage").rglob("*.docx")))
+        # Auswahl kopiert nichts
+        self.assertIsNone(audits.get_audit(aid)["folder"])
+
+    def test_02_aenderung_nach_bestaetigung_hebt_auf(self):
+        aid = new_confirmed()
+        audits.update_stammdaten(aid, {"Ort": "Andere Stadt"})
+        self.assertEqual(audits.get_audit(aid)["phase"], "entwurf")
+        with self.assertRaises(audits.Fehler):
+            audits.create_audit_folder(aid)
+
+    def test_03_anlegen_kopiert_nur_auswahl_und_befuellt(self):
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"))
+        r = audits.create_audit_folder(aid)
+        folder = Path(r["ordner"])
+        self.assertEqual(folder.parent.name, "Muster GmbH")
+        self.assertEqual(folder.name, "2027_ÜA1 ISO 9001")
+        files = sorted(p.name for p in folder.glob("*.docx"))
+        self.assertEqual(files, ["A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"])
+        wd = wordsync.WordDoc(folder / "A00F200 - Stammdatenblatt.docx")
+        fm = audits.fields()
+        vals = wordsync.read_values(wd, fm, {})
+        self.assertEqual(vals["Organisation"]["wert"], "Muster GmbH")
+        self.assertEqual(vals["Von"]["wert"], "2027-02-10")
+        self.assertEqual(vals["Standard1"]["wert"], "ISO 9001")
+        self.assertEqual(vals["StichprobeAnw"]["wert"], "Ja")
+        self.assertEqual(vals["Land"]["wert"], "Deutschland")  # Vorbelegung
+        self.assertEqual(wd.get_docvars()["Organisation"], "Muster GmbH")
+        self.assertEqual(wd.get_docvars()["ZAListe"], "ZA-100")
+        # Englische Vorlage: Auswahl per Position, keine neue Listenzeile
+        en = wordsync.WordDoc(folder / "A00F211 - Notes 1a.docx")
+        ff = en.formfields["Auditart1"][0]
+        self.assertEqual(ff.get_raw()["text"], "1. Surveillance audit")
+        self.assertEqual(len(ff.entries()), 14)
+        # abgeleitetes Feld Auditor <- Auditleiter
+        self.assertEqual(en.formfields["Auditor"][0].get_raw(), "Ben")
+        # Vorlage unverändert
+        src = wordsync.WordDoc(Path(config.load()["vorlagen_ordner"]) / "A00F200 - Stammdatenblatt.docx")
+        self.assertEqual(src.formfields["Organisation"][0].get_raw(), "")
+        # Kopfzeile wurde nicht doppelt eingefügt
+        self.assertTrue(wd.header_has_docvars)
+
+    def test_04_ordnerkollision(self):
+        aid1 = new_confirmed()
+        aid2 = new_confirmed()
+        f1 = Path(audits.create_audit_folder(aid1)["ordner"])
+        f2 = Path(audits.create_audit_folder(aid2)["ordner"])
+        self.assertNotEqual(f1, f2)
+        self.assertTrue(f2.name.endswith(")"))
+        self.assertTrue(f1.exists() and f2.exists())
+
+    def test_05_kopfzeile_ergaenzen_und_platzhalter(self):
+        aid = new_confirmed(("Anlagen/Anlage 1b.docx", "Anlagen/Betriebsstaetten.docx", "Altes Format.doc"))
+        audits.create_audit_folder(aid)
+        a = wordsync.WordDoc(docpath(aid, "Anlage 1b.docx"))
+        self.assertTrue(a.header_has_docvars)
+        self.assertIn("Organisation", a.sdts)  # Platzhalter -> Inhaltssteuerelement
+        self.assertEqual(wordsync._sdt_text(a.sdts["Organisation"][0]), "Muster GmbH")
+        b = wordsync.WordDoc(docpath(aid, "Betriebsstaetten.docx"))
+        self.assertTrue(b.header_has_docvars)
+        hdr_tables = list(b.doc.sections[0].header.tables)
+        self.assertEqual(len(hdr_tables), 1)  # vorhandene Tabelle ergänzt, keine zweite
+        # erneute Synchronisierung fügt nichts doppelt ein
+        audits.sync_all(aid)
+        b2 = wordsync.WordDoc(docpath(aid, "Betriebsstaetten.docx"))
+        self.assertEqual(len(b2.docvar_fields.get("Organisation", [])), 1)
+        docs = {d["rel_path"]: d for d in audits.list_documents(aid)}
+        self.assertEqual(docs["Altes Format.doc"]["sync_status"], "nicht unterstützt")
+
+    def test_06_stammdatenaenderung_aktualisiert_mit_sicherung(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        audits.update_stammdaten(aid, {"Organisation": "Muster AG"})
+        res = audits.sync_all(aid)
+        p = docpath(aid, "A00F200 - Stammdatenblatt.docx")
+        wd = wordsync.WordDoc(p)
+        self.assertEqual(wd.formfields["Organisation"][0].get_raw(), "Muster AG")
+        self.assertEqual(wd.get_docvars()["Organisation"], "Muster AG")
+        backups = list((p.parent / ".auditmanager" / "sicherungen").rglob("*.docx"))
+        self.assertTrue(backups)
+
+    def test_07_word_aenderung_wird_zur_pruefung_angeboten(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "A00F200 - Stammdatenblatt.docx")
+        wd = wordsync.WordDoc(p)
+        wd.formfields["Strasse"][0].set_text("Nebenstr. 5")
+        wd.save()
+        audits.sync_all(aid)
+        pend = audits.list_pending(aid)
+        self.assertEqual([x["field"] for x in pend], ["Strasse"])
+        self.assertEqual(pend[0]["kind"], "word_aenderung")
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Strasse"], "Hauptstr. 1")  # nicht still übernommen
+        audits.resolve_pending(aid, pend[0]["id"], "word")
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Strasse"], "Nebenstr. 5")
+        self.assertEqual(audits.list_pending(aid), [])
+
+    def test_08_gleichzeitige_aenderung_ist_konflikt(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "A00F200 - Stammdatenblatt.docx")
+        wd = wordsync.WordDoc(p)
+        wd.formfields["Auditleiter"][0].set_text("Word-Wert")
+        wd.save()
+        audits.update_stammdaten(aid, {"Auditleiter": "App-Wert"})
+        audits.sync_all(aid)
+        pend = audits.list_pending(aid)
+        self.assertEqual(pend[0]["kind"], "konflikt")
+        self.assertEqual(wordsync.WordDoc(p).formfields["Auditleiter"][0].get_raw(), "Word-Wert")  # nicht überschrieben
+        audits.resolve_pending(aid, pend[0]["id"], "app")
+        self.assertEqual(wordsync.WordDoc(p).formfields["Auditleiter"][0].get_raw(), "App-Wert")
+
+    def test_09_geoeffnet_in_word_wird_nicht_geschrieben(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "A00F200 - Stammdatenblatt.docx")
+        lock = p.parent / ("~$" + p.name[2:])
+        lock.write_text("x")
+        audits.update_stammdaten(aid, {"Organisation": "Neu GmbH"})
+        res = audits.sync_all(aid)
+        self.assertTrue(res["dokumente"][0]["status"].startswith("wartet"))
+        self.assertEqual(wordsync.WordDoc(p).formfields["Organisation"][0].get_raw(), "Muster GmbH")
+        lock.unlink()
+        audits.sync_all(aid)
+        self.assertEqual(wordsync.WordDoc(p).formfields["Organisation"][0].get_raw(), "Neu GmbH")
+        self.assertEqual(wordsync.WordDoc(p).get_docvars()["Organisation"], "Neu GmbH")
+
+    def test_10_spaeter_hinzufuegen_ohne_doppelkopie(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        r = audits.copy_templates(aid, ["A00F211 - Notes 1a.docx", "A00F200 - Stammdatenblatt.docx"])
+        self.assertEqual([k["rel_path"] for k in r["kopiert"]], ["A00F211 - Notes 1a.docx"])
+        self.assertTrue(any("bereits übernommen" in u["grund"] for u in r["uebersprungen"]))
+        # Namenskonflikt: gleichnamige Datei liegt schon im Ordner
+        p = docpath(aid, "Betriebsstaetten.docx")
+        p.write_bytes(b"eigene Datei")
+        r = audits.copy_templates(aid, ["Anlagen/Betriebsstaetten.docx"])
+        self.assertEqual(len(r["konflikte"]), 1)
+        self.assertEqual(p.read_bytes(), b"eigene Datei")
+        r = audits.copy_templates(aid, ["Anlagen/Betriebsstaetten.docx"], {"Anlagen/Betriebsstaetten.docx": "neue_fassung"})
+        self.assertEqual(len(r["kopiert"]), 1)
+        self.assertEqual(p.read_bytes(), b"eigene Datei")
+
+    def test_11_audits_getrennt(self):
+        aid1 = new_confirmed()
+        aid2 = new_confirmed(vals={**VALS, "Organisation": "Andere KG"})
+        audits.create_audit_folder(aid1)
+        audits.create_audit_folder(aid2)
+        audits.update_stammdaten(aid1, {"Auditleiter": "Nur Audit 1"})
+        audits.sync_all(aid1)
+        self.assertEqual(audits.get_audit(aid2)["stammdaten"]["Auditleiter"], "Ben")
+        p2 = docpath(aid2, "A00F200 - Stammdatenblatt.docx")
+        self.assertEqual(wordsync.WordDoc(p2).formfields["Auditleiter"][0].get_raw(), "Ben")
+        self.assertNotEqual(audits.get_audit(aid1)["folder"], audits.get_audit(aid2)["folder"])
+
+    def test_12_externe_datei_und_nachweis(self):
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        folder = Path(audits.get_audit(aid)["folder"])
+        fixtures.ohne_kopfzeile(folder / "Nachweise" / "Kundendokument.docx")
+        original = (folder / "Nachweise" / "Kundendokument.docx").read_bytes()
+        docs = audits.scan_audit_folder(aid)
+        ext = [d for d in docs if d["rel_path"] == "Nachweise/Kundendokument.docx"][0]
+        self.assertEqual(ext["managed"], 0)
+        audits.manage_document(aid, ext["id"])
+        self.assertEqual((folder / "Nachweise" / "Kundendokument.docx").read_bytes(), original)
+        work = folder / "Nachweise" / "Kundendokument (Arbeitsfassung).docx"
+        self.assertTrue(wordsync.WordDoc(work).header_has_docvars)
+
+    def test_13_quellen_auslesen_mit_herkunft_und_konflikt(self):
+        from app import extract
+        a = audits.create_draft()
+        aid = a["id"]
+        f = config.field_defs()
+        c1, _ = extract.extract("Beauftragung.txt", "Name der Organisation: Alpha GmbH\nPLZ: 11111\nAuditnummer: ZA-9".encode(), f)
+        c2, _ = extract.extract("Kalkulation.txt", "Organisation: Alpha GmbH\nPLZ: 22222".encode(), f)
+        res = audits.apply_candidates(aid, c1 + c2, [])
+        sd = res["audit"]["stammdaten"]
+        q = res["audit"]["quellen"]
+        self.assertEqual(sd["Organisation"], "Alpha GmbH")
+        self.assertEqual(q["Organisation"]["datei"], "Beauftragung.txt")
+        self.assertTrue(q["PLZ"]["konflikt"])
+        self.assertNotIn("PLZ", {k for k, v in sd.items() if v})
+        v = audits.validate(aid)
+        self.assertTrue(any(e["feld"] == "PLZ" for e in v["fehler"]))
+        audits.choose_candidate(aid, "PLZ", "22222", "Kalkulation.txt", "Zeile 2")
+        self.assertFalse(any(e["feld"] == "PLZ" for e in audits.validate(aid)["fehler"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
