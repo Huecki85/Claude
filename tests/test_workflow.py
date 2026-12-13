@@ -734,6 +734,11 @@ class Ablauf(unittest.TestCase):
         v = normkatalog.vorschlag("Das interne Audit wurde nicht durchgeführt", st, c)
         self.assertEqual(v["normbezug"], "ISO 9001 9.2; ISO 27001 9.2")
         self.assertEqual(normkatalog.normbezug_teile("ISO 9001 7.1.5; ISO/IEC 27001:2022 A.8.13", st), {1: "7.1.5", 2: "A.8.13"})
+        # ENR-Maßnahmen (ISO 27019 / IT-Sicherheitskatalog) und CLD-Maßnahmen (ISO 27017)
+        v = normkatalog.vorschlag("Die Tür zur Leitstelle war nicht verschlossen", {1: "ISO 27001", 2: "ITSiKat 1b"}, c)
+        self.assertIn("ITSiKat 1b A.7.15", v["normbezug"])
+        v = normkatalog.vorschlag("Mandantentrennung der virtuellen Maschinen ist nicht nachgewiesen", {1: "ISO 27017"}, c)
+        self.assertEqual(v["normbezug"], "ISO 27017 A.8.35")
         # Ergebnistabelle: jede Spalte erhält ihr eigenes Kapitel
         vals = dict(VALS, Standard2="ISO 27001", Auditart2="1. Überwachungsaudit")
         aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), vals)

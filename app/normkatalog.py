@@ -90,7 +90,7 @@ SPEZIFISCH = {
 
 # Anhang A der ISO/IEC 27001:2022 (auch für 27017, 27018, 27019 und IT-Sicherheitskatalog)
 ANHANG_A = {
-    "A.5.1": ("Informationssicherheitsrichtlinien", ["informationssicherheitsleitlinie", "is-leitlinie", "sicherheitsrichtlinie", "richtlinie", "themenspezifische richtlinie"]),
+    "A.5.1": ("Informationssicherheitspolitik und -richtlinien", ["informationssicherheitsleitlinie", "is-leitlinie", "sicherheitsrichtlinie", "richtlinie", "themenspezifische richtlinie"]),
     "A.5.2": ("Informationssicherheitsrollen und -verantwortlichkeiten", ["isb", "informationssicherheitsbeauftragt", "ciso", "sicherheitsrolle"]),
     "A.5.3": ("Aufgabentrennung", ["aufgabentrennung", "funktionstrennung", "vier-augen", "vieraugen"]),
     "A.5.4": ("Verantwortlichkeiten der Leitung", ["leitung fordert", "verantwortung der leitung"]),
@@ -103,7 +103,7 @@ ANHANG_A = {
     "A.5.11": ("Rückgabe von Werten", ["rueckgabe", "austrittsprozess", "laptop zurueck"]),
     "A.5.12": ("Klassifizierung von Information", ["klassifizierung", "klassifikation", "schutzbedarf", "vertraulichkeitsstufe"]),
     "A.5.13": ("Kennzeichnung von Information", ["kennzeichnung von information", "kennzeichnung der dokumente", "vertraulich gekennzeichnet", "labeling"]),
-    "A.5.14": ("Informationsübertragung", ["informationsuebertragung", "datenaustausch", "e-mail-verschluesselung", "dateiuebertragung", "versand von daten"]),
+    "A.5.14": ("Informationsübermittlung", ["informationsuebertragung", "datenaustausch", "e-mail-verschluesselung", "dateiuebertragung", "versand von daten"]),
     "A.5.15": ("Zugangssteuerung", ["zugangssteuerung", "zugriffskonzept", "berechtigungskonzept", "zugriffssteuerung", "need-to-know"]),
     "A.5.16": ("Identitätsmanagement", ["identitaetsmanagement", "benutzerkonto", "sammelkonto", "gruppenkonto", "account", "benutzerverwaltung"]),
     "A.5.17": ("Authentisierungsinformationen", ["passwort", "kennwort", "passwortrichtlinie", "initialpasswort", "authentisierungsinformation"]),
@@ -120,10 +120,10 @@ ANHANG_A = {
     "A.5.28": ("Sammeln von Beweismaterial", ["beweismaterial", "beweissicherung", "forensik"]),
     "A.5.29": ("Informationssicherheit bei Störungen", ["stoerung", "krise", "krisenmanagement"]),
     "A.5.30": ("IKT-Bereitschaft für Business Continuity", ["business continuity", "notfallplan", "wiederanlauf", "notfallhandbuch", "bcm", "wiederherstellungszeit", "rto", "notfalltest"]),
-    "A.5.31": ("Rechtliche, gesetzliche, regulatorische und vertragliche Anforderungen", ["rechtskataster", "gesetzliche anforderung", "vertragliche anforderung", "nis2", "kritis", "energiewirtschaftsgesetz", "enwg", "it-sicherheitsgesetz"]),
+    "A.5.31": ("Juristische, gesetzliche, regulatorische und vertragliche Anforderungen", ["rechtskataster", "gesetzliche anforderung", "vertragliche anforderung", "nis2", "kritis", "energiewirtschaftsgesetz", "enwg", "it-sicherheitsgesetz"]),
     "A.5.32": ("Geistige Eigentumsrechte", ["lizenz", "urheberrecht", "lizenzmanagement", "geistiges eigentum"]),
     "A.5.33": ("Schutz von Aufzeichnungen", ["schutz von aufzeichnung", "aufbewahrungsfrist", "revisionssicher"]),
-    "A.5.34": ("Privatsphäre und Schutz personenbezogener Daten", ["datenschutz", "personenbezogen", "dsgvo", "pii", "verarbeitungsverzeichnis", "datenschutzbeauftragt"]),
+    "A.5.34": ("Datenschutz und Schutz personenbezogener Daten", ["datenschutz", "personenbezogen", "dsgvo", "pii", "verarbeitungsverzeichnis", "datenschutzbeauftragt"]),
     "A.5.35": ("Unabhängige Überprüfung der Informationssicherheit", ["unabhaengige ueberpruefung", "externe pruefung", "penetrationstest durch extern"]),
     "A.5.36": ("Einhaltung von Richtlinien, Vorschriften und Normen", ["einhaltung der richtlinie", "compliance-pruefung", "richtlinie nicht eingehalten", "nicht beachtet"]),
     "A.5.37": ("Dokumentierte Betriebsabläufe", ["betriebshandbuch", "betriebsablauf", "betriebsdokumentation", "administrationshandbuch", "runbook"]),
@@ -161,7 +161,7 @@ ANHANG_A = {
     "A.8.10": ("Löschung von Informationen", ["loeschung", "loeschkonzept", "loeschfrist", "loeschen"]),
     "A.8.11": ("Datenmaskierung", ["maskierung", "pseudonymisierung", "anonymisierung", "testdaten"]),
     "A.8.12": ("Verhinderung von Datenlecks", ["datenleck", "data leakage", "dlp", "datenabfluss"]),
-    "A.8.13": ("Sicherung von Information", ["datensicherung", "backup", "sicherungskonzept", "wiederherstellungstest", "ruecksicherung", "restore"]),
+    "A.8.13": ("Sicherung von Informationen", ["datensicherung", "backup", "sicherungskonzept", "wiederherstellungstest", "ruecksicherung", "restore"]),
     "A.8.14": ("Redundanz von informationsverarbeitenden Einrichtungen", ["redundanz", "redundant", "hochverfuegbar", "cluster", "ausfallsicher"]),
     "A.8.15": ("Protokollierung", ["protokollierung", "logging", "logdatei", "log-dateien", "protokolldatei", "ereignisprotokoll"]),
     "A.8.16": ("Überwachung von Aktivitäten", ["siem", "ueberwachung von aktivitaeten", "anomalie", "monitoring des netz", "ids", "intrusion"]),
@@ -181,8 +181,32 @@ ANHANG_A = {
     "A.8.30": ("Ausgegliederte Entwicklung", ["ausgegliederte entwicklung", "externe entwicklung", "softwaredienstleister"]),
     "A.8.31": ("Trennung von Entwicklungs-, Test- und Produktionsumgebungen", ["testumgebung", "entwicklungsumgebung", "produktivsystem", "trennung der umgebung", "staging"]),
     "A.8.32": ("Änderungssteuerung", ["change management", "change-management", "aenderungsverfahren", "aenderungsantrag", "change", "aenderungssteuerung"]),
-    "A.8.33": ("Testinformationen", ["testdaten", "echtdaten im test", "produktivdaten im test"]),
+    "A.8.33": ("Testdaten", ["testdaten", "echtdaten im test", "produktivdaten im test"]),
     "A.8.34": ("Schutz der Informationssysteme während Audittests", ["audittest", "pruefung im produktivbetrieb"]),
+}
+
+# Zusätzliche Maßnahmen der ISO/IEC 27019:2024 (ENR) – auch für den IT-Sicherheitskatalog (Nummer + Kurztitel)
+ENR_27019 = {
+    "A.5.38": ("ENR – Risiken in Zusammenhang mit externen Geschäftspartnern", ["externe geschaeftspartner", "geschaeftspartner", "fernwartung durch", "zugriff externer", "netzbetreiber"]),
+    "A.5.39": ("ENR – Sicherheit im Umgang mit Kunden", ["sicherheit im umgang mit kunden", "kundenanlage", "beim kunden", "kundenstation", "kundenliegenschaft"]),
+    "A.7.15": ("ENR – Sicherung von Leitstellen", ["leitstelle", "leitwarte", "netzleitstelle", "warte", "leitsystem"]),
+    "A.7.16": ("ENR – Sicherung von Technikräumen", ["technikraum", "technikraeume", "schaltraum", "fernwirkraum", "relaisraum", "kommunikationsraum"]),
+    "A.7.17": ("ENR – Sicherung von Außenstandorten", ["aussenstandort", "umspannwerk", "ortsnetzstation", "unbemannt", "schaltanlage", "station"]),
+    "A.7.18": ("ENR – Gekoppelte Steuerungs- und Kommunikationssysteme", ["gekoppelte", "kopplung", "verbundene steuerungs", "anderer energieversorger", "gemeinsam genutzte"]),
+    "A.8.35": ("ENR – Behandlung von Altsystemen (Legacy-Systemen)", ["altsystem", "legacy", "nicht mehr unterstuetzt", "end of life", "end-of-life"]),
+    "A.8.36": ("ENR – Integrität und Verfügbarkeit von Safety-Funktionen", ["safety", "schutzfunktion", "schutztechnik", "sicherheitsfunktion", "notabschaltung", "schutzeinrichtung"]),
+    "A.8.37": ("ENR – Sicherung der Prozessdatenkommunikation", ["prozessdaten", "fernwirk", "iec 60870", "iec 61850", "modbus", "prozessdatenkommunikation"]),
+    "A.8.38": ("ENR – Logische Anbindung externer Prozesssteuerungssysteme", ["externe prozesssteuerung", "direktvermarkter", "anbindung externer", "fremdleitstelle", "externe leitstelle"]),
+    "A.8.39": ("ENR – Least Functionality", ["least functionality", "nicht benoetigte dienste", "unnoetige dienste", "nicht benoetigte funktion", "minimalprinzip"]),
+    "A.8.40": ("ENR – Notfallkommunikation", ["notfallkommunikation", "satellitentelefon", "notfunk", "kommunikation im notfall", "bos-funk"]),
+}
+
+# Zusätzliche Maßnahmen der ISO/IEC 27017:2026 (CLD)
+CLD_27017 = {
+    "A.5.38": ("CLD – Geteilte Rollen und Verantwortlichkeiten in der Cloud", ["geteilte verantwortung", "shared responsibility", "verantwortlichkeitsmatrix", "cloud-anbieter", "cloud-kunde", "cloud-dienstanbieter"]),
+    "A.5.39": ("CLD – Vereinbarung der Rollen des Cloud-Dienstleistungspartners", ["cloud-dienstleistungspartner", "cloud service partner", "cloud-partner", "partner des cloud"]),
+    "A.8.35": ("CLD – Trennung in virtuellen Umgebungen", ["virtualisierung", "virtuelle maschine", "mandantentrennung", "hypervisor", "virtuelle umgebung", "mandantenfaehig"]),
+    "A.8.36": ("CLD – Erkennung und Verhinderung unberechtigter Nutzung von Cloud-Diensten", ["schatten-it", "shadow it", "unautorisierte cloud", "nicht genehmigte cloud", "unberechtigte nutzung von cloud"]),
 }
 
 # Bereiche / Prozesse mit Stichworten (Vorschlag für „Bereich / Prozess“)
@@ -268,6 +292,13 @@ def _katalog(standard: str, c: dict) -> dict:
     if anhang:
         for code, (titel, kws) in ANHANG_A.items():
             kat[code] = (titel, list(kws))
+        kn = _n(standard).replace("-", "").replace(" ", "")
+        if "27019" in kn or "itsikat" in kn or "sicherheitskatalog" in kn:
+            for code, (titel, kws) in ENR_27019.items():
+                kat[code] = (titel, list(kws))
+        elif "27017" in kn:
+            for code, (titel, kws) in CLD_27017.items():
+                kat[code] = (titel, list(kws))
     erg = (c.get("normkatalog_ergaenzung") or {})
     for skey, eintraege in erg.items():
         if skey.startswith("_") or skey == "Bereiche" or not isinstance(eintraege, dict):
@@ -293,6 +324,8 @@ def vorschlag(text: str, standards: dict[int, str], c: dict | None = None, plan_
             if kaps is not None and not any(k in kaps for k in bericht.kapitel_kandidaten(code)):
                 continue  # Kapitel kommt in diesem Standard (Ergebnistabelle) nicht vor
             p, gef = _treffer(t, kws)
+            if p > 0 and titel.startswith(("ENR", "CLD")):
+                p *= 1.6  # sektorspezifische Maßnahme geht vor, wenn ihr Stichwort vorkommt
             if p > 0:
                 punkte.append((p, len(code), code, titel, gef))
         punkte.sort(key=lambda x: (-x[0], -x[1]))

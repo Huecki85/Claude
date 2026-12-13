@@ -266,3 +266,10 @@ Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisi
 - Rein lokal (`app/normkatalog.py`, Stichwortkatalog für die Harmonized Structure, standardspezifische Kapitel von ISO 9001/14001/45001/50001/27001 und Anhang A der ISO/IEC 27001:2022) – kein KI-Dienst, keine Daten verlassen den Mac.
 - Eigene Stichworte: `normkatalog_ergaenzung` in der Konfiguration, z. B. `{"ISO 9001": {"8.5.1": ["spritzguss"]}, "Bereiche": {"Werkzeugbau": ["werkzeug"]}}`.
 - Ein Normbezug mit mehreren Standards wird in der Ergebnistabelle je Standardspalte dem jeweiligen Kapitel zugeordnet.
+
+## Feststellung löschen
+
+- Wird eine Nichtkonformität gelöscht oder auf eine andere Einstufung geändert, entfernt die App das zugehörige NC-Dokument aus dem Auditordner (wiederherstellbar in `.auditmanager/entfernt/<Zeitpunkt>/`), der Reiter verschwindet, und Bericht, Ergebnistabelle, NC-Anzahl und die übrigen NC-Dokumente werden aktualisiert. Mit der Feststellung verknüpfte Maßnahmen werden mitgelöscht.
+- Ist das NC-Dokument in Word geöffnet, wird nichts gelöscht.
+- NC-Dokumente ohne zugehörige Feststellung (Altbestand) werden beim nächsten Abgleich ebenso entfernt.
+- Die Nummern der übrigen NC-Dokumente bleiben unverändert.
