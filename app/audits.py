@@ -603,9 +603,16 @@ def scan_templates() -> tuple[Path, list[dict], str | None]:
     return root, out, None
 
 
+def ist_nk_vorlage(name: str) -> bool:
+    """NK-Formular (A00F241): wird nicht ausgewählt, sondern je NC-Feststellung automatisch angelegt (Ben)."""
+    muster = str(cfg().get("nk_vorlage", "A00F241") or "").lower()
+    return bool(muster) and muster in Path(name).name.lower() and not re.search(r"\bNC\d+\b", Path(name).stem)
+
+
 def templates_for_audit(audit_id: str) -> dict:
     a = get_audit(audit_id)
     root, tpls, err = scan_templates()
+    tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]  # NK-Formular erscheint erst je NC-Feststellung
     sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
     known = set()
     for t in tpls:
@@ -625,7 +632,7 @@ def templates_for_audit(audit_id: str) -> dict:
             t["status"] = "ausgewählt"
     missing = [{"rel_path": k, "status": v["status"], "fehlt_im_vorlagenordner": True, "name": Path(k).name,
                 "ziel": v["target_rel"], "kopiert_am": v["copied_at"]}
-               for k, v in sel.items() if k not in known and v["selected"]]
+               for k, v in sel.items() if k not in known and v["selected"] and not ist_nk_vorlage(k)]
     return {"ordner": str(root), "fehler": err, "vorlagen": tpls, "nicht_mehr_vorhanden": missing, "phase": a["phase"]}
 
 

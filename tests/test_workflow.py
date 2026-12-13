@@ -441,16 +441,18 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(db.pj(db.conn().execute("SELECT werte FROM documents WHERE id=?", (did,)).fetchone()[0])["Sachverhalt"],
                          "in Word geändert")
         fs = {d["datei"]: d for d in dokfelder.fuellstaende(aid)}
-        self.assertIn("A00F241 - NK Management.docx", fs)
+        self.assertNotIn("A00F241 - NK Management.docx", fs)  # leeres NK-Formular: kein Reiter (nur NC-Exemplare)
+        self.assertFalse(any("A00F241" in t["rel_path"] for t in audits.templates_for_audit(aid)["vorlagen"]))
         # Füllstand der Reiterleiste folgt n.A.-Markierungen, auch wenn sich die Datei nicht ändert
-        leer = [f["name"] for f in dokfelder.ansicht(aid, did)["felder"] if f.get("leer") and f.get("relevant")]
+        offen = next(d for d in dokfelder.fuellstaende(aid, mit_nk_vorlage=True) if d["gefuellt"] < d["gesamt"])
+        leer = [f["name"] for f in dokfelder.ansicht(aid, offen["id"])["felder"] if f.get("leer") and f.get("relevant")
+                and f.get("quelle") == "dokument"]
         if leer:
-            vorher = fs["A00F241 - NK Management.docx"]["gefuellt"]
             with db.tx() as con:
-                con.execute("UPDATE documents SET na=? WHERE id=?", (db.j(leer[:1]), did))
-            nachher = {d["datei"]: d for d in dokfelder.fuellstaende(aid)}["A00F241 - NK Management.docx"]
-            self.assertEqual(nachher["gefuellt"], dokfelder.ansicht(aid, did)["gefuellt"])
-            self.assertNotEqual(nachher["gefuellt"], vorher)
+                con.execute("UPDATE documents SET na=? WHERE id=?", (db.j(leer[:1]), offen["id"]))
+            nachher = next(d for d in dokfelder.fuellstaende(aid, mit_nk_vorlage=True) if d["id"] == offen["id"])
+            self.assertEqual(nachher["gefuellt"], dokfelder.ansicht(aid, offen["id"])["gefuellt"])
+            self.assertEqual(nachher["gefuellt"], offen["gefuellt"] + 1)
         with self.assertRaises(audits.Fehler):
             dokfelder.ansicht("anderes-audit", did)
         # Vorschau zeigt die Felder mit ihren Namen und aktuellen Werten

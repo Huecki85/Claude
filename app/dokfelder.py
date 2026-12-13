@@ -408,7 +408,7 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
 _fs_cache: dict = {}
 
 
-def fuellstaende(audit_id: str) -> list[dict]:
+def fuellstaende(audit_id: str, mit_nk_vorlage: bool = False) -> list[dict]:
     """Füllstand je Dokument für die Reiterleiste (gecacht nach Dateistand und Standards)."""
     from . import audits, db
     a = audits.get_audit(audit_id)
@@ -425,8 +425,10 @@ def fuellstaende(audit_id: str) -> list[dict]:
     # Feststellungen/Planung und Programmstand fließen ein
     basis = hashlib.md5(json.dumps([sd, a.get("na"), bericht.items_hash(audit_id), audits.SYNC_VERSION, stdkey],
                                    ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
-    for r in db.conn().execute("SELECT id, rel_path, managed, werte, na FROM documents WHERE audit_id=? ORDER BY rel_path",
+    for r in db.conn().execute("SELECT id, rel_path, managed, werte, na, origin FROM documents WHERE audit_id=? ORDER BY rel_path",
                                (audit_id,)).fetchall():
+        if not mit_nk_vorlage and r["origin"] != "nk-formular" and audits.ist_nk_vorlage(r["rel_path"]):
+            continue  # leeres NK-Formular nicht als Reiter – nur die NC-Exemplare (Ben)
         p = folder / r["rel_path"]
         if not r["managed"] or p.suffix.lower() not in wordsync.EDITABLE_SUFFIXES or not p.exists():
             continue
