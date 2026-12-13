@@ -503,6 +503,26 @@ def schreibe_sessions(tbl, start, rows, kopf=None) -> None:
         vals = rows[i] if i < len(rows) else [""] * SESSION_SPALTEN
         for tc, v in zip(tr.findall(W_TC)[:SESSION_SPALTEN], vals):
             _set_cell(tc, v)
+            if "\n" in str(v or ""):  # Blocksatz würde Zeilen mit manuellem Umbruch auseinanderziehen
+                _linksbuendig(tc)
+
+
+def _linksbuendig(tc) -> None:
+    for p in tc.iter(W_P):
+        ppr = p.find(qn("w:pPr"))
+        if ppr is None:
+            ppr = p.makeelement(qn("w:pPr"), {})
+            p.insert(0, ppr)
+        jc = ppr.find(qn("w:jc"))
+        if jc is None:
+            jc = ppr.makeelement(qn("w:jc"), {})
+            nach = next((ppr.find(qn(t)) for t in ("w:textDirection", "w:textAlignment", "w:textboxTightWrap", "w:outlineLvl",
+                                                    "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr", "w:pPrChange") if ppr.find(qn(t)) is not None), None)
+            if nach is not None:
+                nach.addprevious(jc)
+            else:
+                ppr.append(jc)
+        jc.set(qn("w:val"), "left")
 
 
 def _auditoren_kz(sd: dict) -> list[tuple[str, str]]:
@@ -532,6 +552,21 @@ def _session_kuerzel(z: dict, team_kz: list[tuple[str, str]]) -> list[str]:
     return out
 
 
+def notiz_texte(audit_id: str) -> dict:
+    """Session-uid -> Text aus „Meine Notizen“ (eigene Notiz, Auswertungen der Transkripte, eingesehene Dokumente)."""
+    out = {}
+    for n in _items(audit_id, "eigennotiz"):
+        teile = [str(n.get("notiz") or "").strip()]
+        teile += [str(t.get("text") or "").strip() for t in (n.get("aus_transkripten") or []) if isinstance(t, dict)]
+        doks = [d.strip() for d in str(n.get("dokumente") or "").splitlines() if d.strip()]
+        if doks:
+            teile.append("Eingesehene Dokumente: " + "; ".join(doks))
+        text = "\n\n".join(t for t in teile if t)
+        if text and n.get("session"):
+            out[n["session"]] = text
+    return out
+
+
 def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[list[str]] | None:
     """Eine Zeile je Session des Auditplans (Zeilen mit Auditor): Session-ID, Beschreibung, Normforderungen.
     Im Exemplar eines Auditors stehen bei Sessions ohne ihn „Siehe Notizen <Kürzel>“."""
@@ -545,6 +580,10 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list
     eigener = d["auditor"] if d is not None and "auditor" in d.keys() else None
     team_kz = _auditoren_kz(sd)
     mein = next((k for n, k in team_kz if n == eigener), None)
+    # eigene Notizen (Reiter „Meine Notizen“) nur in das Exemplar dessen, der sie schreibt
+    ich = str(config.load().get("ich") or "").strip()
+    ich_kz = next((k for n, k in team_kz if n == ich), team_kz[0][1] if team_kz else None)
+    eigene_notizen = notiz_texte(audit_id) if (mein and mein == ich_kz) or not eigener else {}
     noetig, _ = stufe1_noetig(sd)
     c = config.load()
     kat = {t["thema"]: t for t in themen(c)}
@@ -573,6 +612,8 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list
                 besch += f" ({', '.join(kz)})"
                 if str(z.get("partner") or "").strip():
                     besch += f"; Gesprächspartner: {str(z['partner']).strip()}"
+                if eigene_notizen and z.get("uid") in eigene_notizen:
+                    besch += "\n\n" + eigene_notizen[z["uid"]]
                 norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
                                                                       z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
                 out.append([sid, besch, norm])

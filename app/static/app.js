@@ -761,7 +761,7 @@ async function tabMeineNotizen(t) {
   const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session || "allgemein") === sid);
   const sLabel = sid => (sessions.find(s => s.id === sid) || {}).label || "nicht zugeordnet";
   const zaehler = s => {
-    const n = notizVon(s.id), sc = dateienVon(s.id, "screenshot").length, tr = dateienVon(s.id, "transkript").length;
+    const n = notizVon(s.id), sc = dateienVon(s.id, "screenshot").length, tr = (n.aus_transkripten || []).length;
     const vo = vorschlaegeVon(s.id).filter(v => v.status === "offen").length;
     return [n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
   };
@@ -770,6 +770,7 @@ async function tabMeineNotizen(t) {
   const cur = sessions.find(s => s.id === S.mnSession);
   const n = notizVon(cur.id);
   const offen = D.vorschlaege.filter(v => v.status === "offen");
+  const transkripte = D.dateien.filter(d => d.art === "transkript");
   const fsListe = S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id);
   const einstOpt = sel => D.einstufungen.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
 
@@ -781,6 +782,18 @@ async function tabMeineNotizen(t) {
       <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button></div>
     <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
       nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für dieses Audit ist Claude eingeschaltet: Transkripte und Notizen werden beim Auswerten/Konsolidieren an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
+    <div class="card mn-transkripte">
+      <div class="row"><h3 style="margin:0">Transkripte</h3><span class="muted klein">allgemeine Ablage – beim Auswerten werden die Inhalte thematisch den Sessions zugeordnet</span></div>
+      <div class="dropzone mn-zone" id="mn-tr-zone" tabindex="0"><input type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf,.json" multiple hidden>
+        <span class="dz-text">Transkripte hierher ziehen oder klicken (mehrere möglich: .txt, .docx, .pdf, .vtt, .srt, .json)</span></div>
+      ${transkripte.length ? `<table class="mn-tr"><tbody>${transkripte.map(d => `<tr data-datei="${d._id}">
+          <td style="width:32px"><button type="button" class="klein ghost" data-dweg="${d._id}" title="Transkript löschen (wird in den Papierkorb der App verschoben; seine Auswertungen in den Sessions werden entfernt)">✕</button></td>
+          <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
+            <span class="muted klein">${d.fehler ? esc(d.fehler) : (d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : d.modus === "claude" ? " (Claude)" : " (lokale KI)"}` : ""}</span></td>
+          <td class="klein">${(d.sessions || []).length ? "zugeordnet: " + d.sessions.map(sid => esc((sessions.find(s => s.id === sid) || {}).nr || "allgemein")).join(", ") : ""}</td>
+          <td style="text-align:right"><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
+        : ""}
+    </div>
     <div class="mn-layout">
       <aside class="card mn-sessions">
         <label class="row klein" style="gap:6px"><input type="checkbox" id="mn-nurmeine" ${S.mnNurMeine ? "checked" : ""}> nur meine Sessions${meinKz ? ` (${esc(meinKz)})` : ""}</label>
@@ -794,7 +807,9 @@ async function tabMeineNotizen(t) {
         <div class="card">
           <h3 style="margin-top:0">${esc(cur.id === "allgemein" ? cur.label : `Session ${cur.nr}: ${cur.thema || "–"}`)}</h3>
           ${cur.id !== "allgemein" ? `<p class="muted klein">${esc(deDatum(cur.datum))} ${esc(cur.zeit)}${cur.ort ? " · " + esc(cur.ort) : ""} · ${esc(cur.kuerzel.join(", "))}${cur.partner ? " · Gesprächspartner: " + esc(cur.partner) : ""}</p>` : ""}
-          <label>Auditnotizen<textarea id="mn-notiz" rows="12" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
+          <label>Auditnotizen <span class="muted klein">(fließen mit den Auswertungen und Dokumenten in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="12" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
+          ${(n.aus_transkripten || []).map(tt => `<div class="mn-teil"><div class="row"><span class="muted klein">aus Transkript „${esc(tt.name)}“</span><span class="spacer"></span>
+              <button type="button" class="klein ghost" data-teilweg="${tt.quelle}" title="Diese Auswertung aus der Session entfernen">✕</button></div>${esc(tt.text)}</div>`).join("")}
           <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile, z. B. „ISMS-Leitlinie v3.1 vom 12.02.2026“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
         </div>
         <div class="card">
@@ -808,18 +823,6 @@ async function tabMeineNotizen(t) {
                 <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button></figcaption></figure>`).join("")
               || `<p class="muted klein">Keine Screenshots in dieser Session.</p>`}</div>
         </div>
-        <div class="card">
-          <h3 style="margin-top:0">Transkripte</h3>
-          <div class="dropzone mn-zone" id="mn-tr-zone" tabindex="0"><input type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf,.json" multiple hidden>
-            <span class="dz-text">Transkripte hierher ziehen oder klicken (mehrere möglich: .txt, .docx, .pdf, .vtt, .srt, .json)</span></div>
-          ${dateienVon(cur.id, "transkript").length ? `<table class="mn-tr"><tbody>${dateienVon(cur.id, "transkript").map(d => `<tr data-datei="${d._id}">
-              <td><button type="button" class="klein ghost" data-dweg="${d._id}" title="Transkript löschen (wird in den Papierkorb der App verschoben)">✕</button></td>
-              <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
-                <span class="muted klein">${d.fehler ? esc(d.fehler) : `${(d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}`}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : d.modus === "claude" ? " (Claude)" : " (lokale KI)"}` : ""}</span></td>
-              <td><select data-dk="session" title="Session">${sessOptions(d.session)}</select></td>
-              <td><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
-            : `<p class="muted klein">Keine Transkripte in dieser Session.</p>`}
-        </div>
       </section>
       <aside class="card mn-fs">
         <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span></div>
@@ -830,7 +833,8 @@ async function tabMeineNotizen(t) {
               ${v.status === "validiert" ? `<span class="badge ok">✓ übernommen</span>` : `<button type="button" class="klein" data-validieren="${v._id}" title="Als Feststellung übernehmen – fließt in die Auditdokumente">✓ Validieren</button>`}</div>
             <textarea data-vk="sachverhalt" rows="3" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.sachverhalt || "")}</textarea>
             <input data-vk="normbezug" value="${esc(v.normbezug || "")}" placeholder="Normbezug, z. B. ISO 27001 A.5.15" ${v.status === "validiert" ? "disabled" : ""}>
-            <div class="muted klein">${S.mnAlleVorschlaege ? esc(sLabel(v.session || "allgemein")) + " · " : ""}${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}${v.konsolidiert_aus ? " · konsolidiert" : ""}
+            <select data-vk="session" title="Session" class="mn-vor-sess" ${v.status === "validiert" ? "disabled" : ""}>${sessOptions(v.session)}</select>
+            <div class="muted klein">${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}${v.konsolidiert_aus ? " · konsolidiert" : ""}
               ${v.beleg && v.beleg !== v.sachverhalt ? `<details><summary>Beleg</summary>${esc(v.beleg)}</details>` : ""}</div></div>`).join("")
           : `<p class="muted klein">Noch keine. Transkript ablegen und „Auswerten“ klicken – oder selbst eine mögliche Feststellung notieren.</p>`}
         <button type="button" class="sekundaer klein" id="mn-vor-neu" style="margin-top:8px">+ Mögliche Feststellung</button>
@@ -845,14 +849,14 @@ async function tabMeineNotizen(t) {
   // Notiz speichern (verzögert)
   let tm;
   const notizSpeichern = () => { clearTimeout(tm); tm = setTimeout(async () => {
-    try { await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: $("#mn-notiz").value, dokumente: $("#mn-doks").value }); zeigeGespeichert(); }
+    try { await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: $("#mn-notiz").value, dokumente: $("#mn-doks").value }); zeigeGespeichert(); planSync(); }
     catch (err) { toast(err.message, true); } }, 600); };
   $("#mn-notiz").oninput = notizSpeichern; $("#mn-doks").oninput = notizSpeichern;
   // Ablage
   const ablegen = async (art, files) => {
     if (!files.length) return;
     toast(`${files.length} Datei(en) werden abgelegt …`);
-    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/dateien`, { art, session: cur.id === "allgemein" ? "" : cur.id, dateien: await dateienAlsBase64(files) });
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/dateien`, { art, session: art === "screenshot" && cur.id !== "allgemein" ? cur.id : "", dateien: await dateienAlsBase64(files) });
     if (r && r.abgelehnt.length) toast(`Nicht unterstütztes Format, ignoriert: ${r.abgelehnt.join(", ")}`, true, 6000);
     neu();
   };
@@ -879,15 +883,19 @@ async function tabMeineNotizen(t) {
         if (inp.dataset.dk === "session") neu(); }, inp.tagName === "SELECT" ? 0 : 600); };
     });
   });
+  $$("[data-teilweg]", t).forEach(b => b.onclick = async () => {
+    await tryApi("POST", `/api/audits/${a.id}/eigene/transkriptteil-entfernen`, { session: cur.id, quelle: +b.dataset.teilweg }); neu(); planSync();
+  });
   $$("[data-dweg]", t).forEach(b => b.onclick = async () => {
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.dweg}/loeschen`);
-    if (r) toast("Gelöscht. Die Datei liegt im Papierkorb der App (Datenordner/eigene/…/entfernt)."); neu();
+    if (r) toast("Gelöscht. Die Datei liegt im Papierkorb der App (Datenordner/eigene/…/entfernt)."); neu(); planSync();
   });
   $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Wird ausgewertet …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
-    if (r) toast(`${r.vorschlaege} mögliche Feststellung(en)${r.modus !== "stichwort" ? " und eine neutrale Auditnotiz" : ""} erzeugt.${r.hinweise.length ? " " + r.hinweise[0] : ""}`, false, 8000);
-    neu();
+    if (r) toast(r.modus !== "stichwort" ? `Inhalte ${r.sessions} Session(s) zugeordnet, neutrale Notizen geschrieben, ${r.vorschlaege} mögliche Feststellung(en).`
+      : `${r.vorschlaege} mögliche Feststellung(en) erzeugt. ${r.hinweise[0] || ""}`, false, 9000);
+    neu(); planSync();
   });
   // Vorschläge
   $$("[data-vor]", t).forEach(el => {
@@ -895,7 +903,8 @@ async function tabMeineNotizen(t) {
     $$("[data-vk]", el).forEach(inp => {
       let tt;
       inp[inp.tagName === "SELECT" ? "onchange" : "oninput"] = () => { clearTimeout(tt); tt = setTimeout(async () => {
-        await tryApi("PUT", `/api/audits/${a.id}/eigene/vorschlaege/${id}`, { [inp.dataset.vk]: inp.value }); zeigeGespeichert(); }, inp.tagName === "SELECT" ? 0 : 600); };
+        await tryApi("PUT", `/api/audits/${a.id}/eigene/vorschlaege/${id}`, { [inp.dataset.vk]: inp.value === "allgemein" && inp.dataset.vk === "session" ? "" : inp.value }); zeigeGespeichert();
+        if (inp.dataset.vk === "session") neu(); }, inp.tagName === "SELECT" ? 0 : 600); };
     });
   });
   $$("[data-vweg]", t).forEach(b => b.onclick = async () => { await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.vweg}/loeschen`); neu(); });

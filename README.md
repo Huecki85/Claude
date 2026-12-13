@@ -281,8 +281,9 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 
 - **Auditnotizen** (Freitext) und **eingesehene Dokumente** je Session, automatisch gespeichert.
 - **Screenshots** per Drag & Drop, Klick oder ⌘V; je Screenshot ein Thema und die Session (änderbar).
-- **Transkripte** (.txt, .md, .docx, .pdf, .vtt, .srt, .json; mehrere Dateien). Die Session wird aus dem Dateinamen erraten, sonst die gerade offene Session.
-- **Auswerten**: mit KI eine neutrale Auditnotiz (wird an die Notiz der Session angehängt, Themen anderer Sessions dort), eingesehene Dokumente und mögliche Feststellungen; ohne KI nur mögliche Feststellungen per Stichwortsuche („nicht“, „fehlt“, „veraltet“ …).
+- **Transkripte**: allgemeine Ablage oben (.txt, .md, .docx, .pdf, .vtt, .srt, .json; mehrere Dateien), keiner Session fest zugeordnet.
+- **Auswerten**: mit KI werden die Inhalte thematisch den Sessions zugeordnet; je Session entsteht eine neutrale Notiz (eigener Block unter den Auditnotizen, einzeln entfernbar; erneutes Auswerten ersetzt sie), eingesehene Dokumente werden ergänzt, mögliche Feststellungen bekommen ihre Session. Ohne KI nur mögliche Feststellungen per Stichwortsuche („nicht“, „fehlt“, „veraltet“ …).
+- **Ins Word-Dokument**: Auditnotizen, Transkript-Auswertungen und eingesehene Dokumente einer Session stehen in der Session-Tabelle des eigenen Notizen-Exemplars (Spalte Beschreibung, unter der Zeile aus dem Auditplan); nur im Exemplar von „Ich bin“.
 - **Mögliche Feststellungen** rechts: Einstufung ändern, Text/Normbezug bearbeiten, ✕ löschen, **✓ Validieren** = als echte Feststellung übernehmen (fließt sofort in Auditbericht/NC-Dokument).
 - **Konsolidieren**: Vorschlag zum Zusammenfassen ähnlicher Feststellungen und (nur mit KI) zum Umsortieren der Notizen; übernommen wird erst nach Bestätigung, frühere Fassungen bleiben gespeichert.
 

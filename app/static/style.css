@@ -285,3 +285,7 @@ table.plan td.loeschen { padding: 2px 0; width: 22px; } table.plan td.loeschen b
 #modal-form:has(.mn-kons){max-width:980px}
 main:has(.mn-layout){max-width:none}
 @media (max-width:1200px){.mn-layout{grid-template-columns:220px minmax(0,1fr)}.mn-fs{grid-column:1/-1;position:static;max-height:none}}
+.mn-teil{white-space:pre-wrap;background:#f4f7fb;border-left:3px solid #9bb4e0;padding:6px 8px;margin:6px 0;font-size:14px}
+.mn-transkripte{margin-bottom:12px}
+.mn-transkripte .mn-zone{margin-top:6px}
+.mn-vor select.mn-vor-sess{max-width:100%;width:100%;margin-top:4px}

@@ -943,14 +943,14 @@ Audit spätestens am: 19.08.2027
         sess = ids[2]
         eigennotizen.notiz_speichern(aid, sess, {"notiz": "Rollenkonzept besprochen", "dokumente": "Berechtigungskonzept v2"})
         self.assertEqual(eigennotizen.uebersicht(aid)["notizen"][0]["notiz"], "Rollenkonzept besprochen")
-        # Transkript (VTT) ablegen: Zeitstempel weg, Session über den Dateinamen erraten
+        # Transkript (VTT) in die allgemeine Ablage: Zeitstempel weg, keine Session
         vtt = ("WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nDie Berechtigungen werden quartalsweise überprüft.\n\n"
                "00:00:05.000 --> 00:00:09.000\nDie Rezertifizierung der Administratorkonten wurde 2026 nicht durchgeführt.\n")
         r = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "Zugriffssteuerung.vtt", "daten": base64.b64encode(vtt.encode()).decode()},
                                                              {"name": "virus.exe", "daten": ""}])
         self.assertEqual(r["abgelehnt"], ["virus.exe"])
         d = eigennotizen._eintrag(aid, r["neu"][0])
-        self.assertEqual(d["session"], sess)
+        self.assertEqual(d["session"], "")
         self.assertNotIn("-->", d["text"])
         res = eigennotizen.analysieren(aid, r["neu"][0])  # KI aus: Stichwortsuche
         self.assertEqual(res["modus"], "stichwort")
@@ -958,7 +958,7 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(len(v), 1)
         self.assertIn("nicht durchgeführt", v[0]["sachverhalt"])
         # Einstufung ändern, validieren -> echte Feststellung
-        eigennotizen.vorschlag_aendern(aid, v[0]["_id"], {"einstufung": "NC B (minor)", "normbezug": "ISO 27001 A.5.18"})
+        eigennotizen.vorschlag_aendern(aid, v[0]["_id"], {"einstufung": "NC B (minor)", "normbezug": "ISO 27001 A.5.18", "session": sess})
         f = eigennotizen.validieren(None, aid, v[0]["_id"], server.post_item)
         fs = planung._items(aid, "feststellung")
         self.assertEqual(len(fs), 1)
@@ -984,32 +984,51 @@ Audit spätestens am: 19.08.2027
         with self.assertRaises(audits.Fehler):
             eigennotizen.loeschen(aid, fs[0]["_id"])  # echte Feststellungen nicht über diesen Weg
 
-    def test_31_meine_notizen_mit_lokaler_ki(self):
+    def test_31_meine_notizen_transkript_auf_sessions_verteilt_und_im_word(self):
         import base64
         from unittest import mock
         from app import eigennotizen, ki
-        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker"}
-        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
         with db.tx() as con:
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "audittag", db.j({"datum": "2027-02-10", "zeilen": [
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
                             {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
-                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH"}]}), 1, db.now(), db.now()))
         ss = eigennotizen.uebersicht(aid)["sessions"]
-        r = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "t.txt", "daten": base64.b64encode(b"Gespraech ueber Rollen.").decode()}], ss[1]["id"])
-        antwort = {"notiz": "Die Organisation erläuterte das Rollenkonzept.", "dokumente": ["Rollenkonzept v2"],
-                   "feststellungen": [{"sachverhalt": "Keine Rezertifizierung", "einstufung": "minor", "normbezug": "ISO 27001 A.5.18", "beleg": "…"}],
-                   "andere_themen": [{"thema": "Lieferantenmanagement", "text": "Cloud-Dienstleister wurden kurz angesprochen."}]}
+        r = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "t.txt", "daten": base64.b64encode(b"Gespraech ueber Rollen.").decode()}])
+        antwort = {"sessions": [{"id": ss[1]["id"], "notiz": "Die Organisation erläuterte das Rollenkonzept.", "dokumente": ["Rollenkonzept v2"]},
+                                {"id": ss[2]["id"], "notiz": "Cloud-Dienstleister wurden kurz angesprochen.", "dokumente": []},
+                                {"id": "gibtsnicht", "notiz": "Smalltalk.", "dokumente": []}],
+                   "feststellungen": [{"sachverhalt": "Keine Rezertifizierung", "einstufung": "minor", "normbezug": "ISO 27001 A.5.18",
+                                       "beleg": "…", "session": ss[1]["id"]}]}
         with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
                 mock.patch.object(ki, "transkript_auswerten", return_value=antwort):
             res = eigennotizen.analysieren(aid, r["neu"][0])
-        self.assertEqual(res["modus"], "ollama")
+            eigennotizen.analysieren(aid, r["neu"][0])  # erneut auswerten ersetzt, verdoppelt nicht
+        self.assertEqual((res["modus"], res["sessions"]), ("ollama", 2))
         u = eigennotizen.uebersicht(aid)
         n = {x["session"]: x for x in u["notizen"]}
-        self.assertIn("Rollenkonzept", n[ss[1]["id"]]["notiz"])
+        self.assertEqual([t["text"] for t in n[ss[1]["id"]]["aus_transkripten"]], ["Die Organisation erläuterte das Rollenkonzept."])
         self.assertEqual(n[ss[1]["id"]]["dokumente"], "Rollenkonzept v2")
-        self.assertIn("Cloud-Dienstleister", n[ss[2]["id"]]["notiz"])  # anderes Thema -> andere Session
-        self.assertEqual(u["vorschlaege"][0]["einstufung"], "NC B (minor)")
+        self.assertIn("Cloud-Dienstleister", n[ss[2]["id"]]["aus_transkripten"][0]["text"])
+        self.assertIn("Smalltalk", n["allgemein"]["aus_transkripten"][0]["text"])
+        self.assertEqual((u["vorschlaege"][0]["einstufung"], u["vorschlaege"][0]["session"]), ("NC B (minor)", ss[1]["id"]))
+        self.assertEqual(len(u["vorschlaege"]), 1)
+        # eigene Notiz dazu -> Session-Tabelle im eigenen Notizen-Dokument (BH), nicht bei SH
+        eigennotizen.notiz_speichern(aid, ss[1]["id"], {"notiz": "Stichprobe 3 Neuanlagen geprüft."})
+        audits.sync_all(aid)
+        bh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx")))
+        sh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx".replace("_BH", "_SH"))))
+        self.assertIn("Stichprobe 3 Neuanlagen geprüft.\n\nDie Organisation erläuterte das Rollenkonzept.\n\nEingesehene Dokumente: Rollenkonzept v2", bh[0][1])
+        self.assertTrue(bh[0][1].startswith("10.02.2027 09:00 - 10:00: Zugriffssteuerung (BH)"))
+        self.assertNotIn("Rollenkonzept", " ".join(x[1] for x in sh))
+        # Transkript löschen entfernt seine Auswertungen
+        eigennotizen.loeschen(aid, r["neu"][0])
+        n = {x["session"]: x for x in eigennotizen.uebersicht(aid)["notizen"]}
+        self.assertEqual(n[ss[1]["id"]]["aus_transkripten"], [])
 
     def test_32_claude_nur_mit_zustimmung_je_audit(self):
         import json as _json

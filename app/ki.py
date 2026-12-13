@@ -188,9 +188,8 @@ def _obj(props: dict) -> dict:
 
 _S = {"type": "string"}
 SCHEMA_TRANSKRIPT = _obj({
-    "notiz": _S, "dokumente": {"type": "array", "items": _S},
-    "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "beleg": _S})},
-    "andere_themen": {"type": "array", "items": _obj({"thema": _S, "text": _S})}})
+    "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S, "dokumente": {"type": "array", "items": _S}})},
+    "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "beleg": _S, "session": _S})}})
 SCHEMA_KONSOLIDIEREN = _obj({
     "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S})},
     "feststellungen": {"type": "array", "items": _obj({"ids": {"type": "array", "items": {"type": "integer"}}, "sachverhalt": _S,
@@ -202,15 +201,18 @@ SYSTEM = ("Du bist erfahrener Zertifizierungsauditor (ISO/IEC 17021-1, ISO/IEC 2
           "(nur Funktionen). Du erfindest nichts: nur, was im Material steht. Antworte ausschließlich mit JSON.")
 
 
-def transkript_auswerten(text: str, session: str, standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:
-    prompt = (f"Audit-Session: {session or 'nicht zugeordnet'}\nAuditierte Standards: {', '.join(standards) or '–'}\n"
-              f"Mögliche Einstufungen: {', '.join(einstufungen)}\n\n"
-              "Aufgabe: 1) Schreibe aus dem Transkript eine neutrale Auditnotiz (was wurde besprochen, welche Nachweise "
-              "wurden gezeigt/eingesehen, welche Regelungen bestehen). 2) Liste mögliche Feststellungen mit Sachverhalt, "
-              "Einstufung (aus der Liste), Normbezug (Standard + Kapitel/Annex, falls erkennbar) und dem Beleg aus dem Transkript. "
-              "3) Nenne eingesehene Dokumente. 4) Inhalte, die thematisch zu einer anderen Session gehören, unter „andere_themen“.\n"
-              'JSON-Format: {"notiz": "...", "dokumente": ["..."], "feststellungen": [{"sachverhalt": "...", "einstufung": "...", '
-              '"normbezug": "...", "beleg": "..."}], "andere_themen": [{"thema": "...", "text": "..."}]}\n\n'
+def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:
+    prompt = (f"Auditierte Standards: {', '.join(standards) or '–'}\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
+              "Sessions des Auditplans (id, Session-Nr., Thema, Datum, Zeit, Auditoren, Gesprächspartner):\n"
+              f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
+              "Das Transkript ist keiner bestimmten Session zugeordnet; es kann Inhalte mehrerer Sessions enthalten.\n"
+              "Aufgabe: 1) Ordne die Inhalte thematisch den passenden Sessions zu (Feld id aus der Liste; Inhalte ohne passende "
+              "Session: id „allgemein“). 2) Schreibe je betroffener Session eine neutrale Auditnotiz (was wurde besprochen, welche "
+              "Nachweise wurden gezeigt/eingesehen, welche Regelungen bestehen) und liste die eingesehenen Dokumente. Sessions ohne "
+              "Inhalt im Transkript weglassen. 3) Liste mögliche Feststellungen mit Sachverhalt, Einstufung (aus der Liste), "
+              "Normbezug (Standard + Kapitel/Annex, falls erkennbar), Beleg aus dem Transkript und der id der Session.\n"
+              'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
+              '"einstufung": "...", "normbezug": "...", "beleg": "...", "session": "..."}]}\n\n'
               f"TRANSKRIPT:\n{text if claude_fuer_audit(audit_id) else text[:60000]}")
     return frage(SYSTEM, prompt, audit_id, SCHEMA_TRANSKRIPT)
 

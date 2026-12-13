@@ -449,6 +449,12 @@ def post_eigener_vorschlag_validieren(h, body, q, aid, iid):
     return eigennotizen.validieren(h, aid, int(iid), post_item)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/transkriptteil-entfernen")
+def post_eigene_transkriptteil_entfernen(h, body, q, aid):
+    audits.get_audit(aid)
+    return eigennotizen.transkript_teil_entfernen(aid, str(body.get("session") or ""), int(body.get("quelle") or 0))
+
+
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/ki")
 def put_eigene_ki(h, body, q, aid):
     audits.get_audit(aid)

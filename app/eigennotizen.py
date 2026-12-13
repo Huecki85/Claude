@@ -130,20 +130,6 @@ def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
     return {"id": _neu(audit_id, "eigennotiz", {"session": session, "notiz": "", "dokumente": "", **felder})}
 
 
-def _anhaengen(audit_id: str, session: str, notiz: str = "", dokumente: list[str] | None = None, titel: str = "") -> None:
-    n = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == session), None)
-    d = _ohne_id(n) if n else {"session": session, "notiz": "", "dokumente": ""}
-    if notiz:
-        d["notiz"] = (d.get("notiz", "").rstrip() + "\n\n" if d.get("notiz", "").strip() else "") + (f"[{titel}]\n" if titel else "") + notiz.strip()
-    if dokumente:
-        alt = [z.strip() for z in d.get("dokumente", "").splitlines() if z.strip()]
-        d["dokumente"] = "\n".join(alt + [x for x in dokumente if x.strip() and x.strip() not in alt])
-    if n:
-        _speichern(audit_id, n["_id"], d)
-    else:
-        _neu(audit_id, "eigennotiz", d)
-
-
 # ------------------------------------------------------------------ Dateien
 
 def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "") -> dict:
@@ -167,7 +153,7 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             fh.write(roh)
         thema = Path(name).stem if art == "transkript" else ""
         d = {"art": art, "datei": f"{art}/{datei}", "name": name, "thema": thema,
-             "session": session or _session_raten(Path(name).stem, ss), "abgelegt": db.now()}
+             "session": "" if art == "transkript" else (session or _session_raten(Path(name).stem, ss)), "abgelegt": db.now()}
         if art == "transkript":
             try:
                 d["text"] = transkript_text(name, roh)
@@ -207,6 +193,8 @@ def loeschen(audit_id: str, iid: int) -> dict:
             ziel.mkdir(parents=True, exist_ok=True)
             verschoben = ziel / f"{Path(d['datei']).stem}_{Path(d['name']).name}"
             shutil.move(str(quelle), str(verschoben))
+    if d["_kind"] == "eigendatei" and d.get("art") == "transkript":
+        _transkript_teile_entfernen(audit_id, iid)
     with db.tx() as con:
         con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (iid, audit_id))
         db.log(con, audit_id, f"Eigene Notizen: {d['_kind']} gelöscht", (d.get("name") or d.get("sachverhalt") or "")[:300])
@@ -256,6 +244,15 @@ def transkript_text(name: str, roh: bytes) -> str:
     return text.strip()
 
 
+def transkript_teil_entfernen(audit_id: str, session: str, quelle: int) -> dict:
+    n = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == session), None)
+    if n:
+        d = _ohne_id(n)
+        d["aus_transkripten"] = [t for t in (d.get("aus_transkripten") or []) if str(t.get("quelle")) != str(quelle)]
+        _speichern(audit_id, n["_id"], d)
+    return {"ok": True}
+
+
 def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     d = _eintrag(audit_id, iid, "eigendatei")
     for k in ("thema", "session"):
@@ -296,7 +293,36 @@ def vorschlag_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     return {"ok": True}
 
 
+def _transkript_teil_setzen(audit_id: str, session: str, quelle: int, name: str, text: str, doks: list[str]) -> None:
+    """Auswertung eines Transkripts für eine Session ablegen (ersetzt eine frühere Auswertung derselben Datei)."""
+    n = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == session), None)
+    d = _ohne_id(n) if n else {"session": session, "notiz": "", "dokumente": ""}
+    teile = [t for t in (d.get("aus_transkripten") or []) if isinstance(t, dict) and str(t.get("quelle")) != str(quelle)]
+    if text.strip():
+        teile.append({"quelle": quelle, "name": name, "text": text.strip()})
+    d["aus_transkripten"] = teile
+    if doks:
+        alt = [z.strip() for z in str(d.get("dokumente") or "").splitlines() if z.strip()]
+        d["dokumente"] = "\n".join(alt + [x.strip() for x in doks if x.strip() and x.strip() not in alt])
+    if n:
+        _speichern(audit_id, n["_id"], d)
+    else:
+        _neu(audit_id, "eigennotiz", d)
+
+
+def _transkript_teile_entfernen(audit_id: str, quelle: int) -> None:
+    for n in _items(audit_id, "eigennotiz"):
+        teile = n.get("aus_transkripten") or []
+        rest = [t for t in teile if isinstance(t, dict) and str(t.get("quelle")) != str(quelle)]
+        if len(rest) != len(teile):
+            d = _ohne_id(n)
+            d["aus_transkripten"] = rest
+            _speichern(audit_id, n["_id"], d)
+
+
 def analysieren(audit_id: str, iid: int) -> dict:
+    """Transkript (allgemeine Ablage) auswerten: Inhalte thematisch den Sessions des Auditplans zuordnen,
+    je Session eine neutrale Notiz, eingesehene Dokumente und mögliche Feststellungen."""
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     d = _eintrag(audit_id, iid, "eigendatei")
@@ -308,49 +334,56 @@ def analysieren(audit_id: str, iid: int) -> dict:
     c = config.load()
     einst = c.get("listen", {}).get("einstufung", [])
     ss = sessions(audit_id, sd)
-    session = d.get("session") or ""
-    s_label = next((s["label"] for s in ss if s["id"] == session), "")
-    # frühere Vorschläge aus diesem Transkript (noch offen) ersetzen; validierte bleiben
-    for v in _items(audit_id, "vorschlag"):
-        if str(v.get("quelle")) == str(iid) and v.get("status") == "offen":
-            with db.tx() as con:
-                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (v["_id"], audit_id))
+    gueltig = {s["id"] for s in ss}
     st = ki.status(audit_id)
-    hinweise = []
+    hinweise, zugeordnet = [], []
     if st["bereit"]:
+        liste = [{"id": s["id"], "session": s.get("nr") or "", "thema": s["thema"] or s["label"], "datum": s.get("datum", ""),
+                  "zeit": s.get("zeit", ""), "auditoren": s["kuerzel"], "gespraechspartner": s.get("partner", "")} for s in ss]
         try:
-            r = ki.transkript_auswerten(text, s_label, planung.standards(sd), einst, audit_id)
+            r = ki.transkript_auswerten(text, liste, planung.standards(sd), einst, audit_id)
         except ki.KiFehler as e:
             raise audits.Fehler(str(e))
-        notiz = str(r.get("notiz") or "").strip()
-        doks = [str(x) for x in (r.get("dokumente") or []) if str(x).strip()]
         fs = r.get("feststellungen") or []
-        for t in r.get("andere_themen") or []:
-            if isinstance(t, dict) and str(t.get("text") or "").strip():
-                ziel = _session_raten(str(t.get("thema") or ""), ss) or ALLGEMEIN
-                _anhaengen(audit_id, ziel, str(t["text"]), titel=f"aus Transkript „{d['name']}“, Thema {t.get('thema') or '?'}")
-        if notiz or doks:
-            _anhaengen(audit_id, session or ALLGEMEIN, notiz, doks, titel=f"aus Transkript „{d['name']}“")
+        _transkript_teile_entfernen(audit_id, iid)
+        for x in r.get("sessions") or []:
+            if not isinstance(x, dict):
+                continue
+            sid = x.get("id") if x.get("id") in gueltig else ALLGEMEIN
+            notiz = str(x.get("notiz") or "").strip()
+            doks = [str(y) for y in (x.get("dokumente") or []) if str(y).strip()]
+            if notiz or doks:
+                _transkript_teil_setzen(audit_id, sid, iid, d["name"], notiz, doks)
+                zugeordnet.append(sid)
         modus = st["anbieter"]
     else:
         fs = ki.stichwort_vorschlaege(text)
+        for f in fs:
+            f["session"] = _session_raten(f.get("sachverhalt", ""), ss)
         modus = "stichwort"
-        hinweise.append("Ohne KI keine automatische neutrale Notiz. Mögliche Feststellungen wurden per Stichwortsuche "
-                        "(„nicht“, „fehlt“, „veraltet“ …) vorgeschlagen.")
+        hinweise.append("Ohne KI keine automatische neutrale Notiz und keine Zuordnung der Inhalte zu den Sessions. Mögliche "
+                        "Feststellungen wurden per Stichwortsuche („nicht“, „fehlt“, „veraltet“ …) vorgeschlagen.")
+    # frühere, noch offene Vorschläge aus diesem Transkript ersetzen; validierte bleiben
+    with db.tx() as con:
+        for v in _items(audit_id, "vorschlag"):
+            if str(v.get("quelle")) == str(iid) and v.get("status") == "offen":
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (v["_id"], audit_id))
     n = 0
     for f in fs:
         if not isinstance(f, dict) or not str(f.get("sachverhalt") or "").strip():
             continue
         sv = str(f["sachverhalt"]).strip()
+        sid = f.get("session") if f.get("session") in gueltig and f.get("session") != ALLGEMEIN else ""
         _neu(audit_id, "vorschlag", {"sachverhalt": sv, "einstufung": _einstufung(f.get("einstufung"), einst),
                                      "normbezug": str(f.get("normbezug") or "").strip() or _norm_vorschlag(audit_id, sv, sd),
-                                     "beleg": str(f.get("beleg") or "").strip(), "session": session, "quelle": iid,
+                                     "beleg": str(f.get("beleg") or "").strip(), "session": sid, "quelle": iid,
                                      "quelle_name": d["name"], "status": "offen", "modus": modus})
         n += 1
     d["analysiert_am"] = db.now()
     d["modus"] = modus
+    d["sessions"] = sorted(set(zugeordnet))
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
-    return {"ok": True, "modus": modus, "vorschlaege": n, "hinweise": hinweise}
+    return {"ok": True, "modus": modus, "vorschlaege": n, "sessions": len(set(zugeordnet) - {ALLGEMEIN}), "hinweise": hinweise}
 
 
 def validieren(h, audit_id: str, iid: int, post_item) -> dict:
@@ -392,8 +425,9 @@ def konsolidieren(audit_id: str) -> dict:
     einst = config.load().get("listen", {}).get("einstufung", [])
     st = ki.status(audit_id)
     if st["bereit"]:
-        eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": notizen.get(s["id"], {}).get("notiz", "")} for s in ss
-                     if notizen.get(s["id"], {}).get("notiz", "").strip() or s["id"] != ALLGEMEIN]
+        voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] + [
+            str(x.get("text") or "") for x in notizen.get(sid, {}).get("aus_transkripten") or []] if t)
+        eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": voll(s["id"])} for s in ss if voll(s["id"]) or s["id"] != ALLGEMEIN]
         eingabe_f = [{"id": v["_id"], "sachverhalt": v.get("sachverhalt"), "einstufung": v.get("einstufung"),
                       "normbezug": v.get("normbezug"), "session": v.get("session")} for v in offen]
         try:
@@ -405,7 +439,7 @@ def konsolidieren(audit_id: str) -> dict:
         for x in r.get("sessions") or []:
             if not isinstance(x, dict) or x.get("id") not in gueltig:
                 continue
-            alt = notizen.get(x["id"], {}).get("notiz", "")
+            alt = voll(x["id"])
             neu = str(x.get("notiz") or "").strip()
             if neu and neu != alt.strip():
                 s_neu.append({"id": x["id"], "label": next(s["label"] for s in ss if s["id"] == x["id"]), "alt": alt, "neu": neu})
@@ -445,8 +479,9 @@ def konsolidierung_uebernehmen(audit_id: str, daten: dict) -> dict:
         n = notizen.get(sid)
         if n:
             d = _ohne_id(n)
-            d.setdefault("frueher", []).append({"notiz": d.get("notiz", ""), "bis": db.now()})  # alte Fassung bleibt erhalten
-            d["notiz"] = neu
+            d.setdefault("frueher", []).append({"notiz": d.get("notiz", ""), "aus_transkripten": d.get("aus_transkripten") or [],
+                                                "bis": db.now()})  # alte Fassung bleibt erhalten
+            d["notiz"], d["aus_transkripten"] = neu, []
             _speichern(audit_id, n["_id"], d)
         else:
             _neu(audit_id, "eigennotiz", {"session": sid, "notiz": neu, "dokumente": ""})
