@@ -39,6 +39,7 @@ def setUpModule():
     fixtures.teilnehmerliste(tpl / "A00F203 - Teilnehmerliste.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     fixtures.notizen_englisch(tpl / "A00F212 - Notizen_el.docx")
+    fixtures.notizen_mit_sessions(tpl / "A00F213 - Notizen Sessions.docx")
     # „Notes 1a“ dient in den übrigen Tests als gewöhnliches Dokument; je Auditor nur „Notizen“
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage"), "je_auditor_vorlagen": ["Notizen"]})
     db.init()
@@ -900,6 +901,28 @@ Audit spätestens am: 19.08.2027
             audits.dokument_entfernen(aid, d["id"])
         audits.set_selection(aid, "A00F212 - Notizen_el.docx", False)
         self.assertEqual(list(folder.glob("A00F212*.docx")), [])
+
+
+    def test_29_session_tabelle_in_notizen_je_auditor(self):
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Eröffnungsgespräch", "dauer": 30, "auditor": "BH, SH"},
+                            {"prozess": "Risikomanagement", "dauer": 90, "auditor": "BH", "ort": "IT"},
+                            {"prozess": "Pause", "dauer": 30},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH", "remote": True}]}),
+                         1, db.now(), db.now()))
+        audits.sync_all(aid)
+        bh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx")))
+        sh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_SH.docx")))
+        self.assertEqual([r[0] for r in bh], ["1.1", "1.2", "1.4"])  # Pause ohne Auditor entfällt
+        self.assertEqual(bh[1], ["1.2", "10.02.2027 09:30 - 11:00: Risikomanagement – IT (BH)", "ISO 27001 6.1, 8.2, 8.3"])
+        self.assertEqual(bh[2], ["1.4", "Siehe Notizen SH", "Siehe Notizen SH"])
+        self.assertEqual(sh[1], ["1.2", "Siehe Notizen BH", "Siehe Notizen BH"])
+        self.assertIn("remote", sh[2][1])
 
 
 if __name__ == "__main__":

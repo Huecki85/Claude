@@ -90,6 +90,21 @@ def notizen_englisch(path: Path):
     doc.save(path)
 
 
+def notizen_mit_sessions(path: Path):
+    """Notizen mit „Kurze Zusammenfassung der Audit-Sessions“: Kopf-Tabelle, Daten in eigener Tabelle darunter."""
+    doc = Document()
+    _para(doc, "Auditor", _formtext("Auditor"))
+    t = doc.add_table(rows=3, cols=3)
+    t.cell(0, 0).text = "Kurze Zusammenfassung der Audit-Sessions"
+    t.cell(1, 0).text = "Jeder Auditor muss eine kurze Zusammenfassung aufzeichnen."
+    t.cell(2, 0).text = "Audit Session ID"
+    t.cell(2, 1).text = "Beschreibung"
+    t.cell(2, 2).text = "Zusätzlich auditierte Anforderungen"
+    doc.add_paragraph("")
+    doc.add_table(rows=1, cols=3)
+    doc.save(path)
+
+
 def ohne_kopfzeile(path: Path):
     doc = Document()
     doc.add_paragraph("Anlage ohne Kopfzeile. Organisation laut Platzhalter: {{Organisation}}.")

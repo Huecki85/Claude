@@ -429,6 +429,133 @@ def teilnehmer_zeilen(audit_id: str) -> list[list[str]]:
             for t in _items(audit_id, "teilnehmer") if str(t.get("name") or "").strip()]
 
 
+# ------------------------------------------------------------------ Notizen: „Kurze Zusammenfassung der Audit-Sessions“
+
+SESSION_SPALTEN = 3
+
+
+def _ist_session_kopf(tr) -> bool:
+    t = " ".join(_cell_text(tc).lower() for tc in tr.findall(W_TC))
+    return "session" in t and "beschreibung" in t
+
+
+def finde_sessions(wd):
+    """(Datentabelle, Startzeile) der Session-Tabelle oder None. Kopf und Daten können in einer Tabelle stehen
+    oder die Daten in der nächsten Tabelle (wie in der Notizen-Vorlage)."""
+    for tbl in wd.doc.element.body.iter(W_TBL):
+        trs = tbl.findall(W_TR)
+        for i, tr in enumerate(trs):
+            if not _ist_session_kopf(tr):
+                continue
+            if i + 1 < len(trs):
+                return tbl, i + 1
+            nxt, hops = tbl.getnext(), 0
+            while nxt is not None and nxt.tag == W_P and not _cell_text(nxt).strip() and hops < 4:
+                nxt, hops = nxt.getnext(), hops + 1
+            if nxt is not None and nxt.tag == W_TBL and nxt.findall(W_TR):
+                return nxt, 0
+            return None
+    return None
+
+
+def lies_sessions(tbl, start) -> list[list[str]]:
+    rows = [[_cell_text(tc).strip() for tc in tr.findall(W_TC)[:SESSION_SPALTEN]] for tr in tbl.findall(W_TR)[start:]]
+    while rows and not any(rows[-1]):
+        rows.pop()
+    return rows
+
+
+def schreibe_sessions(tbl, start, rows) -> None:
+    trs = tbl.findall(W_TR)[start:]
+    if not trs:
+        return
+    while len(trs) < len(rows):
+        neu = copy.deepcopy(trs[-1])
+        trs[-1].addnext(neu)
+        trs.append(neu)
+    for i, tr in enumerate(trs):
+        if i >= max(len(rows), 1):
+            tr.getparent().remove(tr)
+            continue
+        vals = rows[i] if i < len(rows) else [""] * SESSION_SPALTEN
+        for tc, v in zip(tr.findall(W_TC)[:SESSION_SPALTEN], vals):
+            _set_cell(tc, v)
+
+
+def _auditoren_kz(sd: dict) -> list[tuple[str, str]]:
+    out, kz = [], []
+    for k in ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]:
+        n = str(sd.get(k) or "").strip()
+        if not n or n in [x[0] for x in out]:
+            continue
+        k_ = kuerzel(n) or n[:2].upper()
+        basis, j = k_, 2
+        while k_ in kz:
+            k_, j = f"{basis}{j}", j + 1
+        kz.append(k_)
+        out.append((n, k_))
+    return out
+
+
+def _session_kuerzel(z: dict, team_kz: list[tuple[str, str]]) -> list[str]:
+    toks = [t.strip() for t in re.split(r"[,;/+&]|\s+und\s+", str(z.get("auditor") or "")) if t.strip()]
+    if any(re.fullmatch(r"(?i)team|alle", t) for t in toks):
+        return [k for _, k in team_kz]
+    out = []
+    for t in toks:
+        k = next((k for n, k in team_kz if t.lower() in (k.lower(), n.lower())), t)
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[list[str]] | None:
+    """Eine Zeile je Session des Auditplans (Zeilen mit Auditor): Session-ID, Beschreibung, Normforderungen.
+    Im Exemplar eines Auditors stehen bei Sessions ohne ihn „Siehe Notizen <Kürzel>“."""
+    ts = tage(audit_id)
+    if not ts:
+        return None
+    if sd is None:
+        r = db.conn().execute("SELECT stammdaten FROM audits WHERE id=?", (audit_id,)).fetchone()
+        sd = db.pj(r["stammdaten"], {}) if r else {}
+    d = db.conn().execute("SELECT auditor FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
+    eigener = d["auditor"] if d is not None and "auditor" in d.keys() else None
+    team_kz = _auditoren_kz(sd)
+    mein = next((k for n, k in team_kz if n == eigener), None)
+    noetig, _ = stufe1_noetig(sd)
+    c = config.load()
+    kat = {t["thema"]: t for t in themen(c)}
+    spalten = spalten_auswahl(audit_id, sd)
+    out = []
+    for stufe1 in ([True, False] if noetig else [False]):
+        st_tage = [t for t in ts if bool(t.get("stufe1")) == stufe1 or (not noetig and t.get("stufe1"))]
+        for n, t in enumerate(st_tage, 1):
+            x = wordsync.parse_date(str(t.get("datum") or ""))
+            dat = x.strftime("%d.%m.%Y") if x else ""
+            for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], zeiten(t)), 1):
+                kz = _session_kuerzel(z, team_kz)
+                if not kz:
+                    continue  # Pause u. Ä. ohne Auditor
+                sid = (f"S1-{n}.{i}" if stufe1 and noetig else f"{n}.{i}")
+                if mein and mein not in kz:
+                    hinweis = "Siehe Notizen " + ", ".join(kz)
+                    out.append([sid, hinweis, hinweis])
+                    continue
+                ort = str(z.get("ort") or "").strip()
+                if z.get("remote"):
+                    ort = f"{ort} (remote)" if ort else "remote"
+                teile = [str(z.get("prozess") or "").strip()]
+                kopf = " ".join(v for v in [dat, _zeit(von, bis)] if v)
+                besch = (kopf + ": " if kopf else "") + " – ".join(v for v in teile + [ort] if v)
+                besch += f" ({', '.join(kz)})"
+                if str(z.get("partner") or "").strip():
+                    besch += f"; Gesprächspartner: {str(z['partner']).strip()}"
+                norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
+                                                                      z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
+                out.append([sid, besch, norm])
+    return out or None
+
+
 # ------------------------------------------------------------------ Abgleich (wie Tabellen im Bericht)
 
 def planen(audit_id: str, rel_path: str, wd, lw: dict, new_pending: list, pend_fields: set) -> tuple[dict, list]:
@@ -442,6 +569,10 @@ def planen(audit_id: str, rel_path: str, wd, lw: dict, new_pending: list, pend_f
         soll = teilnehmer_zeilen(audit_id)
         kandidaten.append(("_tab:Teilnehmerliste", lies_teilnehmer(*tn), soll or None,
                            lambda rows, tn=tn: schreibe_teilnehmer(tn[0], tn[1], rows)))
+    se = finde_sessions(wd)
+    if se:
+        kandidaten.append(("_tab:Audit-Sessions", lies_sessions(*se), session_zeilen(audit_id, rel_path),
+                           lambda rows, se=se: schreibe_sessions(se[0], se[1], rows)))
     write, resolved = {}, []
     for field, cur, soll, fn in kandidaten:
         vkey = "_tabvorlage:" + field[5:]
