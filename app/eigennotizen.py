@@ -1,0 +1,468 @@
+"""Reiter „Meine Notizen“: eigene Auditnotizen je Session, eingesehene Dokumente, Screenshots, Transkripte
+und daraus abgeleitete mögliche Feststellungen.
+
+Alles bleibt lokal: Dateien liegen unter <Datenordner>/eigene/<audit_id>/, Einträge in der items-Tabelle.
+Gelöschte Dateien werden nach eigene/<audit_id>/entfernt/ verschoben (nichts wird still gelöscht).
+KI-Auswertung nur über app/ki.py (Voreinstellung: aus; lokal per Ollama möglich).
+"""
+from __future__ import annotations
+
+import difflib
+import io
+import re
+import shutil
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from . import audits, bericht, config, db, ki, normkatalog, planung, wordsync
+
+ARTEN = {"screenshot": (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"),
+         "transkript": (".txt", ".md", ".vtt", ".srt", ".docx", ".pdf", ".json")}
+ALLGEMEIN = "allgemein"
+
+
+def ordner(audit_id: str) -> Path:
+    if not re.fullmatch(r"\w+", audit_id):
+        raise audits.Fehler("Ungültige Audit-ID.")
+    p = config.data_dir() / "eigene" / audit_id
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _items(audit_id, kind):
+    return planung._items(audit_id, kind)
+
+
+def _speichern(audit_id: str, iid: int, data: dict) -> None:
+    with db.tx() as con:
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(data), db.now(), iid, audit_id))
+
+
+def _neu(audit_id: str, kind: str, data: dict) -> int:
+    with db.tx() as con:
+        pos = con.execute("SELECT COALESCE(MAX(position),0)+1 FROM items WHERE audit_id=? AND kind=?", (audit_id, kind)).fetchone()[0]
+        cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                          (audit_id, kind, db.j(data), pos, db.now(), db.now()))
+        return cur.lastrowid
+
+
+def _ohne_id(d: dict) -> dict:
+    return {k: v for k, v in d.items() if k != "_id"}
+
+
+# ------------------------------------------------------------------ Sessions aus dem Auditplan
+
+def sessions(audit_id: str, sd: dict) -> list[dict]:
+    """Alle Sessions des Auditplans mit stabiler uid (fehlende uids werden vergeben und gespeichert)."""
+    team_kz = planung._auditoren_kz(sd)
+    noetig, _ = planung.stufe1_noetig(sd)
+    ts = planung.tage(audit_id)
+    out = [{"id": ALLGEMEIN, "label": "Allgemein / nicht zugeordnet", "thema": "", "kuerzel": []}]
+    for stufe1 in ([True, False] if noetig else [False]):
+        st_tage = [t for t in ts if bool(t.get("stufe1")) == stufe1 or (not noetig and t.get("stufe1"))]
+        for n, t in enumerate(st_tage, 1):
+            geaendert = False
+            x = wordsync.parse_date(str(t.get("datum") or ""))
+            dat = x.strftime("%d.%m.") if x else ""
+            for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], planung.zeiten(t)), 1):
+                if not z.get("uid"):
+                    z["uid"] = uuid.uuid4().hex[:10]
+                    geaendert = True
+                kz = planung._session_kuerzel(z, team_kz)
+                if not kz:
+                    continue
+                sid = f"S1-{n}.{i}" if stufe1 and noetig else f"{n}.{i}"
+                thema = str(z.get("prozess") or "").strip()
+                out.append({"id": z["uid"], "nr": sid, "thema": thema, "kuerzel": kz, "datum": t.get("datum") or "",
+                            "zeit": planung._zeit(von, bis), "partner": z.get("partner") or "", "ort": z.get("ort") or "",
+                            "label": f"{sid} · {dat} {planung._zeit(von, bis)} · {thema or '–'} ({', '.join(kz)})"})
+            if geaendert:
+                _speichern(audit_id, t["_id"], _ohne_id(t))
+    return out
+
+
+def _session_raten(text: str, ss: list[dict]) -> str:
+    """Session zu einem Thema/Dateinamen erraten (Wortüberschneidung mit dem Thema der Session)."""
+    w = set(re.findall(r"[a-zäöüß0-9]{4,}", (text or "").lower()))
+    if not w:
+        return ""
+    best, wert = "", 0.0
+    for s in ss[1:]:
+        sw = set(re.findall(r"[a-zäöüß0-9]{4,}", (s["thema"] + " " + s.get("ort", "")).lower()))
+        if not sw:
+            continue
+        v = len(w & sw) / len(sw)
+        if s.get("nr") and re.search(rf"(?<![\d.]){re.escape(s['nr'])}(?![\d.])", text):
+            v += 1
+        if v > wert:
+            best, wert = s["id"], v
+    return best if wert >= 0.5 else ""
+
+
+# ------------------------------------------------------------------ Übersicht
+
+def uebersicht(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    ss = sessions(audit_id, sd)
+    notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
+    dateien = _items(audit_id, "eigendatei")
+    vorschlaege = [v for v in _items(audit_id, "vorschlag") if v.get("status") != "zusammengefasst"]
+    gueltig = {s["id"] for s in ss}
+    for x in list(notizen.values()) + dateien + vorschlaege:
+        if x.get("session") and x["session"] not in gueltig:
+            x["session_verwaist"] = True
+    c = config.load()
+    return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
+            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status(),
+            "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
+
+
+def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
+    audits.get_audit(audit_id)
+    vorhanden = next((n for n in _items(audit_id, "eigennotiz") if n.get("session") == session), None)
+    felder = {k: str(daten.get(k) or "") for k in ("notiz", "dokumente") if k in daten}
+    if vorhanden:
+        _speichern(audit_id, vorhanden["_id"], {**_ohne_id(vorhanden), **felder})
+        return {"id": vorhanden["_id"]}
+    return {"id": _neu(audit_id, "eigennotiz", {"session": session, "notiz": "", "dokumente": "", **felder})}
+
+
+def _anhaengen(audit_id: str, session: str, notiz: str = "", dokumente: list[str] | None = None, titel: str = "") -> None:
+    n = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == session), None)
+    d = _ohne_id(n) if n else {"session": session, "notiz": "", "dokumente": ""}
+    if notiz:
+        d["notiz"] = (d.get("notiz", "").rstrip() + "\n\n" if d.get("notiz", "").strip() else "") + (f"[{titel}]\n" if titel else "") + notiz.strip()
+    if dokumente:
+        alt = [z.strip() for z in d.get("dokumente", "").splitlines() if z.strip()]
+        d["dokumente"] = "\n".join(alt + [x for x in dokumente if x.strip() and x.strip() not in alt])
+    if n:
+        _speichern(audit_id, n["_id"], d)
+    else:
+        _neu(audit_id, "eigennotiz", d)
+
+
+# ------------------------------------------------------------------ Dateien
+
+def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "") -> dict:
+    import base64
+    a = audits.get_audit(audit_id)
+    if art not in ARTEN:
+        raise audits.Fehler("Unbekannte Dateiart.")
+    ss = sessions(audit_id, a["stammdaten"])
+    ziel = ordner(audit_id) / art
+    ziel.mkdir(exist_ok=True)
+    neu, abgelehnt = [], []
+    for f in dateien:
+        name = Path(str(f.get("name") or "datei")).name
+        ext = Path(name).suffix.lower()
+        if ext not in ARTEN[art]:
+            abgelehnt.append(name)
+            continue
+        roh = base64.b64decode(f.get("daten") or "")
+        datei = f"{uuid.uuid4().hex}{ext}"
+        with open(ziel / datei, "xb") as fh:
+            fh.write(roh)
+        thema = Path(name).stem if art == "transkript" else ""
+        d = {"art": art, "datei": f"{art}/{datei}", "name": name, "thema": thema,
+             "session": session or _session_raten(Path(name).stem, ss), "abgelegt": db.now()}
+        if art == "transkript":
+            try:
+                d["text"] = transkript_text(name, roh)
+            except Exception as e:  # Datei bleibt erhalten, Text kann fehlen
+                d["text"], d["fehler"] = "", f"Text konnte nicht gelesen werden: {e}"
+        neu.append(_neu(audit_id, "eigendatei", d))
+    return {"neu": neu, "abgelehnt": abgelehnt}
+
+
+def datei_pfad(audit_id: str, iid: int) -> tuple[Path, str]:
+    d = _eintrag(audit_id, iid, "eigendatei")
+    p = (ordner(audit_id) / d["datei"]).resolve()
+    if not str(p).startswith(str(ordner(audit_id).resolve())) or not p.is_file():
+        raise audits.Fehler("Datei nicht gefunden.", 404)
+    return p, d["name"]
+
+
+def _eintrag(audit_id: str, iid: int, kind: str | None = None) -> dict:
+    r = db.conn().execute("SELECT id, kind, data FROM items WHERE id=? AND audit_id=?", (iid, audit_id)).fetchone()
+    if not r or (kind and r["kind"] != kind):
+        raise audits.Fehler("Eintrag gehört nicht zu diesem Audit oder existiert nicht.", 404)
+    d = db.pj(r["data"], {})
+    d["_id"], d["_kind"] = r["id"], r["kind"]
+    return d
+
+
+def loeschen(audit_id: str, iid: int) -> dict:
+    """Screenshot/Transkript (Datei wird nach entfernt/ verschoben) oder möglichen Feststellungsvorschlag löschen."""
+    d = _eintrag(audit_id, iid)
+    if d["_kind"] not in ("eigendatei", "vorschlag"):
+        raise audits.Fehler("Dieser Eintrag kann hier nicht gelöscht werden.")
+    verschoben = None
+    if d["_kind"] == "eigendatei" and d.get("datei"):
+        quelle = ordner(audit_id) / d["datei"]
+        if quelle.is_file():
+            ziel = ordner(audit_id) / "entfernt" / datetime.now().strftime("%Y%m%d-%H%M%S")
+            ziel.mkdir(parents=True, exist_ok=True)
+            verschoben = ziel / f"{Path(d['datei']).stem}_{Path(d['name']).name}"
+            shutil.move(str(quelle), str(verschoben))
+    with db.tx() as con:
+        con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (iid, audit_id))
+        db.log(con, audit_id, f"Eigene Notizen: {d['_kind']} gelöscht", (d.get("name") or d.get("sachverhalt") or "")[:300])
+    return {"ok": True, "verschoben_nach": str(verschoben) if verschoben else None}
+
+
+_ZEITSTEMPEL = re.compile(r"^\s*(\d+\s*$|\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?\s*-->.*$|WEBVTT.*$|NOTE\b.*$)")
+
+
+def transkript_text(name: str, roh: bytes) -> str:
+    ext = Path(name).suffix.lower()
+    if ext == ".docx":
+        import docx
+        doc = docx.Document(io.BytesIO(roh))
+        teile = [p.text for p in doc.paragraphs]
+        for t in doc.tables:
+            for r in t.rows:
+                teile.append(" | ".join(c.text for c in r.cells))
+        return "\n".join(teile).strip()
+    if ext == ".pdf":
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(roh)) as pdf:
+            return "\n".join((p.extract_text() or "") for p in pdf.pages).strip()
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = roh.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if ext == ".json":
+        import json
+        try:
+            j = json.loads(text)
+            segs = j.get("segments") if isinstance(j, dict) else j
+            if isinstance(segs, list):
+                return "\n".join(f"{s.get('speaker', '')}: {s.get('text', '')}".strip(": ") for s in segs if isinstance(s, dict))
+            return str(j.get("text", text)) if isinstance(j, dict) else text
+        except ValueError:
+            return text
+    if ext in (".vtt", ".srt"):
+        zeilen = [z for z in text.splitlines() if not _ZEITSTEMPEL.match(z) and z.strip()]
+        out = []
+        for z in zeilen:  # aufeinanderfolgende Wiederholungen (Untertitel) zusammenfassen
+            if not out or out[-1] != z:
+                out.append(z)
+        return "\n".join(out)
+    return text.strip()
+
+
+def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
+    d = _eintrag(audit_id, iid, "eigendatei")
+    for k in ("thema", "session"):
+        if k in daten:
+            d[k] = str(daten[k] or "")
+    _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ mögliche Feststellungen
+
+def _norm_vorschlag(audit_id: str, text: str, sd: dict) -> str:
+    try:
+        return normkatalog.vorschlag(text, bericht._standards(sd)).get("normbezug") or ""
+    except Exception:
+        return ""
+
+
+def _einstufung(e: str, liste: list[str]) -> str:
+    e = str(e or "").strip()
+    if e in liste:
+        return e
+    el = e.lower()
+    for kandidat, muster in (("NC A (major)", r"major|nc a|\bha\b|haupt"), ("NC B (minor)", r"minor|nc b|neben|\bna\b"),
+                             ("Verbesserungspotenzial (VP)", r"verbesser|vp|empfehl"), ("Identifizierte Schwachstelle (IS)", r"schwachstelle|\bis\b"),
+                             ("Positive Feststellung", r"positiv|stärke"), ("Hinweis", r"hinweis|anmerk")):
+        if re.search(muster, el) and kandidat in liste:
+            return kandidat
+    return "Hinweis" if "Hinweis" in liste else (liste[0] if liste else e)
+
+
+def vorschlag_aendern(audit_id: str, iid: int, daten: dict) -> dict:
+    v = _eintrag(audit_id, iid, "vorschlag")
+    for k in ("sachverhalt", "einstufung", "normbezug", "session", "beleg"):
+        if k in daten:
+            v[k] = str(daten[k] or "")
+    _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})
+    return {"ok": True}
+
+
+def analysieren(audit_id: str, iid: int) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    d = _eintrag(audit_id, iid, "eigendatei")
+    if d.get("art") != "transkript":
+        raise audits.Fehler("Nur Transkripte können ausgewertet werden.")
+    text = d.get("text") or ""
+    if not text.strip():
+        raise audits.Fehler("Im Transkript wurde kein Text gefunden.")
+    c = config.load()
+    einst = c.get("listen", {}).get("einstufung", [])
+    ss = sessions(audit_id, sd)
+    session = d.get("session") or ""
+    s_label = next((s["label"] for s in ss if s["id"] == session), "")
+    # frühere Vorschläge aus diesem Transkript (noch offen) ersetzen; validierte bleiben
+    for v in _items(audit_id, "vorschlag"):
+        if str(v.get("quelle")) == str(iid) and v.get("status") == "offen":
+            with db.tx() as con:
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (v["_id"], audit_id))
+    st = ki.status()
+    hinweise = []
+    if st["bereit"]:
+        try:
+            r = ki.transkript_auswerten(text, s_label, planung.standards(sd), einst)
+        except ki.KiFehler as e:
+            raise audits.Fehler(str(e))
+        notiz = str(r.get("notiz") or "").strip()
+        doks = [str(x) for x in (r.get("dokumente") or []) if str(x).strip()]
+        fs = r.get("feststellungen") or []
+        for t in r.get("andere_themen") or []:
+            if isinstance(t, dict) and str(t.get("text") or "").strip():
+                ziel = _session_raten(str(t.get("thema") or ""), ss) or ALLGEMEIN
+                _anhaengen(audit_id, ziel, str(t["text"]), titel=f"aus Transkript „{d['name']}“, Thema {t.get('thema') or '?'}")
+        if notiz or doks:
+            _anhaengen(audit_id, session or ALLGEMEIN, notiz, doks, titel=f"aus Transkript „{d['name']}“")
+        modus = "ki"
+    else:
+        fs = ki.stichwort_vorschlaege(text)
+        modus = "stichwort"
+        hinweise.append("Ohne KI keine automatische neutrale Notiz. Mögliche Feststellungen wurden per Stichwortsuche "
+                        "(„nicht“, „fehlt“, „veraltet“ …) vorgeschlagen.")
+    n = 0
+    for f in fs:
+        if not isinstance(f, dict) or not str(f.get("sachverhalt") or "").strip():
+            continue
+        sv = str(f["sachverhalt"]).strip()
+        _neu(audit_id, "vorschlag", {"sachverhalt": sv, "einstufung": _einstufung(f.get("einstufung"), einst),
+                                     "normbezug": str(f.get("normbezug") or "").strip() or _norm_vorschlag(audit_id, sv, sd),
+                                     "beleg": str(f.get("beleg") or "").strip(), "session": session, "quelle": iid,
+                                     "quelle_name": d["name"], "status": "offen", "modus": modus})
+        n += 1
+    d["analysiert_am"] = db.now()
+    d["modus"] = modus
+    _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+    return {"ok": True, "modus": modus, "vorschlaege": n, "hinweise": hinweise}
+
+
+def validieren(h, audit_id: str, iid: int, post_item) -> dict:
+    """Vorschlag als echte Feststellung übernehmen (fließt sofort in die Auditdokumente)."""
+    a = audits.get_audit(audit_id)
+    v = _eintrag(audit_id, iid, "vorschlag")
+    if v.get("status") == "validiert" and v.get("feststellung_id"):
+        raise audits.Fehler("Diese Feststellung wurde bereits übernommen.")
+    ss = {s["id"]: s for s in sessions(audit_id, a["stammdaten"])}
+    s = ss.get(v.get("session") or "")
+    nr = len(_items(audit_id, "feststellung")) + 1
+    nachweis = v.get("beleg") or ""
+    if s and s.get("nr"):
+        nachweis = (nachweis + "\n" if nachweis else "") + f"Session {s['nr']} ({s['thema']}, {', '.join(s['kuerzel'])})"
+    nb = v.get("normbezug") or ""
+    treffer = sorted((nb.find(x), x) for x in planung.standards(a["stammdaten"]) if x and x in nb)
+    std = treffer[0][1] if treffer else ""
+    daten = {"nr": str(nr), "einstufung": v.get("einstufung") or "", "standard": std, "kriterium": v.get("normbezug") or "",
+             "bereich": (s or {}).get("thema") or "", "sachverhalt": v.get("sachverhalt") or "", "nachweis": nachweis}
+    res = post_item(h, {"art": "feststellung", "daten": daten}, {}, audit_id)
+    v["status"], v["feststellung_id"] = "validiert", res.get("id")
+    _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})
+    return res
+
+
+# ------------------------------------------------------------------ Konsolidieren
+
+def _aehnlich(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, re.sub(r"\W+", " ", a.lower()), re.sub(r"\W+", " ", b.lower())).ratio()
+
+
+def konsolidieren(audit_id: str) -> dict:
+    """Vorschlag zur Konsolidierung (wird erst nach Bestätigung übernommen)."""
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    ss = sessions(audit_id, sd)
+    offen = [v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen"]
+    notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
+    einst = config.load().get("listen", {}).get("einstufung", [])
+    st = ki.status()
+    if st["bereit"]:
+        eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": notizen.get(s["id"], {}).get("notiz", "")} for s in ss
+                     if notizen.get(s["id"], {}).get("notiz", "").strip() or s["id"] != ALLGEMEIN]
+        eingabe_f = [{"id": v["_id"], "sachverhalt": v.get("sachverhalt"), "einstufung": v.get("einstufung"),
+                      "normbezug": v.get("normbezug"), "session": v.get("session")} for v in offen]
+        try:
+            r = ki.konsolidieren(eingabe_s, eingabe_f, einst)
+        except ki.KiFehler as e:
+            raise audits.Fehler(str(e))
+        gueltig = {s["id"] for s in ss}
+        s_neu = []
+        for x in r.get("sessions") or []:
+            if not isinstance(x, dict) or x.get("id") not in gueltig:
+                continue
+            alt = notizen.get(x["id"], {}).get("notiz", "")
+            neu = str(x.get("notiz") or "").strip()
+            if neu and neu != alt.strip():
+                s_neu.append({"id": x["id"], "label": next(s["label"] for s in ss if s["id"] == x["id"]), "alt": alt, "neu": neu})
+        ids_ok = {v["_id"] for v in offen}
+        f_neu = []
+        for x in r.get("feststellungen") or []:
+            ids = [int(i) for i in (x.get("ids") or []) if str(i).isdigit() and int(i) in ids_ok]
+            if not ids or not str(x.get("sachverhalt") or "").strip():
+                continue
+            f_neu.append({"ids": ids, "sachverhalt": str(x["sachverhalt"]).strip(), "einstufung": _einstufung(x.get("einstufung"), einst),
+                          "normbezug": str(x.get("normbezug") or ""), "session": x.get("session") if x.get("session") in gueltig else ""})
+        return {"modus": "ki", "sessions": s_neu, "feststellungen": f_neu}
+    # ohne KI: doppelte/ähnliche Feststellungen zusammenfassen
+    gruppen, rest = [], list(offen)
+    while rest:
+        v = rest.pop(0)
+        g = [v] + [w for w in rest if _aehnlich(v.get("sachverhalt", ""), w.get("sachverhalt", "")) >= 0.75]
+        rest = [w for w in rest if w not in g]
+        if len(g) > 1:
+            rang = {e: i for i, e in enumerate(einst)}
+            haupt = min(g, key=lambda x: rang.get(x.get("einstufung"), 99))
+            gruppen.append({"ids": [x["_id"] for x in g], "sachverhalt": max((x.get("sachverhalt", "") for x in g), key=len),
+                            "einstufung": haupt.get("einstufung", ""), "normbezug": "; ".join(dict.fromkeys(x.get("normbezug", "") for x in g if x.get("normbezug"))),
+                            "session": haupt.get("session", "")})
+    return {"modus": "stichwort", "sessions": [], "feststellungen": gruppen,
+            "hinweis": "Ohne KI werden nur sehr ähnliche Feststellungen zusammengefasst; die Notizen bleiben unverändert."}
+
+
+def konsolidierung_uebernehmen(audit_id: str, daten: dict) -> dict:
+    audits.get_audit(audit_id)
+    notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
+    n_s = n_f = 0
+    for x in daten.get("sessions") or []:
+        sid, neu = str(x.get("id") or ""), str(x.get("neu") or "")
+        if not sid or not neu:
+            continue
+        n = notizen.get(sid)
+        if n:
+            d = _ohne_id(n)
+            d.setdefault("frueher", []).append({"notiz": d.get("notiz", ""), "bis": db.now()})  # alte Fassung bleibt erhalten
+            d["notiz"] = neu
+            _speichern(audit_id, n["_id"], d)
+        else:
+            _neu(audit_id, "eigennotiz", {"session": sid, "notiz": neu, "dokumente": ""})
+        n_s += 1
+    for x in daten.get("feststellungen") or []:
+        ids = [int(i) for i in x.get("ids") or []]
+        alte = [v for v in _items(audit_id, "vorschlag") if v["_id"] in ids and v.get("status") == "offen"]
+        if not alte:
+            continue
+        neu_id = _neu(audit_id, "vorschlag", {"sachverhalt": str(x.get("sachverhalt") or ""), "einstufung": str(x.get("einstufung") or ""),
+                                             "normbezug": str(x.get("normbezug") or ""), "session": str(x.get("session") or alte[0].get("session") or ""),
+                                             "beleg": "\n".join(v.get("beleg", "") for v in alte if v.get("beleg")),
+                                             "quelle_name": ", ".join(dict.fromkeys(v.get("quelle_name", "") for v in alte if v.get("quelle_name"))),
+                                             "status": "offen", "konsolidiert_aus": ids})
+        for v in alte:  # zusammengefasste bleiben gespeichert (ausgeblendet)
+            v2 = _ohne_id(v)
+            v2["status"], v2["zusammengefasst_in"] = "zusammengefasst", neu_id
+            _speichern(audit_id, v["_id"], v2)
+        n_f += 1
+    return {"ok": True, "sessions": n_s, "feststellungen": n_f}

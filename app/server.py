@@ -15,10 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, extract, normkatalog, planung, report, vorschau
+from . import audits, bericht, config, db, dokfelder, eigennotizen, extract, normkatalog, planung, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
-ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo"}
+ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
 MAX_UPLOAD = 40 * 1024 * 1024
 PORT = 8765
 
@@ -401,6 +401,64 @@ def delete_item(h, body, q, aid, iid):
     return res
 
 
+# ------------------------------------------------------------------ Meine Notizen
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/eigene")
+def get_eigene(h, body, q, aid):
+    return eigennotizen.uebersicht(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/notiz")
+def put_eigene_notiz(h, body, q, aid):
+    return eigennotizen.notiz_speichern(aid, str(body.get("session") or eigennotizen.ALLGEMEIN), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/dateien")
+def post_eigene_dateien(h, body, q, aid):
+    return eigennotizen.dateien_ablegen(aid, str(body.get("art") or ""), body.get("dateien") or [], str(body.get("session") or ""))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/eigene/datei/(?P<iid>\d+)")
+def get_eigene_datei(h, body, q, aid, iid):
+    p, name = eigennotizen.datei_pfad(aid, int(iid))
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/datei/(?P<iid>\d+)")
+def put_eigene_datei(h, body, q, aid, iid):
+    return eigennotizen.datei_aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/(?P<iid>\d+)/loeschen")
+def post_eigene_loeschen(h, body, q, aid, iid):
+    return eigennotizen.loeschen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/transkripte/(?P<iid>\d+)/analysieren")
+def post_eigene_analysieren(h, body, q, aid, iid):
+    return eigennotizen.analysieren(aid, int(iid))
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)")
+def put_eigener_vorschlag(h, body, q, aid, iid):
+    return eigennotizen.vorschlag_aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)/validieren")
+def post_eigener_vorschlag_validieren(h, body, q, aid, iid):
+    return eigennotizen.validieren(h, aid, int(iid), post_item)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren")
+def post_eigene_konsolidieren(h, body, q, aid):
+    return eigennotizen.konsolidieren(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren/uebernehmen")
+def post_eigene_konsolidieren_uebernehmen(h, body, q, aid):
+    return eigennotizen.konsolidierung_uebernehmen(aid, body)
+
+
 def _nk_dokument(aid, data):
     nk = data.get("nk_datei")
     if not nk:
@@ -485,7 +543,10 @@ class Handler(BaseHTTPRequestHandler):
             mt = pat.match(url.path)
             if mt:
                 try:
-                    return self._send(200, fn(self, body, q, **mt.groupdict()))
+                    res = fn(self, body, q, **mt.groupdict())
+                    if isinstance(res, tuple) and res and res[0] == "__datei__":
+                        return self._send(200, res[1], res[2])
+                    return self._send(200, res)
                 except audits.Fehler as e:
                     return self._send(e.status, {"fehler": str(e), "details": e.details})
                 except Exception as e:

@@ -177,7 +177,7 @@ async function renderUebersicht(filter = {}) {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -208,7 +208,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -574,7 +574,7 @@ async function tabPlanung(t) {
   const neueZeile = name => {
     const x = kat[name] || {};
     const alle = team.map(p => p.kuerzel).join(", ");
-    return { prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
+    return { uid: Math.random().toString(16).slice(2, 12), prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
   };
   const tagVon = id => alleTage.find(x => String(x._id) === String(id));
 
@@ -717,6 +717,256 @@ async function tabTeilnehmer(t) {
     $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); });
     $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); tabTeilnehmer(t); };
   });
+}
+
+/* ---------------------------------------------------------------- Arbeitsblatt Meine Notizen */
+// Eigene Auditnotizen je Session, eingesehene Dokumente, Screenshots und Transkripte; mögliche Feststellungen rechts.
+// Alles bleibt lokal (Datenordner der App). KI-Auswertung nur, wenn in den Einstellungen ein Anbieter gewählt ist.
+async function dateienAlsBase64(files) {
+  const out = [];
+  for (const f of files) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    out.push({ name: f.name || "screenshot.png", daten: btoa(bin) });
+  }
+  return out;
+}
+
+function ablageEinrichten(zone, onFiles) {
+  const inp = zone.querySelector("input[type=file]");
+  zone.onclick = e => { if (e.target === zone || e.target.classList.contains("dz-text")) inp.click(); };
+  inp.onchange = () => { if (inp.files.length) onFiles([...inp.files]); inp.value = ""; };
+  let tiefe = 0;
+  zone.ondragenter = e => { e.preventDefault(); tiefe++; zone.classList.add("aktiv"); };
+  zone.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; };
+  zone.ondragleave = () => { if (--tiefe <= 0) { tiefe = 0; zone.classList.toggle("aktiv", false); } };
+  zone.ondrop = e => { e.preventDefault(); tiefe = 0; zone.classList.toggle("aktiv", false); if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]); };
+}
+
+let _mnPaste = null;
+async function tabMeineNotizen(t) {
+  const a = S.audit;
+  let D;
+  try { D = await api("GET", `/api/audits/${a.id}/eigene`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const ich = D.team.find(p => p.name === D.ich) || D.team[0] || null;
+  const meinKz = ich ? ich.kuerzel : "";
+  if (S.mnNurMeine === undefined) S.mnNurMeine = false;
+  const sessions = D.sessions;
+  if (!S.mnSession || !sessions.some(s => s.id === S.mnSession)) {
+    S.mnSession = (sessions.find(s => s.id !== "allgemein" && (!meinKz || s.kuerzel.includes(meinKz))) || sessions[0]).id;
+  }
+  const notizVon = sid => D.notizen.find(n => n.session === sid) || { notiz: "", dokumente: "" };
+  const dateienVon = (sid, art) => D.dateien.filter(d => d.art === art && (d.session || "allgemein") === sid);
+  const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session || "allgemein") === sid);
+  const sLabel = sid => (sessions.find(s => s.id === sid) || {}).label || "nicht zugeordnet";
+  const zaehler = s => {
+    const n = notizVon(s.id), sc = dateienVon(s.id, "screenshot").length, tr = dateienVon(s.id, "transkript").length;
+    const vo = vorschlaegeVon(s.id).filter(v => v.status === "offen").length;
+    return [n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
+  };
+  const sessOptions = sel => sessions.map(s => `<option value="${esc(s.id)}" ${s.id === (sel || "allgemein") ? "selected" : ""}>${esc(s.label)}</option>`).join("");
+  const sichtbar = sessions.filter(s => !S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz));
+  const cur = sessions.find(s => s.id === S.mnSession);
+  const n = notizVon(cur.id);
+  const offen = D.vorschlaege.filter(v => v.status === "offen");
+  const fsListe = S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id);
+  const einstOpt = sel => D.einstufungen.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
+
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Meine Notizen</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      <label class="klein muted">Ich bin <select id="mn-ich">${D.team.map(p => `<option value="${esc(p.name)}" ${ich && p.name === ich.name ? "selected" : ""}>${esc(p.name)} (${esc(p.kuerzel)})</option>`).join("") || "<option>–</option>"}</select></label>
+      <span class="badge ${D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI: ${D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "nicht bereit"}</span>
+      <button type="button" class="sekundaer klein" id="mn-ki">KI-Einstellung</button>
+      <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button></div>
+    <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
+      nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
+    <div class="mn-layout">
+      <aside class="card mn-sessions">
+        <label class="row klein" style="gap:6px"><input type="checkbox" id="mn-nurmeine" ${S.mnNurMeine ? "checked" : ""}> nur meine Sessions${meinKz ? ` (${esc(meinKz)})` : ""}</label>
+        <ul>${sichtbar.map(s => `<li><a href="#" data-sess="${esc(s.id)}" class="${s.id === cur.id ? "aktiv" : ""} ${meinKz && s.kuerzel.includes(meinKz) ? "mein" : ""}">
+            <span class="mn-snr">${esc(s.nr || "–")}</span><span class="mn-sthema">${esc(s.id === "allgemein" ? s.label : s.thema || "–")}<br>
+            <span class="muted klein">${esc(s.datum ? deDatum(s.datum) + " " + s.zeit : "")} ${esc(s.kuerzel.join(", "))}</span></span>
+            <span class="mn-zahl">${zaehler(s)}</span></a></li>`).join("")}</ul>
+        ${sessions.length === 1 ? `<p class="muted klein">Noch keine Sessions: im Arbeitsblatt <a href="#/audit/${a.id}/planung">Auditplanung</a> Sessions mit Auditor anlegen.</p>` : ""}
+      </aside>
+      <section class="mn-haupt">
+        <div class="card">
+          <h3 style="margin-top:0">${esc(cur.id === "allgemein" ? cur.label : `Session ${cur.nr}: ${cur.thema || "–"}`)}</h3>
+          ${cur.id !== "allgemein" ? `<p class="muted klein">${esc(deDatum(cur.datum))} ${esc(cur.zeit)}${cur.ort ? " · " + esc(cur.ort) : ""} · ${esc(cur.kuerzel.join(", "))}${cur.partner ? " · Gesprächspartner: " + esc(cur.partner) : ""}</p>` : ""}
+          <label>Auditnotizen<textarea id="mn-notiz" rows="12" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
+          <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile, z. B. „ISMS-Leitlinie v3.1 vom 12.02.2026“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Screenshots</h3>
+          <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0"><input type="file" accept="image/*" multiple hidden>
+            <span class="dz-text">Screenshots hierher ziehen, klicken oder mit ⌘V einfügen – sie werden dieser Session zugeordnet</span></div>
+          <div class="mn-bilder">${dateienVon(cur.id, "screenshot").map(d => `<figure data-datei="${d._id}">
+              <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
+              <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="Thema des Screenshots">
+                <select data-dk="session" title="Session">${sessOptions(d.session)}</select>
+                <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button></figcaption></figure>`).join("")
+              || `<p class="muted klein">Keine Screenshots in dieser Session.</p>`}</div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Transkripte</h3>
+          <div class="dropzone mn-zone" id="mn-tr-zone" tabindex="0"><input type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf,.json" multiple hidden>
+            <span class="dz-text">Transkripte hierher ziehen oder klicken (mehrere möglich: .txt, .docx, .pdf, .vtt, .srt, .json)</span></div>
+          ${dateienVon(cur.id, "transkript").length ? `<table class="mn-tr"><tbody>${dateienVon(cur.id, "transkript").map(d => `<tr data-datei="${d._id}">
+              <td><button type="button" class="klein ghost" data-dweg="${d._id}" title="Transkript löschen (wird in den Papierkorb der App verschoben)">✕</button></td>
+              <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
+                <span class="muted klein">${d.fehler ? esc(d.fehler) : `${(d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}`}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : " (KI)"}` : ""}</span></td>
+              <td><select data-dk="session" title="Session">${sessOptions(d.session)}</select></td>
+              <td><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
+            : `<p class="muted klein">Keine Transkripte in dieser Session.</p>`}
+        </div>
+      </section>
+      <aside class="card mn-fs">
+        <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span></div>
+        <label class="row klein" style="gap:6px;margin:6px 0"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
+        ${fsListe.length ? fsListe.map(v => `<div class="mn-vor ${v.status === "validiert" ? "validiert" : ""}" data-vor="${v._id}">
+            <div class="row" style="gap:6px"><button type="button" class="klein ghost" data-vweg="${v._id}" title="Vorschlag löschen">✕</button>
+              <select data-vk="einstufung" ${v.status === "validiert" ? "disabled" : ""}>${einstOpt(v.einstufung)}</select><span class="spacer"></span>
+              ${v.status === "validiert" ? `<span class="badge ok">✓ übernommen</span>` : `<button type="button" class="klein" data-validieren="${v._id}" title="Als Feststellung übernehmen – fließt in die Auditdokumente">✓ Validieren</button>`}</div>
+            <textarea data-vk="sachverhalt" rows="3" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.sachverhalt || "")}</textarea>
+            <input data-vk="normbezug" value="${esc(v.normbezug || "")}" placeholder="Normbezug, z. B. ISO 27001 A.5.15" ${v.status === "validiert" ? "disabled" : ""}>
+            <div class="muted klein">${S.mnAlleVorschlaege ? esc(sLabel(v.session || "allgemein")) + " · " : ""}${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}${v.konsolidiert_aus ? " · konsolidiert" : ""}
+              ${v.beleg && v.beleg !== v.sachverhalt ? `<details><summary>Beleg</summary>${esc(v.beleg)}</details>` : ""}</div></div>`).join("")
+          : `<p class="muted klein">Noch keine. Transkript ablegen und „Auswerten“ klicken – oder selbst eine mögliche Feststellung notieren.</p>`}
+        <button type="button" class="sekundaer klein" id="mn-vor-neu" style="margin-top:8px">+ Mögliche Feststellung</button>
+      </aside>
+    </div>`;
+
+  const neu = () => tabMeineNotizen(t);
+  $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); });
+  $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
+  $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
+  $("#mn-ich").onchange = async e => { await tryApi("PUT", "/api/config", { ich: e.target.value }); neu(); };
+  // Notiz speichern (verzögert)
+  let tm;
+  const notizSpeichern = () => { clearTimeout(tm); tm = setTimeout(async () => {
+    try { await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: $("#mn-notiz").value, dokumente: $("#mn-doks").value }); zeigeGespeichert(); }
+    catch (err) { toast(err.message, true); } }, 600); };
+  $("#mn-notiz").oninput = notizSpeichern; $("#mn-doks").oninput = notizSpeichern;
+  // Ablage
+  const ablegen = async (art, files) => {
+    if (!files.length) return;
+    toast(`${files.length} Datei(en) werden abgelegt …`);
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/dateien`, { art, session: cur.id === "allgemein" ? "" : cur.id, dateien: await dateienAlsBase64(files) });
+    if (r && r.abgelehnt.length) toast(`Nicht unterstütztes Format, ignoriert: ${r.abgelehnt.join(", ")}`, true, 6000);
+    neu();
+  };
+  ablageEinrichten($("#mn-sc-zone"), f => ablegen("screenshot", f));
+  ablageEinrichten($("#mn-tr-zone"), f => ablegen("transkript", f));
+  if (_mnPaste) document.removeEventListener("paste", _mnPaste);
+  _mnPaste = e => {
+    if (S.tab !== "meinenotizen" || !$("#mn-sc-zone")) return;
+    const bilder = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+    if (!bilder.length) return;
+    e.preventDefault();
+    const st = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    ablegen("screenshot", bilder.map((f, i) => new File([f], `Screenshot ${st}${i ? "-" + i : ""}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
+  };
+  document.addEventListener("paste", _mnPaste);
+  // Dateien: Thema/Session ändern, löschen, auswerten
+  $$("[data-datei]", t).forEach(el => {
+    const id = el.dataset.datei;
+    $$("[data-dk]", el).forEach(inp => {
+      const evt = inp.tagName === "SELECT" ? "onchange" : "oninput";
+      let tt;
+      inp[evt] = () => { clearTimeout(tt); tt = setTimeout(async () => {
+        await tryApi("PUT", `/api/audits/${a.id}/eigene/datei/${id}`, { [inp.dataset.dk]: inp.value }); zeigeGespeichert();
+        if (inp.dataset.dk === "session") neu(); }, inp.tagName === "SELECT" ? 0 : 600); };
+    });
+  });
+  $$("[data-dweg]", t).forEach(b => b.onclick = async () => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.dweg}/loeschen`);
+    if (r) toast("Gelöscht. Die Datei liegt im Papierkorb der App (Datenordner/eigene/…/entfernt)."); neu();
+  });
+  $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "Wird ausgewertet …";
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
+    if (r) toast(`${r.vorschlaege} mögliche Feststellung(en)${r.modus === "ki" ? " und eine neutrale Auditnotiz" : ""} erzeugt.${r.hinweise.length ? " " + r.hinweise[0] : ""}`, false, 8000);
+    neu();
+  });
+  // Vorschläge
+  $$("[data-vor]", t).forEach(el => {
+    const id = el.dataset.vor;
+    $$("[data-vk]", el).forEach(inp => {
+      let tt;
+      inp[inp.tagName === "SELECT" ? "onchange" : "oninput"] = () => { clearTimeout(tt); tt = setTimeout(async () => {
+        await tryApi("PUT", `/api/audits/${a.id}/eigene/vorschlaege/${id}`, { [inp.dataset.vk]: inp.value }); zeigeGespeichert(); }, inp.tagName === "SELECT" ? 0 : 600); };
+    });
+  });
+  $$("[data-vweg]", t).forEach(b => b.onclick = async () => { await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.vweg}/loeschen`); neu(); });
+  $$("[data-validieren]", t).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/vorschlaege/${b.dataset.validieren}/validieren`);
+    if (!r) { b.disabled = false; return; }
+    await neu();
+    if (S.audit && S.audit.phase === "angelegt") ladeDokReiter();
+    if (r.auswirkung) zeigeEintragAuswirkung("Feststellung übernommen", r.auswirkung); else toast("Als Feststellung übernommen.");
+  });
+  $("#mn-vor-neu").onclick = async () => {
+    await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Hinweis", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
+    await neu(); const l = $$(".mn-vor textarea", t).pop(); if (l) l.focus();
+  };
+  $("#mn-ki").onclick = () => kiEinstellung(D.ki, neu);
+  $("#mn-konsolidieren").onclick = async () => {
+    const b = $("#mn-konsolidieren"); b.disabled = true; b.textContent = "Wird konsolidiert …";
+    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/konsolidieren`);
+    b.disabled = false; b.textContent = "⇄ Konsolidieren";
+    if (r) konsolidierungZeigen(r, D, neu);
+  };
+}
+
+function konsolidierungZeigen(r, D, fertig) {
+  const dlg = $("#modal"), form = $("#modal-form");
+  const vText = id => (D.vorschlaege.find(v => v._id === id) || {}).sachverhalt || "";
+  if (!r.sessions.length && !r.feststellungen.length) {
+    toast(r.modus === "ki" ? "Nichts zu konsolidieren." : "Keine doppelten Feststellungen gefunden. " + (r.hinweis || ""), false, 7000);
+    return;
+  }
+  form.innerHTML = `<h2 style="margin-top:0">Konsolidierung prüfen</h2>
+    ${r.hinweis ? `<p class="muted klein">${esc(r.hinweis)}</p>` : ""}
+    <p class="klein">Nur angehakte Vorschläge werden übernommen. Die bisherigen Fassungen bleiben gespeichert.</p>
+    ${r.sessions.length ? `<h3>Auditnotizen (${r.sessions.length})</h3>${r.sessions.map((s, i) => `<div class="mn-kons"><label class="row" style="gap:6px"><input type="checkbox" data-ks="${i}" checked><b>${esc(s.label)}</b></label>
+      <div class="mn-vergleich"><div><span class="muted klein">bisher</span><pre>${esc(s.alt || "–")}</pre></div><div><span class="muted klein">neu</span><pre>${esc(s.neu)}</pre></div></div></div>`).join("")}` : ""}
+    ${r.feststellungen.length ? `<h3>Feststellungen (${r.feststellungen.length})</h3>${r.feststellungen.map((f, i) => `<div class="mn-kons"><label class="row" style="gap:6px"><input type="checkbox" data-kf="${i}" checked>
+      <b>${esc(f.einstufung)}</b> ${esc(f.normbezug || "")}</label><p>${esc(f.sachverhalt)}</p>
+      ${f.ids.length > 1 ? `<p class="muted klein">fasst ${f.ids.length} Vorschläge zusammen:</p><ul class="klein muted">${f.ids.map(id => `<li>${esc(vText(id).slice(0, 160))}</li>`).join("")}</ul>` : ""}</div>`).join("")}` : ""}
+    <div class="row" style="margin-top:12px"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button><button value="ok">Übernehmen</button></div>`;
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const sessions = r.sessions.filter((_, i) => $(`[data-ks="${i}"]`, form).checked);
+    const feststellungen = r.feststellungen.filter((_, i) => $(`[data-kf="${i}"]`, form).checked);
+    const res = await tryApi("POST", `/api/audits/${S.audit.id}/eigene/konsolidieren/uebernehmen`, { sessions, feststellungen });
+    if (res) toast(`Übernommen: ${res.sessions} Notiz(en), ${res.feststellungen} Feststellung(en).`);
+    fertig();
+  };
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+function kiEinstellung(st, fertig) {
+  const dlg = $("#modal"), form = $("#modal-form");
+  form.innerHTML = `<h2 style="margin-top:0">KI für Transkripte</h2>
+    <p class="klein">Status: ${esc(st.text)}</p>
+    <label>Anbieter<select id="ki-anb">
+      <option value="aus" ${st.anbieter === "aus" ? "selected" : ""}>Keine KI (Stichwortsuche, keine automatische Notiz)</option>
+      <option value="ollama" ${st.anbieter === "ollama" ? "selected" : ""}>Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
+    <label>Modell (Ollama)<input id="ki-mod" value="${esc(st.modell || "qwen2.5:14b")}"></label>
+    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull qwen2.5:14b</span>.
+      Ein Cloud-Dienst ist nicht eingebaut.</p>
+    <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button><button value="ok">Speichern</button></div>`;
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const c = await api("GET", "/api/config");
+    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "qwen2.5:14b" } }, "Gespeichert.");
+    fertig();
+  };
+  dlg.returnValue = "";
+  dlg.showModal();
 }
 
 /* ---------------------------------------------------------------- Dokument-Reiter */

@@ -274,3 +274,17 @@ Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisi
 - Ist das NC-Dokument in Word geöffnet, wird nichts gelöscht.
 - NC-Dokumente ohne zugehörige Feststellung (Altbestand) werden beim nächsten Abgleich ebenso entfernt.
 - Die Nummern der übrigen NC-Dokumente bleiben unverändert.
+
+## Arbeitsblatt „Meine Notizen“
+
+Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur meine Sessions“ filtert nach dem Kürzel bei „Ich bin“):
+
+- **Auditnotizen** (Freitext) und **eingesehene Dokumente** je Session, automatisch gespeichert.
+- **Screenshots** per Drag & Drop, Klick oder ⌘V; je Screenshot ein Thema und die Session (änderbar).
+- **Transkripte** (.txt, .md, .docx, .pdf, .vtt, .srt, .json; mehrere Dateien). Die Session wird aus dem Dateinamen erraten, sonst die gerade offene Session.
+- **Auswerten**: mit KI eine neutrale Auditnotiz (wird an die Notiz der Session angehängt, Themen anderer Sessions dort), eingesehene Dokumente und mögliche Feststellungen; ohne KI nur mögliche Feststellungen per Stichwortsuche („nicht“, „fehlt“, „veraltet“ …).
+- **Mögliche Feststellungen** rechts: Einstufung ändern, Text/Normbezug bearbeiten, ✕ löschen, **✓ Validieren** = als echte Feststellung übernehmen (fließt sofort in Auditbericht/NC-Dokument).
+- **Konsolidieren**: Vorschlag zum Zusammenfassen ähnlicher Feststellungen und (nur mit KI) zum Umsortieren der Notizen; übernommen wird erst nach Bestätigung, frühere Fassungen bleiben gespeichert.
+
+Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
+KI: Einstellung `ki` → `anbieter` = `aus` (Voreinstellung) oder `ollama` (lokales Modell, z. B. `ollama pull qwen2.5:14b`). Ein Cloud-Anbieter ist bewusst nicht eingebaut.
