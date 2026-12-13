@@ -424,9 +424,29 @@ def schreibe_teilnehmer(tbl, start, rows) -> None:
             _set_cell(tc, v)
 
 
+TEAM_FUNKTION = {"Auditleiter": "Auditor (Auditteamleiter)", **{f"Auditor{i}": "Auditor" for i in range(1, 7)},
+                 "Experte1": "Fachexperte", "Experte2": "Fachexperte", "Experte3": "Trainee", "Experte4": "Trainee",
+                 "Experte5": "Beobachter", "Experte6": "Beobachter"}
+
+
+def team_teilnehmer(sd: dict) -> list[list[str]]:
+    """Alle im Stammdatenblatt eingetragenen Teammitglieder als Teilnehmer (Name, Funktion)."""
+    out, gesehen = [], set()
+    for k, fkt in TEAM_FUNKTION.items():
+        v = str(sd.get(k) or "").strip()
+        if v and v != "---" and v not in gesehen:
+            gesehen.add(v)
+            out.append([v, fkt])
+    return out
+
+
 def teilnehmer_zeilen(audit_id: str) -> list[list[str]]:
-    return [[str(t.get("name") or "").strip(), str(t.get("funktion") or "").strip()]
-            for t in _items(audit_id, "teilnehmer") if str(t.get("name") or "").strip()]
+    r = db.conn().execute("SELECT stammdaten FROM audits WHERE id=?", (audit_id,)).fetchone()
+    team = team_teilnehmer(db.pj(r["stammdaten"], {}) if r else {})
+    namen = {n for n, _ in team}
+    return team + [[str(t.get("name") or "").strip(), str(t.get("funktion") or "").strip()]
+                   for t in _items(audit_id, "teilnehmer")
+                   if str(t.get("name") or "").strip() and str(t.get("name") or "").strip() not in namen]
 
 
 # ------------------------------------------------------------------ Notizen: „Kurze Zusammenfassung der Audit-Sessions“

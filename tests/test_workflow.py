@@ -705,7 +705,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(p), 6)  # Stufe-1-Tag gehört nicht in Auditplan-2
         self.assertEqual(len(planung.finde_plaene(wordsync.WordDoc(plan))), 2)
         wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
-        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Hans Meier", "Produktion"]])
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor (Auditteamleiter)"], ["Hans Meier", "Produktion"]])
         # In Word geänderte Plan-Tabelle wird nicht überschrieben, sondern zur Prüfung angeboten
         wd = wordsync.WordDoc(plan)
         tbl = planung.finde_plaene(wd)[0]
@@ -719,7 +719,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(pend), 1)
         self.assertIn("Geändert in Word", pend[0]["doc_value"])
         wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
-        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Hans Meier", "Leitung Produktion"]])
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor (Auditteamleiter)"], ["Hans Meier", "Leitung Produktion"]])
         audits.resolve_pending(aid, pend[0]["id"], "app")
         self.assertEqual(planung.lies_plan(wordsync.WordDoc(plan))[1][2], "Eröffnungsbesprechung")
 
@@ -1142,6 +1142,16 @@ Audit spätestens am: 19.08.2027
         self.assertIn("DatumAuditteam2", wd.formfields)
         self.assertIn("DatumAuditteam3", wd.formfields)
         self.assertEqual(config.load()["abgeleitete_felder"]["Auditteam2"], "Auditor1")
+        # alle Teammitglieder lückenlos; freie Plätze leer
+        sd = {"Auditleiter": "A L", "Auditor1": "", "Auditor2": "B C", "Experte3": "T R", "Experte5": "A L"}
+        m = audits.team_ableitung(sd)
+        self.assertEqual([m["Auditteam1"], m["Auditteam2"], m["Auditteam3"], m["Auditteam4"]],
+                         ["Auditleiter", "Auditor2", "Experte3", audits.TEAM_FREI])
+        vals, _ = audits.doc_values({"stammdaten": sd})
+        self.assertEqual([vals["Auditteam2"], vals["Auditteam3"], vals["Auditteam4"], vals["Auditteam8"]],
+                         ["B C", "T R", "", ""])
+        self.assertEqual(planung.team_teilnehmer(sd), [["A L", "Auditor (Auditteamleiter)"], ["B C", "Auditor"],
+                                                        ["T R", "Trainee"]])
 
 
 if __name__ == "__main__":

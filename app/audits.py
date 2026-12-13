@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "6"
+SYNC_VERSION = "7"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1164,12 +1164,29 @@ def manage_document(audit_id: str, doc_id: int) -> dict:
 
 # ============================================================ Synchronisierung
 
+TEAM_SCHLUESSEL = ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)] + [f"Experte{i}" for i in range(1, 7)]
+TEAM_FREI = "_frei"
+
+
+def team_ableitung(sd: dict) -> dict:
+    """Unabhängigkeitsbestätigung: Namensfelder Auditteam1…13 lückenlos mit allen im Stammdatenblatt
+    eingetragenen Teammitgliedern (Auditleiter, Auditoren, Experten/Trainees/Beobachter) belegen."""
+    belegt, gesehen = [], set()
+    for k in TEAM_SCHLUESSEL:
+        v = str(sd.get(k) or "").strip()
+        if v and v != "---" and v not in gesehen:
+            gesehen.add(v)
+            belegt.append(k)
+    return {f"Auditteam{n}": (belegt[n - 1] if n <= len(belegt) else TEAM_FREI)
+            for n in range(1, len(TEAM_SCHLUESSEL) + 1)}
+
+
 def doc_values(a: dict) -> tuple[dict, dict]:
     """(Werte für Formularfelder inkl. abgeleiteter Felder, Werte für Dokumentvariablen)."""
     c = cfg()
     sd = dict(a["stammdaten"])
     vals = dict(sd)
-    for docfield, src in c.get("abgeleitete_felder", {}).items():
+    for docfield, src in {**c.get("abgeleitete_felder", {}), **team_ableitung(sd)}.items():
         vals.setdefault(docfield, sd.get(src, ""))
         if docfield not in sd:
             vals[docfield] = sd.get(src, "")
@@ -1261,7 +1278,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
 
         fmap = fields()
         c = cfg()
-        derived = {k: v for k, v in c.get("abgeleitete_felder", {}).items() if k not in fmap}
+        derived = {k: v for k, v in {**c.get("abgeleitete_felder", {}), **team_ableitung(a["stammdaten"])}.items()
+                   if k not in fmap}
         # Aus den Feststellungen berechnete Felder (Ergebnistabelle, NC-Zählung, NK-Formular)
         extra_vals, extra_fdefs = bericht.extra_felder(audit_id, a["stammdaten"], r["rel_path"])
         extra_fdefs = {k: v for k, v in extra_fdefs.items() if k not in fmap}

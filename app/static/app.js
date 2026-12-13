@@ -697,11 +697,21 @@ async function tabPlanung(t) {
 async function tabTeilnehmer(t) {
   const a = S.audit;
   const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`);
+  const sd = a.stammdaten || {}, gesehen = new Set(), team = [];
+  [["Auditleiter", "Auditor (Auditteamleiter)"], ...[1, 2, 3, 4, 5, 6].map(i => [`Auditor${i}`, "Auditor"]),
+   ["Experte1", "Fachexperte"], ["Experte2", "Fachexperte"], ["Experte3", "Trainee"], ["Experte4", "Trainee"],
+   ["Experte5", "Beobachter"], ["Experte6", "Beobachter"]].forEach(([k, f]) => {
+    const v = String(sd[k] || "").trim();
+    if (v && v !== "---" && !gesehen.has(v)) { gesehen.add(v); team.push([v, f]); }
+  });
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
       <button class="sekundaer" id="tn-neu">+ Teilnehmer</button></div>
     <p class="muted klein">Gesprächspartner und Teilnehmer der Eröffnungs- und Abschlussbesprechung. Name und Funktion werden in die Teilnehmerliste übernommen
       (die Unterschriftsspalten bleiben leer) und stehen in der Auditplanung als Gesprächspartner zur Auswahl.</p>
+    ${team.length ? `<div class="card"><h3 style="margin-top:0">Auditteam <span class="muted klein">aus dem Stammdatenblatt – wird automatisch in die Teilnehmerliste übernommen</span></h3>
+      <table><thead><tr><th>Name</th><th>Funktion</th></tr></thead><tbody>
+      ${team.map(([n, f]) => `<tr><td>${esc(n)}</td><td>${esc(f)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div class="card">${liste.length ? `<table><thead><tr><th>Name</th><th>Abteilung / Bereich bzw. Funktion</th><th></th></tr></thead><tbody>
       ${liste.map(x => `<tr data-id="${x._id}"><td><input data-k="name" value="${esc(x.name || "")}"></td>
         <td><input data-k="funktion" value="${esc(x.funktion || "")}"></td>

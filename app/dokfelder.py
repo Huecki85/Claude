@@ -275,7 +275,7 @@ def _klassen(audit_id: str, path: Path, rel_path: str, werte: dict):
     a = audits.get_audit(audit_id)
     fmap = audits.fields()
     c = audits.cfg()
-    derived = dict(c.get("abgeleitete_felder", {}))
+    derived = {**c.get("abgeleitete_felder", {}), **audits.team_ableitung(a["stammdaten"])}
     og = {}
     for k, f in fmap.items():
         if f.get("typ") == "optionsgruppe":
@@ -360,15 +360,18 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         elif q == "stammdaten" and n in og:
             d["stammfeld"] = og[n][0]
         elif q == "abgeleitet":
-            d["stammfeld"] = derived[n]
-            if re.fullmatch(r"Auditteam\d+", n) and derived[n] in fmap:  # Name unter der Unterschriftslinie
-                d["label"] = "Name: " + fmap[derived[n]].get("label", n)
+            if derived[n] in fmap:
+                d["stammfeld"] = derived[n]
+            if re.fullmatch(r"Auditteam\d+", n):  # Name unter der Unterschriftslinie
+                d["label"] = ("Name: " + fmap[derived[n]].get("label", n)) if derived[n] in fmap \
+                    else f"Name: Unterschrift {n[9:]} (nicht besetzt)"
         if n == "Datum" and any(x["name"] == "Auditteam1" for x in fl):
             d["label"] = "Datum Unterschrift – " + fmap.get("Auditleiter", {}).get("label", "Auditteamleiter")
         m_dat = re.fullmatch(r"DatumAuditteam(\d+)", n)
         if m_dat:
             src = derived.get(f"Auditteam{m_dat.group(1)}")
-            d["label"] = "Datum Unterschrift – " + (fmap[src].get("label", src) if src in fmap else f"Auditteam {m_dat.group(1)}")
+            d["label"] = "Datum Unterschrift – " + (fmap[src].get("label", src) if src in fmap
+                                                    else f"Unterschrift {m_dat.group(1)} (nicht besetzt)")
             d["typ"] = "datum"
         if idx and stds.get(idx) and stds[idx] not in d["label"]:
             d["label"] = f"{d['label']} – {stds[idx]}"
