@@ -1299,7 +1299,7 @@
   "Vorgabe_RelevDat": "RelevDat{i}"
  },
  "nummern_zuordnung": "ze",
- "je_standard_vorlagen": ["Freigabeprotokoll"],
+ "je_standard_vorlagen": ["Freigabeprotokoll", "Zertifikatsbestellung"],
  "je_auditor_vorlagen": ["Notizen", "Notes"],
  "ich": "",
  "_ich_hinweis": "Name aus dem Auditteam, dessen Sessions im Reiter „Meine Notizen“ hervorgehoben werden (leer = Auditleiter).",

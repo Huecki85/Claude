@@ -66,6 +66,8 @@ def load() -> dict:
                         # neue Felder späterer Versionen ergänzen, eigene Anpassungen behalten
                         eigene = {f.get("key") for f in v if isinstance(f, dict)}
                         cfg[k] = list(v) + [f for f in cfg[k] if f["key"] not in eigene]
+                    elif k == "je_standard_vorlagen" and isinstance(v, list):
+                        cfg[k] = list(v) + [x for x in cfg[k] if x not in v]  # neue Voreinstellungen ergänzen
                     elif k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
                         cfg[k] = {**cfg[k], **v}  # neue Voreinstellungen (z. B. weitere Standards) bleiben erhalten
                     else:
