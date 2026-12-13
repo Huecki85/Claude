@@ -107,7 +107,11 @@ sobald Von/Bis (und die Daten je Standort) gültig sind, und bei Fehlern wieder 
 Je gewähltem Standard werden links die Kapitel (Einstellung `ergebnis_kapitel`) und rechts das Ergebnis
 eingetragen: 1 = erfüllt, 2 bei VP/Schwachstelle, 3 bei NC. ISO 27001: Kapitel 4.1–10.2 und Anhang A5–A8.
 ITSiKat 1a/1b: ISO/IEC 27019:2024 – A5, A6, A7, A8 mit den ENR-Maßnahmen einzeln darunter (A5.38, A5.39,
-A7.15–A7.18, A8.35–A8.40). ISO 27017:2026 entsprechend mit den CLD-Maßnahmen, ISO 27018 A5–A8. Bei
+A7.15–A7.18, A8.35–A8.40); ISO 27019 ebenso. ISO 27017:2026 mit den CLD-Maßnahmen (A5.38, A5.39, A8.35,
+A8.36), ISO 27018 vorerst A5–A8 (Liste des Anhangs A fehlt noch). ISO 27701:2025: 4.1–10.2 und A1 (Verantwortliche),
+A2 (Auftragsverarbeiter), A3 (gemeinsame Maßnahmen) – 78 Einzelmaßnahmen passen nicht in 28 Zeilen.
+ISO 20000-1:2018 (Kapitel 10 als „10“ zusammengefasst, sonst 29 Zeilen), ISO 21001, 29001, 19443 (wie ISO 9001),
+ISO 29993:2017 (Kapitel 4–14, 10.1–10.3). Kapitellisten stammen aus den öffentlichen Inhaltsverzeichnissen. Bei
 „Sonstiges“ zählt der Eintrag im Feld „Stand“ (z. B. „ISO 27017“). Die Kapitelfelder der Vorlage fassen
 höchstens 5 Zeichen, daher ohne Zusatz „ENR“. Feststellungen mit Kriterium „A.8.12“, „Anhang A 8.12“ oder
 „8.36 ENR“ werden der Anhang-Zeile zugeordnet.

@@ -72,15 +72,18 @@ def kapitel_kandidaten(text) -> list[str]:
     """Mögliche Zeilen der Ergebnistabelle zu einem Kriterium, beste zuerst.
     'ISO 9001 Kap. 7.1.5' -> ['7.1']; 'A.5.38 ENR' / '5.38 ENR' / 'Anhang A 8.12' -> ['A5.38', 'A5']."""
     t = str(text or "")
-    m = re.search(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.\d+)*", t)
+    m = re.search(r"(?<!\d)(?<!\d\.)(\d{1,2})\.(\d{1,2})(?:\.\d+)*", t)
     if not m:
         m5 = re.search(r"\bA\.?\s?(\d{1,2})\b", t)
-        return [f"A{int(m5.group(1))}"] if m5 else []
+        if m5:
+            return [f"A{int(m5.group(1))}"]
+        m1 = re.search(r"(?<![\d.])(\d{1,2})(?![\d.])", t)  # nur Hauptkapitel, z. B. ISO 29993 „Kap. 11“
+        return [m1.group(1).lstrip("0") or "0"] if m1 else []
     a, b = int(m.group(1)), int(m.group(2))
     anhang = bool(re.search(r"(\bA\.?\s?$|Anhang\s*A|Annex\s*A)", t[:m.start()], re.I)) or "ENR" in t.upper()
     if anhang:
         return [f"A{a}.{b}", f"A{a}"]
-    return [f"{a}.{b}"]
+    return [f"{a}.{b}", f"{a}"]  # Hauptkapitel, falls die Tabelle es zusammenfasst (z. B. „10“)
 
 
 def kapitel_aus(text) -> str | None:
@@ -130,8 +133,9 @@ def spalten_fuer(x: dict, sd: dict, c: dict) -> list[int]:
         hit = [i for i, s in st.items() if _norm(s) == _norm(x["standard"])]
         if hit:
             return hit[:1]
-    if kapitel_kandidaten(x.get("kriterium")):
-        hit = [i for i, s in st.items() if zeile_fuer(x, kapitelliste(s, c) or [])]
+    kand = kapitel_kandidaten(x.get("kriterium"))
+    for k in kand:  # genaueste Übereinstimmung zuerst (7.1 vor 7)
+        hit = [i for i, s in st.items() if k in (kapitelliste(s, c) or [])]
         if hit:
             return hit
     return [min(st)] if st else [1]

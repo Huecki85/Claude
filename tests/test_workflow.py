@@ -525,6 +525,13 @@ class Ablauf(unittest.TestCase):
         self.assertIn(("A7.16", "2"), sp2)
         self.assertIn(("A8.40", "1"), sp2)
         self.assertEqual(sp2[16], ("", ""))
+        # Kriterien -> Zeilen, auch bei zusammengefassten Kapiteln
+        c = config.load()
+        self.assertEqual(bericht.zeile_fuer({"kriterium": "10.2"}, bericht.kapitelliste("ISO 20000-1", c)), "10")
+        self.assertEqual(bericht.zeile_fuer({"kriterium": "Kap. 11"}, bericht.kapitelliste("ISO 29993", c)), "11")
+        self.assertEqual(bericht.zeile_fuer({"kriterium": "A.1.3.5"}, bericht.kapitelliste("ISO 27701", c)), "A1")
+        self.assertTrue(all(len(v) <= 28 and all(len(k) <= 5 for k in v)
+                            for k_, v in c["ergebnis_kapitel"].items() if isinstance(v, list)))
 
 
 if __name__ == "__main__":
