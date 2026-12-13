@@ -139,3 +139,12 @@ details.card[open] summary { margin-bottom: 12px; }
 .st-tabelle th { font-size: 11px; white-space: nowrap; }
 .st-tabelle td { padding: 3px; }
 .st-tabelle input:not([type=checkbox]) { padding: 4px 6px; min-width: 60px; }
+
+/* n.A. (nicht anwendbar) */
+.na-btn { font-size: 10px; line-height: 1; padding: 2px 5px; margin-left: 6px; border-radius: 4px; border: 1px solid var(--rand);
+  background: #fff; color: var(--grau); cursor: pointer; vertical-align: middle; font-weight: 600; }
+.na-btn:hover { border-color: var(--blau); color: var(--blau); }
+.na-btn.an { background: var(--gruen-hell); border-color: var(--gruen); color: var(--gruen); }
+.feld.na input, .feld.na select, .feld.na textarea, .vs-in.ist-na { background: #f1f3f5 !important; border-style: dashed !important; }
+.ff.edit .na-btn { display: none; margin-left: 3px; }
+.ff.edit:hover .na-btn, .ff.edit:focus-within .na-btn, .ff.edit.ist-na .na-btn { display: inline-block; }

@@ -327,6 +327,8 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
     stds = {i: sd.get(f"Standard{i}") for i in range(1, 5)
             if sd.get(f"Standard{i}") and sd.get(f"Standard{i}") != "---"}
     pend = {p["field"]: p for p in audits.list_pending(audit_id) if p["document_id"] == doc_id}
+    doc_na = set(db.pj(r["na"], [])) if "na" in r.keys() else set()
+    sd_na = set(a.get("na") or [])
     out = []
     gef = ges = 0
     for f in fl:
@@ -362,6 +364,10 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         if n in pend:
             d["pruefung"] = True
         leer = ist_leer(d["typ"], v)
+        na = n in doc_na or (d.get("stammfeld") in sd_na and q in ("stammdaten", "abgeleitet"))
+        if na and leer is not None:
+            d["na"] = True
+            leer = False  # n.A.: leer, gilt aber als bearbeitet
         d["leer"] = leer
         if f.get("hilfe"):
             d["hilfe"] = f["hilfe"]
@@ -404,7 +410,7 @@ def fuellstaende(audit_id: str) -> list[dict]:
     return out
 
 
-def speichern(audit_id: str, doc_id: int, neu: dict) -> dict:
+def speichern(audit_id: str, doc_id: int, neu: dict, na: dict | None = None) -> dict:
     """Werte aus dem Dokument-Reiter übernehmen: Stammdaten-Felder gelten für alle Dokumente,
     alle anderen nur für dieses Dokument. Danach wird synchronisiert (mit Sicherung)."""
     from . import audits, db
@@ -416,6 +422,28 @@ def speichern(audit_id: str, doc_id: int, neu: dict) -> dict:
     werte = db.pj(r["werte"], {})
     a, fmap, derived, og, extra = _klassen(audit_id, path, r["rel_path"], werte)
     sd_neu = {}
+    sd_na = {}
+    doc_na = set(db.pj(r["na"], [])) if "na" in r.keys() else set()
+    neu = dict(neu)
+    for n, an in (na or {}).items():
+        q = quelle(n, {k: x for k, x in werte.items() if k != n}, fmap, og, extra, derived)
+        if q in ("feststellungen", "standorte"):
+            raise audits.Fehler("Dieses Feld wird automatisch gefüllt und kann nicht auf n.A. gesetzt werden.")
+        if n in og and n not in fmap:
+            raise audits.Fehler("Kontrollkästchen können nicht auf n.A. gesetzt werden.")
+        if q == "stammdaten":
+            sd_na[n] = bool(an)  # Stammdatenfeld: n.A. gilt für alle Dokumente
+            continue
+        if an:
+            doc_na.add(n)
+            neu[n] = ""
+        else:
+            doc_na.discard(n)
+            if q == "abgeleitet" and werte.get(n) in ("", None):
+                werte.pop(n, None)  # wieder den vorausgefüllten Wert verwenden
+    for n, v in list(neu.items()):
+        if v not in ("", None, False) and n in doc_na:
+            doc_na.discard(n)  # Wert eingetragen -> nicht mehr n.A.
     for n, v in neu.items():
         q = quelle(n, werte, fmap, og, extra, derived)
         if q == "feststellungen":
@@ -443,13 +471,13 @@ def speichern(audit_id: str, doc_id: int, neu: dict) -> dict:
         else:
             werte[n] = v
     with db.tx() as con:
-        con.execute("UPDATE documents SET werte=?, file_mtime=NULL WHERE id=? AND audit_id=?",
-                    (db.j(werte), doc_id, audit_id))
+        con.execute("UPDATE documents SET werte=?, na=?, file_mtime=NULL WHERE id=? AND audit_id=?",
+                    (db.j(werte), db.j(sorted(doc_na)), doc_id, audit_id))
         if set(neu) - set(sd_neu):
             db.log(con, audit_id, "Dokumentfeld geändert", f"{r['rel_path']}: " + ", ".join(sorted(set(neu) - set(sd_neu) - set(og))))
     res = {}
-    if sd_neu:
-        upd = audits.update_stammdaten(audit_id, sd_neu)
+    if sd_neu or sd_na:
+        upd = audits.update_stammdaten(audit_id, sd_neu, na=sd_na)
         sync = audits.sync_all(audit_id)
         if upd.get("geaendert"):
             res["auswirkung"] = audits.betroffene_dokumente(audit_id, upd["geaendert"], sync)

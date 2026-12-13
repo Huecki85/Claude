@@ -534,5 +534,46 @@ class Ablauf(unittest.TestCase):
                             for k_, v in c["ergebnis_kapitel"].items() if isinstance(v, list)))
 
 
+    def test_21_na_und_standorte_mit_komma(self):
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F241 - NK Management.docx", "Standorte.docx"))
+        audits.create_audit_folder(aid)
+        docs = {Path(d["rel_path"]).name: d["id"] for d in audits.list_documents(aid)}
+        did = docs["A00F241 - NK Management.docx"]
+        vorher = dokfelder.ansicht(aid, did)["gefuellt"]
+        # Dokumentfeld n.A.: bleibt leer, zählt aber als bearbeitet
+        r = dokfelder.speichern(aid, did, {}, {"Sachverhalt": True})
+        by = {f["name"]: f for f in r["ansicht"]["felder"]}
+        self.assertTrue(by["Sachverhalt"]["na"])
+        self.assertFalse(by["Sachverhalt"]["leer"])
+        self.assertEqual(by["Sachverhalt"]["wert"], "")
+        self.assertEqual(r["ansicht"]["gefuellt"], vorher + 1)
+        # Wert eintragen hebt n.A. auf
+        r = dokfelder.speichern(aid, did, {"Sachverhalt": "doch etwas"})
+        self.assertNotIn("na", {f["name"]: f for f in r["ansicht"]["felder"]}["Sachverhalt"])
+        # Stammdatenfeld n.A. (auch Pflichtfeld): leer in allen Dokumenten, Prüfung vollständig
+        a = audits.update_stammdaten(aid, {}, na={"Auditleiter": True})
+        self.assertEqual(a["stammdaten"]["Auditleiter"], "")
+        self.assertIn("Auditleiter", a["na"])
+        self.assertFalse(any(f["feld"] == "Auditleiter" for f in audits.validate(aid)["fehlend"]))
+        audits.sync_all(aid)
+        did0 = docs["A00F200 - Stammdatenblatt.docx"]
+        f = {x["name"]: x for x in dokfelder.ansicht(aid, did0)["felder"]}["Auditleiter"]
+        self.assertTrue(f["na"])
+        self.assertFalse(f["leer"])
+        a = audits.update_stammdaten(aid, {"Auditleiter": "Ben"})
+        self.assertNotIn("Auditleiter", a["na"])
+        # Standorte durch Komma getrennt -> Einträge der Standortliste und Zeilen im Dokument
+        a = audits.update_stammdaten(aid, {"Standort": "Hamburg, Norden, Rendsburg"})
+        self.assertEqual([x["name"] for x in standorte.liste(a["stammdaten"])], ["Hamburg", "Norden", "Rendsburg"])
+        self.assertEqual(a["stammdaten"]["Standort"], "Hamburg")
+        audits.sync_all(aid)
+        wd = wordsync.WordDoc(docpath(aid, "Standorte.docx"))
+        w = {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in wd.formfields}).items()}
+        self.assertEqual((w["Standort"], w["Standort_2"], w["Standort_3"], w["nSites"]), ("Hamburg", "Norden", "Rendsburg", "3"))
+        # Eine Anschrift mit Komma bleibt ein Standort
+        a = audits.update_stammdaten(aid, {"Standort": "Werk Süd, Hauptstr. 1, 12345 Musterstadt"})
+        self.assertEqual(len(standorte.liste(a["stammdaten"])), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

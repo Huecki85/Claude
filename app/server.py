@@ -85,7 +85,10 @@ def delete_audit(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/stammdaten")
 def put_stammdaten(h, body, q, aid):
-    a = audits.update_stammdaten(aid, body.get("werte", {}), body.get("quellen_bestaetigen"))
+    na = body.get("na") or {}
+    if not isinstance(na, dict):
+        raise audits.Fehler("Ungültige Angabe für n.A.")
+    a = audits.update_stammdaten(aid, body.get("werte", {}), body.get("quellen_bestaetigen"), na=na)
     sync = None
     if a["phase"] == "angelegt":
         sync = audits.sync_all(aid)
@@ -265,9 +268,10 @@ def get_preview(h, body, q, aid, did):
 @route("PUT", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
 def put_doc_fields(h, body, q, aid, did):
     werte = body.get("werte") or {}
-    if not isinstance(werte, dict):
+    na = body.get("na") or {}
+    if not isinstance(werte, dict) or not isinstance(na, dict):
         raise audits.Fehler("Ungültige Werte.")
-    return dokfelder.speichern(aid, int(did), werte)
+    return dokfelder.speichern(aid, int(did), werte, na)
 
 
 # ------------------------------------------------------------------ Einträge der Auditdokumentation

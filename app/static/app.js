@@ -235,6 +235,11 @@ const QUELLE = {
   dokument: ["", "", ""],
 };
 
+/* „n.A.“ (nicht anwendbar): Feld bleibt leer, gilt aber als bearbeitet */
+const naErlaubt = f => !f.nur_lesen && f.typ !== "checkbox" && f.quelle !== "feststellungen" && f.quelle !== "standorte";
+const naKnopf = (name, an, aus) => aus ? "" :
+  `<button type="button" class="na-btn${an ? " an" : ""}" data-na="${esc(name)}" title="${an ? "n.A. aufheben" : "Nicht anwendbar: Feld bleibt leer, gilt aber als bearbeitet"}">n.A.</button>`;
+
 function dokFeldHtml(f) {
   const id = `df_${f.name}`;
   const attr = `id="${id}" data-n="${esc(f.name)}" ${f.nur_lesen ? "disabled" : ""}`;
@@ -256,8 +261,9 @@ function dokFeldHtml(f) {
   const badge = txt ? ` <span class="badge ${cls}" title="${esc(tip)}">${txt}</span>` : "";
   const pr = f.pruefung ? ` <span class="badge err" title="Word und App weichen ab – Reiter „Dokumente & Synchronisierung“">prüfen</span>` : "";
   const breit = input.startsWith("<textarea") ? " breit" : "";
-  return `<div class="feld${f.leer ? " unausgefuellt" : ""}${breit}" data-feld="${esc(f.name)}">
-    <label for="${id}" title="Feldname in Word: ${esc(f.name)}">${esc(f.label)}${badge}${pr}</label>${input}
+  if (f.na) input = input.replace(/^<(input|textarea)/, '<$1 placeholder="n.A."');
+  return `<div class="feld${f.leer ? " unausgefuellt" : ""}${f.na ? " na" : ""}${breit}" data-feld="${esc(f.name)}">
+    <label for="${id}" title="Feldname in Word: ${esc(f.name)}">${esc(f.label)}${badge}${pr}${naKnopf(f.name, f.na, !naErlaubt(f))}</label>${input}
     ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
 }
 
@@ -279,7 +285,8 @@ function vsControl(f) {
     el = document.createElement("input"); el.value = v; el.size = Math.max(6, Math.min(60, String(v).length + 2));
     el.oninput = () => (el.size = Math.max(6, Math.min(60, el.value.length + 2)));
   }
-  el.className = "vs-in";
+  el.className = "vs-in" + (f.na ? " ist-na" : "");
+  if (f.na && el.tagName !== "SELECT" && el.type !== "checkbox") el.placeholder = "n.A.";
   el.dataset.n = f.name;
   el.title = f.label + (f.quelle === "stammdaten" ? " – Stammdatenblatt, gilt für alle Dokumente" : "");
   if (f.nur_lesen) { el.disabled = true; el.title = f.label + " – wird aus den Feststellungen berechnet"; }
@@ -340,8 +347,15 @@ async function tabDokument(t, did) {
     if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
     const alt = v.felder.find(f => f.name === name);
     if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
+    await sende({ werte: { [name]: wert } });
+  };
+  const setzeNA = async (name) => {
+    const f = v.felder.find(x => x.name === name);
+    await sende({ na: { [name]: !(f && f.na) } });
+  };
+  const sende = async (body) => {
     try {
-      const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [name]: wert } });
+      const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, body);
       v = r.ansicht;
       const s_ = r.sync;
       if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
@@ -368,6 +382,11 @@ async function tabDokument(t, did) {
         const el = vsControl(f);
         sp.textContent = "";
         sp.appendChild(el);
+        if (naErlaubt(f)) {
+          sp.insertAdjacentHTML("beforeend", naKnopf(f.name, f.na, false));
+          sp.lastElementChild.onclick = ev => { ev.preventDefault(); setzeNA(f.name); };
+        }
+        sp.classList.toggle("ist-na", !!f.na);
         sp.classList.add("edit");
         if (f.leer && f.relevant) sp.classList.add("leer"); else sp.classList.remove("leer");
         el.onfocus = () => { aktivFeld = f.name; markiere(f.name, false); };
@@ -429,6 +448,7 @@ async function tabDokument(t, did) {
       el.onfocus = () => { aktivFeld = el.dataset.n; markiere(aktivFeld, true); };
       el.onchange = () => speichere(el.dataset.n, el);
     });
+    $$("#dok-felder [data-na]").forEach(b => b.onclick = ev => { ev.preventDefault(); setzeNA(b.dataset.na); });
   };
   zeichne();
   ladeVorschau();
@@ -530,7 +550,10 @@ function feldHtml(f, sd, quellen, pruefung) {
       <div class="muted">oder oben einen anderen Wert eintragen.</div></div>`;
   }
   const hilfe = f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : "";
-  return `<div class="${cls}" id="wrap_${f.key}"><label for="${id}">${esc(f.label)}</label>${input}${hilfe}${qh}</div>`;
+  const istNA = (S.audit.na || []).includes(f.key);
+  const naOk = !f.nur_lesen && !["checkbox", "optionsgruppe", "standortliste"].includes(f.typ);
+  if (istNA) input = input.replace(/^<(input|textarea)/, '<$1 placeholder="n.A."');
+  return `<div class="${cls}${istNA ? " na" : ""}" id="wrap_${f.key}"><label for="${id}">${esc(f.label)}${naKnopf(f.key, istNA, !naOk)}</label>${input}${hilfe}${qh}</div>`;
 }
 
 function tabStammdaten(t) {
@@ -572,16 +595,22 @@ function tabStammdaten(t) {
     S.audit = await tryApi("POST", `/api/audits/${a.id}/quelle-waehlen`, { feld: k, wert: c.wert, datei: c.datei, fundstelle: c.fundstelle });
     renderAudit();
   }));
+  $$("[data-na]", t).forEach(b => b.onclick = async ev => {
+    ev.preventDefault();
+    const k = b.dataset.na, an = !(S.audit.na || []).includes(k);
+    await speichereFelder({}, { [k]: an });
+    renderAudit();
+  });
   if ($("#quellen")) $("#quellen").onchange = e => quellenEinlesen(e.target.files);
   standorteBinden(t);
   if (!angelegt) ladeVorlagen($("#vorlagen"), false);
   renderPruefung();
 }
 
-async function speichereFelder(werte) {
+async function speichereFelder(werte, na) {
   const a = S.audit;
   try {
-    const neu = await api("PUT", `/api/audits/${a.id}/stammdaten`, { werte });
+    const neu = await api("PUT", `/api/audits/${a.id}/stammdaten`, na ? { werte, na } : { werte });
     const vorher = a.phase;
     S.audit = neu;
     zeigeAktiv();
@@ -600,6 +629,9 @@ async function speichereFelder(werte) {
       const w = $(`#wrap_${f.key}`); if (!w) return;
       const fehlt = neu.pruefung.fehlend.some(x => x.feld === f.key) || neu.pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
       w.classList.toggle("fehlt", fehlt);
+      const na = (neu.na || []).includes(f.key);
+      w.classList.toggle("na", na);
+      const nb = $(".na-btn", w); if (nb) nb.classList.toggle("an", na);
     });
     // Automatisch gesetzte/vorausgefüllte Werte anzeigen (nicht das Feld, in dem gerade getippt wird)
     felder().forEach(f => {

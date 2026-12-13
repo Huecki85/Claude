@@ -70,6 +70,26 @@ def audit_year(sd: dict) -> str:
 SYNC_VERSION = "2"
 
 
+def _standort_teile(v) -> list[str]:
+    return [t.strip() for t in re.split(r"[,;\n]", str(v or "")) if t.strip()]
+
+
+def standorte_aus_text(sd: dict, geaendert: bool) -> bool:
+    """Mehrere Standorte, durch Komma getrennt im Feld „Standort“ (z. B. „Hamburg, Norden, Rendsburg“),
+    werden zu Einträgen der Standortliste – daraus entstehen die Zeilen, Karteikarten usw. in den Dokumenten."""
+    v = sd.get("Standort") or ""
+    teile = _standort_teile(v)
+    alt = standorte.liste(sd)
+    altlast = not alt and not any(re.search(r"\d", t) for t in teile)  # früher eingegeben, keine Anschrift
+    anschrift = any(re.match(r"^\d{4,5}\b", t) for t in teile)  # „…, 12345 Ort“ ist eine Anschrift
+    if len(teile) < 2 or anschrift or not (geaendert or altlast) or v in [standorte.anzeige(x) for x in alt]:
+        return False
+    vorhanden = {x.get("name"): x for x in alt}
+    sd["Standorte"] = standorte.bereinigen([vorhanden.get(t) or {"name": t} for t in teile])
+    sd["Standort"] = ""  # wird aus dem ersten Listeneintrag neu gebildet
+    return True
+
+
 def daten_ok(sd: dict) -> bool:
     """Von/Bis gültig (Von ≤ Bis), ebenso die Daten je Standort – dann entfällt der rote Hinweis in A00F200."""
     paare = [(sd.get("Von"), sd.get("Bis"))]
@@ -256,7 +276,8 @@ def delete_draft(audit_id: str) -> None:
 
 # ============================================================ Stammdaten
 
-def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | None = None) -> dict:
+def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | None = None,
+                      na: dict | None = None) -> dict:
     """Speichert geänderte Stammdatenwerte. Nach dem Anlegen werden die Dokumente
     anschließend synchronisiert (Aufrufer)."""
     fmap = fields()
@@ -265,9 +286,23 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
         sd = dict(a["stammdaten"])
         quellen = dict(a["quellen"])
         changed = []
+        na_alt = list(a.get("na") or [])
+        na_set = set(na_alt)
+        values = dict(values)
+        # „n.A.“ (nicht anwendbar): Feld bleibt leer, gilt aber als bearbeitet
+        for k, an in (na or {}).items():
+            if k not in fmap or fmap[k].get("typ") in ("checkbox", "standortliste", "optionsgruppe") or fmap[k].get("nur_lesen"):
+                continue
+            if an:
+                na_set.add(k)
+                values[k] = ""
+            else:
+                na_set.discard(k)
         for k, v in values.items():
             if k not in fmap:
                 continue
+            if v not in (None, "", False) and k in na_set and not (na or {}).get(k):
+                na_set.discard(k)  # Wert eingetragen -> nicht mehr n.A.
             if fmap[k].get("typ") == "checkbox":
                 v = bool(v)
             elif fmap[k].get("typ") == "standortliste":
@@ -283,26 +318,37 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
                 if q and q.get("wert") != v:
                     # Manuell geändert: Herkunft entsprechend kennzeichnen, Konflikt gilt als entschieden
                     quellen[k] = {**q, "manuell": True, "konflikt": False}
+        if standorte_aus_text(sd, "Standort" in changed):
+            changed.extend(k for k in ("Standorte", "Standort") if k not in changed)
         prefilled = apply_prefill(dict(a["stammdaten"]), sd) if (changed or source_confirm) else []
+        for k in [k for k in prefilled if k in na_set]:
+            sd[k] = ""  # als n.A. markierte Felder nicht vorausfüllen
+            prefilled.remove(k)
         changed.extend(k for k in prefilled if k not in changed)
         for k in source_confirm or []:
             if k in quellen:
                 quellen[k] = {**quellen[k], "konflikt": False, "bestaetigt": True}
-        if not changed and not source_confirm:
+        na_neu = sorted(na_set)
+        if not changed and not source_confirm and na_neu == sorted(na_alt):
             a["geaendert"] = []
             return a
         phase = a["phase"]
         status = a["status"]
         if phase == "angelegt":
             pflicht = set(cfg()["pflichtfelder"])
-            emptied = [fmap[k]["label"] for k in changed if k in pflicht and is_empty(fmap[k], sd.get(k))]
+            emptied = [fmap[k]["label"] for k in changed if k in pflicht and is_empty(fmap[k], sd.get(k))
+                       and k not in na_set]
             if emptied:
                 raise Fehler("Pflichtfelder dürfen nach dem Anlegen nicht geleert werden: " + ", ".join(emptied))
         elif phase == "bestaetigt" and changed:
             phase, status = "entwurf", "Entwurf"  # erneute Prüfung/Bestätigung nötig
         with db.tx() as con:
-            con.execute("UPDATE audits SET stammdaten=?, quellen=?, phase=?, status=?, updated_at=? WHERE id=?",
-                        (db.j(sd), db.j(quellen), phase, status, db.now(), audit_id))
+            con.execute("UPDATE audits SET stammdaten=?, quellen=?, phase=?, status=?, updated_at=?, na=? WHERE id=?",
+                        (db.j(sd), db.j(quellen), phase, status, db.now(), db.j(na_neu), audit_id))
+            if na_neu != sorted(na_alt):
+                db.log(con, audit_id, "n.A. geändert", ", ".join(
+                    f"{fmap[k]['label']}: {'n.A.' if k in na_set else 'wieder anwendbar'}"
+                    for k in sorted(set(na_neu) ^ set(na_alt))))
             if changed:
                 db.log(con, audit_id, "Stammdaten geändert",
                        ", ".join(f"{fmap[k]['label']}" for k in changed))
@@ -319,9 +365,10 @@ def validate(audit_id: str) -> dict:
     c = cfg()
     fmap = fields()
     fehlend, fehler, warnungen = [], [], []
+    na_set = set(a.get("na") or [])
     for k in c["pflichtfelder"]:
         f = fmap.get(k)
-        if f and is_empty(f, sd.get(k)):
+        if f and is_empty(f, sd.get(k)) and k not in na_set:
             fehlend.append({"feld": k, "label": f["label"], "gruppe": f.get("gruppe", "")})
     for k, q in a["quellen"].items():
         if q.get("konflikt"):
@@ -846,6 +893,11 @@ def sync_all(audit_id: str) -> dict:
               if isinstance(a["stammdaten"].get(f"Stand{i}"), str) and a["stammdaten"][f"Stand{i}"].lstrip().startswith(":")}
     if kaputt:
         update_stammdaten(audit_id, kaputt)
+    # Altlast: mehrere Standorte durch Komma im Feld „Standort“ -> Standortliste
+    a = get_audit(audit_id)
+    teile = _standort_teile(a["stammdaten"].get("Standort"))
+    if not standorte.liste(a["stammdaten"]) and len(teile) > 1 and not any(re.search(r"\d", t) for t in teile):
+        update_stammdaten(audit_id, {})
     scan_audit_folder(audit_id)
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():

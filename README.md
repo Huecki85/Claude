@@ -89,6 +89,21 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
 
+## n.A. (nicht anwendbar)
+
+Neben jedem Feld (Stammdatenblatt, Feldliste und direkt im Dokument – dort beim Darüberfahren) gibt es
+„n.A.“. Das Feld bleibt im Word-Dokument **leer**, gilt aber als bearbeitet: Es zählt im Füllstand als
+ausgefüllt und erfüllt auch ein Pflichtfeld. Ein Stammdatenfeld auf n.A. gilt für alle Dokumente, ein
+Dokumentfeld nur für dieses Dokument. Sobald ein Wert eingetragen wird, ist n.A. wieder aufgehoben.
+Kontrollkästchen und berechnete Felder haben kein n.A.
+
+## Mehrere Standorte per Komma
+
+Steht im Feld „Standort“ eine durch Komma (oder Semikolon) getrennte Aufzählung, z. B. „Hamburg, Norden,
+Rendsburg“, wird daraus die Standortliste – mit allen Folgen (Zeilen in A00F200, Anzahl, Standortliste in
+Auditplan/-bericht, Karteikarten in A00F261). Eine Anschrift mit Postleitzahl („…, 12345 Ort“) wird nicht
+aufgeteilt. Bereits so eingetragene Audits werden beim nächsten Synchronisieren umgestellt.
+
 ## Berechnete Felder (Standards in Tabellenköpfen, Summen)
 
 Die Vorlagen enthalten verschachtelte Word-Felder (`REF`, `IF`, `=Formel`), z. B. „{IF {REF Standard1}=

@@ -118,6 +118,11 @@ def init() -> None:
     cols = {r[1] for r in c.execute("PRAGMA table_info(documents)")}
     if "werte" not in cols:  # Werte, die nur dieses Dokument betreffen (Dokument-Reiter)
         c.execute("ALTER TABLE documents ADD COLUMN werte TEXT NOT NULL DEFAULT '{}'")
+    if "na" not in cols:  # Felder, die in diesem Dokument als „n.A.“ (nicht anwendbar) markiert sind
+        c.execute("ALTER TABLE documents ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")
+    acols = {r[1] for r in c.execute("PRAGMA table_info(audits)")}
+    if "na" not in acols:  # Stammdatenfelder, die als „n.A.“ markiert sind
+        c.execute("ALTER TABLE audits ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")
     c.commit()
     backup_db()
 
@@ -186,5 +191,6 @@ def audit_dict(row: sqlite3.Row) -> dict:
     d["stammdaten"] = pj(d["stammdaten"], {})
     d["quellen"] = pj(d["quellen"], {})
     d["kandidaten"] = pj(d["kandidaten"], [])
+    d["na"] = pj(d.get("na") or "[]", [])
     d["archived"] = bool(d["archived"])
     return d
