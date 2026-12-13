@@ -705,7 +705,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(p), 6)  # Stufe-1-Tag gehört nicht in Auditplan-2
         self.assertEqual(len(planung.finde_plaene(wordsync.WordDoc(plan))), 2)
         wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
-        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor (Auditteamleiter)"], ["Hans Meier", "Produktion"]])
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor"], ["Hans Meier", "Produktion"]])
         # In Word geänderte Plan-Tabelle wird nicht überschrieben, sondern zur Prüfung angeboten
         wd = wordsync.WordDoc(plan)
         tbl = planung.finde_plaene(wd)[0]
@@ -719,7 +719,7 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(pend), 1)
         self.assertIn("Geändert in Word", pend[0]["doc_value"])
         wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
-        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor (Auditteamleiter)"], ["Hans Meier", "Leitung Produktion"]])
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Ben", "Auditor"], ["Hans Meier", "Leitung Produktion"]])
         audits.resolve_pending(aid, pend[0]["id"], "app")
         self.assertEqual(planung.lies_plan(wordsync.WordDoc(plan))[1][2], "Eröffnungsbesprechung")
 
@@ -1150,8 +1150,8 @@ Audit spätestens am: 19.08.2027
         vals, _ = audits.doc_values({"stammdaten": sd})
         self.assertEqual([vals["Auditteam2"], vals["Auditteam3"], vals["Auditteam4"], vals["Auditteam8"]],
                          ["B C", "T R", "", ""])
-        self.assertEqual(planung.team_teilnehmer(sd), [["A L", "Auditor (Auditteamleiter)"], ["B C", "Auditor"],
-                                                        ["T R", "Trainee"]])
+        self.assertEqual(planung.team_teilnehmer(sd), [["A L", "Auditor"], ["B C", "Auditor"],
+                                                        ["T R", "Auditor"]])
 
 
 if __name__ == "__main__":

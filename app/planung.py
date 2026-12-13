@@ -424,9 +424,8 @@ def schreibe_teilnehmer(tbl, start, rows) -> None:
             _set_cell(tc, v)
 
 
-TEAM_FUNKTION = {"Auditleiter": "Auditor (Auditteamleiter)", **{f"Auditor{i}": "Auditor" for i in range(1, 7)},
-                 "Experte1": "Fachexperte", "Experte2": "Fachexperte", "Experte3": "Trainee", "Experte4": "Trainee",
-                 "Experte5": "Beobachter", "Experte6": "Beobachter"}
+TEAM_FUNKTION = {k: "Auditor" for k in ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]
+                 + [f"Experte{i}" for i in range(1, 7)]}  # Ben: alle Teammitglieder als „Auditor“
 
 
 def team_teilnehmer(sd: dict) -> list[list[str]]:

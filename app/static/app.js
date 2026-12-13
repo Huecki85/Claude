@@ -698,9 +698,7 @@ async function tabTeilnehmer(t) {
   const a = S.audit;
   const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`);
   const sd = a.stammdaten || {}, gesehen = new Set(), team = [];
-  [["Auditleiter", "Auditor (Auditteamleiter)"], ...[1, 2, 3, 4, 5, 6].map(i => [`Auditor${i}`, "Auditor"]),
-   ["Experte1", "Fachexperte"], ["Experte2", "Fachexperte"], ["Experte3", "Trainee"], ["Experte4", "Trainee"],
-   ["Experte5", "Beobachter"], ["Experte6", "Beobachter"]].forEach(([k, f]) => {
+  ["Auditleiter", ...[1, 2, 3, 4, 5, 6].map(i => `Auditor${i}`), ...[1, 2, 3, 4, 5, 6].map(i => `Experte${i}`)].map(k => [k, "Auditor"]).forEach(([k, f]) => {
     const v = String(sd[k] || "").trim();
     if (v && v !== "---" && !gesehen.has(v)) { gesehen.add(v); team.push([v, f]); }
   });
