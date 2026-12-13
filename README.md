@@ -54,8 +54,9 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    und befüllt. Die Vorlagen bleiben unverändert; vorhandene Dateien werden nie überschrieben.
 6. **Dokumentieren** – Ansprechpartner, Notizen/Gesprächsprotokolle, Prüfbereiche & Checkliste,
    Nachweise, Feststellungen (Einstufung, Kriterium, Sachverhalt, Nachweis), Maßnahmen (Verantwortliche,
-   Fristen). „Ergebnis & Bericht“ erzeugt die Auditdokumentation als Word-Datei und je NC ein befülltes
-   NK-Formular (A00F241).
+   Fristen). Feststellungen und Maßnahmen fließen **sofort** in die Dokumente des Auditordners
+   (siehe „Feststellungen im Auditbericht“). „Ergebnis & Bericht“ erzeugt zusätzlich eine
+   zusammenfassende Auditdokumentation als Word-Datei.
 7. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
    Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
@@ -84,6 +85,27 @@ automatisch befüllt, wenn sie wie im Stammdatenblatt heißen (Word: Entwicklert
 Textfeld → Optionen → Textmarke, z. B. `Organisation`), oder `{{Organisation}}` als Platzhalter schreiben.
 Die Liste erkannter Felder steht in der Spalte „Befüllung“.
 
+### Feststellungen im Auditbericht und NC-Dokumente
+Beim Speichern, Ändern oder Löschen einer Feststellung (oder Maßnahme) aktualisiert die App sofort alle
+Dokumente des Audits – mit Sicherung, Sperrdatei-Prüfung und Anzeige im Auswirkungsfenster:
+
+| Wo | Was die App einträgt |
+|---|---|
+| Auditbericht, Tabelle „Auditergebnis“ (`clause_<Zeile>_<Spalte>`, `result_…`) | je Standard die Kapitel 4.1 … 10.x und „1“; bei VP im Kapitel „2“, bei NC „3“ (höchste Stufe zählt) |
+| Auditbericht, NC-Zusammenfassung (`nNCA1…4`, `nNCB1…4`, `nIssNCReports`) | Anzahl NC A / NC B je Standard, Anzahl NK-Berichte |
+| Auditbericht, Tabellen VP / PA / Anm (A00F207) und IS / Anm (A00F204) | Sachverhalt, Bereich, Norm: Forderung – nach Einstufung (VP, Positive Feststellung, Hinweis, Identifizierte Schwachstelle) |
+| NK-Formular | Für jede neue NC sofort eine Kopie von A00F241: „… NC1.docx“, „… NC2.docx“ … (fortlaufend, nie überschrieben), danach laufend nachgeführt |
+
+- Das Kapitel wird aus „Kriterium / Normbezug“ gelesen (z. B. „8.5.1“ → Zeile 8.5). Ist kein Standard
+  gewählt, gilt die Feststellung für alle Standards des Audits, die dieses Kapitel haben.
+- Kapitellisten sind für ISO 9001, 14001, 45001, 50001, 27001 und 22301 hinterlegt
+  (`config` → `ergebnis_kapitel`, erweiterbar). Für andere Standards bleibt die Spalte leer.
+- Von Hand in Word geänderte Ergebnisse (z. B. „0“ für nicht auditiert) bleiben erhalten.
+- Was beim ersten Abgleich schon in einer VP/PA/Anm-Tabelle steht (z. B. Vorlagentext), bleibt oben stehen;
+  die Einträge der App folgen darunter. Wird die Tabelle danach in Word geändert, erscheint das unter
+  „Abweichungen prüfen“ – überschrieben wird erst nach „App-Wert in Word schreiben“.
+- Wird eine NC gelöscht oder umgestuft, bleibt ihr NC-Dokument im Ordner (es wird nie gelöscht).
+
 ### Synchronisierung und Konflikte
 - Bei jeder Stammdatenänderung und alle 30 Sekunden (einstellbar) prüft die App die Dokumente des aktiven Audits.
 - Vor jedem Schreiben wird die Datei nach `.auditmanager/sicherungen/<Zeitpunkt>/` gesichert.
@@ -99,8 +121,8 @@ Die Liste erkannter Felder steht in der Spalte „Befüllung“.
 - Rückübernahme aus Word gibt es nur für **verwaltete Felder** (Formularfelder/Inhaltssteuerelemente mit
   bekanntem Namen). Freier Text, Tabellen und Bilder in Word werden nicht in die App übertragen – sie
   bleiben aber bei jeder Aktualisierung unverändert erhalten.
-- Notizen, Feststellungen usw. aus der App fließen in die erzeugte Auditdokumentation und in NK-Formulare,
-  aber nicht laufend in die Rev-15-Formulare (z. B. Auditbericht-2). Deren Inhalte bearbeitest du in Word.
+- Feststellungen und Maßnahmen fließen laufend in Auditbericht und NC-Dokumente (siehe oben). Notizen,
+  Kontakte, Prüfbereiche und Nachweise erscheinen nur in der erzeugten Auditdokumentation.
 - Berechnete Felder und Makro-Schaltflächen der Vorlagen (Summen, „Gesamt“, „Formulare erzeugen“) werden
   nicht ausgeführt. Feldergebnisse (REF/IF) aktualisiert Word beim Drucken oder mit ⌘A, dann fn+F9.
   Einfache Verweise (`REF Standard1`) aktualisiert die App selbst.

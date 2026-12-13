@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, config, db, extract, report
+from . import audits, bericht, config, db, extract, report
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme"}
@@ -262,7 +262,7 @@ def post_item(h, body, q, aid):
         con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
         db.log(con, aid, f"Eintrag angelegt ({kind})")
     audits.write_snapshot(aid)
-    return {"id": cur.lastrowid}
+    return {"id": cur.lastrowid, **_live(aid, kind, cur.lastrowid)}
 
 
 def _item(aid, iid):
@@ -274,13 +274,16 @@ def _item(aid, iid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
 def put_item(h, body, q, aid, iid):
-    _item(aid, int(iid))
+    old = db.pj(_item(aid, int(iid))["data"], {})
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
+    for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
+        if k in old:
+            data[k] = old[k]
     with db.tx() as con:
         con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(data), db.now(), int(iid), aid))
         con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
     audits.write_snapshot(aid)
-    return {"ok": True}
+    return {"ok": True, **_live(aid, _item(aid, int(iid))["kind"], int(iid))}
 
 
 @route("DELETE", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
@@ -290,7 +293,38 @@ def delete_item(h, body, q, aid, iid):
         con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (int(iid), aid))
         db.log(con, aid, f"Eintrag gelöscht ({r['kind']})", r["data"][:300])
     audits.write_snapshot(aid)
-    return {"ok": True}
+    res = {"ok": True, **_live(aid, r["kind"], None)}
+    nk = db.pj(r["data"], {}).get("nk_datei")
+    if nk and "auswirkung" in res:
+        res["auswirkung"]["hinweise"].append(f"Das NC-Dokument „{nk}“ bleibt im Auditordner erhalten (wird nie automatisch gelöscht).")
+    return res
+
+
+def _live(aid, kind, iid):
+    """Feststellungen/Maßnahmen sofort in die Auditdokumente übertragen."""
+    if kind not in ("feststellung", "massnahme"):
+        return {}
+    a = audits.get_audit(aid)
+    folder = audits.audit_folder(a)
+    if a["phase"] != "angelegt" or not folder:
+        return {"auswirkung": {"modus": "entwurf", "dokumente": [], "neu": [], "hinweise": [
+            "Das Audit ist noch nicht angelegt. Die Einträge werden übertragen, sobald der Auditordner angelegt ist."]}}
+    neu, hinweise = [], []
+    if kind == "feststellung" and iid:
+        nk = bericht.nk_anlegen(aid, iid, folder, audits.template_root())
+        if nk and nk.get("fehler"):
+            hinweise.append(nk["fehler"])
+        elif nk:
+            neu.append(nk["datei"])
+            d = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (aid, nk["datei"])).fetchone()
+            audits.sync_document(aid, d["id"], initial=True)
+    sync = audits.sync_all(aid)
+    docs = [{"datei": d["datei"], "status": d.get("status"), "meldung": d.get("meldung"),
+             "aenderungen": d.get("aenderungen", []), "hinweise": d.get("hinweise", [])}
+            for d in sync["dokumente"] if d.get("aenderungen") or d.get("datei") in neu
+            or (d.get("status") not in ("aktuell", None) and not d.get("unveraendert"))]
+    return {"sync": sync, "auswirkung": {"modus": "angelegt", "dokumente": docs, "neu": neu, "hinweise": hinweise}}
+
 
 
 # ------------------------------------------------------------------ HTTP

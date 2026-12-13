@@ -104,3 +104,43 @@ def anlage_mit_leerer_kopftabelle(path: Path):
     t.cell(1, 0).text = "Audits (ZA)"
     doc.add_paragraph("Betriebsstätten")
     doc.save(path)
+
+
+def _cell_runs(cell, runs):
+    p = cell.paragraphs[0]
+    for r in runs:
+        p._p.append(parse_xml(r))
+
+
+def auditbericht(path: Path):
+    """Auditbericht mit Ergebnistabelle (clause_/result_), NC-Zählung und VP/PA-Tabellen."""
+    doc = Document()
+    doc.add_paragraph("Auditbericht (Testvorlage)")
+    t = doc.add_table(rows=28, cols=4)
+    for i in range(28):
+        for s in (1, 2):
+            _cell_runs(t.cell(i, (s - 1) * 2), _formtext(f"clause_{i + 4}_{s}"))
+            _cell_runs(t.cell(i, (s - 1) * 2 + 1), _formtext(f"result_{i + 4}_{s}"))
+    _para(doc, "NC A", _formtext("nNCA1"))
+    _para(doc, "NC B", _formtext("nNCB1"))
+    _para(doc, "NK-Berichte", _formtext("nIssNCReports"))
+    for kopf in ("VP (Verbesserungspotenzial)", "PA (Positive Aspekte / Good Practice)"):
+        h = doc.add_table(rows=1, cols=4)
+        for j, txt in enumerate(["Nr.", kopf, "Bereich / Prozess", "Norm: Forderung"]):
+            h.cell(0, j).text = txt
+        doc.add_paragraph()
+        doc.add_table(rows=2, cols=4)
+    doc.save(path)
+
+
+def nk_formular(path: Path):
+    doc = Document()
+    doc.add_paragraph("Management einer Nichtkonformität (Testvorlage)")
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Nr.", _formtext("nNC"))
+    _para(doc, "von", _formtext("nNCtotal"))
+    _para(doc, "Einstufung", _dropdown("Einstufung", ['NC A  (&quot;major&quot;)', 'NC B  (&quot;minor&quot;)']))
+    _para(doc, "Sachverhalt", _formtext("Sachverhalt"))
+    _para(doc, "Anforderungen", _formtext("Anforderungen"))
+    _para(doc, "Ausgestellt", _formtext("Ausgestellt", "", "date", "yyyy-MM-dd"))
+    doc.save(path)

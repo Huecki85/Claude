@@ -15,7 +15,7 @@ import fixtures  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
 
-from app import audits, config, db, wordsync  # noqa: E402
+from app import audits, bericht, config, db, server, wordsync  # noqa: E402
 
 VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
         "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
@@ -30,6 +30,8 @@ def setUpModule():
     fixtures.notizen_englisch(tpl / "A00F211 - Notes 1a.docx")
     fixtures.ohne_kopfzeile(tpl / "Anlagen" / "Anlage 1b.docx")
     fixtures.anlage_mit_leerer_kopftabelle(tpl / "Anlagen" / "Betriebsstaetten.docx")
+    fixtures.auditbericht(tpl / "A00F207 - Auditbericht-2.docx")
+    fixtures.nk_formular(tpl / "A00F241 - NK Management.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
     db.init()
@@ -297,6 +299,71 @@ class Ablauf(unittest.TestCase):
         self.assertTrue(by["A00F200 - Stammdatenblatt.docx"]["aktualisiert"])
         w = audits.betroffene_dokumente(aid, ["Telefon"])
         self.assertEqual(w["dokumente"], [])
+
+
+    def test_16_feststellungen_fliessen_live_in_bericht_und_nc_dokumente(self):
+        aid = new_confirmed(("A00F207 - Auditbericht-2.docx",))
+        audits.create_audit_folder(aid)
+        rep = docpath(aid, "A00F207 - Auditbericht-2.docx")
+
+        def werte(path, keys):
+            wd = wordsync.WordDoc(path)
+            return {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {k: k for k in keys}).items()}
+
+        def tab(path, key):
+            wd = wordsync.WordDoc(path)
+            t, s = bericht.finde_tabellen(wd)[key]
+            return bericht.lies_tabelle(t, s)
+
+        # Beim Anlegen: Kapitel der ISO 9001 und überall „1“
+        w = werte(rep, ["clause_4_1", "result_4_1", "clause_14_1", "result_14_1", "clause_4_2"])
+        self.assertEqual((w["clause_4_1"], w["result_4_1"], w["clause_14_1"]), ("4.1", "1", "7.1"))
+        self.assertEqual(w["clause_4_2"], "")  # kein Standard 2
+        # VP -> Tabelle VP und Ergebnis 7.1 = 2
+        r = server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "1", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "7.1.5", "bereich": "Messmittel",
+            "sachverhalt": "Prüfmittel zentral führen"}}, {}, aid)
+        self.assertTrue(any(d["datei"] == rep.name for d in r["auswirkung"]["dokumente"]))
+        self.assertEqual(tab(rep, "VP"), [["Prüfmittel zentral führen", "Messmittel", "7.1.5"]])
+        self.assertEqual(werte(rep, ["result_14_1"])["result_14_1"], "2")
+        self.assertTrue(list((docpath(aid, ".auditmanager") / "sicherungen").rglob(rep.name)))
+        # Zwei NCs -> NC1 und NC2, Ergebnis 8.5 = 3, Zählung
+        server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "2", "einstufung": "NC B (minor)", "kriterium": "8.5.1", "sachverhalt": "AA fehlt"}}, {}, aid)
+        r = server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "3", "einstufung": "NC A (major)", "kriterium": "8.5.2", "sachverhalt": "Keine Kennzeichnung"}}, {}, aid)
+        nc1 = docpath(aid, "A00F241 - NK Management NC1.docx")
+        nc2 = docpath(aid, "A00F241 - NK Management NC2.docx")
+        self.assertEqual(r["auswirkung"]["neu"], [nc2.name])
+        self.assertTrue(nc1.exists() and nc2.exists())
+        w = werte(rep, ["result_23_1", "nNCA1", "nNCB1", "nIssNCReports"])
+        self.assertEqual(w, {"result_23_1": "3", "nNCA1": "1", "nNCB1": "1", "nIssNCReports": "2"})
+        w = werte(nc1, ["Sachverhalt", "nNC", "nNCtotal", "Organisation"])
+        self.assertEqual(w, {"Sachverhalt": "AA fehlt", "nNC": "1", "nNCtotal": "2", "Organisation": "Muster GmbH"})
+        wd = wordsync.WordDoc(nc2)
+        self.assertEqual(wd.formfields["Einstufung"][0].get_raw()["text"], 'NC A  ("major")')
+        # Änderung der Feststellung fließt in das bestehende NC-Dokument, keine neue Datei
+        iid = [x for x in bericht._items(aid, "feststellung") if x["nr"] == "2"][0]["_id"]
+        server.put_item(None, {"daten": {"nr": "2", "einstufung": "NC B (minor)", "kriterium": "8.5.1",
+                                         "sachverhalt": "Arbeitsanweisung fehlt"}}, {}, aid, str(iid))
+        self.assertEqual(werte(nc1, ["Sachverhalt"])["Sachverhalt"], "Arbeitsanweisung fehlt")
+        self.assertFalse(docpath(aid, "A00F241 - NK Management NC3.docx").exists())
+        # In Word geänderte Tabelle wird nicht überschrieben, sondern zur Prüfung vorgelegt
+        wd = wordsync.WordDoc(rep)
+        t, s = bericht.finde_tabellen(wd)["VP"]
+        bericht.schreibe_tabelle(t, s, [["von Hand", "", ""]])
+        wd.save()
+        server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "4", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "9.2", "sachverhalt": "Neu"}}, {}, aid)
+        self.assertEqual(tab(rep, "VP"), [["von Hand", "", ""]])
+        p = [x for x in audits.list_pending(aid) if x["field"] == "_tab:VP"]
+        self.assertEqual(len(p), 1)
+        audits.resolve_pending(aid, p[0]["id"], "app")
+        self.assertEqual([row[0] for row in tab(rep, "VP")], ["Prüfmittel zentral führen", "Neu"])
+        # Gelöschte NC: Dokument bleibt erhalten
+        r = server.delete_item(None, {}, {}, aid, str(iid))
+        self.assertTrue(nc1.exists())
+        self.assertEqual(werte(rep, ["nNCB1"])["nNCB1"], "0")
 
 
 if __name__ == "__main__":

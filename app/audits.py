@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import config, db, wordsync
+from . import bericht, config, db, wordsync
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -832,7 +832,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         if not r["managed"]:
             return finish("nicht verwaltet", r["sync_message"])
         mtime = path.stat().st_mtime
-        stamp = stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
+        stamp = (stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
+                 + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")))
         open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
                                          (doc_id,)).fetchone()[0]
         locked = wordsync.lock_file(path)
@@ -845,6 +846,12 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         fmap = fields()
         c = cfg()
         derived = {k: v for k, v in c.get("abgeleitete_felder", {}).items() if k not in fmap}
+        # Aus den Feststellungen berechnete Felder (Ergebnistabelle, NC-Zählung, NK-Formular)
+        extra_vals, extra_fdefs = bericht.extra_felder(audit_id, a["stammdaten"], r["rel_path"])
+        extra_fdefs = {k: v for k, v in extra_fdefs.items() if k not in fmap}
+        fmap = {**fmap, **extra_fdefs}
+        for k in extra_fdefs:
+            derived[k] = k
         try:
             wd = wordsync.WordDoc(path)
         except Exception as e:
@@ -852,6 +859,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         labels = {k: f["label"] for k, f in fmap.items()}
         converted = wd.convert_placeholders(labels) if (initial or activate) else 0
         app_vals, docvars = doc_values(a)
+        for k in extra_fdefs:
+            app_vals[k] = extra_vals.get(k, "")
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}
@@ -927,7 +936,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         dv_changes = {k: v for k, v in docvars.items() if cur_dv.get(k) != v
                       and (k in cur_dv or wd.docvar_fields.get(k) or not wd.header_has_docvars)}
         need_header = c.get("kopfzeile_ergaenzen", True) and not wd.header_has_docvars
-        needs_write = bool(to_write or dv_changes or need_header or converted)
+        tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
+        needs_write = bool(to_write or dv_changes or need_header or converted or tab_write)
 
         if needs_write and locked:
             _store_pending(audit_id, doc_id, new_pending)
@@ -948,6 +958,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             res["hinweise"].extend(notes)
             for k, v in dv_changes.items():
                 wd.set_docvar(k, v)
+            for key, (tbl, start, rows) in tab_write.items():
+                bericht.schreibe_tabelle(tbl, start, rows)
             if to_write:
                 wd.refresh_refs()
             if converted:
@@ -958,8 +970,12 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 return finish("Fehler", str(e))
             for k, v in to_write.items():
                 lw[k] = v
+            for key, (tbl, start, rows) in tab_write.items():
+                lw["_tab:" + key] = rows
+                res["aenderungen"].append(f"Tabelle „{key}“ aktualisiert")
             if to_write:
-                res["aenderungen"].append(f"{len(to_write)} Feld(er) aktualisiert: " + ", ".join(sorted(to_write)))
+                res["aenderungen"].append(f"{len(to_write)} Feld(er) aktualisiert: " + ", ".join(
+                    sorted(extra_fdefs[k]["label"] if k in extra_fdefs else k for k in to_write)))
             if dv_changes:
                 res["aenderungen"].append("Kopfzeile: " + ", ".join(sorted(dv_changes)))
             with db.tx() as con:
@@ -967,6 +983,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         _store_pending(audit_id, doc_id, new_pending)
         # Erledigte Prüfungen automatisch schließen (Word- und App-Wert wieder gleich)
         with db.tx() as con:
+            for f in tab_resolved:
+                con.execute("UPDATE pending SET resolved_at=?, resolution='automatisch (Werte stimmen überein)' "
+                            "WHERE document_id=? AND field=? AND resolved_at IS NULL", (db.now(), doc_id, f))
             for p in con.execute("SELECT * FROM pending WHERE document_id=? AND resolved_at IS NULL", (doc_id,)).fetchall():
                 info = docread.get(p["field"])
                 fdef = fmap.get(p["field"], {})
@@ -982,6 +1001,37 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         fh = wordsync.file_hash(path) + "|" + hashlib.md5(stamp.encode()).hexdigest()
         res["felder_im_dokument"] = len(docread)
         return finish(status, msg, last_written=db.j(lw), file_mtime=newm, file_hash=fh)
+
+
+def _plan_tables(audit_id, wd, lw, new_pending, pend_fields):
+    """Tabellen VP/PA/Anm/IS im Bericht: was ist zu schreiben, was ist in Word geändert worden?"""
+    found = bericht.finde_tabellen(wd)
+    if not found:
+        return {}, []
+    soll = bericht.tabellen_zeilen(audit_id)
+    write, resolved = {}, []
+    for key, (tbl, start) in found.items():
+        field = "_tab:" + key
+        cur = bericht.lies_tabelle(tbl, start)
+        if field not in lw:
+            # Erster Kontakt: vorhandene Zeilen (Vorlagentext oder in Word Eingetragenes) bleiben oben stehen
+            lw["_tabvorlage:" + key] = cur
+            lw[field] = cur
+        target = lw.get("_tabvorlage:" + key, []) + soll.get(key, [])
+        lwv = lw.get(field)
+        if cur == target:
+            lw[field] = target
+            resolved.append(field)
+            continue
+        if field in pend_fields:
+            continue
+        if cur == lwv:
+            write[key] = (tbl, start, target)
+        else:
+            kind = "word_aenderung" if target == lwv else "konflikt"
+            new_pending.append((field, kind, cur, target, lwv))
+            pend_fields.add(field)
+    return write, resolved
 
 
 def audits_empty(fdef: dict, v) -> bool:
@@ -1016,6 +1066,12 @@ def list_pending(audit_id: str) -> list[dict]:
             d[k] = db.pj(d[k])
         d["label"] = fmap.get(r["field"], {}).get("label", r["field"])
         d["typ"] = fmap.get(r["field"], {}).get("typ", "text")
+        if r["field"].startswith("_tab:"):
+            d["label"] = f"Tabelle „{r['field'][5:]}“ im Bericht"
+            d["typ"] = "textarea"
+            d["tabelle"] = True
+            for k in ("doc_value", "app_value"):
+                d[k] = bericht.zeilen_text(d[k] or [])
         out.append(d)
     return out
 
@@ -1032,6 +1088,9 @@ def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
         docv = db.pj(p["doc_value"])
         if aktion == "word":
             fmap = fields()
+            if p["field"].startswith("_tab:"):
+                raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Feststellungen "
+                             "in der App so anpassen, wie es in Word steht, oder „App-Wert in Word schreiben“ wählen.")
             if p["field"] not in fmap:
                 raise Fehler("Dieses Feld kann nicht in die App übernommen werden.")
             update_stammdaten(audit_id, {p["field"]: docv})

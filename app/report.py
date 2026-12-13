@@ -1,7 +1,6 @@
 """Zusammenführung der Ergebnisse: Auditdokumentation (Word) und NK-Formulare."""
 from __future__ import annotations
 
-import shutil
 from datetime import date
 from pathlib import Path
 
@@ -159,56 +158,27 @@ def build_report(audit_id: str) -> dict:
     return {"datei": rel}
 
 
-NK_MAP = {"einstufung": "Einstufung", "sachverhalt": "Sachverhalt", "bereich": "NCBereich",
-          "kriterium": "Anforderungen", "nachweis": "ObjNachweise"}
-
-
 def build_nk_forms(audit_id: str) -> dict:
-    """Füllt je Abweichung (NC A / NC B) eine Kopie des NK-Formulars (Vorlage mit Feld 'Sachverhalt')."""
+    """Legt für jede Nichtkonformität ohne NC-Dokument eines an (… NC1.docx, NC2.docx …)."""
+    from . import bericht
     a = audits.get_audit(audit_id)
     folder = audits.audit_folder(a)
     if a["phase"] != "angelegt" or not folder:
         raise audits.Fehler("NK-Formulare können erst nach dem Anlegen erstellt werden.", 409)
-    pattern = config.load().get("nk_vorlage", "A00F241")
-    root = audits.template_root()
-    cands = [p for p in root.rglob("*.docx") if pattern.lower() in p.name.lower() and not p.name.startswith("~$")] if root.exists() else []
-    if not cands:
-        raise audits.Fehler(f"Keine NK-Vorlage gefunden (Dateiname enthält „{pattern}“) im Vorlagenordner.", 404)
-    tpl = sorted(cands)[0]
-    fs = [x for x in items(audit_id, "feststellung") if (x.get("einstufung") or "").startswith("NC")]
+    tpl = bericht.nk_vorlage(audits.template_root())
+    if not tpl:
+        raise audits.Fehler("Keine NK-Vorlage gefunden (Dateiname enthält „A00F241“) im Vorlagenordner.", 404)
+    fs = [x for x in items(audit_id, "feststellung") if bericht.is_nc(x)]
     if not fs:
         raise audits.Fehler("Es gibt keine Feststellungen mit Einstufung NC A oder NC B.", 400)
-    ms = items(audit_id, "massnahme")
     out = []
-    for i, x in enumerate(fs, 1):
-        nr = x.get("nr") or str(i)
-        target = folder / f"{tpl.stem} – NC {audits.safe_name(nr, 20)}.docx"
-        if target.exists():
-            out.append({"datei": target.name, "status": "bereits vorhanden – nicht überschrieben"})
-            continue
-        shutil.copyfile(tpl, target)
-        wd = wordsync.WordDoc(target)
-        einst = "NC A  (\"major\")" if x.get("einstufung", "").startswith("NC A") else "NC B  (\"minor\")"
-        frist = next((m.get("frist") for m in ms if str(m.get("feststellung")) == str(x["_id"]) and m.get("frist")), "")
-        vals = {"Sachverhalt": x.get("sachverhalt", ""), "NCBereich": x.get("bereich", ""),
-                "Anforderungen": x.get("kriterium", ""), "ObjNachweise": x.get("nachweis", ""),
-                "nNC": nr, "nNCtotal": str(len(fs)), "Ausgestellt": date.today().isoformat(), "Frist01": frist,
-                "NCBezug1": x.get("kriterium", "") if x.get("standard") in ("", None, a["stammdaten"].get("Standard1")) else ""}
-        local = {k: {"typ": "datum" if k in ("Ausgestellt", "Frist01") else "text"} for k in vals}
-        wordsync.write_values(wd, local, vals)
-        for ff in wd.formfields.get("Einstufung", []):
-            ents = ff.entries()
-            if einst in ents:
-                ff.set_index(ents.index(einst))
-            else:
-                ff.set_index(0 if "A" in einst[:4] else min(1, len(ents) - 1))
-        wd.save()
-        rel = target.relative_to(folder).as_posix()
-        with db.tx() as con:
-            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status) VALUES (?,?,?,?,?)",
-                        (audit_id, rel, "nk-formular", 1, "neu"))
-            db.log(con, audit_id, "NK-Formular erstellt", rel)
-        d = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
-        audits.sync_document(audit_id, d["id"], initial=True)
-        out.append({"datei": rel, "status": "erstellt"})
+    for x in fs:
+        nk = bericht.nk_anlegen(audit_id, x["_id"], folder, audits.template_root())
+        if nk and nk.get("datei"):
+            d = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, nk["datei"])).fetchone()
+            audits.sync_document(audit_id, d["id"], initial=True)
+            out.append({"datei": nk["datei"], "status": "erstellt"})
+        else:
+            out.append({"datei": x.get("nk_datei"), "status": "bereits vorhanden – wird laufend aktualisiert"})
+    audits.sync_all(audit_id)
     return {"formulare": out, "vorlage": tpl.name}

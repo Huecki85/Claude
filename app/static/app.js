@@ -595,7 +595,8 @@ async function tabEintraege(kind, t = $("#tab")) {
   });
   $$("[data-del]", t).forEach(b => b.onclick = async () => {
     if (!confirm("Eintrag wirklich löschen?")) return;
-    await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${b.dataset.del}`, undefined, "Gelöscht.");
+    const res = await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${b.dataset.del}`, undefined, "Gelöscht.");
+    if (res && res.auswirkung) zeigeEintragAuswirkung(kind === "feststellung" ? "Feststellung gelöscht" : "Eintrag gelöscht", res.auswirkung);
     tabEintraege(kind);
   });
 }
@@ -634,13 +635,13 @@ function eintragDialog(kind, daten, fs) {
       if (iso === null) { toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ. Eintrag nicht gespeichert.`, true, 6000); return; }
       d[el.name] = iso;
     }
-    if (daten._id) await tryApi("PUT", `/api/audits/${auditId}/eintraege/${daten._id}`, { daten: d }, "Gespeichert.");
-    else await tryApi("POST", `/api/audits/${auditId}/eintraege`, { art: kind, daten: d }, "Eintrag angelegt.");
+    const res = daten._id ? await tryApi("PUT", `/api/audits/${auditId}/eintraege/${daten._id}`, { daten: d }, "Gespeichert.")
+      : await tryApi("POST", `/api/audits/${auditId}/eintraege`, { art: kind, daten: d }, "Eintrag angelegt.");
     tabEintraege(kind);
-    infoFenster(`Auswirkung der Änderung: ${esc(sc.titel)}`,
-      `<p>Dieser Eintrag wird nur in der App gespeichert (und als Kopie in <span class="pfad">.auditmanager/audit.json</span> im Auditordner).
-       Bestehende Word-Dokumente werden dadurch <b>nicht</b> verändert.</p>
-       <p>Er fließt ein in: die nächste <b>Auditdokumentation</b> („Ergebnis &amp; Bericht“)${kind === "feststellung" || kind === "massnahme" ? " und – bei Einstufung NC A/NC B – in neu erstellte <b>NK-Formulare</b>" : ""}.</p>`);
+    if (res && res.auswirkung) zeigeEintragAuswirkung(sc.titel, res.auswirkung);
+    else infoFenster(`Auswirkung der Änderung: ${esc(sc.titel)}`,
+      `<p>Dieser Eintrag wird in der App gespeichert (Kopie in <span class="pfad">.auditmanager/audit.json</span> im Auditordner)
+       und fließt in die nächste <b>Auditdokumentation</b> („Ergebnis &amp; Bericht“) ein. Word-Dokumente werden dadurch nicht verändert.</p>`);
   };
   dlg.returnValue = "";
   dlg.showModal();
@@ -719,6 +720,26 @@ function zeigeAuswirkung(w) {
     ${w.nicht_betroffen ? `<p class="muted klein">${w.nicht_betroffen} weitere Dokument(e) enthalten diese Angabe nicht und bleiben unverändert.</p>` : ""}`
     : `<p>Diese Angabe kommt in ${w.modus === "angelegt" ? "keinem Dokument des Auditordners" : "keinem der ausgewählten Dokumente"} vor. Es wird nur der Wert in der App gespeichert.</p>`;
   infoFenster(`Auswirkung der Änderung: ${esc(w.felder.join(", "))}`, html);
+}
+
+function zeigeEintragAuswirkung(titel, w) {
+  const neu = new Set(w.neu || []);
+  const badge = d => {
+    if (neu.has(d.datei)) return `<span class="badge ok">neu erstellt</span>`;
+    if (d.status && d.status.startsWith("wartet")) return `<span class="badge warn">in Word geöffnet – wird nach dem Schließen aktualisiert</span>`;
+    if (d.status === "Prüfung erforderlich") return `<span class="badge err">Abweichung prüfen (Reiter Dokumente)</span>`;
+    if ((d.aenderungen || []).length) return `<span class="badge ok">aktualisiert (Sicherung angelegt)</span>`;
+    return `<span class="badge">${esc(d.status || "")}</span>`;
+  };
+  let html = "";
+  if (w.modus !== "angelegt") html = `<p>${esc(w.hinweise.join(" "))}</p>`;
+  else if (!w.dokumente.length) html = `<p>Kein Dokument im Auditordner musste geändert werden.</p>`;
+  else html = `<p>Die Änderung wurde direkt in diese Dokumente übertragen:</p>
+    <table><thead><tr><th>Dokument</th><th>Was</th><th>Stand</th></tr></thead><tbody>
+    ${w.dokumente.map(d => `<tr><td>${esc(d.datei)}</td><td class="klein">${esc([...(d.aenderungen || []), ...(d.hinweise || []).slice(0, 3)].join("; ") || d.meldung || "")}</td><td>${badge(d)}</td></tr>`).join("")}
+    </tbody></table>`;
+  if (w.modus === "angelegt" && w.hinweise.length) html += `<p class="klein">${w.hinweise.map(esc).join("<br>")}</p>`;
+  infoFenster(`Auswirkung: ${esc(titel)}`, html);
 }
 
 /* ================================================================ Einstellungen */
