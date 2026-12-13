@@ -1194,6 +1194,54 @@ Audit spätestens am: 19.08.2027
     def test_38_ergebnistabelle_leere_zeilen_na(self):
         self.assertEqual(config.load()["dokument_standardwerte"]["txt9321a"], "1")
 
+    def test_40_bnetza_vorjahresdokument_uebertragen(self):
+        import base64
+        from app import bnetza
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        folder = Path(audits.get_audit(aid)["folder"])
+        neu = folder / "A50 - Assets 1b.docx"
+        fixtures.assets_1b(neu)
+        audits.scan_audit_folder(aid)
+        doks = bnetza.dokumente(aid)
+        d = next(x for x in doks if x["datei"] == "A50 - Assets 1b.docx")
+        self.assertEqual(d["typ"], "assets")
+        altp = Path(tempfile.mkdtemp()) / "Assets alt.docx"
+        fixtures.assets_1b(altp, alt=True)
+        r = bnetza.ablegen(aid, d["id"], [{"name": altp.name, "daten": base64.b64encode(altp.read_bytes()).decode()},
+                                          {"name": "x.pdf", "daten": ""}])
+        self.assertEqual(len(r["neu"]), 1)
+        self.assertEqual(r["abgelehnt"][0]["name"], "x.pdf")
+        iid = r["neu"][0]
+        vorher = wordsync.file_hash(neu)
+        b = bnetza.pruefen(aid, d["id"], iid)
+        self.assertEqual(wordsync.file_hash(neu), vorher)  # Prüfen schreibt nichts
+        self.assertEqual(b["summe"]["zeilen_ergaenzt"], 1)
+        self.assertTrue(any("älter als 12 Monate" in h for h in b["hinweise"]))
+        self.assertTrue(any("2024" in x["alt"] for x in b["abweichungen"]))  # Jahreskopf: neue Vorlage bleibt
+        # in Word geöffnet → nichts schreiben
+        lock = folder / "~$0 - Assets 1b.docx"
+        lock.write_text("x")
+        with self.assertRaises(audits.Fehler):
+            bnetza.uebernehmen(aid, d["id"], iid)
+        lock.unlink()
+        b = bnetza.uebernehmen(aid, d["id"], iid)
+        self.assertTrue((folder / b["sicherung"]).exists())
+        from docx import Document
+        t = Document(str(neu)).tables
+        self.assertEqual(t[0].cell(1, 1).text, "ANL-1")
+        texte = [r.cells[0].text for r in t[1].rows]
+        self.assertEqual(texte, ["1.3 Assets", "Informationssysteme", "SCADA", "Leitstelle", "Infrastruktur",
+                                 "Router", "Firewall", "Switch"])
+        self.assertEqual(t[1].cell(0, 2).text, "(Re-)Zert 2027")
+        self.assertEqual(t[2].cell(2, 1).text, "Ben")
+        self.assertEqual(t[2].cell(1, 1).text, __import__("datetime").date.today().strftime("%d.%m.%Y"))
+        self.assertEqual(bnetza.bericht(aid, iid)["modus"], "uebernommen")
+        # Ablage entfernen: Datei wird verschoben, nicht gelöscht
+        bnetza.entfernen(aid, iid)
+        self.assertEqual(bnetza.uebersicht(aid)["dokumente"][0]["alte"], [])
+        self.assertTrue(list((bnetza.ordner(aid) / "entfernt").rglob("Assets alt.docx")))
+
     def test_39_prompts_und_ki_formulieren(self):
         from app import ki
         c = config.load()

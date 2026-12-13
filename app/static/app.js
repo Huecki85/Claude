@@ -215,7 +215,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -239,14 +239,14 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || k !== "dokumente"))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -829,6 +829,112 @@ async function tabTeilnehmer(t) {
     const x = liste.find(y => String(y._id) === tr.dataset.id);
     $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); });
     $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); tabTeilnehmer(t); };
+  });
+}
+
+/* ---------------------------------------------------------------- Arbeitsblatt BNetzA-Dokumente */
+// Je BNetzA-Dokument (Assets 1b, Betriebsstätten 1b, 27019-Liste) ein Ablagefeld für Vorjahresdokumente.
+// „Prüfen“ spielt die Übertragung durch, ohne zu schreiben; „Übertragen“ sichert das neue Dokument und schreibt.
+function bnBericht(b) {
+  if (!b) return "";
+  const s = b.summe || {};
+  const liste = (arr, f) => arr && arr.length ? `<ul class="bn-liste">${arr.map(f).join("")}</ul>` : `<div class="muted klein">–</div>`;
+  const nichtPl = (b.tabellen || []).flatMap(t => (t.nicht_platziert || []).map(x => `Tabelle ${t.tabelle}: ${x}`));
+  return `<div class="bn-bericht ${b.modus === "uebernommen" ? "ok" : ""}">
+    <div><b>${b.modus === "uebernommen" ? `✓ Übertragen am ${esc(deZeit(b.uebernommen))}` : `Prüfergebnis (${esc(deZeit(b.geprueft))}) – noch nichts geschrieben`}</b></div>
+    <div class="klein">${s.zellen || 0} Zellen, ${s.felder || 0} Formularfelder, ${s.bilder || 0} Bilder übernommen · ${s.zeilen_ergaenzt || 0} Zeilen ergänzt
+      · ${s.abweichungen || 0} Abweichungen (neue Vorlage behalten)${b.bewertungen ? " · Bewertungen übernommen" : ""}</div>
+    ${b.sicherung ? `<div class="klein muted">Sicherung des vorherigen Stands: ${esc(b.sicherung)}</div>` : ""}
+    ${(b.hinweise || []).length ? `<div class="hinweis warn"><b>Bitte prüfen</b><ul>${b.hinweise.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}
+    ${(b.aktualisiert || []).length ? `<div class="klein"><b>Aktualisiert:</b> ${b.aktualisiert.map(esc).join(" · ")}</div>` : ""}
+    <details><summary>Tabellen (${(b.tabellen || []).length})</summary>
+      <table class="klein"><thead><tr><th>Nr.</th><th>Tabelle</th><th>Zuordnung</th><th>Zeilen gefüllt</th><th>ergänzt</th></tr></thead><tbody>
+      ${(b.tabellen || []).map(t => `<tr><td>${t.tabelle}</td><td>${esc(t.titel)}</td><td>${t.zugeordnet ? "✓" : "<span class='muted'>keine im alten Dokument</span>"}</td>
+        <td>${t.zeilen_gefuellt ?? ""}</td><td>${t.zeilen_ergaenzt ?? ""}</td></tr>`).join("")}</tbody></table></details>
+    <details><summary>Übernommene Inhalte (${s.aenderungen || 0})</summary>${liste(b.aenderungen, x => `<li><span class="muted">${esc(x.ort)}:</span> ${esc(x.text)}</li>`)}</details>
+    <details ${s.abweichungen ? "" : ""}><summary>Abweichungen – neue Vorlage behalten (${s.abweichungen || 0})</summary>${liste(b.abweichungen, x => `<li><span class="muted">${esc(x.ort)}:</span> neu „${esc(x.neu)}“ · alt „${esc(x.alt)}“</li>`)}</details>
+    ${nichtPl.length ? `<details open><summary>Nicht zugeordnete Zeilen (${nichtPl.length})</summary>${liste(nichtPl, x => `<li>${esc(x)}</li>`)}</details>` : ""}
+  </div>`;
+}
+function deZeit(iso) {
+  if (!iso) return "";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : deDatum(iso);
+}
+async function tabBnetza(t) {
+  const a = S.audit;
+  let D;
+  try { D = await api("GET", `/api/audits/${a.id}/bnetza`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  S.bnWahl = S.bnWahl || {};
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">BNetzA-Dokumente</h2></div>
+    <p class="muted klein">Alte Dokumente (z. B. aus dem Vorjahr) je Dokument ablegen. „Prüfen“ gleicht die Tabellen mit der neuen Vorlage ab und zeigt,
+      was übernommen wird – ohne etwas zu schreiben. „In neues Dokument übertragen“ sichert das neue Dokument und überträgt dann Inhalte, Zeilen und Bilder.
+      Das alte Dokument bleibt unverändert. Bearbeitung (Datum, Bearbeiter) wird auf heute bzw. den Auditleiter gesetzt.</p>
+    ${D.dokumente.length ? "" : `<div class="leer">In diesem Audit gibt es keine BNetzA-Dokumente (Assets 1b, Betriebsstätten 1b, 27019-Liste). Bitte unter „⚙ Dokumente verwalten“ auswählen.</div>`}
+    ${D.dokumente.map(d => {
+      const alte = d.alte;
+      const wahl = alte.find(x => x._id === S.bnWahl[d.id]) || alte[alte.length - 1];
+      return `<div class="card bn-dok" data-dok="${d.id}">
+        <div class="row"><h3 style="margin:0">${esc(d.titel)}</h3><span class="muted klein">${esc(d.datei)}</span><span class="spacer"></span>
+          <button class="ghost klein" data-oeffnen>In Word öffnen</button></div>
+        ${d.bearbeitbar ? "" : `<div class="hinweis warn">Das neue Dokument ist kein .docx – bitte in Word öffnen, als .docx speichern und unter „⚙ Dokumente verwalten“ neu einlesen.</div>`}
+        <div class="dropzone mn-zone" tabindex="0"><input type="file" accept=".docx,.doc,.docm,.rtf,.odt" multiple hidden>
+          <span class="dz-text">Altes Dokument hierher ziehen oder klicken (.docx, .doc)</span></div>
+        ${alte.length ? `<table class="bn-alte"><tbody>${alte.map(x => `<tr>
+          <td><input type="radio" name="bn-${d.id}" value="${x._id}" ${wahl && wahl._id === x._id ? "checked" : ""} ${x.fehler ? "disabled" : ""}></td>
+          <td><a href="/api/audits/${a.id}/bnetza/alt/${x._id}/datei" download="${esc(x.name)}">${esc(x.name)}</a>
+            ${x.umgewandelt ? `<span class="muted klein"> · umgewandelt mit ${esc(x.umgewandelt)}</span>` : ""}
+            ${x.fehler ? `<div class="klein fehlertext">${esc(x.fehler)}</div>` : ""}</td>
+          <td class="muted klein">abgelegt ${esc(deZeit(x.abgelegt))}${x.uebernommen ? `<br>übertragen ${esc(deZeit(x.uebernommen))}` : ""}</td>
+          <td><button class="ghost klein" data-weg="${x._id}" title="Aus der Ablage nehmen">✕</button></td></tr>`).join("")}</tbody></table>` : ""}
+        ${alte.length ? `<div class="row">
+          ${d.typ === "a27019" ? `<label class="klein"><input type="checkbox" data-bew> Bewertungen (B*) aus dem alten Dokument übernehmen</label>` : ""}
+          <span class="spacer"></span>
+          <button class="sekundaer" data-pruefen ${d.bearbeitbar ? "" : "disabled"}>Prüfen</button>
+          <button data-uebertragen ${d.bearbeitbar ? "" : "disabled"}>In neues Dokument übertragen</button></div>
+          <div data-bericht>${wahl && wahl.hat_bericht ? `<div class="muted klein">Bericht wird geladen …</div>` : ""}</div>` : ""}
+      </div>`;
+    }).join("")}`;
+  const neu = () => tabBnetza(t);
+  $$(".bn-dok", t).forEach(card => {
+    const did = +card.dataset.dok, d = D.dokumente.find(x => x.id === did);
+    const altId = () => { const r = $(`input[name=bn-${did}]:checked`, card); return r ? +r.value : 0; };
+    const bew = () => !!($("[data-bew]", card) || {}).checked;
+    ablageEinrichten($(".dropzone", card), async files => {
+      toast(`${files.length} Datei(en) werden abgelegt …`);
+      const r = await tryApi("POST", `/api/audits/${a.id}/bnetza/${did}/alt`, { dateien: await dateienAlsBase64(files) });
+      if (r && r.abgelehnt.length) toast(`Ignoriert: ${r.abgelehnt.map(x => x.name).join(", ")} (nur Word-Dokumente)`, true, 6000);
+      if (r && r.neu.length) S.bnWahl[did] = r.neu[r.neu.length - 1];
+      neu();
+    });
+    $("[data-oeffnen]", card).onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
+    $$("input[type=radio]", card).forEach(r => r.onchange = () => { S.bnWahl[did] = +r.value; neu(); });
+    $$("[data-weg]", card).forEach(b => b.onclick = async () => {
+      if (!confirm("Altes Dokument aus der Ablage nehmen? (Die Datei wird in den Ordner „entfernt“ verschoben.)")) return;
+      await tryApi("POST", `/api/audits/${a.id}/bnetza/alt/${b.dataset.weg}/entfernen`); neu();
+    });
+    const ziel = $("[data-bericht]", card);
+    const zeige = b => { if (ziel) ziel.innerHTML = bnBericht(b); };
+    const p = $("[data-pruefen]", card), u = $("[data-uebertragen]", card);
+    if (p) p.onclick = async () => {
+      p.disabled = true; ziel.innerHTML = `<div class="muted klein">Prüfe …</div>`;
+      try { zeige(await api("POST", `/api/audits/${a.id}/bnetza/${did}/pruefen`, { alt: altId(), bewertungen: bew() })); }
+      catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
+      finally { p.disabled = false; }
+    };
+    if (u) u.onclick = async () => {
+      if (!confirm(`Inhalte aus dem alten Dokument in „${d.datei}“ übertragen?\n\nDas neue Dokument wird vorher gesichert. Bitte das Dokument in Word schließen.`)) return;
+      u.disabled = true; ziel.innerHTML = `<div class="muted klein">Übertrage …</div>`;
+      try {
+        const b = await api("POST", `/api/audits/${a.id}/bnetza/${did}/uebernehmen`, { alt: altId(), bewertungen: bew() });
+        zeige(b); toast("Übertragen – bitte das Dokument in Word prüfen."); ladeDokReiter();
+      } catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
+      finally { u.disabled = false; }
+    };
+    // letzten Bericht des gewählten alten Dokuments anzeigen
+    const w = d.alte.find(x => x._id === altId());
+    if (w && w.hat_bericht) api("GET", `/api/audits/${a.id}/bnetza/alt/${w._id}/bericht`).then(zeige).catch(() => { if (ziel) ziel.innerHTML = ""; });
   });
 }
 

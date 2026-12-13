@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
+from . import audits, bericht, bnetza, config, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -420,6 +420,42 @@ def delete_item(h, body, q, aid, iid):
 
 
 # ------------------------------------------------------------------ Meine Notizen
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/bnetza")
+def get_bnetza(h, body, q, aid):
+    return bnetza.uebersicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/alt")
+def post_bnetza_alt(h, body, q, aid, did):
+    return bnetza.ablegen(aid, int(did), body.get("dateien") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/entfernen")
+def post_bnetza_alt_entfernen(h, body, q, aid, iid):
+    return bnetza.entfernen(aid, int(iid))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/datei")
+def get_bnetza_alt_datei(h, body, q, aid, iid):
+    p, name = bnetza.datei_pfad(aid, int(iid))
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/bericht")
+def get_bnetza_bericht(h, body, q, aid, iid):
+    return bnetza.bericht(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/pruefen")
+def post_bnetza_pruefen(h, body, q, aid, did):
+    return bnetza.pruefen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/uebernehmen")
+def post_bnetza_uebernehmen(h, body, q, aid, did):
+    return bnetza.uebernehmen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")))
+
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/eigene")
 def get_eigene(h, body, q, aid):

@@ -324,3 +324,16 @@ table.plan tr.block td.unterthema::before { content: "↳"; position: absolute; 
 table.plan tr.block td:first-child { box-shadow: inset 3px 0 0 var(--blau); }
 .thema-chip.pflicht { border-left-color: #c2410c; }
 .reihe-titel.pflicht { color: #c2410c; }
+
+/* BNetzA-Dokumente */
+.bn-dok .bn-alte{margin:6px 0 8px}
+.bn-dok .bn-alte td{padding:3px 6px;vertical-align:top}
+.bn-bericht{margin-top:10px;border-top:1px solid #dde3ea;padding-top:8px}
+.bn-bericht.ok>div:first-child{color:#1d6b35}
+.bn-bericht details{margin-top:6px}
+.bn-bericht summary{cursor:pointer;font-weight:600;font-size:13px}
+.bn-liste{margin:4px 0 4px 18px;padding:0;font-size:13px;max-height:320px;overflow:auto}
+.fehlertext{color:#b3261e}
+.bn-dok .bn-alte{width:100%}
+.bn-dok .bn-alte td:first-child,.bn-dok .bn-alte td:last-child{width:1%;white-space:nowrap}
+.bn-dok .bn-alte td:nth-child(3){width:22%}

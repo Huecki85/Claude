@@ -295,3 +295,19 @@ Gelten für alle Audits: Grundhaltung, je Einstufung ein Prompt für „✨ Mit 
 („Mein Text“ → KI-angepasster Sachverhalt, der in die Dokumente geht), „✨ Neutral formulieren“ für eigene Auditnotizen,
 Transkript-Auswertung und Konsolidieren. Ein leeres Feld setzt die Voreinstellung wieder ein. Welche KI genutzt wird,
 bleibt je Audit wählbar (lokal oder Claude).
+
+
+## BNetzA-Dokumente (Vorjahresdokumente übernehmen)
+
+Arbeitsblatt „BNetzA-Dokumente“ (erscheint nach dem Anlegen des Auditordners). Erkannt werden Dokumente im Auditordner,
+deren Name „Assets“, „Betriebsst…“ oder „27019“ enthält (anpassbar über `bnetza_dokumente` in der Konfiguration).
+
+- Je Dokument ein Ablagefeld für alte Dokumente (.docx; .doc/.rtf/.odt werden mit LibreOffice oder macOS-`textutil`
+  in eine Lesekopie umgewandelt). Die alten Dateien liegen unter `<Datenordner>/bnetza/<Audit>/` und bleiben unverändert.
+- **Prüfen** spielt die Übertragung durch, ohne zu schreiben, und zeigt Hinweise (z. B. „Stand“ älter als 12 Monate,
+  geänderte Jahreszahlen, Spalte des aktuellen Audits, nicht zuordenbare Zeilen).
+- **In neues Dokument übertragen** sichert das neue Dokument (`.auditmanager/sicherungen/…`) und überträgt:
+  Tabellen über ihre Kopfzeilen; beschriftete Zeilen (Abschnitte, Kapitel) als Anker; alte Datenzeilen in die leeren
+  Zeilen des passenden Abschnitts (fehlende Zeilen werden ergänzt); Bilder; Platzhalter „… hier einfügen“ werden ersetzt.
+  Texte der neuen Vorlage bleiben immer erhalten (Abweichungen stehen im Bericht). Bearbeitung: Datum = heute,
+  Bearbeiter = Auditleiter. Bewertungen (Spalte „B*“ der 27019-Liste) nur auf Wunsch.
