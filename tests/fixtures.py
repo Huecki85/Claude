@@ -251,3 +251,15 @@ def teilnehmerliste(path: Path):
     doc.add_paragraph("")
     doc.add_table(rows=1, cols=4)
     doc.save(path)
+
+
+def unabhaengigkeit(path: Path):
+    """Wie A00F202: oben unbenannte Datumsfelder, darunter Namensfelder Auditteam<n>."""
+    doc = Document()
+    doc.add_paragraph("Unabhängigkeitsbestätigung (Testvorlage)")
+    t = doc.add_table(rows=2, cols=2)
+    _cell_runs(t.cell(0, 0), _formtext("", "", "date", "yyyy-MM-dd"))
+    _cell_runs(t.cell(0, 1), _formtext("", "", "date", "yyyy-MM-dd"))
+    _cell_runs(t.cell(1, 0), _formtext("Auditteam2"))
+    _cell_runs(t.cell(1, 1), _formtext("Auditteam3"))
+    doc.save(path)

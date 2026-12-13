@@ -361,6 +361,15 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
             d["stammfeld"] = og[n][0]
         elif q == "abgeleitet":
             d["stammfeld"] = derived[n]
+            if re.fullmatch(r"Auditteam\d+", n) and derived[n] in fmap:  # Name unter der Unterschriftslinie
+                d["label"] = "Name: " + fmap[derived[n]].get("label", n)
+        if n == "Datum" and any(x["name"] == "Auditteam1" for x in fl):
+            d["label"] = "Datum Unterschrift – " + fmap.get("Auditleiter", {}).get("label", "Auditteamleiter")
+        m_dat = re.fullmatch(r"DatumAuditteam(\d+)", n)
+        if m_dat:
+            src = derived.get(f"Auditteam{m_dat.group(1)}")
+            d["label"] = "Datum Unterschrift – " + (fmap[src].get("label", src) if src in fmap else f"Auditteam {m_dat.group(1)}")
+            d["typ"] = "datum"
         if idx and stds.get(idx) and stds[idx] not in d["label"]:
             d["label"] = f"{d['label']} – {stds[idx]}"
         v = vals.get(n, {}).get("wert", "")

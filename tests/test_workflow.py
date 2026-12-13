@@ -1132,6 +1132,17 @@ Audit spätestens am: 19.08.2027
                           zwei["StandortDauer2_2"], zwei["StandortPersonen_2"]), ("16,00", "12,00", "6,50", "6,50", "0,00", "4"))
         self.assertEqual((zwei["SumTage1"], zwei["Dauer_Stufe1"], zwei["DauerVorOrt"], zwei["DauerGesamt"]), ("24,50", "6,00", "22,50", "36,00"))
 
+    def test_35_unabhaengigkeit_namen_und_datumsfelder(self):
+        src = Path(tempfile.mkdtemp()) / "a202.docx"
+        # synthetische Vorlage: Tabelle mit unbenannten Datumsfeldern oben und Auditteam-Namensfeldern unten
+        fixtures.unabhaengigkeit(src)
+        wd = wordsync.WordDoc(src)
+        from app import teamfelder
+        self.assertTrue(teamfelder.datumsfelder_benennen(wd))
+        self.assertIn("DatumAuditteam2", wd.formfields)
+        self.assertIn("DatumAuditteam3", wd.formfields)
+        self.assertEqual(config.load()["abgeleitete_felder"]["Auditteam2"], "Auditor1")
+
 
 if __name__ == "__main__":
     unittest.main()

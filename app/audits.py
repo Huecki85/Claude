@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync
+from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "5"
+SYNC_VERSION = "6"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1280,6 +1280,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             m_ = standorte.zeilen_anpassen(wd, max(1, len(st_liste)), c)
             if m_:
                 struktur.append(m_)
+        m_ = teamfelder.datumsfelder_benennen(wd)
+        if m_:
+            struktur.append(m_)
         n_karten = standorte.karten_ergaenzen(wd, len(standorte.weitere(a["stammdaten"])))
         if n_karten:
             struktur.append(f"{n_karten} Karteikarte(n) für Standorte ergänzt")

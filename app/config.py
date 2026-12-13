@@ -50,7 +50,7 @@ EDITABLE_KEYS = {
 }
 
 
-_ZUSAMMENFUEHREN = {"ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen"}
+_ZUSAMMENFUEHREN = {"ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
 
 
 def load() -> dict:
