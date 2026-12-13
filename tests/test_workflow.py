@@ -409,6 +409,12 @@ class Ablauf(unittest.TestCase):
         self.assertIn("A00F241 - NK Management.docx", fs)
         with self.assertRaises(audits.Fehler):
             dokfelder.ansicht("anderes-audit", did)
+        # Vorschau zeigt die Felder mit ihren Namen und aktuellen Werten
+        h = server.get_preview(None, {}, {}, aid, str(did))["html"]
+        self.assertIn('data-n="Sachverhalt"', h)
+        self.assertIn("in Word geändert", h)
+        with self.assertRaises(audits.Fehler):
+            server.get_preview(None, {}, {}, "anderes-audit", str(did))
 
 
 if __name__ == "__main__":

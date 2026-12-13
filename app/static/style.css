@@ -98,3 +98,22 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .feld.unausgefuellt input:not([type=checkbox]), .feld.unausgefuellt select, .feld.unausgefuellt textarea { border-color: var(--gelb); background: var(--gelb-hell); }
 details.card summary { cursor: pointer; }
 details.card[open] summary { margin-bottom: 12px; }
+
+/* Dokumentvorschau */
+.dok-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.dok-split.ohne { grid-template-columns: minmax(0, 1fr); }
+.dok-split.ohne .vorschau-rahmen { display: none; }
+.dok-split .grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.vorschau-rahmen { position: sticky; top: 8px; background: #e9ecef; border: 1px solid var(--rand); border-radius: var(--radius); padding: 8px; }
+.vorschau-titel { font-size: 13px; font-weight: 600; margin: 0 4px 6px; }
+.vorschau { height: calc(100vh - 90px); overflow: auto; background: #fff; padding: 22px 26px; box-shadow: 0 1px 4px rgba(0,0,0,.15);
+  font-family: Arial, Helvetica, sans-serif; font-size: 8.5pt; color: #111; line-height: 1.3; }
+.vorschau table { border-collapse: collapse; width: 100%; margin: 3px 0; }
+.vorschau td { border: 1px solid #b8bec6; padding: 2px 4px; vertical-align: top; }
+.vorschau p { margin: 1px 0; }
+.vorschau p.h { font-weight: 700; font-size: 10pt; margin-top: 6px; }
+.vorschau .vs-kopf { color: #555; border-bottom: 1px dashed #aaa; padding-bottom: 6px; margin-bottom: 10px; }
+.vorschau .ff { background: #e6f0ff; border-bottom: 1px solid #5b8bd9; cursor: pointer; border-radius: 2px; }
+.vorschau .ff.leer { background: #fff1bf; border-bottom-color: #d9a400; padding: 0 6px; }
+.vorschau .ff.aktiv { outline: 2px solid #e8590c; background: #ffe3cc; }
+@media (max-width: 1100px) { .dok-split { grid-template-columns: minmax(0, 1fr); } .vorschau-rahmen { position: static; } .vorschau { height: 60vh; } }

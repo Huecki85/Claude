@@ -85,7 +85,7 @@ def _label_for(anchor, name: str, status: str | None, end=None, checkbox=False) 
     if p is not None:
         if checkbox and end is not None:
             after = _clean(_after(p, end))
-            if _sinnvoll(after):
+            if re.search(r"[A-Za-zÄÖÜäöüß]", after):
                 return after
         before = _plain(p, stop=anchor)
         # nur das letzte Stück vor dem Feld (bei mehreren Feldern in einem Absatz)
@@ -117,6 +117,18 @@ def _label_for(anchor, name: str, status: str | None, end=None, checkbox=False) 
     if status:
         return _clean(status)
     return name
+
+
+def _zeilenkopf(anchor) -> str:
+    """Text der ersten Zelle der Tabellenzeile (Frage zu Ja/Nein-Kästchen)."""
+    tc = _ancestor(anchor, "w:tc")
+    if tc is None:
+        return ""
+    first = next((c for c in tc.getparent() if c.tag == W("w:tc")), None)
+    if first is None or first is tc:
+        return ""
+    t = _clean(_plain(first))
+    return t if _sinnvoll(t) else ""
 
 
 def _section_for(anchor, body) -> str:
@@ -195,7 +207,7 @@ def felder(path: Path) -> list[dict]:
                 d["maxlaenge"] = maxlen
         d["label"] = _label_for(ff.begin_run, name, status, ff.end_run, kind == "checkbox")
         if kind == "checkbox" and len(d["label"]) <= 25:
-            ctx = _label_for(ff.begin_run, name, None)
+            ctx = _zeilenkopf(ff.begin_run) or _label_for(ff.begin_run, name, None)
             if ctx and ctx != d["label"] and ctx != name:
                 d["label"] = f"{ctx}: {d['label']}"
         d["abschnitt"] = _section_for(ff.begin_run, body)

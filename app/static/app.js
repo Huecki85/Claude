@@ -261,7 +261,41 @@ async function tabDokument(t, did) {
   let v;
   try { v = await api("GET", `/api/audits/${a.id}/dokumente/${did}/felder`); }
   catch (e) { t.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
-  const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1" };
+  const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1",
+    vorschau: localStorage.getItem("vorschauAus") !== "1" };
+  t.innerHTML = `<div id="dok-kopf"></div><div class="dok-split ${opt.vorschau ? "" : "ohne"}"><div id="dok-felder"></div>
+    <div class="vorschau-rahmen"><div class="vorschau-titel">Vorschau <span class="muted klein">– Klick auf ein Feld springt zur Eingabe</span></div>
+    <div id="dok-vorschau" class="vorschau"><div class="muted">Vorschau wird erstellt …</div></div></div></div>`;
+  const vs = $("#dok-vorschau");
+  const markiere = (n, scroll) => {
+    $$(".ff.aktiv", vs).forEach(x => x.classList.remove("aktiv"));
+    const hits = $$(`.ff[data-n="${CSS.escape(n)}"]`, vs);
+    hits.forEach(x => x.classList.add("aktiv"));
+    if (scroll && hits[0] && opt.vorschau) {
+      const top = hits[0].getBoundingClientRect().top - vs.getBoundingClientRect().top + vs.scrollTop;
+      vs.scrollTo({ top: top - vs.clientHeight / 3, behavior: "smooth" });
+    }
+  };
+  let aktivFeld = null;
+  const ladeVorschau = async () => {
+    if (!opt.vorschau) return;
+    try {
+      const r = await api("GET", `/api/audits/${a.id}/dokumente/${did}/vorschau`);
+      const st = vs.scrollTop;
+      vs.innerHTML = r.html;
+      vs.scrollTop = st;
+      if (aktivFeld) markiere(aktivFeld, false);
+    } catch (e) { vs.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+  };
+  vs.onclick = e => {
+    const sp = e.target.closest(".ff");
+    if (!sp) return;
+    const el = $(`#dok-felder [data-n="${CSS.escape(sp.dataset.n)}"]`);
+    if (!el) return toast("Dieses Feld ist links gerade ausgeblendet (Filter „nur leere Felder“ oder anderer Standard).");
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.focus();
+    markiere(sp.dataset.n, false);
+  };
   const zeichne = () => {
     const pz = prozent(v.gefuellt, v.gesamt);
     const sichtbar = v.felder.filter(f => (opt.alle || f.relevant) && (!opt.nurLeer || f.leer));
@@ -272,8 +306,9 @@ async function tabDokument(t, did) {
       g.felder.push(f);
     }
     const scroll = window.scrollY;
-    t.innerHTML = `<div class="card">
+    $("#dok-kopf").innerHTML = `<div class="card">
         <div class="row"><h3 style="margin:0">${esc(kurzName(v.datei))}</h3><span class="spacer"></span>
+          <label class="row klein" style="gap:6px"><input type="checkbox" id="opt-vorschau" ${opt.vorschau ? "checked" : ""}> Vorschau anzeigen</label>
           <button class="ghost" id="dok-oeffnen">In Word öffnen</button></div>
         <div class="fuell"><div class="fuell-balken"><div style="width:${pz}%"></div></div>
           <b>${v.gefuellt} von ${v.gesamt}</b> Feldern ausgefüllt (${pz} %)${v.gefuellt < v.gesamt ? ` · <a href="#" id="naechstes-leer">zum nächsten leeren Feld</a>` : " ✓"}</div>
@@ -282,47 +317,59 @@ async function tabDokument(t, did) {
           <label class="row" style="gap:6px"><input type="checkbox" id="opt-alle" ${opt.alle ? "checked" : ""}> auch Felder nicht gewählter Standards</label>
           <span class="muted">Kontrollkästchen zählen nicht zum Füllstand. Änderungen werden sofort ins Dokument geschrieben (mit Sicherung).</span></div>
         ${v.status && v.status !== "aktuell" ? `<div class="muted klein" style="margin-top:6px">Stand: ${esc(v.status)} – ${esc(v.meldung || "")}</div>` : ""}
-      </div>
-      ${gruppen.length ? gruppen.map(g => {
+      </div>`;
+    $("#dok-felder").innerHTML = gruppen.length ? gruppen.map(g => {
         const leer = g.felder.filter(f => f.leer).length;
         const nurBerechnet = g.felder.every(f => f.quelle === "feststellungen");
         const inner = `<div class="grid">${g.felder.map(dokFeldHtml).join("")}</div>`;
         const kopf = `${esc(g.name)} ${leer ? `<span class="badge warn">${leer} leer</span>` : `<span class="badge ok">vollständig</span>`}`;
         return nurBerechnet ? `<details class="card"><summary><b>${kopf}</b> <span class="muted klein">(aus Feststellungen)</span></summary>${inner}</details>`
           : `<div class="card"><h3 style="margin-top:0">${kopf}</h3>${inner}</div>`;
-      }).join("") : `<div class="card leer">${opt.nurLeer ? "Alle Felder sind ausgefüllt." : "Dieses Dokument enthält keine ausfüllbaren Felder."}</div>`}`;
+      }).join("") : `<div class="card leer">${opt.nurLeer ? "Alle Felder sind ausgefüllt." : "Dieses Dokument enthält keine ausfüllbaren Felder."}</div>`;
     window.scrollTo(0, scroll);
     $("#opt-leer").onchange = e => { opt.nurLeer = e.target.checked; localStorage.setItem("nurLeer", opt.nurLeer ? "1" : "0"); zeichne(); };
     $("#opt-alle").onchange = e => { opt.alle = e.target.checked; localStorage.setItem("alleStandards", opt.alle ? "1" : "0"); zeichne(); };
+    $("#opt-vorschau").onchange = e => {
+      opt.vorschau = e.target.checked; localStorage.setItem("vorschauAus", opt.vorschau ? "0" : "1");
+      $(".dok-split", t).classList.toggle("ohne", !opt.vorschau);
+      ladeVorschau();
+    };
     $("#dok-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
     if ($("#naechstes-leer")) $("#naechstes-leer").onclick = e => {
       e.preventDefault();
       const el = $(".feld.unausgefuellt input, .feld.unausgefuellt select, .feld.unausgefuellt textarea", t);
       if (el) { el.scrollIntoView({ block: "center" }); el.focus(); } else toast("Leere Felder sind ausgeblendet oder gehören zu nicht gewählten Standards.");
     };
-    $$("[data-n]", t).forEach(el => el.onchange = async () => {
-      let wert = el.type === "checkbox" ? el.checked : el.value;
-      if (el.dataset.datum) {
-        const iso = isoAusDe(el.value);
-        if (iso === null) return toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ.`, true, 6000);
-        wert = iso;
-      }
-      if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
-      const alt = v.felder.find(f => f.name === el.dataset.n);
-      if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
-      try {
-        const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [el.dataset.n]: wert } });
-        v = r.ansicht;
-        const s_ = r.sync;
-        if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
-        else toast("Gespeichert und ins Dokument geschrieben.");
-        zeichne();
-        ladeDokReiter();
-        if (r.auswirkung) { S.audit = await api("GET", `/api/audits/${a.id}`); zeigeAuswirkung(r.auswirkung); }
-      } catch (e) { toast(e.message, true, 6000); }
+    $$("#dok-felder [data-n]").forEach(el => {
+      el.onfocus = () => { aktivFeld = el.dataset.n; markiere(aktivFeld, true); };
+      el.onchange = async () => {
+        let wert = el.type === "checkbox" ? el.checked : el.value;
+        if (el.dataset.datum) {
+          const iso = isoAusDe(el.value);
+          if (iso === null) return toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ.`, true, 6000);
+          wert = iso;
+        }
+        if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
+        const alt = v.felder.find(f => f.name === el.dataset.n);
+        if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
+        try {
+          const r = await api("PUT", `/api/audits/${a.id}/dokumente/${did}/felder`, { werte: { [el.dataset.n]: wert } });
+          v = r.ansicht;
+          const s_ = r.sync;
+          if (s_ && s_.status && s_.status.startsWith("wartet")) toast("Dokument ist in Word geöffnet – wird nach dem Schließen geschrieben.", false, 5000);
+          else toast("Gespeichert und ins Dokument geschrieben.");
+          const fokus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.n : null;
+          zeichne();
+          if (fokus) { const f2 = $(`#dok-felder [data-n="${CSS.escape(fokus)}"]`); if (f2) f2.focus({ preventScroll: true }); }
+          ladeVorschau();
+          ladeDokReiter();
+          if (r.auswirkung) { S.audit = await api("GET", `/api/audits/${a.id}`); zeigeAuswirkung(r.auswirkung); }
+        } catch (e) { toast(e.message, true, 6000); }
+      };
     });
   };
   zeichne();
+  ladeVorschau();
 }
 
 /* ---------------------------------------------------------------- Stammdatenblatt */

@@ -66,6 +66,10 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    sofort ins Dokument geschrieben (mit Sicherung; ist es in Word geöffnet, danach). Felder nicht gewählter
    Standards (z. B. Standard 3/4) sind ausgeblendet und zählen nicht mit; Kontrollkästchen zählen nicht
    zum Füllstand. Die Beschriftung kommt aus dem Text neben dem Feld im Formular.
+   Rechts daneben zeigt eine **Vorschau** das Dokument mit allen Feldern (leere gelb). Klick auf ein Feld in
+   der Vorschau springt zur Eingabe, ein Klick in eine Eingabe markiert die Stelle in der Vorschau. Nach jeder
+   Eingabe wird die Vorschau neu aus der Word-Datei erzeugt. Sie ist vereinfacht (keine Bilder, Seitenumbrüche
+   und exakten Abstände) – das Original zeigt „In Word öffnen“.
 8. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
    Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, extract, report
+from . import audits, bericht, config, db, dokfelder, extract, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme"}
@@ -247,6 +247,19 @@ def get_fill(h, body, q, aid):
 @route("GET", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
 def get_doc_fields(h, body, q, aid, did):
     return dokfelder.ansicht(aid, int(did))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/vorschau")
+def get_preview(h, body, q, aid, did):
+    a = audits.get_audit(aid)
+    r = db.conn().execute("SELECT rel_path FROM documents WHERE id=? AND audit_id=?", (int(did), aid)).fetchone()
+    folder = audits.audit_folder(a)
+    if not r or not folder:
+        raise audits.Fehler("Dokument nicht gefunden.", 404)
+    p = folder / r["rel_path"]
+    if not audits.inside(folder, p) or not p.exists() or p.suffix.lower() not in (".docx",):
+        raise audits.Fehler("Für dieses Dokument gibt es keine Vorschau.", 400)
+    return {"html": vorschau.html(p)}
 
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
