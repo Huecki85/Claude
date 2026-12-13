@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, config, db, dokfelder, standorte, wordsync
+from . import bericht, feldberechnung, config, db, dokfelder, standorte, wordsync
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -66,6 +66,23 @@ def audit_year(sd: dict) -> str:
     return str(d.year) if d else str(date.today().year)
 
 
+# Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
+SYNC_VERSION = "2"
+
+
+def daten_ok(sd: dict) -> bool:
+    """Von/Bis gültig (Von ≤ Bis), ebenso die Daten je Standort – dann entfällt der rote Hinweis in A00F200."""
+    paare = [(sd.get("Von"), sd.get("Bis"))]
+    for s_ in standorte.liste(sd):
+        if s_.get("von") or s_.get("bis"):
+            paare.append((s_.get("von") or sd.get("Von"), s_.get("bis") or sd.get("Bis")))
+    for v, b in paare:
+        dv, db_ = wordsync.parse_date(str(v or "")), wordsync.parse_date(str(b or ""))
+        if not dv or not db_ or dv > db_ or dv.year >= 2100 or db_.year <= 2000:
+            return False
+    return True
+
+
 def suggested_name(sd: dict) -> str:
     """Auditname = Name der Organisation."""
     return (sd.get("Organisation") or "").strip()
@@ -84,6 +101,17 @@ def apply_prefill(old: dict, sd: dict) -> list[str]:
                 and str(sd.get(k, "")) != v:
             sd[k] = v
             changed.append(k)
+    # Ausgabestand je Standard vorschlagen (nur wenn leer oder noch der Vorschlag des alten Standards)
+    ausg = {k: v for k, v in cfg().get("standard_ausgaben", {}).items() if not k.startswith("_")}
+    for i in range(1, 5):
+        tgt = f"Stand{i}"
+        if tgt not in fmap:
+            continue
+        neu, alt = ausg.get(sd.get(f"Standard{i}") or "", ""), ausg.get(old.get(f"Standard{i}") or "", "")
+        cur = str(sd.get(tgt) or "")
+        if neu and cur != neu and (is_empty(fmap[tgt], cur) or (alt and cur == alt)):
+            sd[tgt] = neu
+            changed.append(tgt)
     name = suggested_name(sd)
     if sd.get("Auditname", "") != name:
         sd["Auditname"] = name
@@ -842,7 +870,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             return finish("nicht verwaltet", r["sync_message"])
         mtime = path.stat().st_mtime
         stamp = (stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
-                 + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")))
+                 + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")) + SYNC_VERSION)
         open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
                                          (doc_id,)).fetchone()[0]
         locked = wordsync.lock_file(path)
@@ -982,10 +1010,10 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             msg = ("In Word geöffnet – Aktualisierung folgt, sobald das Dokument geschlossen ist "
                    f"({len(to_write) + len(dv_changes)} Änderung(en) ausstehend).")
             return finish("wartet (in Word geöffnet)", msg, last_written=db.j(lw))
+        # Änderungen zunächst im Speicher anwenden, danach berechnete Felder (REF/IF/Formeln) neu rechnen
+        calc = 0
+        warn = False
         if needs_write:
-            if not initial:
-                b = wordsync.backup_file(path, folder / MANAGED_DIR / "sicherungen", r["rel_path"])
-                res["sicherung"] = b.relative_to(folder).as_posix()
             if need_header:
                 h = wd.ensure_standard_header(Path(r["rel_path"]).stem)
                 if h:
@@ -1000,14 +1028,23 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 bericht.schreibe_tabelle(tbl, start, rows)
             for key, (tbl, werte_) in karten_write.items():
                 standorte.karte_schreiben(tbl, werte_)
-            if to_write:
-                wd.refresh_refs()
+        if not locked:
+            calc = wd.refresh_refs() + feldberechnung.aktualisieren(wd)
+            warn = feldberechnung.datumswarnung(wd, daten_ok(a["stammdaten"]))
+        if needs_write or calc or warn:
+            if not initial:
+                b = wordsync.backup_file(path, folder / MANAGED_DIR / "sicherungen", r["rel_path"])
+                res["sicherung"] = b.relative_to(folder).as_posix()
             if converted:
                 res["aenderungen"].append(f"{converted} Platzhalter in Felder umgewandelt")
             try:
                 wd.save(expected_mtime=mtime)
             except Exception as e:
                 return finish("Fehler", str(e))
+            if calc:
+                res["aenderungen"].append(f"{calc} berechnete(s) Feld(er) aktualisiert (z. B. Standards in Tabellenköpfen)")
+            if warn:
+                res["aenderungen"].append("Hinweis zu Von/Bis " + ("ausgeblendet" if daten_ok(a["stammdaten"]) else "eingeblendet"))
             for k, v in to_write.items():
                 lw[k] = v
             for key, (tbl, werte_) in karten_write.items():

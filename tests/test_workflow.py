@@ -33,6 +33,7 @@ def setUpModule():
     fixtures.auditbericht(tpl / "A00F207 - Auditbericht-2.docx")
     fixtures.nk_formular(tpl / "A00F241 - NK Management.docx")
     fixtures.standortdokument(tpl / "Standorte.docx")
+    fixtures.berechnete_felder(tpl / "Berechnet.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
     db.init()
@@ -464,6 +465,43 @@ class Ablauf(unittest.TestCase):
         with self.assertRaises(audits.Fehler):
             dokfelder.speichern(aid, did, {"Standort_2": "anders"})
         self.assertTrue(list((docpath(aid, ".auditmanager") / "sicherungen").rglob("Standorte.docx")))
+
+
+    def test_19_berechnete_felder_und_datumshinweis(self):
+        from app import feldberechnung
+        aid = new_confirmed(("Berechnet.docx",))
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Stand1"], "2015")  # Ausgabestand vorgeschlagen
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "Berechnet.docx")
+
+        def lesen():
+            wd = wordsync.WordDoc(p)
+            out = []
+            for _, root in wordsync._parts(wd.doc):
+                out += [feldberechnung._anzeige(n) for n in feldberechnung._baum(root) if n.simple is None]
+            runs = feldberechnung._bookmark_runs(wd.doc.element.body, "DateWarning")
+            versteckt = all(r.find(wordsync.W("w:rPr")).find(wordsync.W("w:vanish")) is not None for r in runs)
+            return out, versteckt
+        anz, versteckt = lesen()
+        self.assertIn("ISO 9001 : 2015", anz)
+        self.assertIn("0", anz)
+        self.assertTrue(versteckt)
+        # Bis vor Von -> Hinweis wieder sichtbar; danach wieder korrigieren
+        audits.update_stammdaten(aid, {"Bis": "2027-02-01"})
+        audits.sync_all(aid)
+        self.assertFalse(lesen()[1])
+        audits.update_stammdaten(aid, {"Bis": "2027-02-11", "Standard1": "ISO 14001"})
+        audits.sync_all(aid)
+        anz, versteckt = lesen()
+        self.assertIn("ISO 14001 : 2015", anz)
+        self.assertTrue(versteckt)
+        self.assertEqual(audits.list_pending(aid), [])
+        # Ohne Änderung kein erneutes Schreiben
+        did = [d["id"] for d in audits.list_documents(aid) if d["rel_path"] == "Berechnet.docx"][0]
+        m = p.stat().st_mtime
+        r = audits.sync_document(aid, did, force=True)
+        self.assertEqual(r.get("aenderungen"), [])
+        self.assertEqual(p.stat().st_mtime, m)
 
 
 if __name__ == "__main__":

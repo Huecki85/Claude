@@ -167,3 +167,35 @@ def standortdokument(path: Path):
         k.cell(0, 1).text = str(nr)
         doc.add_paragraph()
     doc.save(path)
+
+
+def _complex(instr_parts, shown):
+    """Verschachteltes Word-Feld: instr_parts = Text oder fertige XML-Elemente (z. B. fldSimple)."""
+    rs = [f'<w:r {W}><w:fldChar w:fldCharType="begin"/></w:r>']
+    for p in instr_parts:
+        rs.append(p if p.startswith("<") else f'<w:r {W}><w:instrText xml:space="preserve">{p}</w:instrText></w:r>')
+    rs += [f'<w:r {W}><w:fldChar w:fldCharType="separate"/></w:r>',
+           f'<w:r {W}><w:t xml:space="preserve">{shown}</w:t></w:r>',
+           f'<w:r {W}><w:fldChar w:fldCharType="end"/></w:r>']
+    return rs
+
+
+def _simple_ref(name, shown="---"):
+    return f'<w:fldSimple {W} w:instr=" REF {name} \\* MERGEFORMAT "><w:r><w:t>{shown}</w:t></w:r></w:fldSimple>'
+
+
+def berechnete_felder(path: Path):
+    """Wie A00F200/A00F207: IF/REF-Felder mit Standards, Formel, roter Von/Bis-Hinweis (Textmarke DateWarning)."""
+    doc = Document()
+    _para(doc, "Standard", _dropdown("Standard1", ["---", "ISO 9001", "ISO 14001", "Sonstiges"]) + _formtext("Stand1"))
+    _para(doc, "Von", _formtext("Von", "2100-12-31", "date", "yyyy-MM-dd") + _formtext("Bis", "2000-01-01", "date", "yyyy-MM-dd"))
+    _para(doc, "NC", _formtext("nNCA1", "0", "number") + _formtext("nNCA2", "0", "number"))
+    # IF {REF Standard1}="Sonstiges" {REF Stand1} "{REF Standard1} : {REF Stand1}"
+    _para(doc, "Kopf", _complex([" IF ", _simple_ref("Standard1"), '="Sonstiges" ', _simple_ref("Stand1"), ' "',
+                                  _simple_ref("Standard1"), " : ", _simple_ref("Stand1"), '" \\* MERGEFORMAT '], "--- : ---"))
+    _para(doc, "Summe", _complex([" =nNCA1+nNCA2 \\# \"#.##0\" "], "   0"))
+    p = doc.add_paragraph()
+    p._p.append(parse_xml(f'<w:bookmarkStart {W} w:id="900" w:name="DateWarning"/>'))
+    p._p.append(parse_xml(f'<w:r {W}><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>ACHTUNG! Fehler bei Von/Bis</w:t></w:r>'))
+    p._p.append(parse_xml(f'<w:bookmarkEnd {W} w:id="900"/>'))
+    doc.save(path)

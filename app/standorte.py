@@ -61,7 +61,11 @@ def feldwerte(sd: dict, c: dict) -> dict:
     """Werte der Standort-Felder in den Dokumenten (Zeilen 1..n, Liste, Anzahl)."""
     st = liste(sd)
     if not st:
-        return {}
+        # Ohne Standortliste: nur die Organisation selbst (statt „### Undefined“ aus der Vorlage)
+        if sd.get("Standort"):
+            return {"Standortliste": sd["Standort"]}
+        org = {"name": sd.get("Organisation"), "strasse": sd.get("Strasse"), "plz": sd.get("PLZ"), "ort": sd.get("Ort")}
+        return {"Standortliste": anzeige(org)} if org["name"] else {}
     zc = zeilen_cfg(c)
     vals = {"Standortliste": "; ".join(anzeige(s) for s in st), "nSites": str(len(st))}
     for i, s in enumerate(st, 1):

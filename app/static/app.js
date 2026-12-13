@@ -89,7 +89,7 @@ async function route() {
       S.audit = await api("GET", `/api/audits/${h[1]}`);
     } catch (e) { toast(e.message, true); location.hash = "#/"; return; }
     localStorage.setItem("letztesAudit", S.audit.id);
-    S.tab = h[2] || (S.audit.phase === "angelegt" ? "dokumente" : "stammdaten");
+    S.tab = h[2] || "stammdaten";
     zeigeAktiv();
     renderAudit();
     if (S.audit.phase === "angelegt") startSync();
@@ -170,11 +170,20 @@ async function renderUebersicht(filter = {}) {
 }
 
 /* ================================================================ Auditansicht */
+// Reiterleiste: Stammdatenblatt, dann je Dokument ein Reiter, dann Feststellungen und Verwaltung.
+// Ansprechpartner, Notizen, Checkliste, Nachweise, Maßnahmen, Bericht und Protokoll haben keinen eigenen
+// Reiter mehr (Daten bleiben erhalten; das Änderungsprotokoll ist über „Dokumente verwalten“ erreichbar).
 const TABS = [
-  ["stammdaten", "Stammdatenblatt"], ["dokumente", "Dokumente & Synchronisierung"], ["kontakt", "Ansprechpartner"],
-  ["notiz", "Notizen & Protokolle"], ["pruefbereich", "Prüfbereiche & Checkliste"], ["nachweis", "Nachweise"],
-  ["feststellung", "Feststellungen"], ["massnahme", "Maßnahmen"], ["ergebnis", "Ergebnis & Bericht"], ["protokoll", "Änderungsprotokoll"],
+  ["stammdaten", "Stammdatenblatt"], ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
+
+function reiterHtml(liste) {
+  const a = S.audit;
+  return liste.map(([k, l]) => {
+    const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App prüfen">${a.offene_pruefungen}</span>` : "";
+    return `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}${k === "dokumente" ? " verwaltung" : ""}">${l}${badge}</a>`;
+  }).join("");
+}
 
 function renderAudit() {
   const a = S.audit;
@@ -189,12 +198,7 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs">${TABS.map(([k, l]) => {
-      const dis = k === "dokumente" && !angelegt;
-      const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err">${a.offene_pruefungen}</span>` : "";
-      return dis ? "" : `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}">${l}${badge}</a>`;
-    }).join("")}</nav>
-    ${angelegt ? `<nav class="tabs doktabs" id="doktabs"><span class="muted klein">Dokumente werden geladen …</span></nav>` : ""}
+    <nav class="tabs" id="reiter">${reiterHtml(TABS.slice(0, 1))}${angelegt ? `<span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span>` : ""}${reiterHtml(TABS.slice(1).filter(([k]) => angelegt || k !== "dokumente"))}</nav>
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
@@ -207,6 +211,7 @@ function renderAudit() {
 
 /* ---------------------------------------------------------------- Dokument-Reiter */
 const kurzName = d => d.replace(/\.docx$/i, "").replace(/^.*\//, "");
+const reiterName = d => { const k = kurzName(d), m = k.match(/^(\S+)\s+-\s+(.+)$/); return m ? m[2] : k; };
 const prozent = (g, t) => t ? Math.round(100 * g / t) : 100;
 
 async function ladeDokReiter() {
@@ -215,10 +220,10 @@ async function ladeDokReiter() {
   try { liste = await api("GET", `/api/audits/${a.id}/fuellstand`); } catch (e) { return; }
   const nav = $("#doktabs");
   if (!nav || !S.audit || S.audit.id !== a.id) return;
-  nav.innerHTML = `<span class="doktabs-titel">Dokumente:</span>` + (liste.length ? liste.map(d => {
+  nav.innerHTML = (liste.length ? liste.map(d => {
     const pz = prozent(d.gefuellt, d.gesamt);
     return `<a href="#/audit/${a.id}/dok-${d.id}" class="${S.tab === "dok-" + d.id ? "aktiv" : ""}" title="${esc(d.datei)}: ${d.gefuellt} von ${d.gesamt} Feldern ausgefüllt">
-      ${esc(kurzName(d.datei))}<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`;
+      ${esc(reiterName(d.datei))}<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`;
   }).join("") : `<span class="muted klein">Keine bearbeitbaren Word-Dokumente im Auditordner.</span>`);
 }
 
@@ -765,6 +770,7 @@ async function tabDokumente(t) {
   const origin = { vorlage: "aus Vorlage", extern: "im Ordner abgelegt", nachweis: "Nachweis", arbeitsfassung: "Arbeitsfassung", bericht: "Auditdokumentation", "nk-formular": "NK-Formular" };
   t.innerHTML = `
     <div class="card"><div class="row"><div>Auditordner: <span class="pfad">${esc(d.ordner)}</span></div><span class="spacer"></span>
+      <a href="#/audit/${a.id}/protokoll" class="klein">Änderungsprotokoll</a>
       <button class="sekundaer" id="ordner">Im Finder öffnen</button><button id="sync">Jetzt synchronisieren</button></div></div>
     ${d.pruefungen.length ? `<h2>Abweichungen zwischen Word und App prüfen (${d.pruefungen.length})</h2>
     <div class="card"><p class="muted klein">Diese Werte wurden in Word geändert oder gleichzeitig in App und Word verändert. Nichts wurde überschrieben.

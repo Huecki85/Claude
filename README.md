@@ -52,13 +52,15 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
 5. **Audit anlegen** – erst jetzt entsteht `<Audit-Ablage>/<Organisation>/<Jahr>_<Auditname>/`
    (bei Namensgleichheit mit eindeutigem Zusatz „(2)“) und nur die angekreuzten Dokumente werden kopiert
    und befüllt. Die Vorlagen bleiben unverändert; vorhandene Dateien werden nie überschrieben.
-6. **Dokumentieren** – Ansprechpartner, Notizen/Gesprächsprotokolle, Prüfbereiche & Checkliste,
-   Nachweise, Feststellungen (Einstufung, Kriterium, Sachverhalt, Nachweis), Maßnahmen (Verantwortliche,
-   Fristen). Feststellungen und Maßnahmen fließen **sofort** in die Dokumente des Auditordners
-   (siehe „Feststellungen im Auditbericht“). „Ergebnis & Bericht“ erzeugt zusätzlich eine
-   zusammenfassende Auditdokumentation als Word-Datei.
+6. **Reiterleiste** – oben stehen nur Dinge, die in die Auditdokumentation gehören:
+   *Stammdatenblatt*, je Dokument des Auditordners ein Reiter (mit Füllstand), *Feststellungen* und rechts
+   *⚙ Dokumente verwalten* (Synchronisierung, Abweichungen, weitere Dokumente, Link zum Änderungsprotokoll).
+   Die früheren Reiter Ansprechpartner, Notizen, Prüfbereiche, Nachweise, Maßnahmen und Ergebnis & Bericht
+   sind ausgeblendet; vorhandene Einträge bleiben gespeichert. Feststellungen (Einstufung, Kriterium,
+   Sachverhalt, Nachweis) fließen **sofort** in die Dokumente des Auditordners
+   (siehe „Feststellungen im Auditbericht“).
 7. **Dokument-Reiter** – Nach dem Anlegen hat jedes Word-Dokument des Auditordners einen eigenen Reiter
-   (Leiste „Dokumente:“) mit **allen ausfüllbaren Feldern** dieses Dokuments, gegliedert nach den Abschnitten
+   mit **allen ausfüllbaren Feldern** dieses Dokuments, gegliedert nach den Abschnitten
    des Formulars, und einem Füllstand in Prozent. „nur leere Felder“ und „zum nächsten leeren Feld“ helfen,
    am Ende alles vollständig zu haben. Herkunft je Feld: *Stammdatenblatt* (Änderung gilt für alle
    Dokumente), *vorausgefüllt* (aus dem Stammdatenblatt, Änderung gilt nur für dieses Dokument),
@@ -82,10 +84,23 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    - A00F261: je weiterem Standort (nicht Zentrale) eine Karteikarte; fehlende Karten werden angehängt,
      Karten entfernter Standorte geleert.
    Datum, Personen und Dauer eines Standorts lassen sich auch direkt im Dokument ändern.
-9. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
+9. **Weitere Dokumente** – Reiter „⚙ Dokumente verwalten“ → Liste unten. Bereits übernommene
    Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
+
+## Berechnete Felder (Standards in Tabellenköpfen, Summen)
+
+Die Vorlagen enthalten verschachtelte Word-Felder (`REF`, `IF`, `=Formel`), z. B. „{IF {REF Standard1}=
+"Sonstiges" … "{REF Standard1} : {REF Stand1}"}“ in den Tabellen „Nichtkonformitäten aus dem vorherigen
+Audit“, „Auditdaten an den festgelegten Standorten“ oder im Auditergebnis. Früher hat ein Makro sie
+aktualisiert; jetzt rechnet die App sie bei jeder Synchronisierung selbst aus (`app/feldberechnung.py`) und
+setzt das angezeigte Ergebnis – also „ISO 9001 : 2015“ statt „--- : ---“. Nicht gewählte Standards bleiben
+„---“ wie in der Vorlage. Seitenzahlen, Dateiname und Makroschaltflächen bleiben unverändert.
+Der Ausgabestand („Stand“) wird bei Wahl eines Standards vorgeschlagen (Einstellung `standard_ausgaben`,
+änderbar) und überschreibt nie einen selbst eingetragenen Wert.
+Der rote Hinweis „ACHTUNG! Fehler bei Von/Bis …“ (A00F200, Textmarke `DateWarning`) wird ausgeblendet,
+sobald Von/Bis (und die Daten je Standort) gültig sind, und bei Fehlern wieder eingeblendet.
 
 ## Wie die Word-Anbindung funktioniert
 
