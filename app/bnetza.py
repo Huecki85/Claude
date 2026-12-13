@@ -37,7 +37,7 @@ from . import audits, config, db, wordsync
 W = wordsync.W
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 W14_NS = "http://schemas.microsoft.com/office/word/2010/wordml"
-ENDUNGEN = (".docx", ".docm", ".doc", ".dotx", ".rtf", ".odt")
+ENDUNGEN = (".docx", ".docm", ".doc", ".dotx", ".rtf", ".odt", ".pdf")
 KIND = "bnetza_alt"
 
 STANDARD_DOKUMENTE = [
@@ -170,7 +170,7 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
         name = Path(str(f.get("name") or "dokument")).name
         ext = Path(name).suffix.lower()
         if ext not in ENDUNGEN or name.startswith("~$"):
-            abgelehnt.append({"name": name, "grund": "Nur Word-Dokumente (.docx, .doc …)"})
+            abgelehnt.append({"name": name, "grund": "Nur Word- oder PDF-Dokumente"})
             continue
         sub = ordner(audit_id) / uuid.uuid4().hex
         sub.mkdir()
@@ -181,6 +181,13 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
         try:
             if ext in (".docx", ".docm", ".dotx"):
                 d["lesen"] = d["datei"]
+            elif ext == ".pdf":
+                conv_dir = sub / "umgewandelt"
+                conv_dir.mkdir()
+                p, info = _pdf_zu_docx(orig, conv_dir)
+                d["lesen"] = p.relative_to(ordner(audit_id)).as_posix()
+                d["umgewandelt"] = "PDF-Auswertung"
+                d["pdf_info"] = info
             else:
                 conv_dir = sub / "umgewandelt"
                 conv_dir.mkdir()
@@ -230,6 +237,157 @@ def datei_pfad(audit_id: str, iid: int) -> tuple[Path, str]:
     if not str(p).startswith(str(ordner(audit_id).resolve())) or not p.is_file():
         raise Fehler("Datei nicht gefunden.", 404)
     return p, d["name"]
+
+
+# ------------------------------------------------------------------ PDF → Lese-Dokument
+
+def _zeilen_text(t: str | None) -> str:
+    """PDF-Zeilenumbrüche (Layout) zu Fließtext; Aufzählungen bleiben eigene Absätze."""
+    if not t:
+        return ""
+    out = ""
+    for z in t.split("\n"):
+        z = z.strip()
+        if not z:
+            continue
+        if not out:
+            out = z
+        elif re.match(r"^[•\-–▪]\s", z):
+            out += "\n" + z
+        elif out.endswith("-") and z[:1].islower() and not out.endswith(" -"):
+            out = out[:-1] + z
+        elif out.endswith("-") and not out.endswith(" -"):
+            out += z
+        else:
+            out += " " + z
+    return out
+
+
+def _pdf_tabellen(pdf) -> list[dict]:
+    """Tabellen aller Seiten; Kopfzeilen-Tabellen (Seitenkopf) weg, seitenübergreifende Tabellen zusammengefügt."""
+    roh = []
+    for pno, page in enumerate(pdf.pages):
+        h = float(page.height)
+        for t in page.find_tables():
+            x0, top, x1, bottom = t.bbox
+            if bottom < 0.13 * h:  # Seitenkopf
+                continue
+            rows = []
+            for r in t.rows:
+                rows.append([tuple(c) if c else None for c in r.cells])
+            texte = t.extract()
+            roh.append({"seite": pno, "page": page, "top": top, "bottom": bottom, "h": h,
+                        "zellen": rows, "texte": texte, "ncol": max((len(r) for r in rows), default=0)})
+    # auf mehreren Seiten gleich → Kopf-/Fußbereich
+    sig = {}
+    for t in roh:
+        k = repr(t["texte"])
+        sig.setdefault(k, set()).add(t["seite"])
+    roh = [t for t in roh if len(sig[repr(t["texte"])]) < 2]
+    # Seitenumbrüche werden beim Übertragen zusammengeführt (Fortsetzungstabellen, _fortsetzungen)
+    out = [{"ncol": t["ncol"], "teile": [t]} for t in roh]
+    return out
+
+
+def _scheinspalten_entfernen(zeilen):
+    """Zellgrenzen, die nur in einer einzigen Zeile vorkommen (z. B. Schattierungs-Kanten im PDF), zusammenfassen."""
+    if len(zeilen) < 3:
+        return zeilen
+    from collections import Counter
+    haeufig = Counter(round(c[0]) for _, zr in zeilen for c, _ in zr)
+
+    def selten(x):
+        return sum(v for k, v in haeufig.items() if abs(k - x) <= 3) <= 1
+    out = []
+    for teil, zr in zeilen:
+        neu = []
+        for c, t in zr:
+            if neu and selten(c[0]):
+                (pc, pt) = neu[-1]
+                pt, t = pt or "", t or ""
+                fuge = "" if (pt[-1:].isalnum() and t[:1].islower()) else (" " if pt and t else "")
+                neu[-1] = ((pc[0], pc[1], c[2], max(pc[3], c[3])), pt + fuge + t)
+            else:
+                neu.append((c, t))
+        out.append((teil, neu))
+    return out
+
+
+def _pdf_bild(page, bbox) -> bytes | None:
+    x0, top, x1, bottom = bbox
+    for im in page.images:
+        if im["x0"] >= x0 - 2 and im["x1"] <= x1 + 2 and im["top"] >= top - 2 and im["bottom"] <= bottom + 2:
+            if (im["x1"] - im["x0"]) < 15 or (im["bottom"] - im["top"]) < 15:
+                continue
+            try:
+                b = (max(im["x0"], 0), max(im["top"], 0), min(im["x1"], page.width), min(im["bottom"], page.height))
+                pil = page.crop(b).to_image(resolution=200).original
+                bio = io.BytesIO()
+                pil.save(bio, "PNG")
+                return bio.getvalue(), (b[2] - b[0])
+            except Exception:
+                return None
+    return None
+
+
+def _pdf_zu_docx(src: Path, ziel_ordner: Path) -> tuple[Path, dict]:
+    """PDF (z. B. Vorjahresausdruck) → Lese-docx aus den erkannten Tabellen. Nur zum Übertragen gedacht."""
+    import pdfplumber
+    from docx.shared import Pt
+    out = ziel_ordner / (src.stem + ".docx")
+    doc = Document()
+    n_tab = n_bild = 0
+    with pdfplumber.open(str(src)) as pdf:
+        if not any((p.extract_text() or "").strip() for p in pdf.pages[:5]):
+            raise Fehler("Das PDF enthält keinen auslesbaren Text (vermutlich ein Scan). Bitte das Word-Dokument "
+                         "ablegen oder das PDF vorher mit Texterkennung (OCR) speichern.")
+        for tab in _pdf_tabellen(pdf):
+            zeilen = [(teil, [(c, tr[ci] if ci < len(tr) else "") for ci, c in enumerate(zr) if c])
+                      for teil in tab["teile"] for zr, tr in zip(teil["zellen"], teil["texte"])]
+            if not zeilen:
+                continue
+            zeilen = _scheinspalten_entfernen(zeilen)
+            xs = sorted({round(c[0]) for _, zr in zeilen for c, _ in zr})
+            grenzen = []
+            for x in xs:
+                if not grenzen or x - grenzen[-1] > 3:
+                    grenzen.append(x)
+            ncol = max(len(grenzen), 1)
+            rechts = max(c[2] for _, zr in zeilen for c, _ in zr)
+            dt = doc.add_table(rows=0, cols=ncol)
+            dt.style = doc.styles["Table Grid"]
+            for i, gc in enumerate(dt._tbl.tblGrid.findall(W("w:gridCol"))):
+                x1 = grenzen[i + 1] if i + 1 < ncol else rechts
+                gc.set(W("w:w"), str(max(int((x1 - grenzen[i]) * 20), 100)))
+            for teil, zr in zeilen:
+                row = dt.add_row()
+                belegt = set()
+                for c, roh_text in zr:
+                    g0 = min(range(ncol), key=lambda i: abs(grenzen[i] - c[0]))
+                    g1 = g0
+                    while g1 + 1 < ncol and grenzen[g1 + 1] < c[2] - 3:
+                        g1 += 1
+                    if any(g in belegt for g in range(g0, g1 + 1)):
+                        continue
+                    belegt.update(range(g0, g1 + 1))
+                    zelle = row.cells[g0] if g0 == g1 else row.cells[g0].merge(row.cells[g1])
+                    text = _zeilen_text(roh_text)
+                    absaetze = text.split("\n") if text else [""]
+                    zelle.paragraphs[0].text = absaetze[0]
+                    for a in absaetze[1:]:
+                        zelle.add_paragraph(a)
+                    bild = _pdf_bild(teil["page"], c)
+                    if bild:
+                        daten, breite = bild
+                        zelle.paragraphs[-1].add_run().add_picture(io.BytesIO(daten), width=Pt(breite))
+                        n_bild += 1
+            n_tab += 1
+            doc.add_paragraph("")
+    if not n_tab:
+        raise Fehler("Im PDF wurden keine Tabellen erkannt. Bitte das Word-Dokument ablegen.")
+    with open(out, "xb") as fh:
+        doc.save(fh)
+    return out, {"tabellen": n_tab, "bilder": n_bild}
 
 
 # ------------------------------------------------------------------ XML-Hilfen
@@ -454,10 +612,10 @@ def _tabellen_zuordnen(neu_tbls, alt_tbls) -> dict[int, int]:
     sa = [_tabellen_signatur(t) for t in alt_tbls]
     for i, a in enumerate(sn):
         for j, b in enumerate(sa):
-            s = _aehnlich(a, b) - 0.02 * abs(i - j)
+            s = _aehnlich(a, b) - 0.15 * abs(i / max(len(sn), 1) - j / max(len(sa), 1))
             if s >= 0.5:
                 paare.append((s, i, j))
-    paare.sort(reverse=True)
+    paare.sort(key=lambda x: (-round(x[0], 1), x[2], x[1]))  # bei Gleichstand: erste (oberste) alte Tabelle
     zu, benutzt = {}, set()
     for s, i, j in paare:
         if i in zu or j in benutzt:
@@ -465,6 +623,27 @@ def _tabellen_zuordnen(neu_tbls, alt_tbls) -> dict[int, int]:
         zu[i] = j
         benutzt.add(j)
     return zu
+
+
+def _ist_ueberschrift(tr) -> bool:
+    zs = [tc for _, _, tc in _zellen(tr) if _norm(_text(tc))]
+    return len(zs) == 1 and bool(re.match(r"^\d+(\.\d+)*\s+\S", _anzeige(zs[0])))
+
+
+def _fortsetzungen(zu: dict[int, int], alt_tbls) -> dict[int, list[int]]:
+    """Nicht zugeordnete alte Tabellen direkt hinter einer zugeordneten = Fortsetzung über einen Seitenumbruch
+    (typisch bei PDF). Beginnt die Tabelle mit einer nummerierten Überschrift, ist es eine eigene Tabelle."""
+    benutzt = set(zu.values())
+    out = {}
+    for j in sorted(benutzt):
+        k = j + 1
+        while k < len(alt_tbls) and k not in benutzt:
+            rows = [tr for tr in _zeilen(alt_tbls[k]) if not _zeile_leer(tr)]
+            if rows and _ist_ueberschrift(rows[0]):
+                break
+            out.setdefault(j, []).append(k)
+            k += 1
+    return out
 
 
 def _kurz(s: str, n: int = 70) -> str:
@@ -486,18 +665,80 @@ def _ist_platzhalter(t: str) -> bool:
     return "einfügen" in t.lower() or "insert" in t.lower()
 
 
+def _spalten_pos(tr) -> list[float] | None:
+    """Kumulierte relative Spaltenpositionen (0…1) aus tblGrid."""
+    tbl = tr.getparent()
+    grid = tbl.find(W("w:tblGrid")) if tbl is not None else None
+    if grid is None:
+        return None
+    ws = [int(g.get(W("w:w")) or 0) for g in grid.findall(W("w:gridCol"))]
+    if not ws or not sum(ws):
+        return None
+    pos, x = [0.0], 0
+    for w in ws:
+        x += w
+        pos.append(x / sum(ws))
+    return pos
+
+
 def _zellen_paaren(tr_neu, tr_alt):
     zn, za = _zellen(tr_neu), _zellen(tr_alt)
-    nach_g = {g: (span, tc) for g, span, tc in za}
-    if [(g, s) for g, s, _ in zn] == [(g, s) for g, s, _ in za]:
+    if len(zn) == len(za):
         return [(g, tn, ta) for (g, _, tn), (_, _, ta) in zip(zn, za)]
+    pn, pa = _spalten_pos(tr_neu), _spalten_pos(tr_alt)
     paare = []
+    if pn and pa and len(pn) > max(g + s for g, s, _ in zn) and len(pa) > max(g + s for g, s, _ in za):
+        # unterschiedliche Zellaufteilung: über die horizontale Lage zuordnen
+        for g, span, tn in zn:
+            x0, x1 = pn[g], pn[g + span]
+            best, bv = None, 0.0
+            for ga, sa, ta in za:
+                y0, y1 = pa[ga], pa[ga + sa]
+                ov = max(0.0, min(x1, y1) - max(x0, y0)) / max(min(x1 - x0, y1 - y0), 1e-6)
+                if ov > bv:
+                    best, bv = ta, ov
+            if best is not None and bv >= 0.6:
+                paare.append((g, tn, best))
+        return paare
+    nach_g = {g: tc for g, _, tc in za}
     for i, (g, span, tn) in enumerate(zn):
         if g in nach_g:
-            paare.append((g, tn, nach_g[g][1]))
+            paare.append((g, tn, nach_g[g]))
         elif i < len(za):
             paare.append((g, tn, za[i][2]))
     return paare
+
+
+def _woerter(t: str) -> list[str]:
+    return re.findall(r"\w{4,}", (t or "").replace("\u00ad", "").replace("-", "").lower())
+
+
+def _ist_vorlagentext(t: str, ctx) -> bool:
+    """Besteht der Text (fast) nur aus Wörtern der Vorlagentabelle? Dann ist es kein ausgefüllter Inhalt."""
+    k = _ohne_trenner(t)
+    if len(k) >= 14 and k in ctx.get("vorlage_kette", ""):
+        return True
+    w = _woerter(t)
+    if len(w) < 3:
+        return False
+    kette = ctx.get("vorlage_kette", "")
+    return sum(x in kette for x in w) / len(w) >= 0.85
+
+
+def _ohne_trenner(s: str) -> str:
+    return re.sub(r"[\s\-‐\u00ad]+", "", s or "").lower()
+
+
+def _rest_nach_label(alt: str, label: str) -> str:
+    """Text nach dem Vorlagen-Label (Leerraum wird beim Vergleich ignoriert)."""
+    ziel = _norm(label)
+    n = 0
+    for i, ch in enumerate(alt):
+        if not ch.isspace():
+            if n == len(ziel):
+                return alt[i:].strip()
+            n += 1
+    return ""
 
 
 def _zelle_uebernehmen(tn, ta, ctx, ort: str, modus: str) -> None:
@@ -530,6 +771,25 @@ def _zelle_uebernehmen(tn, ta, ctx, ort: str, modus: str) -> None:
         return
     if _norm(t_neu) == _norm(t_alt) and b_neu == b_alt:
         return
+    if ctx.get("pdf") and not b_alt and (_ist_vorlagentext(t_alt, ctx) or
+                                         (len(_ohne_trenner(t_alt)) >= 4 and _ohne_trenner(t_alt) in _ohne_trenner(t_neu)) or
+                                         (_aehnlich(_ohne_trenner(t_neu), _ohne_trenner(t_alt)) >= 0.9
+                                          and re.findall(r"\d+", t_neu) == re.findall(r"\d+", t_alt))):
+        return  # Text der Vorlage (im PDF nur anders umbrochen/angeordnet) – kein Inhalt
+    if ctx.get("pdf") and modus == "anker" and t_neu and not b_neu and \
+            _aehnlich(_ohne_trenner(t_alt)[:len(_ohne_trenner(t_neu))], _ohne_trenner(t_neu)) >= 0.9 \
+            and all(d in t_alt for d in re.findall(r"\d+", t_neu)) and not _ist_platzhalter(t_neu):
+        rest = _rest_nach_label(t_alt, t_neu)
+        if rest:
+            p = copy.deepcopy(tn.findall(W("w:p"))[-1])
+            for c in list(p):
+                if c.tag != W("w:pPr"):
+                    p.remove(c)
+            p.append(wordsync._new_run(rest))
+            tn.append(p)
+            st["zellen"] += 1
+            ctx["aenderungen"].append({"ort": ort, "text": _kurz(rest)})
+        return
     if (not t_neu and not b_neu) or (modus == "anker" and (
             (_ist_platzhalter(t_neu) and not b_neu) or (t_neu and _norm(t_alt).startswith(_norm(t_neu))))):
         _zelle_kopieren(tn, ta, ctx)
@@ -546,10 +806,27 @@ def _zeile_leeren_kopie(tr):
     return k
 
 
-def _tabelle_uebertragen(tn, ta, ctx, tnr: int, titel: str) -> dict:
+def _tabelle_uebertragen(tn, alt_tbls, ctx, tnr: int, titel: str) -> dict:
     rows_n = _zeilen(tn)
-    rows_a = [tr for tr in _zeilen(ta) if not _zeile_leer(tr)]
+    rows_a = [tr for tr in _zeilen(alt_tbls[0]) if not _zeile_leer(tr)]
+    kopf = [_zeilen_schluessel(tr) for tr in rows_a[:4]]
+    for ta in alt_tbls[1:]:
+        rs = [tr for tr in _zeilen(ta) if not _zeile_leer(tr)]
+        n = 0
+        while n < len(rs) and n < len(kopf) and _zeilen_schluessel(rs[n]) == kopf[n]:
+            n += 1  # wiederholte Kopfzeilen nach Seitenumbruch
+        rs = rs[n:]
+        if rs and rows_a and not _norm(_text(_zellen(rs[0])[0][2])) and len(_zellen(rs[0])) == len(_zellen(rows_a[-1])):
+            # über den Seitenumbruch geteilte Zeile: Zellinhalte an die vorige Zeile anhängen
+            for (_, _, vor), (_, _, nach) in zip(_zellen(rows_a[-1]), _zellen(rs[0])):
+                for c in nach:
+                    if c.tag == W("w:p") and (_norm(_text(c)) or _hat_bild(c)):
+                        vor.append(copy.deepcopy(c))
+            rs = rs[1:]
+        rows_a.extend(rs)
     bew = set() if ctx["bewertungen"] else _bewertungsspalten(tn)
+    ctx["vorlage_woerter"] = set(_woerter(" ".join(_text(p) for p in tn.iter(W("w:p")))))
+    ctx["vorlage_kette"] = _ohne_trenner(_text(tn).replace("\u00ad", ""))
     info = {"tabelle": tnr + 1, "titel": titel, "zugeordnet": True, "zeilen_ergaenzt": 0, "zeilen_gefuellt": 0,
             "nicht_platziert": [], "neue_abschnitte": []}
 
@@ -600,6 +877,9 @@ def _tabelle_uebertragen(tn, ta, ctx, tnr: int, titel: str) -> dict:
                     continue
                 _zelle_uebernehmen(zn, za, ctx, f"Tabelle {tnr + 1} · {abschnitt_titel}", "anker")
         daten = daten_je.get(ai, [])
+        if ctx.get("pdf"):  # Zeilen nur aus Vorlagentext (z. B. aufgelöste innere Tabellen im PDF) ignorieren
+            daten = [tr for tr in daten if _hat_bild(tr) or not (_ist_vorlagentext(_anzeige(tr), ctx) or all(
+                _ist_vorlagentext(_anzeige(tc), ctx) or not _norm(_text(tc)) for _, _, tc in _zellen(tr)))]
         if not daten:
             continue
         if not slots:
@@ -716,22 +996,24 @@ def _verwaltete_felder(a: dict) -> set[str]:
     return set(audits.fields()) | set(c.get("abgeleitete_felder", {})) | set(audits.team_ableitung(a["stammdaten"]))
 
 
-def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool) -> dict:
+def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False) -> dict:
     sd = a["stammdaten"]
     ctx = {"alt_part": alt_doc.part, "neu_part": neu_doc.part, "bewertungen": bewertungen,
            "stat": {"zellen": 0, "felder": 0, "bilder": 0}, "aenderungen": [], "abweichungen": [],
            "aktualisiert": [], "hinweise": [], "felder_erledigt": set(),
-           "verwaltet": _verwaltete_felder(a), "auditleiter": sd.get("Auditleiter") or ""}
+           "verwaltet": _verwaltete_felder(a), "auditleiter": sd.get("Auditleiter") or "", "pdf": pdf}
     nt, at = neu_doc.tables, alt_doc.tables
     zu = _tabellen_zuordnen([t._tbl for t in nt], [t._tbl for t in at])
+    fort = _fortsetzungen(zu, [t._tbl for t in at])
     tabellen = []
     for i, t in enumerate(nt):
         titel = _kurz(_anzeige(_zeilen(t._tbl)[0]) if _zeilen(t._tbl) else "", 60)
         if i not in zu:
             tabellen.append({"tabelle": i + 1, "titel": titel, "zugeordnet": False})
             continue
-        tabellen.append(_tabelle_uebertragen(t._tbl, at[zu[i]]._tbl, ctx, i, titel))
-    ungenutzt = [j for j in range(len(at)) if j not in zu.values()]
+        alt_tbls = [at[zu[i]]._tbl] + [at[j]._tbl for j in fort.get(zu[i], [])]
+        tabellen.append(_tabelle_uebertragen(t._tbl, alt_tbls, ctx, i, titel))
+    ungenutzt = [j for j in range(len(at)) if j not in zu.values() and not any(j in v for v in fort.values())]
     for j in ungenutzt:
         if _norm(_text(at[j]._tbl)):
             ctx["hinweise"].append(f"Tabelle „{_kurz(_anzeige(_zeilen(at[j]._tbl)[0]), 50)}“ aus dem alten Dokument "
@@ -810,7 +1092,7 @@ def _pfade(audit_id: str, doc_id: int, iid: int):
 def pruefen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False) -> dict:
     """Vorschau: Übertragung im Speicher durchspielen, nichts schreiben."""
     a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid)
-    bericht = _uebertragen(Document(str(neu_p)), Document(str(alt_p)), a, bewertungen)
+    bericht = _uebertragen(Document(str(neu_p)), Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")))
     bericht.update(modus="pruefen", geprueft=db.now(), bewertungen=bewertungen)
     alt["bericht"] = bericht
     _speichern(audit_id, iid, alt)
@@ -825,7 +1107,7 @@ def uebernehmen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False)
         folder = audits.audit_folder(a)
         mtime = neu_p.stat().st_mtime
         wd = wordsync.WordDoc(neu_p)
-        bericht = _uebertragen(wd.doc, Document(str(alt_p)), a, bewertungen)
+        bericht = _uebertragen(wd.doc, Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")))
         b = wordsync.backup_file(neu_p, folder / audits.MANAGED_DIR / "sicherungen", doc["datei"])
         wd.save(expected_mtime=mtime)
         bericht.update(modus="uebernommen", uebernommen=db.now(), bewertungen=bewertungen,

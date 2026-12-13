@@ -1209,9 +1209,9 @@ Audit spätestens am: 19.08.2027
         altp = Path(tempfile.mkdtemp()) / "Assets alt.docx"
         fixtures.assets_1b(altp, alt=True)
         r = bnetza.ablegen(aid, d["id"], [{"name": altp.name, "daten": base64.b64encode(altp.read_bytes()).decode()},
-                                          {"name": "x.pdf", "daten": ""}])
+                                          {"name": "x.txt", "daten": ""}])
         self.assertEqual(len(r["neu"]), 1)
-        self.assertEqual(r["abgelehnt"][0]["name"], "x.pdf")
+        self.assertEqual(r["abgelehnt"][0]["name"], "x.txt")
         iid = r["neu"][0]
         vorher = wordsync.file_hash(neu)
         b = bnetza.pruefen(aid, d["id"], iid)
@@ -1241,6 +1241,27 @@ Audit spätestens am: 19.08.2027
         bnetza.entfernen(aid, iid)
         self.assertEqual(bnetza.uebersicht(aid)["dokumente"][0]["alte"], [])
         self.assertTrue(list((bnetza.ordner(aid) / "entfernt").rglob("Assets alt.docx")))
+
+    @unittest.skipUnless(shutil.which("soffice"), "LibreOffice zum Erzeugen des Test-PDFs nötig")
+    def test_41_bnetza_pdf_vorjahresdokument(self):
+        import subprocess
+        from docx import Document
+        from app import bnetza
+        tmp = Path(tempfile.mkdtemp())
+        fixtures.assets_1b(tmp / "alt.docx", alt=True)
+        subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(tmp), str(tmp / "alt.docx")],
+                       capture_output=True, timeout=120)
+        (tmp / "conv").mkdir()
+        p, info = bnetza._pdf_zu_docx(tmp / "alt.pdf", tmp / "conv")
+        self.assertEqual(info["tabellen"], 3)
+        fixtures.assets_1b(tmp / "neu.docx")
+        nd = Document(str(tmp / "neu.docx"))
+        b = bnetza._uebertragen(nd, Document(str(p)), {"stammdaten": {"Auditleiter": "Ben"}}, False, pdf=True)
+        t = nd.tables
+        self.assertEqual(t[0].cell(1, 1).text, "ANL-1")
+        self.assertEqual([r.cells[0].text for r in t[1].rows][5:], ["Router", "Firewall", "Switch"])
+        self.assertEqual(t[1].cell(2, 1).text, "2")
+        self.assertEqual(b["summe"]["abweichungen"], 1)  # nur der Jahreskopf
 
     def test_39_prompts_und_ki_formulieren(self):
         from app import ki

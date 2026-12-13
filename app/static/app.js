@@ -879,12 +879,12 @@ async function tabBnetza(t) {
         <div class="row"><h3 style="margin:0">${esc(d.titel)}</h3><span class="muted klein">${esc(d.datei)}</span><span class="spacer"></span>
           <button class="ghost klein" data-oeffnen>In Word öffnen</button></div>
         ${d.bearbeitbar ? "" : `<div class="hinweis warn">Das neue Dokument ist kein .docx – bitte in Word öffnen, als .docx speichern und unter „⚙ Dokumente verwalten“ neu einlesen.</div>`}
-        <div class="dropzone mn-zone" tabindex="0"><input type="file" accept=".docx,.doc,.docm,.rtf,.odt" multiple hidden>
-          <span class="dz-text">Altes Dokument hierher ziehen oder klicken (.docx, .doc)</span></div>
+        <div class="dropzone mn-zone" tabindex="0"><input type="file" accept=".docx,.doc,.docm,.rtf,.odt,.pdf" multiple hidden>
+          <span class="dz-text">Altes Dokument hierher ziehen oder klicken (Word oder PDF)</span></div>
         ${alte.length ? `<table class="bn-alte"><tbody>${alte.map(x => `<tr>
           <td><input type="radio" name="bn-${d.id}" value="${x._id}" ${wahl && wahl._id === x._id ? "checked" : ""} ${x.fehler ? "disabled" : ""}></td>
           <td><a href="/api/audits/${a.id}/bnetza/alt/${x._id}/datei" download="${esc(x.name)}">${esc(x.name)}</a>
-            ${x.umgewandelt ? `<span class="muted klein"> · umgewandelt mit ${esc(x.umgewandelt)}</span>` : ""}
+            ${x.umgewandelt ? `<span class="muted klein"> · ${x.pdf_info ? `PDF ausgewertet: ${x.pdf_info.tabellen} Tabellen, ${x.pdf_info.bilder} Bilder` : `umgewandelt mit ${esc(x.umgewandelt)}`}</span>` : ""}
             ${x.fehler ? `<div class="klein fehlertext">${esc(x.fehler)}</div>` : ""}</td>
           <td class="muted klein">abgelegt ${esc(deZeit(x.abgelegt))}${x.uebernommen ? `<br>übertragen ${esc(deZeit(x.uebernommen))}` : ""}</td>
           <td><button class="ghost klein" data-weg="${x._id}" title="Aus der Ablage nehmen">✕</button></td></tr>`).join("")}</tbody></table>` : ""}
@@ -904,7 +904,7 @@ async function tabBnetza(t) {
     ablageEinrichten($(".dropzone", card), async files => {
       toast(`${files.length} Datei(en) werden abgelegt …`);
       const r = await tryApi("POST", `/api/audits/${a.id}/bnetza/${did}/alt`, { dateien: await dateienAlsBase64(files) });
-      if (r && r.abgelehnt.length) toast(`Ignoriert: ${r.abgelehnt.map(x => x.name).join(", ")} (nur Word-Dokumente)`, true, 6000);
+      if (r && r.abgelehnt.length) toast(`Ignoriert: ${r.abgelehnt.map(x => x.name).join(", ")} (nur Word- oder PDF-Dokumente)`, true, 6000);
       if (r && r.neu.length) S.bnWahl[did] = r.neu[r.neu.length - 1];
       neu();
     });

@@ -270,14 +270,15 @@ def assets_1b(path: Path, alt: bool = False):
     """Synthetische BNetzA-Anlage (Aufbau wie „Assets 1b“): Kennzeichnung, Abschnittstabelle mit leeren Zeilen,
     Bearbeitung. alt=True: Vorjahresfassung mit Daten (mehr Zeilen als die Vorlage)."""
     doc = Document()
-    t = doc.add_table(rows=3, cols=2)
+    t = doc.add_table(rows=3, cols=2, style="Table Grid")
     t.cell(0, 0).merge(t.cell(0, 1)).text = "1.1 Kennzeichnung der Anlage"
     t.cell(1, 0).text = "Nummer"
     t.cell(2, 0).text = "Stand"
     if alt:
         t.cell(1, 1).text = "ANL-1"
         t.cell(2, 1).text = "01.01.2020"
-    t2 = doc.add_table(rows=7, cols=4)
+    doc.add_paragraph("")
+    t2 = doc.add_table(rows=7, cols=4, style="Table Grid")
     for i, h in enumerate(["1.3 Assets", "Anzahl", "(Re-)Zert 2024" if alt else "(Re-)Zert 2027", "ÜA 1"]):
         t2.cell(0, i).text = h
     t2.cell(1, 0).merge(t2.cell(1, 3)).text = "Informationssysteme"
@@ -290,7 +291,8 @@ def assets_1b(path: Path, alt: bool = False):
         r.cells[0].text, r.cells[1].text = "Firewall", "2"
         r2 = t2.add_row()
         r2.cells[0].text = "Switch"
-    t3 = doc.add_table(rows=3, cols=2)
+    doc.add_paragraph("")
+    t3 = doc.add_table(rows=3, cols=2, style="Table Grid")
     t3.cell(0, 0).merge(t3.cell(0, 1)).text = "Bearbeitung"
     t3.cell(1, 0).text = "Datum"
     t3.cell(2, 0).text = "Bearbeiter"

@@ -303,7 +303,9 @@ Arbeitsblatt „BNetzA-Dokumente“ (erscheint nach dem Anlegen des Auditordners
 deren Name „Assets“, „Betriebsst…“ oder „27019“ enthält (anpassbar über `bnetza_dokumente` in der Konfiguration).
 
 - Je Dokument ein Ablagefeld für alte Dokumente (.docx; .doc/.rtf/.odt werden mit LibreOffice oder macOS-`textutil`
-  in eine Lesekopie umgewandelt). Die alten Dateien liegen unter `<Datenordner>/bnetza/<Audit>/` und bleiben unverändert.
+  in eine Lesekopie umgewandelt; **PDF**: Tabellen und Bilder werden mit pdfplumber ausgelesen – seitenübergreifende
+  Tabellen, wiederholte Kopfzeilen und Vorlagentext werden erkannt, nur ausgefüllte Inhalte werden übertragen.
+  Gescannte PDFs ohne Text brauchen vorher eine Texterkennung). Die alten Dateien liegen unter `<Datenordner>/bnetza/<Audit>/` und bleiben unverändert.
 - **Prüfen** spielt die Übertragung durch, ohne zu schreiben, und zeigt Hinweise (z. B. „Stand“ älter als 12 Monate,
   geänderte Jahreszahlen, Spalte des aktuellen Audits, nicht zuordenbare Zeilen).
 - **In neues Dokument übertragen** sichert das neue Dokument (`.auditmanager/sicherungen/…`) und überträgt:
