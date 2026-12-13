@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "8"
+SYNC_VERSION = "9"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1325,6 +1325,11 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                     continue
                 f = fdefs_doc.get(k, {"typ": "text"})
                 fmap[k] = {"key": k, "typ": f["typ"], "label": f.get("label", k)}
+                opts = f.get("optionen") or []
+                if opts:
+                    fmap[k]["optionen"] = opts
+                    if re.search(r"bitte|auswähl|select|^[-\s.]*$", str(opts[0]), re.I):
+                        fmap[k]["leerwerte"] = [opts[0]]  # Platzhalter „--- Bitte auswählen ---“ gilt als leer
                 derived.pop(k, None)
                 extra_fdefs.pop(k, None)
                 app_vals[k] = v
@@ -1424,6 +1429,14 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                     new_pending.append((key, "konflikt", docv, appv, lw.get(key)))
         # Offene Prüfungen für diese Felder nicht überschreiben
         pend_fields = {p[0] for p in new_pending}
+        # frühere Prüfpunkte, die nur wegen eines Auswahl-Platzhalters („--- Bitte auswählen ---“) entstanden sind, schließen
+        with db.tx() as con:
+            for row in con.execute("SELECT id, field, doc_value FROM pending WHERE document_id=? AND resolved_at IS NULL",
+                                   (doc_id,)).fetchall():
+                lv = (fmap.get(row["field"]) or {}).get("leerwerte") or []
+                if lv and str(db.pj(row["doc_value"])) in lv and row["field"] not in pend_fields:
+                    con.execute("UPDATE pending SET resolved_at=?, resolution='automatisch (Auswahl-Platzhalter gilt als leer)' "
+                                "WHERE id=?", (db.now(), row["id"]))
         for row in db.conn().execute("SELECT field FROM pending WHERE document_id=? AND resolved_at IS NULL", (doc_id,)):
             pend_fields.add(row["field"])
         for k in list(to_write):

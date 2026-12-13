@@ -227,6 +227,7 @@ def freigabeprotokoll(path: Path):
     _para(doc, "Verantw. Auditor", _formtext("VerAuditor"))
     _para(doc, "NC A", _formtext("nNCA"))
     _para(doc, "Alle Standards", _formtext("Standard1") + _formtext("Standard2"))
+    _para(doc, "Das Auditteam empfiehlt", _dropdown("TeamEmpfehlung", ["--- Bitte auswählen ---", "die Erteilung", "den Fortbestand"]))
     doc.save(path)
 
 

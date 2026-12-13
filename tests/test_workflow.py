@@ -639,6 +639,11 @@ class Ablauf(unittest.TestCase):
         by = {f["name"]: f for f in dokfelder.ansicht(aid, docs[n14]["id"])["felder"]}
         self.assertEqual(by["Standard"]["stammfeld"], "Standard2")
         self.assertEqual(by["nNCA"]["quelle"], "feststellungen")
+        # Auswahlfeld nur im Dokument: Platzhalter „--- Bitte auswählen ---“ gilt als leer -> Auswahl wird geschrieben
+        dokfelder.speichern(aid, docs[n14]["id"], {"TeamEmpfehlung": "den Fortbestand"})
+        by = {f["name"]: f for f in dokfelder.ansicht(aid, docs[n14]["id"])["felder"]}
+        self.assertEqual(by["TeamEmpfehlung"]["wert"], "den Fortbestand")
+        self.assertFalse([p for p in audits.list_pending(aid) if p["field"] == "TeamEmpfehlung"])
         # Neuer Standard -> beim nächsten Abgleich eigenes Freigabeprotokoll
         audits.update_stammdaten(aid, {"Standard3": "Sonstiges", "Stand3": "ISO 27017:2015", "ZA3": "ZA-300"})
         r = audits.sync_all(aid)
