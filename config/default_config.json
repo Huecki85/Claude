@@ -197,6 +197,13 @@
    }
   },
   {
+   "key": "Standorte",
+   "label": "Standorte",
+   "gruppe": "Standorte",
+   "typ": "standortliste",
+   "hilfe": "Jeder Standort erzeugt in den Dokumenten eine eigene Zeile (A00F200) bzw. Karteikarte (A00F261). Der erste Standort füllt das Feld „Auditierte(r) Standort(e)“; die Anzahl wird bei allen Standards vorausgefüllt."
+  },
+  {
    "key": "ZE",
    "label": "Vertragsnummer (ZE)",
    "gruppe": "Auditprofil",
@@ -1411,5 +1418,19 @@
    "10.1",
    "10.2"
   ]
+ },
+ "standort_zeilen": {
+  "anker": "Standort",
+  "felder": {
+   "Standort": "anzeige",
+   "TextDate1": "von",
+   "TextDate2": "bis",
+   "StandortPersonen": "personen",
+   "StandortDauer": "dauer"
+  },
+  "spalten": {
+   "3": "StandortPersonen",
+   "4": "StandortDauer"
+  }
  }
 }

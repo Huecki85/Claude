@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, config, db, dokfelder, wordsync
+from . import bericht, config, db, dokfelder, standorte, wordsync
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -77,6 +77,13 @@ def apply_prefill(old: dict, sd: dict) -> list[str]:
     übernommenen Wert enthält – manuelle Änderungen bleiben erhalten."""
     changed = []
     fmap = fields()
+    # Aus der Standortliste: erster Standort und Anzahl (nur, wenn leer oder noch automatisch gesetzt)
+    alt_abl = standorte.ableitungen(old)
+    for k, v in standorte.ableitungen(sd).items():
+        if k in fmap and (is_empty(fmap[k], sd.get(k)) or str(sd.get(k, "")) == str(alt_abl.get(k, ""))) \
+                and str(sd.get(k, "")) != v:
+            sd[k] = v
+            changed.append(k)
     name = suggested_name(sd)
     if sd.get("Auditname", "") != name:
         sd["Auditname"] = name
@@ -229,6 +236,8 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
                 continue
             if fmap[k].get("typ") == "checkbox":
                 v = bool(v)
+            elif fmap[k].get("typ") == "standortliste":
+                v = standorte.bereinigen(v)
             elif v is None:
                 v = ""
             else:
@@ -851,11 +860,23 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         extra_fdefs = {k: v for k, v in extra_fdefs.items() if k not in fmap}
         fmap = {**fmap, **extra_fdefs}
         for k in extra_fdefs:
-            derived[k] = k
+            if extra_fdefs[k].get("herkunft") != "standorte":
+                derived[k] = k  # berechnete Felder: Änderungen in Word bleiben erhalten
         try:
             wd = wordsync.WordDoc(path)
         except Exception as e:
             return finish("Fehler", f"Dokument konnte nicht gelesen werden: {e}")
+        # Standorte: Zeilen (A00F200) und Karteikarten (A00F261) an die Liste anpassen
+        st_liste = standorte.liste(a["stammdaten"])
+        struktur = []
+        if st_liste or any(standorte.SUFFIX.match(n) and n.startswith(standorte.zeilen_cfg(c)["anker"] + "_")
+                           for n in wd.formfields):
+            m_ = standorte.zeilen_anpassen(wd, max(1, len(st_liste)), c)
+            if m_:
+                struktur.append(m_)
+        n_karten = standorte.karten_ergaenzen(wd, len(standorte.weitere(a["stammdaten"])))
+        if n_karten:
+            struktur.append(f"{n_karten} Karteikarte(n) für Standorte ergänzt")
         labels = {k: f["label"] for k, f in fmap.items()}
         converted = wd.convert_placeholders(labels) if (initial or activate) else 0
         app_vals, docvars = doc_values(a)
@@ -915,6 +936,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             if initial:
                 to_write[key] = appv
                 continue
+            if c_lw is None and fdef.get("herkunft") == "standorte" and not app_empty:
+                to_write[key] = appv  # Zeilen/Felder aus der Standortliste gehören der App
+                continue
             if c_lw is None:
                 if app_empty:
                     lw[key] = {"vorlage": docv}
@@ -949,7 +973,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                       and (k in cur_dv or wd.docvar_fields.get(k) or not wd.header_has_docvars)}
         need_header = c.get("kopfzeile_ergaenzen", True) and not wd.header_has_docvars
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
-        needs_write = bool(to_write or dv_changes or need_header or converted or tab_write)
+        karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields)
+        tab_resolved += karten_resolved
+        needs_write = bool(to_write or dv_changes or need_header or converted or tab_write or struktur or karten_write)
 
         if needs_write and locked:
             _store_pending(audit_id, doc_id, new_pending)
@@ -972,6 +998,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 wd.set_docvar(k, v)
             for key, (tbl, start, rows) in tab_write.items():
                 bericht.schreibe_tabelle(tbl, start, rows)
+            for key, (tbl, werte_) in karten_write.items():
+                standorte.karte_schreiben(tbl, werte_)
             if to_write:
                 wd.refresh_refs()
             if converted:
@@ -982,6 +1010,11 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 return finish("Fehler", str(e))
             for k, v in to_write.items():
                 lw[k] = v
+            for key, (tbl, werte_) in karten_write.items():
+                lw[key] = werte_
+            if karten_write:
+                res["aenderungen"].append(f"{len(karten_write)} Standort-Karteikarte(n) aktualisiert")
+            res["aenderungen"].extend(struktur)
             for key, (tbl, start, rows) in tab_write.items():
                 lw["_tab:" + key] = rows
                 res["aenderungen"].append(f"Tabelle „{key}“ aktualisiert")
@@ -1013,6 +1046,33 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         fh = wordsync.file_hash(path) + "|" + hashlib.md5(stamp.encode()).hexdigest()
         res["felder_im_dokument"] = len(docread)
         return finish(status, msg, last_written=db.j(lw), file_mtime=newm, file_hash=fh)
+
+
+def _plan_karten(a, wd, lw, new_pending, pend_fields):
+    """Karteikarten „Standort-Nr.“ (A00F261) mit den weiteren Standorten befüllen."""
+    ks = standorte.karten(wd)
+    if not ks:
+        return {}, []
+    weitere = standorte.weitere(a["stammdaten"])
+    write, resolved = {}, []
+    for i, tbl in enumerate(ks):
+        field = f"_karte:{i + 1}"
+        soll = standorte.karte_soll(weitere[i] if i < len(weitere) else None)
+        cur = standorte.karte_lesen(tbl)
+        lwv = lw.get(field)
+        if cur == soll:
+            lw[field] = soll
+            resolved.append(field)
+            continue
+        if field in pend_fields:
+            continue
+        if (lwv is None and not any(cur)) or cur == lwv:
+            write[field] = (tbl, soll)
+        else:
+            kind = "word_aenderung" if lwv is not None and soll == lwv else "konflikt"
+            new_pending.append((field, kind, cur, soll, lwv))
+            pend_fields.add(field)
+    return write, resolved
 
 
 def _plan_tables(audit_id, wd, lw, new_pending, pend_fields):
@@ -1078,7 +1138,13 @@ def list_pending(audit_id: str) -> list[dict]:
             d[k] = db.pj(d[k])
         d["label"] = fmap.get(r["field"], {}).get("label", r["field"])
         d["typ"] = fmap.get(r["field"], {}).get("typ", "text")
-        if r["field"].startswith("_tab:"):
+        if r["field"].startswith("_karte:"):
+            d["label"] = f"Standort-Karteikarte {r['field'][7:]}"
+            d["typ"] = "textarea"
+            d["tabelle"] = True
+            for k in ("doc_value", "app_value"):
+                d[k] = " | ".join(d[k] or []) or "(leer)"
+        elif r["field"].startswith("_tab:"):
             d["label"] = f"Tabelle „{r['field'][5:]}“ im Bericht"
             d["typ"] = "textarea"
             d["tabelle"] = True
@@ -1100,7 +1166,7 @@ def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
         docv = db.pj(p["doc_value"])
         if aktion == "word":
             fmap = fields()
-            if p["field"].startswith("_tab:"):
+            if p["field"].startswith(("_tab:", "_karte:")):
                 raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Feststellungen "
                              "in der App so anpassen, wie es in Word steht, oder „App-Wert in Word schreiben“ wählen.")
             if p["field"] in fmap:
@@ -1238,6 +1304,9 @@ def betroffene_dokumente(audit_id: str, keys: list[str], sync: dict | None = Non
         names, dvs = _doc_anchors(path)
         felder_hit = sorted({docnames[n] for n in names if n in docnames})
         kopf = sorted({k for dv in dvs if dv in dv_hit for k in dv_hit[dv]})
+        if "Standorte" in keys and "Standorte" not in felder_hit and (
+                (sync_by.get(rel) or {}).get("aenderungen") or names & {"Standortliste", "nSites", "Standort"}):
+            felder_hit.append("Standorte")  # Zeilen/Karteikarten/Standortliste
         if not felder_hit and not kopf:
             nicht_betroffen += 1
             continue

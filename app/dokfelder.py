@@ -233,6 +233,15 @@ def felder(path: Path) -> list[dict]:
 
 # ------------------------------------------------------------------ Sicht für die App
 
+from . import standorte as standorte_mod  # noqa: E402
+
+
+def _standort_attr(name: str):
+    from . import config
+    m = standorte_mod.SUFFIX.match(name)
+    base = m.group(1) if m else name
+    return standorte_mod.zeilen_cfg(config.load())["felder"].get(base)
+
 STD_MUSTER = [
     re.compile(r"^(?:Standard|Stand|Auditart|Migration|ZA|ZNR|Gueltig|RelevDat|Ausschluss|VerAuditor|EMailVerAuditor|"
                r"nStandorte|nMitarbeiter|EAC|Geltungsbereich|cbx_Anlage|refStandard|refRevision|Audit|NCBezug|nNCA|"
@@ -284,7 +293,7 @@ def quelle(name, werte, fmap, og, extra, derived) -> str:
     if name in og:
         return "stammdaten"
     if name in extra:
-        return "feststellungen"
+        return extra[name].get("herkunft", "feststellungen")
     if name in derived:
         return "abgeleitet"
     return "dokument"
@@ -345,7 +354,11 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         d["wert"] = v
         d["quelle"] = q
         d["relevant"] = relevant
-        d["nur_lesen"] = q == "feststellungen" or bool(fmap.get(n, {}).get("nur_lesen"))
+        d["nur_lesen"] = q == "feststellungen" or bool(fmap.get(n, {}).get("nur_lesen")) \
+            or (q == "standorte" and _standort_attr(n) in (None, "anzeige"))
+        if q == "standorte":
+            d["hilfe"] = "Aus der Standortliste im Stammdatenblatt" + (
+                "" if d["nur_lesen"] else " – eine Änderung hier ändert dort den Standort")
         if n in pend:
             d["pruefung"] = True
         leer = ist_leer(d["typ"], v)
@@ -407,6 +420,16 @@ def speichern(audit_id: str, doc_id: int, neu: dict) -> dict:
         q = quelle(n, werte, fmap, og, extra, derived)
         if q == "feststellungen":
             raise audits.Fehler("Dieses Feld wird aus den Feststellungen berechnet – bitte dort ändern.")
+        if q == "standorte":
+            attr = _standort_attr(n)
+            m = standorte_mod.SUFFIX.match(n)
+            k = int(m.group(2)) if m else 1
+            liste = standorte_mod.liste(a["stammdaten"])
+            if attr in (None, "anzeige") or k > len(liste):
+                raise audits.Fehler("Name und Anschrift eines Standorts bitte im Stammdatenblatt unter „Standorte“ ändern.")
+            liste[k - 1][attr] = v if not isinstance(v, bool) else ("x" if v else "")
+            sd_neu["Standorte"] = liste
+            continue
         if q == "stammdaten" and n in og:
             key, opt = og[n]
             if v:

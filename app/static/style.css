@@ -132,3 +132,10 @@ details.card[open] summary { margin-bottom: 12px; }
 .vorschau .ff.aktiv .vs-in { outline: 2px solid #e8590c; }
 .vorschau .vs-in:disabled { background: #f1f3f5; color: #333; border-color: #ccd; }
 .vorschau .vs-in[type=checkbox] { width: 14px; height: 14px; vertical-align: middle; }
+
+/* Standortliste im Stammdatenblatt */
+.st-tabelle { overflow-x: auto; }
+.st-tabelle table { width: 100%; }
+.st-tabelle th { font-size: 11px; white-space: nowrap; }
+.st-tabelle td { padding: 3px; }
+.st-tabelle input:not([type=checkbox]) { padding: 4px 6px; min-width: 60px; }

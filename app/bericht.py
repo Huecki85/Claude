@@ -160,6 +160,11 @@ def extra_felder(audit_id: str, sd: dict, rel_path: str) -> tuple[dict, dict]:
     """(Werte, Felddefinitionen) der aus den Feststellungen berechneten Felder für ein Dokument."""
     vals = ergebnis_werte(audit_id, sd)
     fdefs = {k: {"key": k, "typ": "text", "label": _label(k, vals, sd)} for k in vals}
+    from . import standorte
+    sv = standorte.feldwerte(sd, config.load())
+    for k, v in sv.items():
+        vals[k] = v
+        fdefs[k] = {"key": k, "typ": standorte.feldtyp(k), "label": f"Standort: {k}", "herkunft": "standorte"}
     nk = nk_werte(audit_id, rel_path)
     if nk:
         vals.update(nk)

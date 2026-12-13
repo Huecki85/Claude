@@ -144,3 +144,26 @@ def nk_formular(path: Path):
     _para(doc, "Anforderungen", _formtext("Anforderungen"))
     _para(doc, "Ausgestellt", _formtext("Ausgestellt", "", "date", "yyyy-MM-dd"))
     doc.save(path)
+
+
+def standortdokument(path: Path):
+    """Tabelle mit Musterzeile „Standort“ (wie A00F200) und Karteikarten „Standort-Nr.:“ (wie A00F261)."""
+    doc = Document()
+    doc.add_paragraph("Standorte (Testvorlage)")
+    t = doc.add_table(rows=3, cols=5)
+    for j, txt in enumerate(["Standort", "Von", "Bis", "Personen", "Dauer"]):
+        t.cell(0, j).text = txt
+    _cell_runs(t.cell(1, 0), _formtext("Standort"))
+    _cell_runs(t.cell(1, 1), _formtext("TextDate1", "", "date", "yyyy-MM-dd"))
+    _cell_runs(t.cell(1, 2), _formtext("TextDate2", "", "date", "yyyy-MM-dd"))
+    _cell_runs(t.cell(1, 3), _formtext("", "0", "number", "0"))
+    _cell_runs(t.cell(1, 4), _formtext("", "0,00", "number", "0,00"))
+    t.cell(2, 0).text = "Gesamt"
+    _para(doc, "Anzahl Standorte", _formtext("nSites", "1"))
+    for nr in (1, 2):
+        k = doc.add_table(rows=5, cols=2)
+        for r, txt in enumerate(["Standort-Nr.:", "Firmierung:", "Straße:", "PLZ Ort", "Land:"]):
+            k.cell(r, 0).text = txt
+        k.cell(0, 1).text = str(nr)
+        doc.add_paragraph()
+    doc.save(path)

@@ -226,6 +226,7 @@ const QUELLE = {
   stammdaten: ["info", "Stammdatenblatt", "Gilt für alle Dokumente des Audits"],
   abgeleitet: ["", "vorausgefüllt", "Aus dem Stammdatenblatt vorausgefüllt – eine Änderung hier gilt nur für dieses Dokument"],
   feststellungen: ["", "aus Feststellungen", "Wird aus den Feststellungen berechnet"],
+  standorte: ["info", "Standorte", "Aus der Standortliste im Stammdatenblatt"],
   dokument: ["", "", ""],
 };
 
@@ -429,6 +430,66 @@ async function tabDokument(t, did) {
 }
 
 /* ---------------------------------------------------------------- Stammdatenblatt */
+const ST_SPALTEN = [["name", "Bezeichnung / Firmierung", 18], ["strasse", "Straße", 16], ["plz", "PLZ", 6], ["ort", "Ort", 12],
+  ["land", "Land", 9], ["von", "Von", 9, "datum"], ["bis", "Bis", 9, "datum"], ["personen", "Personen", 6], ["dauer", "Dauer (PT)", 6]];
+
+function standorteHtml(f, sd) {
+  const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
+  return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
+    <div class="st-tabelle"><table><thead><tr><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th title="Hauptstandort/Zentrale – bekommt keine eigene Karteikarte in A00F261">Zentrale</th><th></th></tr></thead>
+    <tbody>${liste.map((s, i) => `<tr data-st="${i}"><td class="muted">${i + 1}</td>
+      ${ST_SPALTEN.map(c => `<td>${c[3] === "datum" ? datumInput(`data-sa="${c[0]}"`, s[c[0]] || "") : `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}">`}</td>`).join("")}
+      <td style="text-align:center"><input type="checkbox" data-sa="zentrale" ${s.zentrale ? "checked" : ""}></td>
+      <td><button class="ghost klein" data-st-del="${i}" title="Standort entfernen">Entfernen</button></td></tr>`).join("")
+      || `<tr><td colspan="12" class="muted">Noch keine Standorte erfasst.</td></tr>`}</tbody></table></div>
+    <div class="row" style="margin-top:6px"><button class="sekundaer" id="st-neu">+ Standort hinzufügen</button>
+      ${liste.length ? "" : `<button class="ghost" id="st-org">Anschrift der Organisation als ersten Standort übernehmen</button>`}</div>
+    ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
+}
+
+function standorteBinden(t) {
+  const box = $("#wrap_Standorte", t);
+  if (!box) return;
+  const lies = () => $$("tr[data-st]", box).map(tr => {
+    const o = {};
+    $$("[data-sa]", tr).forEach(el => {
+      if (el.type === "checkbox") o[el.dataset.sa] = el.checked;
+      else if (el.dataset.datum) o[el.dataset.sa] = isoAusDe(el.value) ?? el.value;
+      else o[el.dataset.sa] = el.value.trim();
+    });
+    return o;
+  });
+  const speichern = async liste => {
+    await speichereFelder({ Standorte: liste });
+    const f = felder().find(x => x.key === "Standorte");
+    box.outerHTML = standorteHtml(f, S.audit.stammdaten);
+    standorteBinden(t);
+  };
+  $$("[data-sa]", box).forEach(el => el.addEventListener("change", () => {
+    if (el.dataset.datum && isoAusDe(el.value) === null) return toast("Bitte Datum als TT.MM.JJJJ eingeben.", true);
+    speichern(lies());
+  }));
+  $$("[data-st-del]", box).forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const liste = lies(), i = +b.dataset.stDel;
+    if (!confirm(`Standort ${i + 1} „${liste[i].name || liste[i].ort || ""}“ entfernen? Seine Zeile bzw. Karteikarte in den Dokumenten wird ebenfalls entfernt bzw. geleert (vorher wird gesichert).`)) return;
+    liste.splice(i, 1);
+    speichern(liste);
+  });
+  $("#st-neu", box).onclick = e => {
+    e.preventDefault();
+    const liste = lies();
+    liste.push({ name: "", strasse: "", plz: "", ort: "", land: S.audit.stammdaten.Land || "Deutschland", von: "", bis: "", personen: "", dauer: "", zentrale: liste.length === 0 });
+    speichern(liste);
+  };
+  if ($("#st-org", box)) $("#st-org", box).onclick = e => {
+    e.preventDefault();
+    const sd = S.audit.stammdaten;
+    speichern([{ name: sd.Organisation || "", strasse: sd.Strasse || "", plz: sd.PLZ || "", ort: sd.Ort || "", land: sd.Land || "",
+      von: sd.Von || "", bis: sd.Bis || "", personen: sd.Mitarbeiter || "", dauer: "", zentrale: true }]);
+  };
+}
+
 function feldHtml(f, sd, quellen, pruefung) {
   const v = sd[f.key] ?? "";
   const fehlt = pruefung.fehlend.some(x => x.feld === f.key) || pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
@@ -437,6 +498,7 @@ function feldHtml(f, sd, quellen, pruefung) {
     f.typ === "textarea" ? "breit" : ""].join(" ");
   let input;
   const id = `f_${f.key}`;
+  if (f.typ === "standortliste") return standorteHtml(f, sd);
   if (f.typ === "auswahl" || f.typ === "optionsgruppe") {
     const opts = f.optionen || [];
     const frei = f.frei && v && !opts.includes(v);
@@ -506,6 +568,7 @@ function tabStammdaten(t) {
     renderAudit();
   }));
   if ($("#quellen")) $("#quellen").onchange = e => quellenEinlesen(e.target.files);
+  standorteBinden(t);
   if (!angelegt) ladeVorlagen($("#vorlagen"), false);
   renderPruefung();
 }

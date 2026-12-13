@@ -66,11 +66,23 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    sofort ins Dokument geschrieben (mit Sicherung; ist es in Word geöffnet, danach). Felder nicht gewählter
    Standards (z. B. Standard 3/4) sind ausgeblendet und zählen nicht mit; Kontrollkästchen zählen nicht
    zum Füllstand. Die Beschriftung kommt aus dem Text neben dem Feld im Formular.
-   Rechts daneben zeigt eine **Vorschau** das Dokument mit allen Feldern (leere gelb). Klick auf ein Feld in
+   **Im Dokument bearbeiten** (Standardansicht): Das Dokument wird in der App angezeigt, alle Felder sind
+   direkt darin ausfüllbar (Tab springt zum nächsten Feld). Unter „Ansicht“ gibt es zusätzlich
+   „Feldliste + Dokument“ und „Nur Feldliste“.
+   In der Ansicht „Feldliste + Dokument“ zeigt rechts eine **Vorschau** das Dokument mit allen Feldern (leere gelb). Klick auf ein Feld in
    der Vorschau springt zur Eingabe, ein Klick in eine Eingabe markiert die Stelle in der Vorschau. Nach jeder
    Eingabe wird die Vorschau neu aus der Word-Datei erzeugt. Sie ist vereinfacht (keine Bilder, Seitenumbrüche
    und exakten Abstände) – das Original zeigt „In Word öffnen“.
-8. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
+8. **Standorte** – Im Stammdatenblatt (Gruppe „Standorte“) Standorte hinzufügen und entfernen
+   (Bezeichnung, Anschrift, Datum, Personen, Dauer, Zentrale). Daraus entstehen automatisch:
+   - A00F200: je Standort eine Zeile in „Auditdaten an den festgelegten Standorten“ (Kopie der Musterzeile,
+     Felder `Standort_2`, `TextDate1_2` …); beim Entfernen verschwindet die Zeile wieder.
+   - „Anzahl auditierte Standorte“ (`nSites`), „Standortliste“ (Auditplan, Auditbericht), „Auditierte(r)
+     Standort(e)“ und die Anzahl Standorte je Standard (vorausgefüllt).
+   - A00F261: je weiterem Standort (nicht Zentrale) eine Karteikarte; fehlende Karten werden angehängt,
+     Karten entfernter Standorte geleert.
+   Datum, Personen und Dauer eines Standorts lassen sich auch direkt im Dokument ändern.
+9. **Weitere Dokumente** – Reiter „Dokumente & Synchronisierung“ → Liste unten. Bereits übernommene
    Dokumente sind gesperrt und markiert. Bei gleichnamiger Datei im Auditordner: Konflikt anzeigen,
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.

@@ -15,7 +15,7 @@ import fixtures  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
 
-from app import audits, bericht, config, db, dokfelder, server, wordsync  # noqa: E402
+from app import audits, bericht, config, db, dokfelder, server, standorte, wordsync  # noqa: E402
 
 VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
         "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
@@ -32,6 +32,7 @@ def setUpModule():
     fixtures.anlage_mit_leerer_kopftabelle(tpl / "Anlagen" / "Betriebsstaetten.docx")
     fixtures.auditbericht(tpl / "A00F207 - Auditbericht-2.docx")
     fixtures.nk_formular(tpl / "A00F241 - NK Management.docx")
+    fixtures.standortdokument(tpl / "Standorte.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
     db.init()
@@ -415,6 +416,54 @@ class Ablauf(unittest.TestCase):
         self.assertIn("in Word geändert", h)
         with self.assertRaises(audits.Fehler):
             server.get_preview(None, {}, {}, "anderes-audit", str(did))
+
+
+    def test_18_standorte_erzeugen_zeilen_und_karteikarten(self):
+        aid = new_confirmed(("Standorte.docx",))
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "Standorte.docx")
+        st = [{"name": "Zentrale", "ort": "Musterstadt", "plz": "12345", "personen": "80", "zentrale": True},
+              {"name": "Werk Nord", "strasse": "Nordweg 2", "plz": "20000", "ort": "Hamburg", "land": "Deutschland",
+               "von": "2027-02-11", "personen": "20"},
+              {"name": "Lager Süd", "ort": "München", "land": "Deutschland"},
+              {"name": "Büro West", "ort": "Köln", "land": "Deutschland"}]
+        a = audits.update_stammdaten(aid, {"Standorte": st})
+        self.assertEqual(a["stammdaten"]["Standort"], "Zentrale, 12345 Musterstadt")
+        self.assertEqual(a["stammdaten"]["Vorgabe_nStandorte"], "4")
+        audits.sync_all(aid)
+
+        def werte():
+            wd = wordsync.WordDoc(p)
+            names = [n for n in wd.formfields]
+            return wd, {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in names}).items()}
+        wd, w = werte()
+        self.assertEqual(w["Standort_2"], "Werk Nord, Nordweg 2, 20000 Hamburg")
+        self.assertEqual(w["Standort_4"], "Büro West, Köln")
+        self.assertEqual(w["StandortPersonen"], "80")
+        self.assertEqual(w["StandortPersonen_2"], "20")
+        self.assertEqual(w["TextDate1_2"], "2027-02-11")
+        self.assertEqual(w["nSites"], "4")
+        # drei weitere Standorte -> drei Karteikarten (eine angehängt)
+        ks = standorte.karten(wd)
+        self.assertEqual(len(ks), 3)
+        self.assertEqual(standorte.karte_lesen(ks[2]), ["Büro West", "", "Köln", "Deutschland"])
+        self.assertEqual(audits.list_pending(aid), [])
+        # Standort entfernen -> Zeile weg, Karte geleert
+        audits.update_stammdaten(aid, {"Standorte": st[:2]})
+        audits.sync_all(aid)
+        wd, w = werte()
+        self.assertNotIn("Standort_3", w)
+        self.assertNotIn("Standort_4", w)
+        self.assertEqual(w["nSites"], "2")
+        ks = standorte.karten(wd)
+        self.assertEqual(standorte.karte_lesen(ks[1]), ["", "", "", ""])
+        # Änderung im Dokument-Reiter geht in die Standortliste
+        did = [d["id"] for d in audits.list_documents(aid) if d["rel_path"] == "Standorte.docx"][0]
+        dokfelder.speichern(aid, did, {"StandortPersonen_2": "25"})
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Standorte"][1]["personen"], "25")
+        with self.assertRaises(audits.Fehler):
+            dokfelder.speichern(aid, did, {"Standort_2": "anders"})
+        self.assertTrue(list((docpath(aid, ".auditmanager") / "sicherungen").rglob("Standorte.docx")))
 
 
 if __name__ == "__main__":

@@ -67,6 +67,8 @@ def build_report(audit_id: str) -> dict:
     doc.add_heading("1 Stammdaten", 1)
     groups: dict[str, list] = {}
     for f in config.field_defs():
+        if f.get("typ") == "standortliste":
+            continue
         v = sd.get(f["key"])
         if audits.is_empty(f, v) or (f.get("typ") == "checkbox" and not v):
             continue
@@ -78,6 +80,14 @@ def build_report(audit_id: str) -> dict:
     for g, rows in groups.items():
         doc.add_paragraph(g).runs[0].bold = True
         _table(doc, ["Angabe", "Wert"], rows)
+
+    from . import standorte
+    st = standorte.liste(sd)
+    if st:
+        doc.add_paragraph("Standorte").runs[0].bold = True
+        _table(doc, ["Standort", "Anschrift", "Von", "Bis", "Personen", "Dauer"],
+               [(x["name"] + (" (Zentrale)" if x["zentrale"] else ""), standorte.anzeige({**x, "name": ""}),
+                 de_date(x["von"]), de_date(x["bis"]), x["personen"], x["dauer"]) for x in st])
 
     k = items(audit_id, "kontakt")
     doc.add_heading("2 Ansprechpartner", 1)

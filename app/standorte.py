@@ -1,0 +1,239 @@
+"""Standorte des Audits: Liste im Stammdatenblatt -> Zeilen und Karteikarten in den Dokumenten.
+
+- A00F200 (Tabelle „Auditdaten an den festgelegten Standorten“): die Zeile mit dem Formularfeld
+  „Standort“ ist die Musterzeile. Für jeden weiteren Standort fügt die App eine Kopie ein; deren Felder
+  heißen „Standort_2“, „TextDate1_2“ … Wird ein Standort entfernt, verschwindet seine Zeile wieder.
+- Felder „Standortliste“ (Auditplan, Auditbericht) und „nSites“ werden aus der Liste gebildet.
+- A00F261 (Karteikarten „Standort-Nr.:“): je weiterem Standort (nicht Zentrale) eine Karte mit
+  Firmierung, Straße, PLZ Ort, Land; fehlende Karten werden angehängt.
+"""
+from __future__ import annotations
+
+import copy
+import re
+
+from docx.oxml.ns import qn
+
+from . import wordsync
+
+W = wordsync.W
+ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "zentrale")
+SUFFIX = re.compile(r"^(.*)_(\d+)$")
+
+
+def bereinigen(v) -> list[dict]:
+    if not isinstance(v, list):
+        return []
+    out = []
+    for e in v:
+        if not isinstance(e, dict):
+            continue
+        d = {k: (bool(e.get(k)) if k == "zentrale" else str(e.get(k) or "").strip()) for k in ATTRS}
+        out.append(d)
+    return out
+
+
+def anzeige(s: dict) -> str:
+    ort = " ".join(filter(None, [s.get("plz"), s.get("ort")]))
+    return ", ".join(filter(None, [s.get("name"), s.get("strasse"), ort]))
+
+
+def liste(sd: dict) -> list[dict]:
+    return bereinigen(sd.get("Standorte"))
+
+
+def ableitungen(sd: dict) -> dict:
+    """Werte in Stammdatenfeldern, die aus der Standortliste entstehen (nur bei vorhandener Liste)."""
+    st = liste(sd)
+    if not st:
+        return {}
+    return {"Standort": anzeige(st[0]), "Vorgabe_nStandorte": str(len(st))}
+
+
+def zeilen_cfg(c: dict) -> dict:
+    return c.get("standort_zeilen", {"anker": "Standort", "felder": {
+        "Standort": "anzeige", "TextDate1": "von", "TextDate2": "bis",
+        "StandortPersonen": "personen", "StandortDauer": "dauer"},
+        "spalten": {"3": "StandortPersonen", "4": "StandortDauer"}})
+
+
+def feldwerte(sd: dict, c: dict) -> dict:
+    """Werte der Standort-Felder in den Dokumenten (Zeilen 1..n, Liste, Anzahl)."""
+    st = liste(sd)
+    if not st:
+        return {}
+    zc = zeilen_cfg(c)
+    vals = {"Standortliste": "; ".join(anzeige(s) for s in st), "nSites": str(len(st))}
+    for i, s in enumerate(st, 1):
+        for feld, attr in zc["felder"].items():
+            if i == 1 and feld == zc["anker"]:
+                continue  # Feld „Standort“ selbst ist ein Stammdatenfeld (wird abgeleitet)
+            v = anzeige(s) if attr == "anzeige" else s.get(attr, "")
+            if attr == "von" and not v:
+                v = sd.get("Von", "") if i == 1 else ""
+            if attr == "bis" and not v:
+                v = sd.get("Bis", "") if i == 1 else ""
+            vals[feld if i == 1 else f"{feld}_{i}"] = v
+    return vals
+
+
+def feldtyp(name: str) -> str:
+    base = SUFFIX.match(name).group(1) if SUFFIX.match(name) else name
+    if base in ("TextDate1", "TextDate2"):
+        return "datum"
+    if base in ("StandortPersonen", "StandortDauer", "nSites"):
+        return "zahl"
+    return "text"
+
+
+# ------------------------------------------------------------------ Zeilen in A00F200
+
+def _row_of(el):
+    for a in el.iterancestors():
+        if a.tag == W("w:tr"):
+            return a
+    return None
+
+
+def _ff_names(tr):
+    out = []
+    for fc in tr.iter(W("w:fldChar")):
+        ffd = fc.find(W("w:ffData"))
+        if ffd is not None:
+            n = ffd.find(W("w:name"))
+            out.append((ffd, n))
+    return out
+
+
+def zeilen_anpassen(wd, anzahl: int, c: dict) -> str | None:
+    """Passt die Zahl der Standortzeilen an. Rückgabe: Beschreibung der Änderung oder None."""
+    zc = zeilen_cfg(c)
+    anker = zc["anker"]
+    ffs = wd.formfields.get(anker)
+    if not ffs or anzahl < 1:
+        return None
+    tr0 = _row_of(ffs[0].begin_run)
+    if tr0 is None:
+        return None
+    changed = []
+    # unbenannte Felder der Musterzeile benennen (Personen, Dauer)
+    cells = [x for x in tr0 if x.tag == W("w:tc")]
+    for col, name in zc.get("spalten", {}).items():
+        col = int(col)
+        if col < len(cells):
+            for ffd, n in _ff_names(cells[col]):
+                if n is None:
+                    n = ffd.makeelement(W("w:name"), {})
+                    ffd.insert(0, n)
+                if not n.get(W("w:val")):
+                    n.set(W("w:val"), name)
+                    changed.append(name)
+                break
+    # vorhandene Kopien finden
+    kopien = {}
+    tr = tr0.getnext()
+    while tr is not None and tr.tag == W("w:tr"):
+        k = None
+        for ffd, n in _ff_names(tr):
+            m = SUFFIX.match(n.get(W("w:val")) or "") if n is not None else None
+            if m and m.group(1) == anker:
+                k = int(m.group(2))
+        if k is None:
+            break
+        kopien[k] = tr
+        tr = tr.getnext()
+    soll = set(range(2, anzahl + 1))
+    for k in sorted(set(kopien) - soll):
+        kopien[k].getparent().remove(kopien[k])
+        changed.append(f"Zeile Standort {k} entfernt")
+    last = tr0
+    for k in range(2, anzahl + 1):
+        if k in kopien:
+            last = kopien[k]
+            continue
+        neu = copy.deepcopy(tr0)
+        for b in list(neu.iter(W("w:bookmarkStart"))) + list(neu.iter(W("w:bookmarkEnd"))):
+            b.getparent().remove(b)
+        for ffd, n in _ff_names(neu):
+            if n is not None and n.get(W("w:val")):
+                n.set(W("w:val"), f"{n.get(W('w:val'))}_{k}")
+        # Feldergebnisse leeren (werden anschließend befüllt)
+        for cf in wordsync.scan_complex_fields(neu):
+            if cf.kind == "text":
+                cf.set_text("")
+        last.addnext(neu)
+        last = neu
+        changed.append(f"Zeile Standort {k} ergänzt")
+    if not changed:
+        return None
+    wd._scan()
+    rows = [x for x in changed if x.startswith("Zeile")]
+    return "Standortzeilen: " + ", ".join(rows) if rows else "Standortzeile: Felder benannt"
+
+
+# ------------------------------------------------------------------ Karteikarten in A00F261
+
+def _txt(tc) -> str:
+    return "".join(t.text or "" for t in tc.iter(W("w:t"))).replace(" ", " ").strip()
+
+
+def karten(wd) -> list:
+    out = []
+    for tbl in wd.doc.element.body.iter(W("w:tbl")):
+        trs = tbl.findall(W("w:tr"))
+        if len(trs) < 5:
+            continue
+        tcs = trs[0].findall(W("w:tc"))
+        if tcs and _txt(tcs[0]).rstrip(":").lower().startswith("standort-nr"):
+            out.append(tbl)
+    return out
+
+
+def _zelle(tbl, r):
+    tcs = tbl.findall(W("w:tr"))[r].findall(W("w:tc"))
+    return tcs[1] if len(tcs) > 1 else None
+
+
+def karte_lesen(tbl) -> list[str]:
+    return [_txt(_zelle(tbl, r)) if _zelle(tbl, r) is not None else "" for r in range(1, 5)]
+
+
+def karte_soll(s: dict | None) -> list[str]:
+    if not s:
+        return ["", "", "", ""]
+    return [s.get("name", ""), s.get("strasse", ""), " ".join(filter(None, [s.get("plz"), s.get("ort")])), s.get("land", "")]
+
+
+def karte_schreiben(tbl, werte: list[str]) -> None:
+    from .bericht import _set_cell
+    for r, v in enumerate(werte, 1):
+        tc = _zelle(tbl, r)
+        if tc is not None:
+            _set_cell(tc, v)
+
+
+def karten_ergaenzen(wd, anzahl: int) -> int:
+    """Hängt Karteikarten an, bis mindestens 'anzahl' vorhanden sind. Rückgabe: Zahl neuer Karten."""
+    ks = karten(wd)
+    if not ks:
+        return 0
+    neu = 0
+    while len(ks) < anzahl:
+        last = ks[-1]
+        kopie = copy.deepcopy(last)
+        karte_schreiben(kopie, ["", "", "", ""])
+        nr = _zelle(kopie, 0)
+        if nr is not None:
+            from .bericht import _set_cell
+            _set_cell(nr, str(len(ks) + 1))
+        sep = last.makeelement(W("w:p"), {})
+        last.addnext(sep)
+        sep.addnext(kopie)
+        ks.append(kopie)
+        neu += 1
+    return neu
+
+
+def weitere(sd: dict) -> list[dict]:
+    """Standorte für die Karteikarten: alle außer der Zentrale."""
+    return [s for s in liste(sd) if not s.get("zentrale")]
