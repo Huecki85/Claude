@@ -436,14 +436,25 @@ def unconfirm(audit_id: str) -> dict:
 
 # ============================================================ Quelldokumente
 
+def standards_zuordnen(audit_id: str, cands: list[dict]) -> list[dict]:
+    """Je-Standard-Datensätze („@standard“) aus Beauftragung/Kundeninfo auf Standard 1–4 verteilen."""
+    from . import quellen_tuevnord
+    recs = [c["wert"] for c in cands if c["feld"] == "@standard"]
+    rest = [c for c in cands if c["feld"] != "@standard"]
+    if not recs:
+        return rest
+    sd = get_audit(audit_id)["stammdaten"]
+    opts = fields().get("Standard1", {}).get("optionen", [])
+    return rest + quellen_tuevnord.zuordnen(recs, sd, opts, cfg().get("nummern_zuordnung", "ze"))
+
+
 def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) -> dict:
     """Ausgelesene Werte übernehmen: eindeutige Werte füllen leere Felder (mit Herkunft),
     widersprüchliche Werte werden als Konflikt markiert und nicht übernommen."""
     fmap = fields()
     with audit_lock(audit_id):
         a = get_audit(audit_id)
-        if a["phase"] == "angelegt":
-            raise Fehler("Nach dem Anlegen werden Stammdaten direkt im Stammdatenblatt geändert.", 409)
+        angelegt = a["phase"] == "angelegt"
         sd = dict(a["stammdaten"])
         quellen = dict(a["quellen"])
         kand = [k for k in a["kandidaten"] if not any(
@@ -462,13 +473,15 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
                 distinct.setdefault(wordsync.canonical(f, c["wert"]), c)
             current = sd.get(key)
             q = quellen.get(key, {})
-            if q.get("bestaetigt") or q.get("manuell"):
-                continue  # vom Benutzer entschieden – nicht erneut anfassen
+            cur_c = wordsync.canonical(f, current)
+            if (q.get("bestaetigt") or q.get("manuell")) and all(k_ == cur_c for k_ in distinct):
+                continue  # vom Benutzer entschieden und Quelle stimmt überein
             vorbelegt = "vorbelegung" in f and current == f["vorbelegung"]
             if len(distinct) == 1:
                 c = next(iter(distinct.values()))
-                cur_c = wordsync.canonical(f, current)
-                if is_empty(f, current) or vorbelegt or cur_c == wordsync.canonical(f, c["wert"]) or q.get("datei"):
+                frei = is_empty(f, current) or vorbelegt or cur_c == wordsync.canonical(f, c["wert"]) \
+                    or (q.get("datei") and not angelegt and not q.get("manuell") and not q.get("bestaetigt"))
+                if frei:
                     sd[key] = c["wert"]
                     quellen[key] = {"wert": c["wert"], "datei": c["datei"], "fundstelle": c["fundstelle"],
                                     "konflikt": False, "alternativen": cands}
@@ -476,13 +489,16 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
                 else:
                     quellen[key] = {"wert": current, "datei": "manuelle Eingabe", "fundstelle": "",
                                     "konflikt": True,
-                                    "alternativen": [{"wert": current, "datei": "manuelle Eingabe", "fundstelle": ""}] + cands}
+                                    "alternativen": [{"wert": current, "datei": "bisheriger Eintrag", "fundstelle": ""}]
+                                    + list(distinct.values())}
                     konflikte.append(key)
             else:
                 quellen[key] = {"wert": current, "datei": "", "fundstelle": "", "konflikt": True,
                                 "alternativen": list(distinct.values())}
                 konflikte.append(key)
-        apply_prefill(dict(a["stammdaten"]), sd)
+        uebernommen = [k for k in uebernommen if wordsync.canonical(fmap[k], a["stammdaten"].get(k))
+                       != wordsync.canonical(fmap[k], sd.get(k))] if angelegt else uebernommen
+        vorausgefuellt = [k for k in apply_prefill(dict(a["stammdaten"]), sd) if k not in uebernommen]
         phase, status = a["phase"], a["status"]
         if phase == "bestaetigt" and (uebernommen or konflikte):
             phase, status = "entwurf", "Entwurf"
@@ -492,13 +508,16 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
             files = sorted({c["datei"] for c in candidates})
             db.log(con, audit_id, "Quelldokumente ausgelesen",
                    f"{', '.join(files)}: {len(uebernommen)} übernommen, {len(konflikte)} Konflikte")
-        return {"audit": get_audit(audit_id), "uebernommen": uebernommen, "konflikte": konflikte, "hinweise": notes}
+    res = {"uebernommen": uebernommen, "vorausgefuellt": vorausgefuellt, "konflikte": konflikte, "hinweise": notes}
+    if angelegt and (uebernommen or vorausgefuellt):
+        res["sync"] = sync_all(audit_id)  # mit Sicherung vor jedem Schreiben
+        write_snapshot(audit_id)
+    res["audit"] = get_audit(audit_id)
+    return res
 
 
 def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle: str) -> dict:
     a = get_audit(audit_id)
-    if a["phase"] == "angelegt":
-        raise Fehler("Nach dem Anlegen werden Stammdaten direkt im Stammdatenblatt geändert.", 409)
     quellen = dict(a["quellen"])
     q = quellen.get(key, {})
     quellen[key] = {**q, "wert": wert, "datei": datei, "fundstelle": fundstelle, "konflikt": False, "bestaetigt": True}
@@ -508,6 +527,10 @@ def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle:
     phase, status = a["phase"], a["status"]
     if phase == "bestaetigt":
         phase, status = "entwurf", "Entwurf"
+    if phase == "angelegt":
+        f = fields().get(key, {})
+        if key in cfg()["pflichtfelder"] and is_empty(f, wert):
+            raise Fehler("Pflichtfelder dürfen nach dem Anlegen nicht geleert werden.")
     with db.tx() as con:
         con.execute("UPDATE audits SET stammdaten=?, quellen=?, phase=?, status=?, updated_at=? WHERE id=?",
                     (db.j(sd), db.j(quellen), phase, status, db.now(), audit_id))

@@ -89,6 +89,22 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
 
+## Quelldokumente einlesen und abgleichen (auch bei bestehenden Audits)
+
+Im Stammdatenblatt „Aus Quelldokumenten vorbefüllen“ bzw. nach dem Anlegen „Mit Quelldokumenten
+abgleichen“. Leere Felder werden gefüllt (und in die Dokumente geschrieben, mit Sicherung); weicht eine
+Angabe vom bisherigen Eintrag ab, erscheint sie beim Feld zur Auswahl – nichts wird still überschrieben.
+Gezielt erkannt (`app/quellen_tuevnord.py`):
+- **Beauftragung (PDF):** Auftragsnummer, Kundenanschrift, Ansprechpartner, Telefon, Mitarbeiter,
+  Zertifikatszeilen (Standard, 44…-Nummer, 354…-Nummer, gültig bis), Auditart je Position („1. ÜA …“),
+  Auditteamleiter und Auditoren, „Audit spätestens am“ → Planungsrelevantes Datum (alle Standards).
+- **Kundeninformation (docx):** Anschrift, Ansprechpartner, E-Mail, Telefon, Mitarbeiter, Auditteam,
+  Auftragsnummer, Branchenschlüssel (EA) → Industrie/Branche (mehrere mit Komma), je Zertifikat
+  Ausgabe des Standards und „Gültig bis“.
+Standards außerhalb der Auswahlliste (z. B. ISO 27017/27018) werden als „Sonstiges“ mit „ISO 27017:2015“ im
+Feld Stand eingetragen. Bereits gewählte Standards behalten ihre Position. Zuordnung der Nummern:
+Einstellung `nummern_zuordnung` („ze“: ZE = 354…-Nummern, ZA und TP = 44…; „za“: ZA = 354…, TP = 44…).
+
 ## n.A. (nicht anwendbar)
 
 Neben jedem Feld (Stammdatenblatt, Feldliste und direkt im Dokument – dort beim Darüberfahren) gibt es

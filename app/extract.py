@@ -13,6 +13,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from . import quellen_tuevnord as tn
 from . import wordsync
 
 
@@ -99,11 +100,25 @@ def extract(filename: str, data: bytes, fields: list[dict]) -> tuple[list[dict],
     except Exception as e:  # defekte Datei o. ä.
         notes.append(f"{filename}: konnte nicht gelesen werden ({e.__class__.__name__}: {e}).")
 
+    # Gezielte Erkennung (TÜV-NORD-Beauftragung, Kundeninformation) hat Vorrang vor der allgemeinen Suche
+    try:
+        spez, recs = _spezifisch(ext, data, filename)
+    except Exception as e:
+        spez, recs = [], []
+        notes.append(f"{filename}: gezielte Auswertung fehlgeschlagen ({e.__class__.__name__}).")
+    if spez or recs:
+        felder_spez = {c["feld"] for c in spez}
+        out = [c for c in out if c["feld"] not in felder_spez 
+               and not (recs and re.match(r"(Standard|Stand|Auditart|ZA|ZNR|Gueltig)\d$", c["feld"]))]
+        for c in spez:
+            add(c["feld"], c["wert"], c["fundstelle"])
+        for r in recs:
+            out.append({"feld": "@standard", "wert": r, "datei": filename, "fundstelle": r.get("quelle", "")})
     # Doppelte identische Funde zusammenfassen
     seen = set()
     uniq = []
     for c in out:
-        k = (c["feld"], c["wert"])
+        k = (c["feld"], str(c["wert"]))
         if k in seen:
             continue
         seen.add(k)
@@ -199,3 +214,27 @@ def _extract_pdf(data: bytes, index, add):
                 m = _match_inline(line, index)
                 if m:
                     add(m[0], m[1], f"Seite {pno}, Zeile {li}")
+
+
+def _spezifisch(ext: str, data: bytes, filename: str):
+    if ext == ".pdf":
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+        if tn.ist_beauftragung(text):
+            return tn.beauftragung(text, filename)
+    elif ext in (".docx", ".docm"):
+        from docx import Document
+        doc = Document(io.BytesIO(data))
+        zeilen = []
+        for t in doc.tables:
+            for r in t.rows:
+                z = []
+                for c in r.cells:
+                    x = c.text.strip()
+                    if not z or z[-1] != x:
+                        z.append(x)
+                zeilen.append(z)
+        if tn.ist_kundeninfo(zeilen):
+            return tn.kundeninfo(zeilen, filename)
+    return [], []

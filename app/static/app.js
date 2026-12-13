@@ -562,12 +562,14 @@ function tabStammdaten(t) {
   felder().forEach(f => (gruppen[f.gruppe] ||= []).push(f));
   const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
   t.innerHTML = `
-    ${!angelegt ? `<div class="card"><div class="row"><div><h3 style="margin:0">Aus Quelldokumenten vorbefüllen</h3>
-      <div class="muted klein">Kalkulation, Beauftragung, Kundeninformation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
-      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.</div></div>
+    ${angelegt ? `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>` : ""}
+    <div class="card"><div class="row"><div><h3 style="margin:0">${angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
+      <div class="muted klein">Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
+      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.
+      ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
       <span class="spacer"></span><label class="btn sekundaer" style="border:1px solid var(--blau)">Dateien auswählen …
       <input type="file" id="quellen" multiple hidden accept=".docx,.docm,.xlsx,.xlsm,.pdf,.txt,.csv"></label></div>
-      <div id="quellen-ergebnis"></div></div>` : `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>`}
+      <div id="quellen-ergebnis"></div></div>
     ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
        ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
        <div class="grid">${fs.map(f => feldHtml(f, sd, a.quellen, p)).join("")}</div></details>`).join("")}
@@ -592,8 +594,10 @@ function tabStammdaten(t) {
   });
   $$("[data-wahl]", t).forEach(el => el.addEventListener("change", async () => {
     const k = el.dataset.wahl, c = a.quellen[k].alternativen[+el.dataset.i];
-    S.audit = await tryApi("POST", `/api/audits/${a.id}/quelle-waehlen`, { feld: k, wert: c.wert, datei: c.datei, fundstelle: c.fundstelle });
+    const r = await tryApi("POST", `/api/audits/${a.id}/quelle-waehlen`, { feld: k, wert: c.wert, datei: c.datei, fundstelle: c.fundstelle });
+    S.audit = r;
     renderAudit();
+    if (r.auswirkung) zeigeAuswirkung(r.auswirkung);
   }));
   $$("[data-na]", t).forEach(b => b.onclick = async ev => {
     ev.preventDefault();
@@ -664,6 +668,7 @@ async function quellenEinlesen(files) {
   const r = await tryApi("POST", `/api/audits/${S.audit.id}/quellen`, { dateien });
   S.audit = r.audit;
   renderAudit();
+  if (r.auswirkung) zeigeAuswirkung(r.auswirkung);
   const fm = feldMap();
   $("#quellen-ergebnis").innerHTML = `<div class="hinweis ${r.konflikte.length ? "warn" : "ok"}">
     ${r.uebernommen.length} Angabe(n) übernommen${r.uebernommen.length ? ": " + r.uebernommen.map(k => esc(fm[k]?.label || k)).join(", ") : ""}.

@@ -211,9 +211,16 @@
    "synonyme": [
     "Vertragsnummer",
     "ZE",
-    "Vertrags-Nr.",
-    "Auftragsnummer"
+    "Vertrags-Nr."
    ]
+  },
+  {
+   "key": "Auftragsnummer",
+   "label": "Auftragsnummer",
+   "gruppe": "Auditprofil",
+   "typ": "text",
+   "hilfe": "Aus der Beauftragung (80031…); für {{Auftragsnummer}} in eigenen Vorlagen",
+   "synonyme": ["Auftragsnummer", "Auftrags-Nr.", "Aktuelle Auftragsnummer"]
   },
   {
    "key": "Standard1",
@@ -786,6 +793,13 @@
    "typ": "text"
   },
   {
+   "key": "Vorgabe_RelevDat",
+   "label": "Planungsrelevantes Datum (Audit spätestens am)",
+   "gruppe": "Gemeinsame Angaben für alle Standards",
+   "typ": "datum",
+   "synonyme": ["Audit spätestens am", "Planungsrelevantes Datum"]
+  },
+  {
    "key": "Vorgabe_EAC",
    "label": "Industrie / Branche (EA, TB …)",
    "gruppe": "Gemeinsame Angaben für alle Standards",
@@ -1248,8 +1262,11 @@
   "Vorgabe_EAC": "EAC{i}",
   "Mitarbeiter": "nMitarbeiter{i}",
   "Vorgabe_nStandorte": "nStandorte{i}",
-  "Vorgabe_Geltungsbereich": "Geltungsbereich{i}"
+  "Vorgabe_Geltungsbereich": "Geltungsbereich{i}",
+  "Vorgabe_RelevDat": "RelevDat{i}"
  },
+ "nummern_zuordnung": "ze",
+ "_nummern_zuordnung_hinweis": "Beauftragung: ze = 354…-Nummern ins Feld ZE, 44…-Nummer in ZA und TP je Standard; za = 354… in ZA je Standard, 44… in TP",
  "_vorausfuellen_hinweis": "Gemeinsame Angabe -> Feld je Standard ({i} = 1..4). Vorausgefüllt wird nur, solange das Feld je Standard leer ist oder noch den bisher übernommenen Wert enthält; manuelle Änderungen bleiben erhalten.",
  "bericht_tabellen": {
   "VP": "Verbesserungspotenzial",

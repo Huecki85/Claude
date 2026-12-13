@@ -46,11 +46,11 @@ EDITABLE_KEYS = {
     "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
     "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
     "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
-    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben",
+    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung",
 }
 
 
-_ZUSAMMENFUEHREN = {"ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen"}
+_ZUSAMMENFUEHREN = {"ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen"}
 
 
 def load() -> dict:
@@ -62,7 +62,11 @@ def load() -> dict:
                 user = json.load(f)
             for k, v in user.items():
                 if k in EDITABLE_KEYS:
-                    if k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                    if k == "stammdaten_felder" and isinstance(v, list):
+                        # neue Felder späterer Versionen ergänzen, eigene Anpassungen behalten
+                        eigene = {f.get("key") for f in v if isinstance(f, dict)}
+                        cfg[k] = list(v) + [f for f in cfg[k] if f["key"] not in eigene]
+                    elif k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
                         cfg[k] = {**cfg[k], **v}  # neue Voreinstellungen (z. B. weitere Standards) bleiben erhalten
                     else:
                         cfg[k] = v

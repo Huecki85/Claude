@@ -140,7 +140,10 @@ def post_sources(h, body, q, aid):
         c, n = extract.extract(f.get("name", "Datei"), data, fdefs)
         allc.extend(c)
         notes.extend(n)
+    allc = audits.standards_zuordnen(aid, allc)
     res = audits.apply_candidates(aid, allc, notes)
+    if res.get("sync"):
+        res["auswirkung"] = audits.betroffene_dokumente(aid, res["uebernommen"] + res["vorausgefuellt"], res["sync"])
     res["audit"] = _detail(aid)
     res["kandidaten"] = allc
     return res
@@ -148,8 +151,13 @@ def post_sources(h, body, q, aid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/quelle-waehlen")
 def post_choose(h, body, q, aid):
-    audits.choose_candidate(aid, body["feld"], body.get("wert", ""), body.get("datei", ""), body.get("fundstelle", ""))
-    return _detail(aid)
+    a = audits.choose_candidate(aid, body["feld"], body.get("wert", ""), body.get("datei", ""), body.get("fundstelle", ""))
+    d = _detail(aid)
+    if a["phase"] == "angelegt":
+        sync = audits.sync_all(aid)
+        audits.write_snapshot(aid)
+        d["auswirkung"] = audits.betroffene_dokumente(aid, [body["feld"]], sync)
+    return d
 
 
 # ------------------------------------------------------------------ Vorlagen & Dokumente

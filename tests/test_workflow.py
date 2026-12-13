@@ -575,5 +575,56 @@ class Ablauf(unittest.TestCase):
         self.assertEqual(len(standorte.liste(a["stammdaten"])), 3)
 
 
+    def test_22_beauftragung_und_kundeninfo_auch_bei_bestehendem_audit(self):
+        from app import quellen_tuevnord as tn
+        text = """Beauftragung TÜV®
+Auftrags-Nr. 8003100001 Datum Blatt
+Anschrift Kunde: Beispiel AG
+Teststr. 5
+12345 Musterstadt
+Frau Erika Muster
+Tel: 0123/456789
+Mitarbeiter: 50
+Zertifikat-Nr:
+44100000001 35400001 ISO 9001 Beispiel, Musterstadt
+- Gültig bis: 29.01.2029
+44835000001 35400002 ISO 27017 Beispiel, Musterstadt
+- Gültig bis: 19.09.2028
+700 1. ÜA ISO 27017
+800 1. ÜA gemäß DIN EN ISO 9001
+Auditteamleiter/Prüfer: Ben Beispiel
+Auditor-2: Max Zwei
+Audit spätestens am: 19.08.2027
+"""
+        self.assertTrue(tn.ist_beauftragung(text))
+        einfach, recs = tn.beauftragung(text, "beauftragung.pdf")
+        e = {c["feld"]: c["wert"] for c in einfach}
+        self.assertEqual((e["Auftragsnummer"], e["Vorgabe_RelevDat"], e["Auditor1"], e["Organisation"]),
+                         ("8003100001", "2027-08-19", "Max Zwei", "Beispiel AG"))
+        zeilen = [["Branchenschlüssel (EA)", "31.2 / 33.0", "Nachrichten / Daten"], ["Audit", "35300001 - QM"],
+                  ["Zertifikate / TP", "44100000001 - 44 100"], ["Zertifizierungs-Dienstleistung", "DIN EN ISO 9001:2015"],
+                  ["Gültig bis", "29.01.2029"]]
+        self.assertTrue(tn.ist_kundeninfo(zeilen))
+        k_einfach, k_recs = tn.kundeninfo(zeilen, "kundeninfo.docx")
+        self.assertEqual({c["feld"]: c["wert"] for c in k_einfach}["Vorgabe_EAC"], "31.2, 33.0")
+        # bestehendes, angelegtes Audit mit ISO 9001 als Standard 1
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",))
+        audits.create_audit_folder(aid)
+        cands = audits.standards_zuordnen(aid, [*einfach, *k_einfach] + [
+            {"feld": "@standard", "wert": r, "datei": "x", "fundstelle": ""} for r in recs + k_recs])
+        c = {x["feld"]: x["wert"] for x in cands}
+        self.assertEqual((c["Standard1"], c["ZNR1"], c["Gueltig1"]), ("ISO 9001", "44100000001", "2029-01-29"))
+        self.assertEqual((c["Standard2"], c["Stand2"], c["ZE"]), ("Sonstiges", "ISO 27017", "35400001, 35400002"))
+        r = audits.apply_candidates(aid, cands, [])
+        a = audits.get_audit(aid)
+        self.assertEqual(a["stammdaten"]["Auftragsnummer"], "8003100001")
+        self.assertEqual(a["stammdaten"]["RelevDat1"], "2027-08-19")
+        self.assertIn("Organisation", r["konflikte"])  # „Muster GmbH“ wird nicht still überschrieben
+        self.assertEqual(a["stammdaten"]["Organisation"], "Muster GmbH")
+        self.assertTrue(r.get("sync"))
+        audits.choose_candidate(aid, "Organisation", "Beispiel AG", "beauftragung.pdf", "Anschrift Kunde")
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Organisation"], "Beispiel AG")
+
+
 if __name__ == "__main__":
     unittest.main()
