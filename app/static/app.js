@@ -751,13 +751,15 @@ async function ladeVorlagen(el, nachtrag) {
       <button class="sekundaer klein" id="vl-neu">Liste aktualisieren</button></div>
     ${v.fehler ? `<div class="hinweis err">${esc(v.fehler)}</div>` : ""}
     ${!nachtrag ? `<p class="muted klein">Kreuze jedes benötigte Dokument einzeln an. Die Auswahl kopiert noch nichts – kopiert wird erst beim Anlegen des Audits.</p>`
-      : `<p class="muted klein">Bereits übernommene Dokumente sind gekennzeichnet und werden nicht erneut kopiert.</p>`}
+      : `<p class="muted klein">Haken setzen übernimmt das Dokument sofort in den Auditordner. Haken entfernen nimmt es nach Rückfrage wieder heraus –
+        die Datei wird nicht endgültig gelöscht, sondern nach „.auditmanager/entfernt“ im Auditordner verschoben.
+        ${(S.cfg.je_standard_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_standard_vorlagen.join("“, „"))}“ im Namen werden je Standard einmal angelegt (z. B. „A00F251 - Freigabeprotokoll_ISO 9001.docx“).` : ""}</p>`}
     ${v.vorlagen.length ? `<table><thead><tr><th style="width:34px"></th><th>Dateiname</th><th>Speicherort</th><th>Typ</th><th>Befüllung</th><th>Übernahmestatus</th></tr></thead><tbody>
       ${v.vorlagen.map(x => {
         const fix = x.status === "übernommen";
         const checked = nachtrag ? (fix || x.status === "konflikt") : x.ausgewaehlt;
         return `<tr>
-        <td><input type="checkbox" data-rel="${esc(x.rel_path)}" ${checked ? "checked" : ""} ${fix ? "disabled" : ""}></td>
+        <td><input type="checkbox" data-rel="${esc(x.rel_path)}" data-name="${esc(x.name)}" data-fix="${fix ? 1 : ""}" ${checked ? "checked" : ""}></td>
         <td>${esc(x.name)}</td><td class="muted">${esc(x.ordner || "–")}</td><td>${esc(x.typ)}</td>
         <td class="klein">${esc(x.unterstuetzung)}${x.felder ? ` <span class="muted">(${x.felder} Stammdatenfelder erkannt)</span>` : x.felder === 0 ? ` <span class="muted">(nur Kopfzeile)</span>` : ""}</td>
         <td>${statusBadge(x)}${x.status === "konflikt" && nachtrag ? `<div class="klein" style="margin-top:4px">
@@ -766,7 +768,7 @@ async function ladeVorlagen(el, nachtrag) {
           ${fix && x.neuere_fassung && nachtrag ? `<div style="margin-top:4px"><button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="neue_fassung">Neue Fassung zusätzlich übernehmen</button></div>` : ""}</td></tr>`;
       }).join("")}</tbody></table>` : `<div class="leer">Keine Dokumente im Vorlagenordner gefunden.</div>`}
     ${v.nicht_mehr_vorhanden.length ? `<div class="hinweis warn">Nicht mehr im Vorlagenordner: ${v.nicht_mehr_vorhanden.map(x => esc(x.name)).join(", ")}</div>` : ""}
-    ${nachtrag ? `<div class="row" style="margin-top:10px"><span class="spacer"></span><button id="vl-kopieren">Ausgewählte Dokumente übernehmen</button></div>` : ""}`;
+`;
   $("#vl-neu", el).onclick = () => ladeVorlagen(el, nachtrag);
   if (!nachtrag) {
     $$("input[data-rel]", el).forEach(cb => cb.onchange = async () => {
@@ -775,13 +777,20 @@ async function ladeVorlagen(el, nachtrag) {
       ladeVorlagen(el, nachtrag); renderPruefung();
     });
   } else {
-    $("#vl-kopieren", el).onclick = async () => {
-      const rels = $$("input[data-rel]:checked:not(:disabled)", el).map(c => c.dataset.rel);
-      if (!rels.length) return toast("Bitte mindestens ein Dokument auswählen.", true);
-      const r = await tryApi("POST", `/api/audits/${a.id}/dokumente-hinzufuegen`, { rel_paths: rels });
-      zeigeKopierErgebnis(r);
-      tabDokumente($("#tab"));
-    };
+    $$("input[data-rel]", el).forEach(cb => cb.onchange = async () => {
+      if (!cb.checked && cb.dataset.fix) {
+        const ok = confirm(`„${cb.dataset.name}“ aus dem Audit entfernen?\n\nDie daraus erstellte(n) Datei(en) werden aus dem Auditordner genommen. ` +
+          `Sie werden nicht endgültig gelöscht, sondern in den Unterordner „.auditmanager/entfernt“ des Auditordners verschoben und können von dort zurückgeholt werden.`);
+        if (!ok) { cb.checked = true; return; }
+      }
+      let r;
+      try { r = await api("PUT", `/api/audits/${a.id}/auswahl`, { rel_path: cb.dataset.rel, ausgewaehlt: cb.checked }); }
+      catch (e) { toast(e.message, true, 9000); cb.checked = !cb.checked; return; }
+      const e = r.ergebnis;
+      if (e && e.entfernt) toast(e.entfernt.length ? `Entfernt: ${e.entfernt.map(x => x.datei).join(", ")}\nWiederherstellbar unter ${e.ordner}` : "Haken entfernt.", false, 9000);
+      else if (e && e.kopiert) zeigeKopierErgebnis(e);
+      renderAudit();
+    });
     $$("[data-konf]", el).forEach(b => b.onclick = async () => {
       const r = await tryApi("POST", `/api/audits/${a.id}/dokumente-hinzufuegen`,
         { rel_paths: [b.dataset.konf], konflikt_aktionen: { [b.dataset.konf]: b.dataset.akt } });
@@ -828,6 +837,7 @@ async function tabDokumente(t) {
           ${x.sync_message ? `<div class="muted klein">${esc(x.sync_message)}</div>` : ""}</td>
         <td class="klein">${deZeit(x.last_sync)}</td>
         <td style="white-space:nowrap">${x.bearbeitbar || /\.(doc|pdf|xlsx?)$/i.test(x.rel_path) ? `<button class="klein sekundaer" data-open="${x.id}">Öffnen</button>` : ""}
+          ${x.origin === "vorlage" ? `<button class="klein sekundaer" data-entf="${x.id}" data-name="${esc(x.rel_path)}" title="Datei wird nach .auditmanager/entfernt verschoben (wiederherstellbar)">Entfernen</button>` : ""}
           ${!x.managed && x.bearbeitbar ? `<button class="klein" data-manage="${x.id}" title="${x.origin === "nachweis" ? "Original bleibt unverändert; es entsteht eine gekennzeichnete Arbeitsfassung" : "Original wird vorher gesichert"}">Kopfzeile/Stammdaten ergänzen</button>` : ""}</td></tr>`).join("")}
       </tbody></table>` : `<div class="leer">Noch keine Dokumente.</div>`}
       <p class="muted klein">Dateien, die du selbst in den Auditordner legst, erscheinen hier automatisch. Word-Dokumente werden erst nach „Kopfzeile/Stammdaten ergänzen“ von der App verändert.
@@ -837,6 +847,12 @@ async function tabDokumente(t) {
   $("#ordner").onclick = () => tryApi("POST", `/api/audits/${a.id}/ordner-oeffnen`);
   $("#sync").onclick = async () => { await syncJetzt(false); tabDokumente(t); };
   $$("[data-open]", t).forEach(b => b.onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${b.dataset.open}/oeffnen`));
+  $$("[data-entf]", t).forEach(b => b.onclick = async () => {
+    if (!confirm(`„${b.dataset.name}“ aus dem Audit entfernen?\n\nDie Datei wird nicht endgültig gelöscht, sondern nach „.auditmanager/entfernt“ im Auditordner verschoben.`)) return;
+    const r = await tryApi("POST", `/api/audits/${a.id}/dokumente/${b.dataset.entf}/entfernen`, {});
+    toast(`Entfernt: ${r.datei}${r.verschoben_nach ? `\nWiederherstellbar unter ${r.verschoben_nach}` : ""}`, false, 9000);
+    renderAudit();
+  });
   $$("[data-manage]", t).forEach(b => b.onclick = async () => {
     const r = await tryApi("POST", `/api/audits/${a.id}/dokumente/${b.dataset.manage}/verwalten`, {});
     toast(`${r.datei}: ${r.meldung || r.status}`);
@@ -871,6 +887,10 @@ async function syncJetzt(still) {
     S.audit.offene_pruefungen = r.pruefungen.length;
     S.syncDocs = r.dokumente_liste;
     zeigeSyncLeiste();
+    if (r.neu_angelegt && r.neu_angelegt.length) {
+      toast(`Für den neuen Standard angelegt: ${r.neu_angelegt.join(", ")}`, false, 8000);
+      if (typeof ladeDokReiter === "function") ladeDokReiter();
+    }
     const geaendert = r.dokumente.filter(d => d.aenderungen && d.aenderungen.length);
     if (!still) toast(`Synchronisiert. ${geaendert.length} Dokument(e) aktualisiert, ${r.pruefungen.length} Abweichung(en) offen.`);
     else if (r.pruefungen.length > vorher) toast(`In Word wurden Änderungen erkannt – bitte unter „Dokumente“ prüfen.`, false, 6000);

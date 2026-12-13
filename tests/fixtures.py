@@ -199,3 +199,17 @@ def berechnete_felder(path: Path):
     p._p.append(parse_xml(f'<w:r {W}><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>ACHTUNG! Fehler bei Von/Bis</w:t></w:r>'))
     p._p.append(parse_xml(f'<w:bookmarkEnd {W} w:id="900"/>'))
     doc.save(path)
+
+
+def freigabeprotokoll(path: Path):
+    """Je Standard ein Exemplar: Felder ohne Nummer gehören zum jeweiligen Standard."""
+    doc = Document()
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Standard/Norm", _formtext("Standard"))
+    _para(doc, "Ausgabe", _formtext("Stand"))
+    _para(doc, "Zertifikatsnummer (TP)", _formtext("ZNR"))
+    _para(doc, "Audit-Nr. (ZA)", _formtext("ZA"))
+    _para(doc, "Verantw. Auditor", _formtext("VerAuditor"))
+    _para(doc, "NC A", _formtext("nNCA"))
+    _para(doc, "Alle Standards", _formtext("Standard1") + _formtext("Standard2"))
+    doc.save(path)

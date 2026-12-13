@@ -120,6 +120,12 @@ def init() -> None:
         c.execute("ALTER TABLE documents ADD COLUMN werte TEXT NOT NULL DEFAULT '{}'")
     if "na" not in cols:  # Felder, die in diesem Dokument als „n.A.“ (nicht anwendbar) markiert sind
         c.execute("ALTER TABLE documents ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")
+    if "vorlage" not in cols:  # Vorlage, aus der das Dokument stammt (für „Haken entfernen“)
+        c.execute("ALTER TABLE documents ADD COLUMN vorlage TEXT")
+        c.execute("UPDATE documents SET vorlage=(SELECT s.rel_path FROM selections s WHERE s.audit_id=documents.audit_id "
+                  "AND s.target_rel=documents.rel_path) WHERE origin='vorlage'")
+    if "standard" not in cols:  # Dokumente, die es je Standard einmal gibt (z. B. Freigabeprotokoll)
+        c.execute("ALTER TABLE documents ADD COLUMN standard TEXT")
     acols = {r[1] for r in c.execute("PRAGMA table_info(audits)")}
     if "na" not in acols:  # Stammdatenfelder, die als „n.A.“ markiert sind
         c.execute("ALTER TABLE audits ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")

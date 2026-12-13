@@ -34,6 +34,7 @@ def setUpModule():
     fixtures.nk_formular(tpl / "A00F241 - NK Management.docx")
     fixtures.standortdokument(tpl / "Standorte.docx")
     fixtures.berechnete_felder(tpl / "Berechnet.docx")
+    fixtures.freigabeprotokoll(tpl / "A00F251 - Freigabeprotokoll.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
     db.init()
@@ -574,6 +575,79 @@ class Ablauf(unittest.TestCase):
         a = audits.update_stammdaten(aid, {"Standort": "Werk Süd, Hauptstr. 1, 12345 Musterstadt"})
         self.assertEqual(len(standorte.liste(a["stammdaten"])), 3)
 
+
+    def test_23_haken_entfernen_und_freigabeprotokoll_je_standard(self):
+        fp = "A00F251 - Freigabeprotokoll.docx"
+        vals = {**VALS, "Standard2": "ISO 14001", "ZA2": "ZA-200", "Auditart2": "1. Überwachungsaudit"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx", fp), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        n9, n14 = "A00F251 - Freigabeprotokoll_ISO 9001.docx", "A00F251 - Freigabeprotokoll_ISO 14001.docx"
+        self.assertTrue((folder / n9).exists() and (folder / n14).exists())
+        self.assertFalse((folder / fp).exists())
+
+        def werte(name):
+            wd = wordsync.WordDoc(folder / name)
+            return {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in wd.formfields}).items()}
+        w9, w14 = werte(n9), werte(n14)
+        self.assertEqual((w9["Standard"], w9["ZA"], w9["Organisation"]), ("ISO 9001", "ZA-100", "Muster GmbH"))
+        self.assertEqual((w14["Standard"], w14["ZA"], w14["Standard1"], w14["Standard2"]),
+                         ("ISO 14001", "ZA-200", "ISO 9001", "ISO 14001"))
+        docs = {d["rel_path"]: d for d in audits.list_documents(aid)}
+        by = {f["name"]: f for f in dokfelder.ansicht(aid, docs[n14]["id"])["felder"]}
+        self.assertEqual(by["Standard"]["stammfeld"], "Standard2")
+        self.assertEqual(by["nNCA"]["quelle"], "feststellungen")
+        # Neuer Standard -> beim nächsten Abgleich eigenes Freigabeprotokoll
+        audits.update_stammdaten(aid, {"Standard3": "Sonstiges", "Stand3": "ISO 27017:2015", "ZA3": "ZA-300"})
+        r = audits.sync_all(aid)
+        n17 = "A00F251 - Freigabeprotokoll_ISO 27017.docx"
+        self.assertEqual(r["neu_angelegt"], [n17])
+        self.assertEqual(werte(n17)["ZA"], "ZA-300")
+        docs = {d["rel_path"]: d for d in audits.list_documents(aid)}
+        with self.assertRaises(audits.Fehler):  # wird noch gebraucht
+            audits.dokument_entfernen(aid, docs[n17]["id"])
+        # Standard wieder entfernt -> Datei bleibt unverändert, kann einzeln entfernt werden
+        audits.update_stammdaten(aid, {"Standard3": "---", "Stand3": "", "ZA3": ""})
+        r = audits.sync_all(aid)
+        st = {d["datei"]: d["status"] for d in r["dokumente"]}
+        self.assertEqual(st[n17], "Standard nicht mehr im Audit")
+        res = audits.dokument_entfernen(aid, docs[n17]["id"])
+        self.assertFalse((folder / n17).exists())
+        self.assertTrue((folder / res["verschoben_nach"]).exists())
+        self.assertIn("/entfernt/", res["verschoben_nach"])
+        # Haken entfernen: Notizen werden verschoben (nicht gelöscht), in Word geöffnet -> nichts passiert
+        notes = "A00F211 - Notes 1a.docx"
+        lock = folder / ("~$" + notes[2:])
+        lock.write_text("x")
+        with self.assertRaises(audits.Fehler):
+            audits.set_selection(aid, notes, False)
+        self.assertTrue((folder / notes).exists())
+        lock.unlink()
+        r = audits.set_selection(aid, notes, False)
+        self.assertFalse((folder / notes).exists())
+        self.assertTrue((folder / r["entfernt"][0]["verschoben_nach"]).exists())
+        self.assertNotIn(notes, [d["rel_path"] for d in audits.list_documents(aid)])
+        self.assertNotIn(notes, [Path(d["rel_path"]).name for d in audits.scan_audit_folder(aid)])
+        t = {x["rel_path"]: x for x in audits.templates_for_audit(aid)["vorlagen"]}
+        self.assertFalse(t[notes]["ausgewaehlt"])
+        # Haken wieder setzen -> sofort neu übernommen
+        r = audits.set_selection(aid, notes, True)
+        self.assertEqual(len(r["kopiert"]), 1)
+        self.assertTrue((folder / notes).exists())
+        # Freigabeprotokoll abwählen -> alle Exemplare entfernt
+        r = audits.set_selection(aid, fp, False)
+        self.assertEqual(sorted(x["datei"] for x in r["entfernt"]), sorted([n14, n9]))
+        self.assertFalse(any("Freigabeprotokoll" in p.name for p in folder.glob("*.docx")))
+        # Altbestand: eine einzelne Kopie ohne Standard wird dem ersten Standard zugeordnet
+        r = audits.set_selection(aid, fp, True)
+        d9 = next(d for d in audits.list_documents(aid) if d["rel_path"] == n9)
+        (folder / n14).unlink()
+        (folder / n9).rename(folder / fp)
+        with db.tx() as con:
+            con.execute("DELETE FROM documents WHERE audit_id=? AND rel_path=?", (aid, n14))
+            con.execute("UPDATE documents SET rel_path=?, standard=NULL WHERE id=?", (fp, d9["id"]))
+        audits.sync_all(aid)
+        self.assertTrue((folder / n9).exists() and (folder / n14).exists())
+        self.assertFalse((folder / fp).exists())
 
     def test_22_beauftragung_und_kundeninfo_auch_bei_bestehendem_audit(self):
         from app import quellen_tuevnord as tn

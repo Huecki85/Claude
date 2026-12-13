@@ -282,6 +282,17 @@ def _klassen(audit_id: str, path: Path, rel_path: str, werte: dict):
             for opt, cb in f.get("checkboxen", {}).items():
                 og[cb] = (k, opt)
     _, extra = bericht.extra_felder(audit_id, a["stammdaten"], rel_path)
+    from . import db
+    r = db.conn().execute("SELECT standard FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
+    si = audits.standard_nummer(a["stammdaten"], r["standard"]) if r and r["standard"] else None
+    if si:  # Dokument je Standard (z. B. Freigabeprotokoll): Felder ohne Nummer gehören zu diesem Standard
+        for b in audits.je_standard_basen(set(fmap) | set(extra)):
+            if b in fmap or b in werte:
+                continue
+            if f"{b}{si}" in extra:
+                extra[b] = extra[f"{b}{si}"]
+            else:
+                derived[b] = f"{b}{si}"
     return a, fmap, derived, og, extra
 
 

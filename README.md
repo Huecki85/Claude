@@ -241,3 +241,12 @@ python3 -m unittest discover -s tests
 Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisierung),
 `app/wordsync.py` (Word-Felder), `app/extract.py` (Quelldokumente), `app/report.py` (Bericht, NK-Formulare),
 `app/static/` (Oberfläche), `config/default_config.json` (Felder, Pflichtfelder, Listen, Zuordnungen).
+
+## Dokumente abwählen und Dokumente je Standard
+
+- Nach dem Anlegen des Audits wirkt der Haken unter „⚙ Dokumente verwalten“ sofort: Haken setzen übernimmt die Vorlage in den Auditordner, Haken entfernen nimmt das Dokument nach Rückfrage wieder heraus. Die Datei wird **nicht endgültig gelöscht**, sondern nach `.auditmanager/entfernt/<Zeitpunkt>/` im Auditordner verschoben und kann von dort zurückgeholt werden. Ist das Dokument in Word geöffnet, passiert nichts.
+- Einzelne Dateien lassen sich in der Dokumentliste über „Entfernen“ genauso herausnehmen.
+- Vorlagen, deren Name einen Begriff aus `je_standard_vorlagen` enthält (Standard: „Freigabeprotokoll“), werden je eingetragenem Standard einmal angelegt: `A00F251 - Freigabeprotokoll_ISO 9001.docx`, `…_ISO 27001.docx`. Bei „Sonstiges“ wird der Name aus dem Ausgabestand genommen (z. B. „ISO 27017“).
+- In jedem Exemplar erhalten Felder ohne Nummer (Standard, Stand, ZA, ZNR, VerAuditor, EMailVerAuditor, nNCA, nNCB …) die Werte des jeweiligen Standards.
+- Wird später ein Standard ergänzt, legt die nächste Synchronisierung das fehlende Exemplar an. Wird ein Standard entfernt, bleibt dessen Exemplar unverändert liegen (Status „Standard nicht mehr im Audit“) und kann über „Entfernen“ herausgenommen werden.
+- Eine ältere einzelne Kopie ohne Standard im Namen wird dem ersten Standard zugeordnet und entsprechend umbenannt.

@@ -169,8 +169,8 @@ def get_templates(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/auswahl")
 def put_selection(h, body, q, aid):
-    audits.set_selection(aid, body["rel_path"], bool(body.get("ausgewaehlt")))
-    return audits.templates_for_audit(aid)
+    res = audits.set_selection(aid, body["rel_path"], bool(body.get("ausgewaehlt")))
+    return {**audits.templates_for_audit(aid), "ergebnis": res}
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/anlegen")
@@ -183,6 +183,11 @@ def post_add_docs(h, body, q, aid):
     res = audits.copy_templates(aid, body.get("rel_paths", []), body.get("konflikt_aktionen"))
     audits.write_snapshot(aid)
     return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/entfernen")
+def post_remove_doc(h, body, q, aid, did):
+    return audits.dokument_entfernen(aid, int(did))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/dokumente")

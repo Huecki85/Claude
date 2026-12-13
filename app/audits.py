@@ -627,14 +627,24 @@ def templates_for_audit(audit_id: str) -> dict:
     return {"ordner": str(root), "fehler": err, "vorlagen": tpls, "nicht_mehr_vorhanden": missing, "phase": a["phase"]}
 
 
-def set_selection(audit_id: str, rel_path: str, selected: bool) -> None:
+def set_selection(audit_id: str, rel_path: str, selected: bool) -> dict | None:
+    """Haken in der Dokumentauswahl setzen/entfernen. Nach dem Anlegen des Audits wird ein Dokument
+    beim Setzen sofort übernommen und beim Entfernen aus dem Auditordner entfernt
+    (wiederherstellbar in .auditmanager/entfernt/)."""
     a = get_audit(audit_id)
     row = db.conn().execute("SELECT * FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
-    if row and row["status"] == "übernommen":
+    if a["phase"] == "angelegt" and not selected:
+        if (row and row["status"] == "übernommen") or _docs_der_vorlage(audit_id, rel_path):
+            return vorlage_abwaehlen(audit_id, rel_path)
+    elif row and row["status"] == "übernommen" and a["phase"] != "angelegt":
         raise Fehler("Dieses Dokument wurde bereits in das Audit übernommen.", 409)
     root = template_root()
-    if not (root / rel_path).is_file() or not inside(root, root / rel_path):
+    if selected and (not (root / rel_path).is_file() or not inside(root, root / rel_path)):
         raise Fehler("Vorlage nicht gefunden – bitte Liste aktualisieren.", 404)
+    if a["phase"] == "angelegt" and selected:
+        res = copy_templates(audit_id, [rel_path])
+        write_snapshot(audit_id)
+        return res
     with db.tx() as con:
         if row:
             con.execute("UPDATE selections SET selected=?, status='ausgewählt', message=NULL WHERE audit_id=? AND rel_path=?",
@@ -643,6 +653,214 @@ def set_selection(audit_id: str, rel_path: str, selected: bool) -> None:
             con.execute("INSERT INTO selections(audit_id, rel_path, selected, status) VALUES (?,?,?, 'ausgewählt')",
                         (audit_id, rel_path, 1 if selected else 0))
         con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), audit_id))
+    return None
+
+
+def _docs_der_vorlage(audit_id: str, rel_path: str) -> list:
+    row = db.conn().execute("SELECT target_rel FROM selections WHERE audit_id=? AND rel_path=?",
+                            (audit_id, rel_path)).fetchone()
+    tgt = row["target_rel"] if row else None
+    return db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND (vorlage=? OR (vorlage IS NULL AND rel_path=?)) "
+                             "ORDER BY rel_path", (audit_id, rel_path, tgt or "\x00")).fetchall()
+
+
+def _entfernen_ziel(folder: Path) -> Path:
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    return folder / MANAGED_DIR / "entfernt" / stamp
+
+
+def _verschieben(audit_id: str, folder: Path, doc, ziel: Path) -> dict:
+    path = folder / doc["rel_path"]
+    nach = None
+    if path.exists():
+        ziel.mkdir(parents=True, exist_ok=True)
+        dst = _unique(ziel / path.name)
+        shutil.move(str(path), str(dst))
+        nach = dst.relative_to(folder).as_posix()
+    with db.tx() as con:
+        con.execute("DELETE FROM pending WHERE document_id=? AND audit_id=?", (doc["id"], audit_id))
+        con.execute("DELETE FROM documents WHERE id=? AND audit_id=?", (doc["id"], audit_id))
+        db.log(con, audit_id, "Dokument entfernt",
+               f"{doc['rel_path']} → {nach}" if nach else f"{doc['rel_path']} (Datei war nicht mehr vorhanden)")
+    return {"datei": doc["rel_path"], "verschoben_nach": nach}
+
+
+def _gesperrt_pruefen(folder: Path, docs) -> None:
+    offen = [d["rel_path"] for d in docs if (folder / d["rel_path"]).exists() and wordsync.lock_file(folder / d["rel_path"])]
+    if offen:
+        raise Fehler("Bitte zuerst in Word schließen: " + ", ".join(offen) + ". Es wurde nichts entfernt.", 409)
+
+
+def vorlage_abwaehlen(audit_id: str, rel_path: str) -> dict:
+    """Haken entfernt: alle aus dieser Vorlage entstandenen Dokumente aus dem Auditordner nehmen.
+    Nichts wird endgültig gelöscht – die Dateien liegen danach in .auditmanager/entfernt/<Zeitpunkt>/."""
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        folder = audit_folder(a)
+        docs = _docs_der_vorlage(audit_id, rel_path)
+        _gesperrt_pruefen(folder, docs)
+        ziel = _entfernen_ziel(folder)
+        entfernt = [_verschieben(audit_id, folder, d, ziel) for d in docs]
+        with db.tx() as con:
+            con.execute("UPDATE selections SET selected=0, status='ausgewählt', target_rel=NULL, message=NULL, copied_at=NULL "
+                        "WHERE audit_id=? AND rel_path=?", (audit_id, rel_path))
+            con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), audit_id))
+        write_snapshot(audit_id)
+        return {"entfernt": entfernt, "ordner": str(ziel.relative_to(folder)) if entfernt else None}
+
+
+def dokument_entfernen(audit_id: str, doc_id: int) -> dict:
+    """Ein einzelnes Dokument aus dem Auditordner nehmen (wiederherstellbar in .auditmanager/entfernt/)."""
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        folder = audit_folder(a)
+        d = db.conn().execute("SELECT * FROM documents WHERE id=? AND audit_id=?", (doc_id, audit_id)).fetchone()
+        if not d:
+            raise Fehler("Dokument nicht gefunden.", 404)
+        if d["standard"] and d["vorlage"] and d["standard"] in [l for _, l in standard_labels(a["stammdaten"])]:
+            raise Fehler(f"Dieses Dokument wird für „{d['standard']}“ benötigt und würde neu angelegt. "
+                         "Bitte den Standard im Stammdatenblatt entfernen oder den Haken bei der Vorlage entfernen.", 409)
+        _gesperrt_pruefen(folder, [d])
+        res = _verschieben(audit_id, folder, d, _entfernen_ziel(folder))
+        if d["vorlage"] and not _docs_der_vorlage(audit_id, d["vorlage"]):
+            with db.tx() as con:
+                con.execute("UPDATE selections SET selected=0, status='ausgewählt', target_rel=NULL, message=NULL "
+                            "WHERE audit_id=? AND rel_path=?", (audit_id, d["vorlage"]))
+        write_snapshot(audit_id)
+        return res
+
+
+# ============================================================ Dokumente je Standard (z. B. Freigabeprotokoll)
+
+def je_standard(rel_path: str) -> bool:
+    name = Path(rel_path).name.lower()
+    return any(str(b).strip() and str(b).lower() in name for b in cfg().get("je_standard_vorlagen") or [])
+
+
+def standard_label(sd: dict, i: int) -> str:
+    v = str(sd.get(f"Standard{i}") or "").strip()
+    if not v or re.fullmatch(r"[-–—.\s]*", v):
+        return ""
+    if v.lower().startswith("sonstig"):
+        st = str(sd.get(f"Stand{i}") or "").strip()
+        v = st.split(":")[0].strip() or v
+    return v
+
+
+def standard_labels(sd: dict) -> list[tuple[int, str]]:
+    out, seen = [], set()
+    for i in range(1, 5):
+        lab = standard_label(sd, i)
+        if lab and lab not in seen:
+            seen.add(lab)
+            out.append((i, lab))
+    return out
+
+
+def standard_nummer(sd: dict, label: str) -> int | None:
+    return next((i for i, lab in standard_labels(sd) if lab == label), None)
+
+
+def je_standard_basen(keys) -> set[str]:
+    """Feldnamen ohne Nummer, die es je Standard gibt (Standard1–4, ZA1–4, nNCA1–4 …)."""
+    keys = set(keys)
+    return {k[:-1] for k in keys if k.endswith("1") and not k[-2:-1].isdigit()
+            and all(f"{k[:-1]}{n}" in keys for n in (2, 3, 4)) and f"{k[:-1]}5" not in keys}
+
+
+def _kopie_anlegen(src: Path, dst: Path) -> None:
+    if src.suffix.lower() in wordsync.CONVERT_SUFFIXES:
+        wordsync.dotx_to_docx(src, dst)
+    else:
+        with open(src, "rb") as fi, open(dst, "xb") as fo:  # 'x': niemals überschreiben
+            shutil.copyfileobj(fi, fo)
+        shutil.copystat(src, dst)
+
+
+def _kopiere_je_standard(audit_id: str, rel: str, src: Path, folder: Path, action: str | None = None,
+                         automatisch: bool = False) -> tuple[list, list, list]:
+    a = get_audit(audit_id)
+    labels = standard_labels(a["stammdaten"])
+    kopiert, konflikte, uebersprungen = [], [], []
+    if not labels:
+        uebersprungen.append({"rel_path": rel, "grund": "noch kein Standard eingetragen – wird je Standard angelegt, "
+                                                       "sobald Standards erfasst sind"})
+        return kopiert, konflikte, uebersprungen
+    docs = _docs_der_vorlage(audit_id, rel)
+    vorhanden = {d["standard"] for d in docs if d["standard"]}
+    # Altbestand: eine einzelne Kopie ohne Standard gehört zum ersten Standard -> umbenennen
+    for d in docs:
+        if d["standard"] or labels[0][1] in vorhanden:
+            continue
+        lab = labels[0][1]
+        p = folder / d["rel_path"]
+        neu = p.with_name(f"{p.stem}_{safe_name(lab)}{p.suffix}")
+        if p.exists() and not wordsync.lock_file(p) and not neu.exists():
+            p.rename(neu)
+            nrel = neu.relative_to(folder).as_posix()
+            with db.tx() as con:
+                con.execute("UPDATE documents SET rel_path=?, standard=?, vorlage=? WHERE id=?", (nrel, lab, rel, d["id"]))
+                con.execute("UPDATE selections SET target_rel=? WHERE audit_id=? AND rel_path=?", (nrel, audit_id, rel))
+                db.log(con, audit_id, "Dokument je Standard umbenannt", f"{d['rel_path']} → {nrel}")
+            vorhanden.add(lab)
+        break
+    suffix = ".docx" if src.suffix.lower() in wordsync.CONVERT_SUFFIXES else src.suffix
+    erster = None
+    for i, lab in labels:
+        if lab in vorhanden:
+            continue
+        dst = folder / f"{src.stem}_{safe_name(lab)}{suffix}"
+        if dst.exists():
+            if action == "neue_fassung":
+                dst = _unique(dst)
+            elif action == "ueberspringen":
+                uebersprungen.append({"rel_path": rel, "grund": f"{dst.name} – vorhandene Datei bleibt"})
+                continue
+            else:
+                konflikte.append({"rel_path": rel, "ziel": dst.name,
+                                  "text": f"„{dst.name}“ existiert bereits im Auditordner."})
+                continue
+        try:
+            _kopie_anlegen(src, dst)
+        except FileExistsError:
+            konflikte.append({"rel_path": rel, "ziel": dst.name, "text": "Zieldatei ist zwischenzeitlich entstanden."})
+            continue
+        target_rel = dst.relative_to(folder).as_posix()
+        erster = erster or target_rel
+        with db.tx() as con:
+            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, vorlage, standard) "
+                        "VALUES (?,?,?,?,?,?,?)", (audit_id, target_rel, "vorlage", 1, "neu", rel, lab))
+            db.log(con, audit_id, "Dokument je Standard übernommen" + (" (neuer Standard)" if automatisch else ""),
+                   f"{rel} → {target_rel}")
+        doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, target_rel)).fetchone()
+        res = sync_document(audit_id, doc["id"], initial=True)
+        kopiert.append({"rel_path": rel, "ziel": target_rel, "sync": res, "standard": lab})
+    if kopiert or vorhanden:
+        _set_sel(audit_id, rel, "übernommen", erster, src.stat().st_mtime if kopiert else None,
+                 None, copied=bool(kopiert))
+    elif konflikte and not automatisch:
+        _set_sel(audit_id, rel, "konflikt", konflikte[0]["ziel"], None,
+                 f"Im Auditordner gibt es bereits „{konflikte[0]['ziel']}“. Nichts wurde überschrieben.")
+    return kopiert, konflikte, uebersprungen
+
+
+def je_standard_ergaenzen(audit_id: str) -> list[dict]:
+    """Für neu eingetragene Standards fehlende Dokumente (z. B. Freigabeprotokoll) anlegen."""
+    a = get_audit(audit_id)
+    folder = audit_folder(a)
+    if a["phase"] != "angelegt" or not folder or not folder.exists():
+        return []
+    root = template_root()
+    out = []
+    for s_ in db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1 AND status='übernommen'",
+                                (audit_id,)).fetchall():
+        rel = s_["rel_path"]
+        src = root / rel
+        if not je_standard(rel) or not src.is_file() or not inside(root, src):
+            continue
+        k, _, _ = _kopiere_je_standard(audit_id, rel, src, folder, automatisch=True)
+        out.extend(k)
+    return out
 
 
 # ============================================================ Anlegen / Kopieren
@@ -713,6 +931,12 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
             continue
         row = db.conn().execute("SELECT * FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
         action = conflict_action.get(rel)
+        if je_standard(rel):  # z. B. Freigabeprotokoll: je Standard eine Datei „…_ISO 9001.docx“
+            k_, kf_, u_ = _kopiere_je_standard(audit_id, rel, src, folder, action)
+            kopiert += k_
+            konflikte += kf_
+            uebersprungen += u_
+            continue
         if row and row["status"] == "übernommen" and action not in ("neue_fassung",):
             uebersprungen.append({"rel_path": rel, "grund": f"bereits übernommen als {row['target_rel']}"})
             continue
@@ -739,20 +963,16 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
                                   "text": f"„{name}“ existiert bereits im Auditordner."})
                 continue
         try:
-            if src.suffix.lower() in wordsync.CONVERT_SUFFIXES:
-                wordsync.dotx_to_docx(src, dst)
-            else:
-                with open(src, "rb") as fi, open(dst, "xb") as fo:  # 'x': niemals überschreiben
-                    shutil.copyfileobj(fi, fo)
-                shutil.copystat(src, dst)
+            _kopie_anlegen(src, dst)
         except FileExistsError:
             konflikte.append({"rel_path": rel, "ziel": dst.name, "text": "Zieldatei ist zwischenzeitlich entstanden."})
             continue
         target_rel = dst.relative_to(folder).as_posix()
         _set_sel(audit_id, rel, "übernommen", target_rel, src.stat().st_mtime, None, copied=True)
         with db.tx() as con:
-            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status) VALUES (?,?,?,?,?)",
-                        (audit_id, target_rel, "vorlage", 1, "neu"))
+            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, vorlage) VALUES (?,?,?,?,?,?)",
+                        (audit_id, target_rel, "vorlage", 1, "neu", rel))
+            con.execute("UPDATE documents SET vorlage=? WHERE audit_id=? AND rel_path=? AND vorlage IS NULL", (rel, audit_id, target_rel))
             db.log(con, audit_id, "Dokument übernommen", f"{rel} → {target_rel}")
         doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, target_rel)).fetchone()
         res = sync_document(audit_id, doc["id"], initial=True)
@@ -921,11 +1141,12 @@ def sync_all(audit_id: str) -> dict:
     teile = _standort_teile(a["stammdaten"].get("Standort"))
     if not standorte.liste(a["stammdaten"]) and len(teile) > 1 and not any(re.search(r"\d", t) for t in teile):
         update_stammdaten(audit_id, {})
+    neu_je_std = je_standard_ergaenzen(audit_id)
     scan_audit_folder(audit_id)
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():
         results.append(sync_document(audit_id, r["id"]))
-    return {"dokumente": results, "zeit": db.now()}
+    return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std]}
 
 
 def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: bool = False,
@@ -1008,6 +1229,19 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 derived.pop(k, None)
                 extra_fdefs.pop(k, None)
                 app_vals[k] = v
+        # Dokument je Standard: Felder ohne Nummer (Standard, Stand, ZA, ZNR, nNCA …) -> Werte dieses Standards
+        std = r["standard"] if "standard" in r.keys() else None
+        if std:
+            si = standard_nummer(a["stammdaten"], std)
+            if si is None:
+                return finish("Standard nicht mehr im Audit",
+                              f"„{std}“ ist nicht mehr als Standard eingetragen. Die Datei bleibt unverändert – "
+                              "bei Bedarf unter „⚙ Dokumente verwalten“ entfernen.")
+            for b in je_standard_basen(fmap):
+                if b in fmap or b in werte:
+                    continue
+                derived[b] = f"{b}{si}"
+                app_vals[b] = app_vals.get(f"{b}{si}", "")
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}
