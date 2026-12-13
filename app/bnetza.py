@@ -178,27 +178,7 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
         with open(orig, "xb") as fh:
             fh.write(base64.b64decode(f.get("daten") or ""))
         d = {"dok": doc_id, "name": name, "datei": f"{sub.name}/{name}", "abgelegt": db.now()}
-        try:
-            if ext in (".docx", ".docm", ".dotx"):
-                d["lesen"] = d["datei"]
-            elif ext == ".pdf":
-                conv_dir = sub / "umgewandelt"
-                conv_dir.mkdir()
-                p, info = _pdf_zu_docx(orig, conv_dir)
-                d["lesen"] = p.relative_to(ordner(audit_id)).as_posix()
-                d["umgewandelt"] = "PDF-Auswertung"
-                d["pdf_info"] = info
-            else:
-                conv_dir = sub / "umgewandelt"
-                conv_dir.mkdir()
-                p, mit = _zu_docx(orig, conv_dir)
-                d["lesen"] = p.relative_to(ordner(audit_id)).as_posix()
-                d["umgewandelt"] = mit
-            Document(str(ordner(audit_id) / d["lesen"]))  # lesbar?
-        except Fehler as e:
-            d["fehler"] = str(e)
-        except Exception as e:
-            d["fehler"] = f"Dokument konnte nicht gelesen werden: {e}"
+        _lesefassung(audit_id, d)
         with db.tx() as con:
             pos = con.execute("SELECT COALESCE(MAX(position),0)+1 FROM items WHERE audit_id=? AND kind=?",
                               (audit_id, KIND)).fetchone()[0]
@@ -207,6 +187,42 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
             db.log(con, audit_id, "BNetzA: altes Dokument abgelegt", name)
         neu.append(cur.lastrowid)
     return {"neu": neu, "abgelehnt": abgelehnt}
+
+
+def _lesefassung(audit_id: str, d: dict) -> dict:
+    """Lesbare .docx-Fassung des alten Dokuments erzeugen (PDF/.doc → docx). Fehler landen in d["fehler"]."""
+    base = ordner(audit_id)
+    orig = base / d["datei"]
+    ext = orig.suffix.lower()
+    for k in ("fehler", "lesen", "umgewandelt", "pdf_info"):
+        d.pop(k, None)
+    try:
+        if ext in (".docx", ".docm", ".dotx"):
+            d["lesen"] = d["datei"]
+        else:
+            conv_dir = orig.parent / "umgewandelt"
+            if conv_dir.exists():  # früherer Versuch: beiseitelegen statt löschen
+                conv_dir.rename(orig.parent / f"umgewandelt-{datetime.now().strftime('%Y%m%d%H%M%S%f')}")
+            conv_dir.mkdir()
+            if ext == ".pdf":
+                p, info = _pdf_zu_docx(orig, conv_dir)
+                d["umgewandelt"], d["pdf_info"] = "PDF-Auswertung", info
+            else:
+                p, d["umgewandelt"] = _zu_docx(orig, conv_dir)
+            d["lesen"] = p.relative_to(base).as_posix()
+        Document(str(base / d["lesen"]))  # lesbar?
+    except Fehler as e:
+        d["fehler"] = str(e)
+    except (ImportError, OSError) as e:
+        if "incompatible architecture" in str(e) or "mach-o" in str(e):
+            d["fehler"] = ("Die Python-Bibliotheken passen nicht zur Prozessorarchitektur dieses Macs (Apple Silicon / "
+                           "Intel). Bitte scripts/mac_app_installieren.sh im Terminal erneut ausführen und die App neu "
+                           "starten – danach „Prüfen“ erneut klicken.")
+        else:
+            d["fehler"] = f"Dokument konnte nicht gelesen werden: {e}"
+    except Exception as e:
+        d["fehler"] = f"Dokument konnte nicht gelesen werden: {e}"
+    return d
 
 
 def entfernen(audit_id: str, iid: int) -> dict:
@@ -1081,8 +1097,11 @@ def _pfade(audit_id: str, doc_id: int, iid: int):
     alt = _eintrag(audit_id, iid)
     if alt.get("dok") != doc_id:
         raise Fehler("Das alte Dokument gehört zu einem anderen BNetzA-Dokument.")
-    if alt.get("fehler"):
-        raise Fehler(alt["fehler"])
+    if alt.get("fehler"):  # erneut versuchen (z. B. nach Neuinstallation der Bibliotheken)
+        _lesefassung(audit_id, alt)
+        _speichern(audit_id, iid, alt)
+        if alt.get("fehler"):
+            raise Fehler(alt["fehler"])
     if not doc["bearbeitbar"]:
         raise Fehler("Das neue Dokument ist kein .docx. Bitte in Word öffnen und als .docx speichern.")
     folder = audits.audit_folder(a)

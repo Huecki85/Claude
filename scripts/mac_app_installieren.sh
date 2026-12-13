@@ -16,6 +16,10 @@ TARGET="$HOME/Applications/Auditmanager.app"
 LOG="$HOME/Library/Logs/Auditmanager.log"
 
 PY="$(command -v python3 || true)"
+# Apple-Silicon-Macs: Python immer nativ (arm64) ausführen. Sonst passen kompilierte Bibliotheken
+# (z. B. cryptography für pdfplumber) nicht zum Prozess, wenn die App unter Rosetta (x86_64) startet.
+ARCH=""
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then ARCH="arch -arm64"; fi
 if [ -z "$PY" ] || ! "$PY" -c "import sys; assert sys.version_info >= (3, 9)" 2>/dev/null; then
   echo "Python 3.9 oder neuer fehlt. Bitte zuerst ausführen: xcode-select --install"
   exit 1
@@ -37,12 +41,17 @@ xattr -dr com.apple.quarantine "$PROG" 2>/dev/null || true
 
 echo "2/3 Python-Umgebung einrichten (einmalig, ca. 1 Minute) …"
 if [ ! -x "$VENV/bin/python" ]; then
-  "$PY" -m venv "$VENV"
+  $ARCH "$PY" -m venv "$VENV"
 fi
-"$VENV/bin/python" -m pip install --quiet --upgrade pip
-"$VENV/bin/python" -m pip install --quiet -r "$PROG/requirements.txt"
+$ARCH "$VENV/bin/python" -m pip install --quiet --upgrade pip
+$ARCH "$VENV/bin/python" -m pip install --quiet -r "$PROG/requirements.txt"
+# Bibliotheken für die falsche Architektur (z. B. früher unter Rosetta installiert) neu installieren
+if ! $ARCH "$VENV/bin/python" -c "import docx, lxml, openpyxl, pdfplumber, pdfminer.pdfdocument" 2>/dev/null; then
+  echo "   Bibliotheken passen nicht zur Prozessorarchitektur – werden neu installiert …"
+  $ARCH "$VENV/bin/python" -m pip install --quiet --force-reinstall --no-cache-dir -r "$PROG/requirements.txt"
+fi
 touch "$VENV/.installiert"
-"$VENV/bin/python" -c "import docx, lxml, openpyxl, pdfplumber" && echo "   Bibliotheken OK"
+$ARCH "$VENV/bin/python" -c "import docx, lxml, openpyxl, pdfplumber, pdfminer.pdfdocument" && echo "   Bibliotheken OK"
 
 echo "3/3 App-Symbol anlegen: $TARGET"
 mkdir -p "$TARGET/Contents/MacOS" "$TARGET/Contents/Resources"
@@ -56,6 +65,7 @@ cat > "$TARGET/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>1.1</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>Auditmanager</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
   <key>CFBundleIconFile</key><string>Auditmanager</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Der Auditmanager liest Vorlagen und legt Auditordner in „Dokumente“ an.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Der Auditmanager liest Vorlagen und legt Auditordner an.</string>
@@ -72,7 +82,10 @@ laeuft() { curl -s -o /dev/null --max-time 2 "${URL}api/config"; }
 if ! laeuft; then
   echo "--- Start $(date) ---" >>"$LOG"
   cd "$DATA_DIR/programm" || exit 1
-  nohup "$DATA_DIR/venv/bin/python" -m app.server --kein-browser >>"$LOG" 2>&1 &
+  # Apple Silicon: Python nativ starten (nicht unter Rosetta), passend zu den installierten Bibliotheken
+  ARCH=""
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then ARCH="arch -arm64"; fi
+  nohup $ARCH "$DATA_DIR/venv/bin/python" -m app.server --kein-browser >>"$LOG" 2>&1 &
   for i in $(seq 1 60); do
     sleep 0.5
     laeuft && break

@@ -13,14 +13,18 @@ if [ -z "$PY" ]; then
   exit 1
 fi
 
+# Apple Silicon: Python nativ (arm64) ausführen, passend zu den installierten Bibliotheken
+ARCH=""
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then ARCH="arch -arm64"; fi
+
 # Einmalige Einrichtung bzw. nach Aktualisierung der Abhängigkeiten
 if [ ! -x "$VENV/bin/python" ] || [ "$APP_DIR/requirements.txt" -nt "$VENV/.installiert" ]; then
   echo "Einrichtung der Python-Umgebung (einmalig, ca. 1 Minute) …"
-  "$PY" -m venv "$VENV"
-  "$VENV/bin/python" -m pip install --quiet --upgrade pip
-  "$VENV/bin/python" -m pip install --quiet -r "$APP_DIR/requirements.txt"
+  $ARCH "$PY" -m venv "$VENV"
+  $ARCH "$VENV/bin/python" -m pip install --quiet --upgrade pip
+  $ARCH "$VENV/bin/python" -m pip install --quiet -r "$APP_DIR/requirements.txt"
   touch "$VENV/.installiert"
 fi
 
 cd "$APP_DIR"
-exec "$VENV/bin/python" -m app.server "$@"
+exec $ARCH "$VENV/bin/python" -m app.server "$@"

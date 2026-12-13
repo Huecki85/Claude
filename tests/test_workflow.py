@@ -1213,9 +1213,14 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(len(r["neu"]), 1)
         self.assertEqual(r["abgelehnt"][0]["name"], "x.txt")
         iid = r["neu"][0]
+        # früherer Lesefehler (z. B. falsche Bibliotheksarchitektur) → „Prüfen“ versucht es erneut
+        e = bnetza._eintrag(aid, iid)
+        e["fehler"] = "alt"
+        bnetza._speichern(aid, iid, e)
         vorher = wordsync.file_hash(neu)
         b = bnetza.pruefen(aid, d["id"], iid)
         self.assertEqual(wordsync.file_hash(neu), vorher)  # Prüfen schreibt nichts
+        self.assertNotIn("fehler", bnetza._eintrag(aid, iid))
         self.assertEqual(b["summe"]["zeilen_ergaenzt"], 1)
         self.assertTrue(any("älter als 12 Monate" in h for h in b["hinweise"]))
         self.assertTrue(any("2024" in x["alt"] for x in b["abweichungen"]))  # Jahreskopf: neue Vorlage bleibt

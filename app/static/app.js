@@ -882,7 +882,7 @@ async function tabBnetza(t) {
         <div class="dropzone mn-zone" tabindex="0"><input type="file" accept=".docx,.doc,.docm,.rtf,.odt,.pdf" multiple hidden>
           <span class="dz-text">Altes Dokument hierher ziehen oder klicken (Word oder PDF)</span></div>
         ${alte.length ? `<table class="bn-alte"><tbody>${alte.map(x => `<tr>
-          <td><input type="radio" name="bn-${d.id}" value="${x._id}" ${wahl && wahl._id === x._id ? "checked" : ""} ${x.fehler ? "disabled" : ""}></td>
+          <td><input type="radio" name="bn-${d.id}" value="${x._id}" ${wahl && wahl._id === x._id ? "checked" : ""}></td>
           <td><a href="/api/audits/${a.id}/bnetza/alt/${x._id}/datei" download="${esc(x.name)}">${esc(x.name)}</a>
             ${x.umgewandelt ? `<span class="muted klein"> · ${x.pdf_info ? `PDF ausgewertet: ${x.pdf_info.tabellen} Tabellen, ${x.pdf_info.bilder} Bilder` : `umgewandelt mit ${esc(x.umgewandelt)}`}</span>` : ""}
             ${x.fehler ? `<div class="klein fehlertext">${esc(x.fehler)}</div>` : ""}</td>
