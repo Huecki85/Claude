@@ -486,6 +486,7 @@ async function tabPlanung(t) {
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
       return `<tr data-tag="${tag._id}" data-i="${i}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
+      <td class="loeschen"><button type="button" class="klein ghost" data-zweg title="Session löschen">✕</button></td>
       <td class="muted">${i + 1}.</td>
       <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" title="Dauer, z. B. 1:30 oder 90"></td>
@@ -496,7 +497,7 @@ async function tabPlanung(t) {
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
       ${spAus.map(sp => { const eig = z.norm_sp && sp in z.norm_sp, v = eig ? z.norm_sp[sp] : "", a2 = autoNorm(z, sp);
         return `<td><input data-sp="${esc(sp)}" value="${esc(v)}" placeholder="${esc(a2)}" title="${esc(eig ? v : a2)}" aria-label="${esc(spName(sp))}" class="norm ${eig ? "" : "auto"}"></td>`; }).join("")}
-      <td><button type="button" class="klein ghost" data-zweg title="Zeile löschen">✕</button></td></tr>`;
+</tr>`;
     };
     const chip = x => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""}" draggable="true" data-thema="${esc(x.thema)}"
         title="${esc([...(x.inhalt || []), x.norm_text ? "Normbezug: " + x.norm_text : ""].filter(Boolean).join("\n"))}">
@@ -538,8 +539,8 @@ async function tabPlanung(t) {
           <span class="muted klein">${zt.length ? `bis ${esc(ende)} · ${esc(dauerText(summe))} h` : ""}</span>
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
-        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
-          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}<th></th></tr></thead>
+        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
             || `<tr class="leer-zeile"><td colspan="${11 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}

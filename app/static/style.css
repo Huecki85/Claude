@@ -253,3 +253,4 @@ body.planvoll .topbar, body.planvoll nav.tabs.blaetter, body.planvoll nav.tabs.d
 body.planvoll main { padding: 8px 12px; }
 body.planvoll .plan-themen { top: 8px; max-height: calc(100vh - 16px); }
 @media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }
+table.plan td.loeschen { padding: 2px 0; width: 22px; } table.plan td.loeschen button { padding: 1px 5px; color: var(--grau); } table.plan td.loeschen button:hover { color: var(--rot); }
