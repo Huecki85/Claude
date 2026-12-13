@@ -255,6 +255,24 @@ def get_log(h, body, q, aid):
 
 # ------------------------------------------------------------------ Dokument-Reiter
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/ki/formulieren")
+def post_ki_formulieren(h, body, q, aid):
+    """Feststellung bzw. Auditnotiz mit dem Prompt aus dem Reiter „Prompts“ umformulieren (KI je Audit-Einstellung)."""
+    audits.get_audit(aid)
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise audits.Fehler("Bitte zuerst einen eigenen Text eingeben.")
+    st = ki.status(aid)
+    if not st.get("bereit"):
+        raise audits.Fehler("Keine KI bereit: " + str(st.get("hinweis") or st.get("text") or "bitte unter „Meine Notizen“ → KI-Einstellung einrichten."))
+    art = "feststellung" if body.get("art") == "feststellung" else "notiz"
+    kontext = {k: str(v) for k, v in (body.get("kontext") or {}).items() if isinstance(k, str)}
+    try:
+        return {"text": ki.formulieren(art, text, kontext, aid), "anbieter": st.get("anbieter")}
+    except ki.KiFehler as e:
+        raise audits.Fehler(str(e))
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/fuellstand")
 def get_fill(h, body, q, aid):
     return dokfelder.fuellstaende(aid)

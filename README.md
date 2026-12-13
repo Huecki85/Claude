@@ -289,3 +289,9 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 
 Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
 KI: Standard für alle Audits ist lokal – Einstellung `ki` → `anbieter` = `aus` (Stichwortsuche) oder `ollama` (lokales Modell, Voreinstellung `gemma4:26b`). Claude (Anthropic-API, Modell `claude-opus-5-5`) nur, wenn es unter „KI-Einstellung“ für das einzelne Audit ausdrücklich eingeschaltet ist; dann werden Transkripte und Notizen dieses Audits an Anthropic übertragen. Anmeldung: `ant auth login` oder API-Schlüssel (wird nur im Datenordner gespeichert, Datei `anthropic_api_key`, Rechte 600).
+
+## Prompts für die KI (Startseite → „Prompts“)
+Gelten für alle Audits: Grundhaltung, je Einstufung ein Prompt für „✨ Mit KI formulieren“ bei Feststellungen
+(„Mein Text“ → KI-angepasster Sachverhalt, der in die Dokumente geht), „✨ Neutral formulieren“ für eigene Auditnotizen,
+Transkript-Auswertung und Konsolidieren. Ein leeres Feld setzt die Voreinstellung wieder ein. Welche KI genutzt wird,
+bleibt je Audit wählbar (lokal oder Claude).

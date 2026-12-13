@@ -97,7 +97,7 @@ async function route() {
   } else {
     S.audit = null;
     zeigeAktiv();
-    renderUebersicht();
+    if (h[0] === "prompts") renderPrompts(); else renderUebersicht();
   }
 }
 
@@ -126,6 +126,7 @@ async function renderUebersicht(filter = {}) {
   const status = S.cfg.listen.auditstatus;
   app().innerHTML = `
   <h1>Auditübersicht</h1>
+  ${startReiter("audits")}
   <div class="start-aktionen">
     <div class="card"><h2>Neues Audit anlegen</h2>
       <p class="muted">Legt einen Entwurf an. Zuerst füllst du das Audit-Stammdatenblatt aus und wählst die Dokumente –
@@ -168,6 +169,43 @@ async function renderUebersicht(filter = {}) {
   $("#suche").oninput = () => { clearTimeout(t); t = setTimeout(lade, 200); };
   $("#status").onchange = lade; $("#archiv").onchange = lade;
   lade();
+}
+
+/* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
+const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
+  <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a></nav>`;
+
+async function renderPrompts() {
+  document.title = "Prompts – Auditmanager";
+  const c = S.cfg = await api("GET", "/api/config");
+  const p = c.ki_prompts || {};
+  const einst = (c.listen && c.listen.einstufung) || [];
+  const gruppen = [
+    ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt."]]],
+    ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`])],
+    ["Notizen", [["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz)."],
+      ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen."],
+      ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen."]]],
+  ];
+  app().innerHTML = `
+  <h1>Auditübersicht</h1>
+  ${startReiter("prompts")}
+  <div class="card"><div class="row"><h2 style="margin:0">Prompts für die KI</h2><span class="muted klein" id="gespeichert"></span></div>
+    <p class="muted">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat, Sessionliste und Texte ergänzt die App selbst.
+      Welche KI genutzt wird (lokal oder Claude), stellst du je Audit unter „Meine Notizen“ → KI-Einstellung ein. Ein leeres Feld setzt die Voreinstellung wieder ein.</p>
+    ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe]) => `<div class="feld breit" style="margin-bottom:12px">
+      <label>${esc(label)}</label><textarea data-prompt="${esc(k)}" rows="4">${esc(p[k] || "")}</textarea>
+      <div class="muted klein">${esc(hilfe)}</div></div>`).join("")}`).join("")}
+  </div>`;
+  let tm;
+  $$("textarea[data-prompt]").forEach(ta => ta.oninput = () => {
+    clearTimeout(tm);
+    tm = setTimeout(async () => {
+      const neu = {}; $$("textarea[data-prompt]").forEach(x => neu[x.dataset.prompt] = x.value);
+      try { await api("PUT", "/api/config", { ki_prompts: neu }); S.cfg.ki_prompts = neu; const g = $("#gespeichert"); if (g) g.textContent = "gespeichert"; }
+      catch (e) { toast(e.message, true); }
+    }, 600);
+  });
 }
 
 /* ================================================================ Auditansicht */
@@ -884,6 +922,8 @@ async function tabMeineNotizen(t) {
           <h3 style="margin-top:0">${esc(cur.id === "allgemein" ? cur.label : `Session ${cur.nr}: ${cur.thema || "–"}`)}</h3>
           ${cur.id !== "allgemein" ? `<p class="muted klein">${esc(deDatum(cur.datum))} ${esc(cur.zeit)}${cur.ort ? " · " + esc(cur.ort) : ""} · ${esc(cur.kuerzel.join(", "))}${cur.partner ? " · Gesprächspartner: " + esc(cur.partner) : ""}</p>` : ""}
           <label>Auditnotizen <span class="muted klein">(fließen mit den Auswertungen und Dokumenten in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="12" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
+          <div class="row klein" style="gap:8px;margin:-2px 0 8px"><button type="button" class="klein sekundaer" id="mn-ki-notiz">✨ Neutral formulieren</button>
+            <span class="muted" id="mn-ki-info">Stichpunkte → neutrale Auditnotiz (Prompt „Notizen“ auf der Startseite)</span></div>
           ${(n.aus_transkripten || []).map(tt => `<div class="mn-teil"><div class="row"><span class="muted klein">aus Transkript „${esc(tt.name)}“</span><span class="spacer"></span>
               <button type="button" class="klein ghost" data-teilweg="${tt.quelle}" title="Diese Auswertung aus der Session entfernen">✕</button></div>${esc(tt.text)}</div>`).join("")}
           <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile, z. B. „ISMS-Leitlinie v3.1 vom 12.02.2026“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
@@ -928,6 +968,18 @@ async function tabMeineNotizen(t) {
     try { await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: $("#mn-notiz").value, dokumente: $("#mn-doks").value }); zeigeGespeichert(); planSync(); }
     catch (err) { toast(err.message, true); } }, 600); };
   $("#mn-notiz").oninput = notizSpeichern; $("#mn-doks").oninput = notizSpeichern;
+  $("#mn-ki-notiz").onclick = async () => {
+    const ta = $("#mn-notiz"), info = $("#mn-ki-info"), btn = $("#mn-ki-notiz");
+    if (!ta.value.trim()) return toast("Bitte zuerst Stichpunkte notieren.", true);
+    btn.disabled = true; info.textContent = "KI formuliert …";
+    try {
+      const r = await api("POST", `/api/audits/${a.id}/ki/formulieren`, { art: "notiz", text: ta.value,
+        kontext: { session: cur.id === "allgemein" ? "allgemein" : `Session ${cur.nr}: ${cur.thema || ""}` } });
+      if (!confirm("Notiz durch die neutrale Fassung ersetzen?\n\n" + r.text.slice(0, 900))) { info.textContent = ""; return; }
+      ta.value = r.text; notizSpeichern(); info.textContent = `ersetzt (${r.anbieter || "KI"}) – bitte prüfen`;
+    } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
+    finally { btn.disabled = false; }
+  };
   // Ablage
   const ablegen = async (art, files) => {
     if (!files.length) return;
@@ -1909,7 +1961,7 @@ function schema(kind) {
     notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
     pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
     nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
-    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Normbezug (Standard + Kapitel/Annex)"], ["bereich", "Bereich / Prozess"], ["sachverhalt", "Sachverhalt", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Normbezug (Standard + Kapitel/Annex)"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
     massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
   }[kind];
 }
@@ -1987,6 +2039,31 @@ function normVorschlag(form, auditId) {
   frage();
 }
 
+/* Feststellung: eigenen Text mit dem Prompt der Einstufung umformulieren (Reiter „Prompts“ auf der Startseite) */
+function kiFormulierenKnopf(form, auditId) {
+  const roh = form.querySelector('[name="rohtext"]'), ziel = form.querySelector('[name="sachverhalt"]');
+  if (!roh || !ziel) return;
+  const leiste = document.createElement("div");
+  leiste.className = "row klein"; leiste.style.cssText = "gap:8px;margin:-4px 0 4px";
+  leiste.innerHTML = `<button type="button" class="klein sekundaer" id="ki-form">✨ Mit KI formulieren</button>
+    <span class="muted" id="ki-form-info">nutzt den Prompt der Einstufung (Startseite → Prompts) und die KI-Einstellung dieses Audits</span>`;
+  roh.closest(".feld").appendChild(leiste);
+  $("#ki-form", leiste).onclick = async () => {
+    const wert = n => (form.querySelector(`[name="${n}"]`) || {}).value || "";
+    if (!roh.value.trim()) return toast("Bitte zuerst „Mein Text“ ausfüllen.", true);
+    if (ziel.value.trim() && ziel.value.trim() !== roh.value.trim() && !confirm("Den vorhandenen KI-Text ersetzen?")) return;
+    const btn = $("#ki-form", leiste), info = $("#ki-form-info", leiste);
+    btn.disabled = true; info.textContent = "KI formuliert … (lokal kann das etwas dauern)";
+    try {
+      const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: roh.value,
+        kontext: { einstufung: wert("einstufung"), normbezug: wert("kriterium"), bereich: wert("bereich"), nachweis: wert("nachweis") } });
+      ziel.value = r.text; ziel.dispatchEvent(new Event("input"));
+      info.textContent = `formuliert (${r.anbieter || "KI"}) – bitte prüfen`;
+    } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
+    finally { btn.disabled = false; }
+  };
+}
+
 function eintragDialog(kind, daten, fs) {
   const sc = schema(kind), a = S.audit;
   const dlg = $("#modal"), form = $("#modal-form");
@@ -2008,7 +2085,7 @@ function eintragDialog(kind, daten, fs) {
     <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
     <div class="grid">${sc.felder.map(feld).join("")}</div>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
-  if (kind === "feststellung") normVorschlag(form, a.id);
+  if (kind === "feststellung") { normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
   if (kind === "feststellung" && !daten._id) {
     const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
   }
@@ -2017,6 +2094,7 @@ function eintragDialog(kind, daten, fs) {
     if (dlg.returnValue !== "ok") return;
     if (!S.audit || S.audit.id !== auditId) return toast("Audit wurde gewechselt – Eintrag nicht gespeichert.", true);
     const d = Object.fromEntries(new FormData(form).entries());
+    if (kind === "feststellung" && !String(d.sachverhalt || "").trim() && String(d.rohtext || "").trim()) d.sachverhalt = d.rohtext; // ohne KI-Text gilt der eigene Text
     for (const el of $$("[data-datum]", form)) {
       const iso = isoAusDe(el.value);
       if (iso === null) { toast(`Ungültiges Datum „${el.value}“ – bitte TT.MM.JJJJ. Eintrag nicht gespeichert.`, true, 6000); return; }

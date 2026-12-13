@@ -1194,6 +1194,25 @@ Audit spätestens am: 19.08.2027
     def test_38_ergebnistabelle_leere_zeilen_na(self):
         self.assertEqual(config.load()["dokument_standardwerte"]["txt9321a"], "1")
 
+    def test_39_prompts_und_ki_formulieren(self):
+        from app import ki
+        c = config.load()
+        self.assertIn("feststellung_NC B (minor)", c["ki_prompts"])
+        config.save({"ki_prompts": {"feststellung_NC B (minor)": "MEIN PROMPT NC B"}})
+        self.assertEqual(config.load()["ki_prompts"]["feststellung_NC B (minor)"], "MEIN PROMPT NC B")
+        self.assertIn("allgemein", config.load()["ki_prompts"])  # übrige Voreinstellungen bleiben
+        gesehen = {}
+        alt = ki.frage
+        ki.frage = lambda system, prompt, audit_id="", schema=None: (gesehen.update(s=system, p=prompt), {"text": "Formuliert."})[1]
+        try:
+            self.assertEqual(ki.formulieren("feststellung", "zugang nicht geprüft", {"einstufung": "NC B (minor)"}), "Formuliert.")
+        finally:
+            ki.frage = alt
+            config.save({"ki_prompts": {}})
+        self.assertIn("MEIN PROMPT NC B", gesehen["p"])
+        self.assertIn("zugang nicht geprüft", gesehen["p"])
+        self.assertIn("JSON", gesehen["s"])
+
 
 if __name__ == "__main__":
     unittest.main()

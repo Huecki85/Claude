@@ -46,11 +46,11 @@ EDITABLE_KEYS = {
     "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
     "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
     "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
-    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki", "ich",
+    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki_prompts", "ki", "ich",
 }
 
 
-_ZUSAMMENFUEHREN = {"dokument_standardwerte", "ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
+_ZUSAMMENFUEHREN = {"ki_prompts", "dokument_standardwerte", "ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
 
 
 def load() -> dict:
@@ -68,6 +68,8 @@ def load() -> dict:
                         cfg[k] = list(v) + [f for f in cfg[k] if f["key"] not in eigene]
                     elif k == "je_standard_vorlagen" and isinstance(v, list):
                         cfg[k] = list(v) + [x for x in cfg[k] if x not in v]  # neue Voreinstellungen ergänzen
+                    elif k == "ki_prompts" and isinstance(v, dict):
+                        cfg[k] = {**cfg.get(k, {}), **{a: b for a, b in v.items() if str(b or "").strip()}}  # leer = Voreinstellung
                     elif k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
                         cfg[k] = {**cfg[k], **v}  # neue Voreinstellungen (z. B. weitere Standards) bleiben erhalten
                     else:

@@ -232,33 +232,60 @@ SYSTEM = ("Du bist erfahrener Zertifizierungsauditor (ISO/IEC 17021-1, ISO/IEC 2
           "(nur Funktionen). Du erfindest nichts: nur, was im Material steht. Antworte ausschließlich mit JSON.")
 
 
+# Prompts (Reiter „Prompts“ auf der Startseite, gelten für alle Audits). Technische Teile (Datenformat) bleiben fest.
+def prompt(name: str) -> str:
+    p = config.load().get("ki_prompts") or {}
+    return str(p.get(name) or "").strip()
+
+
+def system(json_antwort: bool = True) -> str:
+    basis = prompt("allgemein") or SYSTEM.replace(" Antworte ausschließlich mit JSON.", "")
+    return basis + (" Antworte ausschließlich mit JSON." if json_antwort else "")
+
+
+SCHEMA_TEXT = _obj({"text": _S})
+
+
+def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str = "") -> str:
+    """Freitext (Feststellung je Einstufung, Auditnotiz) mit dem passenden Prompt umformulieren."""
+    kontext = kontext or {}
+    if art == "feststellung":
+        einst = str(kontext.get("einstufung") or "").strip()
+        anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Hinweis") or "Formuliere die Feststellung auditfest."
+    else:
+        anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
+    ktext = "\n".join(f"{k}: {v}" for k, v in kontext.items() if str(v or "").strip())
+    p = (f"{anweisung}\n\n" + (f"KONTEXT:\n{ktext}\n\n" if ktext else "") + f"TEXT:\n{text}\n\n"
+         'Gib nur den fertigen Text zurück. JSON-Format: {"text": "..."}')
+    r = frage(system(), p, audit_id, SCHEMA_TEXT)
+    out = str((r or {}).get("text") or "").strip()
+    if not out:
+        raise KiFehler("Die KI hat keinen Text geliefert.")
+    return out
+
+
 def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:
-    prompt = (f"Auditierte Standards: {', '.join(standards) or '–'}\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
+    prompt_ = (f"Auditierte Standards: {', '.join(standards) or '–'}\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
               "Sessions des Auditplans (id, Session-Nr., Thema, Datum, Zeit, Auditoren, Gesprächspartner):\n"
               f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
               "Das Transkript ist keiner bestimmten Session zugeordnet; es kann Inhalte mehrerer Sessions enthalten.\n"
-              "Aufgabe: 1) Ordne die Inhalte thematisch den passenden Sessions zu (Feld id aus der Liste; Inhalte ohne passende "
-              "Session: id „allgemein“). 2) Schreibe je betroffener Session eine neutrale Auditnotiz (was wurde besprochen, welche "
-              "Nachweise wurden gezeigt/eingesehen, welche Regelungen bestehen) und liste die eingesehenen Dokumente. Sessions ohne "
-              "Inhalt im Transkript weglassen. 3) Liste mögliche Feststellungen mit Sachverhalt, Einstufung (aus der Liste), "
-              "Normbezug (Standard + Kapitel/Annex, falls erkennbar), Beleg aus dem Transkript und der id der Session.\n"
+              "Aufgabe: " + (prompt("notizen_transkript") or "Ordne die Inhalte den Sessions zu, schreibe neutrale Auditnotizen und liste mögliche Feststellungen.") + "\n"
+              "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“).\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "beleg": "...", "session": "..."}]}\n\n'
               f"TRANSKRIPT:\n{text if claude_fuer_audit(audit_id) else text[:60000]}")
-    return frage(SYSTEM, prompt, audit_id, SCHEMA_TRANSKRIPT)
+    return frage(system(), prompt_, audit_id, SCHEMA_TRANSKRIPT)
 
 
 def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:
-    prompt = ("Konsolidiere die Auditnotizen und möglichen Feststellungen eines Audits.\n"
-              "- Ordne Inhalte, die in einer Session besprochen wurden, aber thematisch zu einer anderen Session gehören, dort ein.\n"
-              "- Fasse doppelte oder überlappende Feststellungen zusammen (Liste der zusammengefassten IDs angeben).\n"
-              "- Formuliere neutral; erfinde nichts.\n"
+    prompt_ = ((prompt("notizen_konsolidieren") or "Konsolidiere die Auditnotizen und möglichen Feststellungen eines Audits.") + "\n"
+              "Bei zusammengefassten Feststellungen die Liste der zusammengefassten IDs angeben.\n"
               f"Mögliche Einstufungen: {', '.join(einstufungen)}\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "..."}], "feststellungen": [{"ids": [1, 2], "sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n\n'
               f"SESSIONS:\n{json.dumps(sessions, ensure_ascii=False)[:50000]}\n\n"
               f"FESTSTELLUNGEN:\n{json.dumps(vorschlaege, ensure_ascii=False)[:20000]}")
-    return frage(SYSTEM, prompt, audit_id, SCHEMA_KONSOLIDIEREN)
+    return frage(system(), prompt_, audit_id, SCHEMA_KONSOLIDIEREN)
 
 
 # ------------------------------------------------------------------ ohne KI: Stichwortsuche
