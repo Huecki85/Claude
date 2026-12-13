@@ -308,3 +308,8 @@ main:has(.mn-layout){max-width:none}
 .st-layout .st-tabelle td:nth-child(4){min-width:58px}
 main:has(.st-plausi){max-width:1760px}
 .st-layout .st-tabelle{flex:1 1 960px}
+
+/* Parallelsessions in der Auditplanung */
+table.plan tr.parallel td { background: var(--blau-hell); }
+table.plan tr.parallel td.zeit { color: var(--grau); }
+.aud-wahl .aud.belegt { opacity: .35; cursor: not-allowed; text-decoration: line-through; }

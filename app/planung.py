@@ -188,7 +188,10 @@ def zeiten(tag: dict) -> list[tuple[str, str]]:
     if cur is None:
         cur = 9 * 60
     out = []
-    for z in zeilen:
+    for i, z in enumerate(zeilen):
+        if z.get("parallel") and i > 0 and out:
+            out.append(out[-1])  # Parallelsession: gleiche Zeit wie die Session davor
+            continue
         if "dauer" not in z and _minuten(z.get("von")) is not None:
             cur = _minuten(z.get("von"))  # ältere Zeile mit fester Uhrzeit
         d = dauer(z)

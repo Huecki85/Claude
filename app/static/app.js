@@ -259,12 +259,22 @@ function planZeiten(tag) {
   const zeilen = tag.zeilen || [];
   let cur = minuten(tag.beginn);
   if (cur == null) cur = zeilen.map(z => minuten(z.von)).find(v => v != null) ?? 9 * 60;
-  return zeilen.map(z => {
+  let basis = null, basisR = null;
+  return zeilen.map((z, i) => {
+    // Parallelsession: Zeiten der Session davor 1:1 übernehmen, die Uhr läuft nicht weiter
+    if (z.parallel && i > 0 && basisR) { z.dauer = zeilenDauer(basis); delete z.von; delete z.bis; return basisR; }
     if (z.dauer === undefined && minuten(z.von) != null) cur = minuten(z.von); // ältere Zeile mit fester Uhrzeit
     const d = zeilenDauer(z);
-    if (d == null) return [hhmm(cur), ""];
-    const r = [hhmm(cur), hhmm(cur + d)]; cur += d; return r;
+    basis = z;
+    if (d == null) return (basisR = [hhmm(cur), ""]);
+    const r = [hhmm(cur), hhmm(cur + d)]; cur += d; return (basisR = r);
   });
+}
+// Gruppe paralleler Sessions um Zeile i (Basiszeile + direkt folgende Parallelzeilen)
+function parallelGruppe(zeilen, i) {
+  let a = i; while (a > 0 && zeilen[a].parallel) a--;
+  let e = a; while (e + 1 < zeilen.length && zeilen[e + 1].parallel) e++;
+  return [a, e];
 }
 const istTeam = s => /^(team|alle)$/i.test(s.trim());
 
@@ -282,7 +292,7 @@ async function tabPlanung(t) {
   const tagStufe = tag => noetig && tag.stufe1 ? "stufe1" : "audit";
   const sortiert = l => l.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
   const daten = tag => { const d = { ...tag }; delete d._id; return d; };
-  const speichern = (tag, sofort) => speichereEintrag(tag._id, daten(tag), sofort);
+  const speichern = (tag, sofort) => { planZeiten(tag); return speichereEintrag(tag._id, daten(tag), sofort); }; // gleicht Parallelsessions ab
   let aktiverTag = null;
 
   const tagHinweise = tag => {
@@ -295,6 +305,12 @@ async function tabPlanung(t) {
     return h;
   };
   const kuerzelVon = tok => { tok = tok.trim().toLowerCase(); const m = team.find(p => p.kuerzel.toLowerCase() === tok || p.name.toLowerCase() === tok); return m ? m.kuerzel : null; };
+  const kuerzelDer = z => { const toks = String(z.auditor || "").split(/[,;/+&]/).map(x => x.trim()).filter(Boolean);
+    return toks.some(istTeam) ? new Set(team.map(p => p.kuerzel)) : new Set(toks.map(kuerzelVon).filter(Boolean)); };
+  // Kürzel, die in einer parallel laufenden Session derselben Gruppe schon auditieren -> {Kürzel: Nr.}
+  const belegtIn = (tag, i) => { const zl = tag.zeilen || [], [a, e] = parallelGruppe(zl, i), out = {};
+    for (let j = a; j <= e; j++) if (j !== i) kuerzelDer(zl[j]).forEach(k => { out[k] = out[k] || j + 1; });
+    return out; };
   const zahlDe = v => { let s = String(v ?? "").trim(); if (!s) return null; if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); const n = parseFloat(s); return isNaN(n) ? null : n; };
   const hDe = min => (Math.round(min / 60 * 100) / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 });
   const proz = (x, y) => y ? `${Math.round(x / y * 100)} %` : "–";
@@ -477,23 +493,29 @@ async function tabPlanung(t) {
     const spAlle = info.spalten_alle, spAus = Array.isArray(pi && pi.spalten) ? spAlle.map(x => x.key).filter(k => pi.spalten.includes(k)) : info.spalten_standard;
     const spName = k => (spAlle.find(x => x.key === k) || {}).name || k;
     const autoNorm = (z, sp) => ((kat[z.prozess] || {}).norm || {})[sp] ? kat[z.prozess].norm[sp].join(", ") : "";
-    const auditorWahl = z => { const toks = String(z.auditor || "").split(/[,;/+&]/).map(x => x.trim()).filter(Boolean);
+    const auditorWahl = (z, belegt = {}) => { const toks = String(z.auditor || "").split(/[,;/+&]/).map(x => x.trim()).filter(Boolean);
       const alle = toks.some(istTeam), sel = new Set(toks.map(kuerzelVon).filter(Boolean));
-      return `<div class="aud-wahl">${team.map(p => `<button type="button" class="aud ${alle || sel.has(p.kuerzel) ? "an" : ""}" data-aud="${esc(p.kuerzel)}" title="${esc(p.name)}">${esc(p.kuerzel)}</button>`).join("")}
+      return `<div class="aud-wahl">${team.map(p => { const b = belegt[p.kuerzel] && !(alle || sel.has(p.kuerzel));
+        return `<button type="button" class="aud ${alle || sel.has(p.kuerzel) ? "an" : ""} ${b ? "belegt" : ""}" data-aud="${esc(p.kuerzel)}" ${b ? "disabled" : ""}
+          title="${esc(p.name)}${b ? ` – auditiert parallel in Session ${belegt[p.kuerzel]}` : ""}">${esc(p.kuerzel)}</button>`; }).join("")}
         ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
     const zeile = (tag, z, i, [b, e]) => {
       if (z.norm && !z.norm_sp && spAus.length) z.norm_sp = { [spAus[0]]: z.norm }; // frühere Einzelspalte
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
-      return `<tr data-tag="${tag._id}" data-i="${i}">
+      const par = !!(z.parallel && i > 0);
+      return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
       <td class="loeschen"><button type="button" class="klein ghost" data-zweg title="Session löschen">✕</button></td>
-      <td class="muted">${i + 1}.</td>
+      <td class="mitte"><input type="checkbox" data-parallel ${par ? "checked" : ""} ${i === 0 ? "disabled" : ""} aria-label="Parallelsession"
+        title="${i === 0 ? "Die erste Session kann nicht parallel laufen" : "Parallelsession: läuft zur selben Zeit wie die Session davor"}"></td>
+      <td class="muted" style="white-space:nowrap">${par ? "∥ " : ""}${i + 1}.</td>
       <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
-      <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" title="Dauer, z. B. 1:30 oder 90"></td>
+      <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
+        title="${par ? "Parallelsession: Dauer wie die Session davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
       <td><input data-k="prozess" value="${esc(z.prozess || "")}" list="dl-thema" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}"></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
       <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
-      <td>${auditorWahl(z)}</td>
+      <td>${auditorWahl(z, belegtIn(tag, i))}</td>
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
       ${spAus.map(sp => { const eig = z.norm_sp && sp in z.norm_sp, v = eig ? z.norm_sp[sp] : "", a2 = autoNorm(z, sp);
         return `<td><input data-sp="${esc(sp)}" value="${esc(v)}" placeholder="${esc(a2)}" title="${esc(eig ? v : a2)}" aria-label="${esc(spName(sp))}" class="norm ${eig ? "" : "auto"}"></td>`; }).join("")}
@@ -529,7 +551,7 @@ async function tabPlanung(t) {
     <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
       ${tage.map((tag, n) => {
-        const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z) => s + (zeilenDauer(z) || 0), 0);
+        const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z, i) => s + (z.parallel && i > 0 ? 0 : zeilenDauer(z) || 0), 0);
         const ende = zt.length ? zt[zt.length - 1][1] || zt[zt.length - 1][0] : "";
         return `<div class="card plantag ${h.length ? "fehler" : ""}" data-tag="${tag._id}">
         <div class="row"><b>${n + 1}. Audittag</b>
@@ -539,10 +561,10 @@ async function tabPlanung(t) {
           <span class="muted klein">${zt.length ? `bis ${esc(ende)} · ${esc(dauerText(summe))} h` : ""}</span>
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
-        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
+        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
           <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
-            || `<tr class="leer-zeile"><td colspan="${11 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+            || `<tr class="leer-zeile"><td colspan="${12 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
       <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
@@ -687,6 +709,15 @@ async function tabPlanung(t) {
           delete z.norm; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag);
         });
         $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
+        $("[data-parallel]", tr).onchange = e => {
+          z.parallel = e.target.checked;
+          if (z.parallel) {
+            // Auditoren, die schon in der parallelen Session auditieren, hier abwählen
+            const belegt = belegtIn(tag, i), eig = kuerzelDer(z), frei = team.map(p => p.kuerzel).filter(k => eig.has(k) && !belegt[k]);
+            if (frei.length < eig.size) { z.auditor = frei.join(", "); toast("Auditoren der parallelen Session wurden hier abgewählt."); }
+          }
+          aktiverTag = tag._id; speichern(tag, true); render();
+        };
         $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); speichern(tag, true); render(); };
       });
     });

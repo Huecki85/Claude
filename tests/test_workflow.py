@@ -1162,6 +1162,11 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(planung.team_teilnehmer(sd), [["A L", "Auditor"], ["B C", "Auditor"],
                                                         ["T R", "Auditor"]])
 
+    def test_36_parallelsession_gleiche_zeiten(self):
+        tag = {"beginn": "08:00", "zeilen": [{"dauer": 30}, {"dauer": 90, "auditor": "BH"},
+                                             {"dauer": 90, "auditor": "SH", "parallel": True}, {"dauer": 60}]}
+        self.assertEqual(planung.zeiten(tag), [("08:00", "08:30"), ("08:30", "10:00"), ("08:30", "10:00"), ("10:00", "11:00")])
+
 
 if __name__ == "__main__":
     unittest.main()
