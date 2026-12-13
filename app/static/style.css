@@ -216,3 +216,16 @@ table.plan td.mitte { text-align: center; padding-top: 9px; }
 table.plan td.mitte input { width: auto; min-width: 0; }
 table.zeiten.matrix td, table.zeiten.matrix th { text-align: center; }
 table.zeiten.matrix td:first-child { text-align: left; }
+/* Auditplanung: volle Fensterbreite, Auditor-Auswahl, Normspalten */
+main:has(.plan-layout), main:has(.kacheln) { max-width: none; }
+.plan-layout { grid-template-columns: minmax(0, 1fr) 240px; }
+.aud-wahl { display: flex; gap: 3px; flex-wrap: nowrap; }
+.aud-wahl button.aud { padding: 3px 7px; font-size: 12px; border-radius: 12px; background: #fff; color: var(--grau); border: 1px solid var(--rand); }
+.aud-wahl button.aud.an { background: var(--blau); color: #fff; border-color: var(--blau); }
+.spaltenwahl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 12px; margin: 8px 0; }
+.spaltenwahl label { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.spaltenwahl input { width: auto; }
+table.plan th.normkopf { white-space: nowrap; }
+table.plan input.norm { min-width: 150px; }
+label.knopf { cursor: pointer; border: 1px solid var(--blau); color: var(--blau); border-radius: 6px; padding: 4px 10px; background: #fff; }
+@media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } }

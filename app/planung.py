@@ -292,20 +292,39 @@ def themen_spalten(std: str) -> list[str]:
     return [s for s in THEMEN_SPALTEN if s.startswith("ISO") and s.lower().replace(" ", "") in n]
 
 
-def norm_text(thema: dict | None, sd: dict) -> str:
-    if not thema:
-        return ""
-    norm, teile, spalten = thema.get("norm") or {}, [], []
-    if str(thema.get("norm_allgemein") or "").strip():
-        teile.append(str(thema["norm_allgemein"]).strip())
+def spalten_standard(sd: dict) -> list[str]:
+    """Normspalten der Themenliste, die zu den auditierten Standards gehören."""
+    out = []
     for std in standards(sd):
         for sp in themen_spalten(std):
-            if sp not in spalten:
-                spalten.append(sp)
-    for sp in spalten:
-        codes = [str(c) for c in norm.get(sp) or [] if str(c).strip()]
-        if codes:
-            teile.append(f"{SPALTEN_ANZEIGE.get(sp, sp)} {', '.join(codes)}")
+            if sp not in out:
+                out.append(sp)
+    return out
+
+
+def planungsinfo(audit_id: str) -> dict:
+    l = _items(audit_id, "planungsinfo")
+    return l[0] if l else {}
+
+
+def spalten_auswahl(audit_id: str, sd: dict) -> list[str]:
+    sp = planungsinfo(audit_id).get("spalten")
+    return [x for x in THEMEN_SPALTEN if x in sp] if isinstance(sp, list) else spalten_standard(sd)
+
+
+def norm_text(thema: dict | None, sd: dict, spalten: list[str] | None = None, eigene: dict | None = None) -> str:
+    """Normforderungen einer Zeile: allgemeiner Bezug + je ausgewählter Spalte (eigene Einträge vor Themenliste)."""
+    thema = thema or {}
+    norm, teile, eigene = thema.get("norm") or {}, [], eigene or {}
+    if str(thema.get("norm_allgemein") or "").strip():
+        teile.append(str(thema["norm_allgemein"]).strip())
+    for sp in (spalten if spalten is not None else spalten_standard(sd)):
+        if sp in eigene:
+            txt = str(eigene.get(sp) or "").strip()
+        else:
+            txt = ", ".join(str(c) for c in norm.get(sp) or [] if str(c).strip())
+        if txt:
+            teile.append(f"{SPALTEN_ANZEIGE.get(sp, sp)} {txt}")
     return "; ".join(teile)
 
 
@@ -326,6 +345,8 @@ def info(audit_id: str, sd: dict) -> dict:
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
         "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],
+        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k)} for k in THEMEN_SPALTEN],
+        "spalten_standard": spalten_standard(sd),
         "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
         "standards": standards(sd),
         "hinweise": datum_hinweise(audit_id, sd),
@@ -344,12 +365,14 @@ def plan_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[li
         r = db.conn().execute("SELECT stammdaten FROM audits WHERE id=?", (audit_id,)).fetchone()
         sd = db.pj(r["stammdaten"], {}) if r else {}
     kat = {t["thema"]: t for t in themen(c)}
+    spalten = spalten_auswahl(audit_id, sd)
     out = []
     for n, t in enumerate(ts, 1):
         dt = _datum_text(t.get("datum"))
         out.append([KOPF + f"{n}. Audittag" + (f": {dt}" if dt else "") + (" (Stufe 1)" if t.get("stufe1") and art is None else "")])
         for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], zeiten(t)), 1):
-            norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd)
+            norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
+                                                                  z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
             ort = str(z.get("ort") or "").strip()
             if z.get("remote") and "remote" not in ort.lower():
                 ort = f"{ort} (remote)" if ort else "Remote"

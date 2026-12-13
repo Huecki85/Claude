@@ -801,6 +801,19 @@ class Ablauf(unittest.TestCase):
         audits.sync_all(aid)
         p = planung.lies_plan(wordsync.WordDoc(folder / "A00F206 - Auditplan-2.docx"))
         self.assertEqual([p[1][2], p[2][2]], ["Remote", "Halle 2 (remote)"])
+        # Positionen der Beauftragung je Standard; zusammengefasste Standards teilen sich die Stunden
+        pos = quellen_tuevnord.positionen(text)
+        self.assertEqual(pos[0]["standards"], ["ISO 27001", "ISO 27017"])
+        self.assertEqual((pos[0]["audit"], pos[0]["stufe1"], pos[0]["vn"]), (54.5, 8.0, 25.5))
+        cands = quellen_tuevnord.zuordnen(quellen_tuevnord.beauftragung(text, "b.pdf")[1], {"Standard1": "ISO 27001"}, ["ISO 27001", "ISO 27017"])
+        werte = {c["feld"]: c["wert"] for c in cands}
+        self.assertEqual((werte["Beauftragt_Audit1"], werte["Beauftragt_VN1"], werte["Beauftragt_Gruppe2"]), ("54,5", "25,5", "ISO 27001 + ISO 27017"))
+        self.assertNotIn("Beauftragt_Audit2", werte)
+        # Normspalten: Auswahl und eigene Einträge je Spalte
+        sd = {"Standard1": "ISO 27001", "Standard2": "ITSiKat 1b"}
+        th = {t["thema"]: t for t in planung.themen()}["Risikomanagement"]
+        self.assertEqual(planung.spalten_standard(sd), ["ISO 27001", "ITSiKat", "ISO 27019"])
+        self.assertEqual(planung.norm_text(th, sd, ["ISO 27001", "ISO 27019"], {"ISO 27019": "A.5.38"}), "ISO 27001 6.1, 8.2, 8.3; ISO 27019 A.5.38")
         # Ergebnistabelle: jede Spalte erhält ihr eigenes Kapitel
         vals = dict(VALS, Standard2="ISO 27001", Auditart2="1. Überwachungsaudit")
         aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), vals)

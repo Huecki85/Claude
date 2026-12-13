@@ -277,7 +277,7 @@ async function tabPlanung(t) {
   if (!["uebersicht", "stufe1", "audit"].includes(S.planStufe) || (!noetig && S.planStufe === "stufe1")) S.planStufe = "uebersicht";
   const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
   const team = info.team;
-  const orte = [...(sd.Standorte || []).map(x => x.name).filter(Boolean), "Remote", "Vor Ort"];
+  const orte = (sd.Standorte || []).map(x => x.name).filter(Boolean);
   const tagStufe = tag => noetig && tag.stufe1 ? "stufe1" : "audit";
   const sortiert = l => l.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
   const daten = tag => { const d = { ...tag }; delete d._id; return d; };
@@ -315,21 +315,19 @@ async function tabPlanung(t) {
     const summe = Object.values(ist).reduce((x, y) => x + y, 0), remoteSumme = Object.values(remote).reduce((x, y) => x + y, 0);
     return { ist, remote, allein, getrennt, summe, remoteSumme, unbekannt: [...unbekannt] };
   };
-  const soll = () => ({ audit: zahlDe(sd.Beauftragt_Auditzeit), s1: zahlDe(sd.Beauftragt_AuditzeitS1), vn: zahlDe(sd.Beauftragt_VN),
+  // Zeiten je Standard aus der Beauftragung (Standard 1–4); Summe = Summe je Standard, sonst die Gesamtfelder
+  const stdZeilen = () => [1, 2, 3, 4].map(i => ({ i, name: (() => { const v = String(sd["Standard" + i] || "").trim();
+      return !v || /^[-–—.\s]*$/.test(v) ? "" : /^sonstig/i.test(v) ? (String(sd["Stand" + i] || "").split(":")[0].trim() || v) : v; })(),
+    audit: zahlDe(sd["Beauftragt_Audit" + i]), s1: zahlDe(sd["Beauftragt_S1" + i]), vn: zahlDe(sd["Beauftragt_VN" + i]), gruppe: String(sd["Beauftragt_Gruppe" + i] || "") }))
+    .filter(x => x.name);
+  const summeVon = (l, k) => l.some(x => x[k] != null) ? l.reduce((a, x) => a + (x[k] || 0), 0) : null;
+  const soll = () => { const l = stdZeilen(); return { audit: summeVon(l, "audit") ?? zahlDe(sd.Beauftragt_Auditzeit), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
+    vn: summeVon(l, "vn") ?? zahlDe(sd.Beauftragt_VN), remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 }; };
+  const _sollAlt = () => ({ audit: zahlDe(sd.Beauftragt_Auditzeit), s1: zahlDe(sd.Beauftragt_AuditzeitS1), vn: zahlDe(sd.Beauftragt_VN),
     remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 });
   const sollStufe = st => { const s = soll(); if (!noetig) return s.audit; if (st === "stufe1") return s.s1; return s.audit != null ? s.audit - (s.s1 || 0) : null; };
   const diffBadge = (istMin, sollH, text) => sollH == null ? "" : (() => { const d = Math.round(istMin - sollH * 60);
     return `<span class="badge ${Math.abs(d) < 1 ? "ok" : d > 0 ? "warn" : "err"}">${esc(text || "Ist – Soll")}: ${d < 0 ? "−" : "+"}${esc(hDe(Math.abs(d)))} h</span>`; })();
-  // „Hücker: 48 h; Theis: 20,75 h“ -> {Kürzel: Minuten}
-  const aufteilung = () => {
-    const out = {};
-    String(sd.Beauftragt_Stundenaufteilung || "").split(/[;\n]+/).forEach(teil => {
-      const m = /^\s*(.+?):\s*([\d.,]+)\s*h?\s*$/i.exec(teil); if (!m) return;
-      const p = team.find(p => p.name.toLowerCase().includes(m[1].trim().toLowerCase()) || p.kuerzel.toLowerCase() === m[1].trim().toLowerCase());
-      if (p) out[p.kuerzel] = Math.round(zahlDe(m[2]) * 60);
-    });
-    return out;
-  };
   const piSpeichern = async d => {
     d = { ...(pi || {}), ...d }; delete d._id;
     if (pi) { await api("PUT", `/api/audits/${a.id}/eintraege/${pi._id}`, { daten: d }); pi = { ...d, _id: pi._id }; }
@@ -342,7 +340,7 @@ async function tabPlanung(t) {
     const stufen = noetig ? ["stufe1", "audit"] : ["audit"];
     const A = { gesamt: auswertung(stufen.flatMap(tageVon)) };
     stufen.forEach(st => A[st] = auswertung(tageVon(st)));
-    const s = soll(), vn = (pi && pi.vn) || {}, auft = aufteilung();
+    const s = soll(), vn = (pi && pi.vn) || {}, stdl = stdZeilen();
     const vnMin = k => Math.round((zahlDe(vn[k]) || 0) * 60);
     const vnSumme = team.reduce((x, p) => x + vnMin(p.kuerzel), 0);
     const g = A.gesamt, remoteMaxMin = s.audit != null ? s.audit * 60 * s.remoteMax / 100 : null;
@@ -351,6 +349,9 @@ async function tabPlanung(t) {
     const kachel = (titel, wert, unter, badge) => `<div class="kachel"><div class="muted klein">${titel}</div><div class="kachel-wert">${wert}</div>
       <div class="klein">${unter || ""} ${badge || ""}</div></div>`;
     const sollFeld = (k, label, hilfe) => `<label class="klein">${esc(label)}<input data-soll="${k}" inputmode="decimal" value="${esc(sd[k] || "")}" placeholder="${esc(hilfe || "")}"></label>`;
+    const zelle = (k, ph) => `<td><input data-soll="${k}" inputmode="decimal" value="${esc(sd[k] || "")}" placeholder="${esc(ph || "")}" style="width:80px"></td>`;
+    const rm = h => h == null ? "–" : hDe(h * 60 * s.remoteMax / 100) + " h";
+    const enthalten = x => x.audit == null && x.vn == null && x.gruppe ? stdl.find(y => y !== x && y.gruppe === x.gruppe && (y.audit != null || y.vn != null)) : null;
     const tageInfo = st => { const l = tageVon(st); return `${l.length} Tag(e)${l.length ? ": " + l.map(x => esc(deDatum(x.datum) || "ohne Datum")).join(", ") : ""}`; };
     t.innerHTML = `
     <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span></div>
@@ -372,26 +373,34 @@ async function tabPlanung(t) {
         stufen.map(st => `${noetig ? STUFEN_NAME[st] + " " : ""}(${esc(info.zeitraum[st][0] ? deDatum(info.zeitraum[st][0]) + " – " + deDatum(info.zeitraum[st][1]) : "Zeitraum fehlt")}): ${tageInfo(st)}`).join("<br>"),
         probleme.length ? `<span class="badge err">⚠ ${probleme.length} Hinweis(e)</span>` : `<span class="badge ok">passt zum Stammdatenblatt</span>`)}
     </div>
-    <div class="card"><b>Vorgaben aus der Beauftragung</b> <span class="muted klein">(beim Einlesen der Beauftragung automatisch übernommen, hier oder im Stammdatenblatt änderbar)</span>
-      <div class="soll-felder">${sollFeld("Beauftragt_Auditzeit", "Auditzeit gesamt (h)")}${noetig ? sollFeld("Beauftragt_AuditzeitS1", "davon Stufe 1 (h)") : ""}
-        ${sollFeld("Beauftragt_VN", "Vor- und Nachbereitung (h)")}${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}
-        ${sollFeld("Beauftragt_Stundenaufteilung", "Stundenaufteilung", "z. B. Hücker: 48; Theis: 20,75")}</div></div>
+    <div class="card"><div class="row"><b>Zeiten lt. Beauftragung</b><span class="muted klein">je Standard aus den Positionen der Beauftragung (beim Einlesen übernommen, hier oder im Stammdatenblatt änderbar)</span>
+        <span class="spacer"></span><label class="sekundaer klein knopf">Beauftragung einlesen …<input type="file" id="bf-datei" accept=".pdf,.docx" multiple hidden></label></div>
+      <div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Standard</th><th>Auditzeit (h)</th>${noetig ? "<th>davon Stufe 1 (h)</th>" : ""}<th>V/N (h)</th>
+        <th>Remote max. (${esc(String(s.remoteMax).replace(".", ","))} % der Auditzeit)</th><th></th></tr></thead><tbody>
+        ${stdl.map(x => { const e = enthalten(x); return `<tr><td>${esc(x.name)}</td>
+          ${e ? `<td colspan="${noetig ? 3 : 2}" class="muted klein">in der Position „${esc(x.gruppe)}“ enthalten (Stunden bei ${esc(e.name)})</td><td></td>`
+            : `${zelle("Beauftragt_Audit" + x.i)}${noetig ? zelle("Beauftragt_S1" + x.i) : ""}${zelle("Beauftragt_VN" + x.i)}<td>${rm(x.audit)}</td>`}
+          <td class="muted klein">${x.gruppe && !e ? "gemeinsam: " + esc(x.gruppe) : ""}</td></tr>`; }).join("")}
+        <tr class="summe"><td>Summe</td><td>${s.audit != null ? hDe(s.audit * 60) + " h" : "–"}</td>${noetig ? `<td>${s.s1 != null ? hDe(s.s1 * 60) + " h" : "–"}</td>` : ""}
+          <td>${s.vn != null ? hDe(s.vn * 60) + " h" : "–"}</td><td>${rm(s.audit)}</td><td></td></tr></tbody></table></div>
+      <div class="soll-felder" style="max-width:420px">${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}</div>
+      ${s.audit == null && s.vn == null ? `<p class="hinweis warn klein">Noch keine Zeiten aus der Beauftragung. Lege die Beauftragung (PDF) über „Beauftragung einlesen …“ oder im Stammdatenblatt ein – die Stunden je Position werden dann übernommen.</p>` : ""}
+    </div>
     <div class="card"><b>Zeiten je Auditor</b> <span class="muted klein">(Stufe 1 und Stufe 2 gemeinsam; V/N-Stunden hier eintragen)</span>
       ${team.length ? `<div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Auditor</th><th>Kürzel</th>${noetig ? "<th>Stufe 1</th><th>Stufe 2</th>" : ""}
-        <th>Auditzeit</th><th>Anteil</th><th>davon remote</th><th>V/N (h)</th><th>Gesamt</th>${Object.keys(auft).length ? "<th>lt. Stundenaufteilung</th><th>Differenz</th>" : ""}</tr></thead><tbody>
+        <th>Auditzeit</th><th>Anteil</th><th>davon remote</th><th>V/N (h)</th><th title="Auditzeit laut Plan + V/N">Stundenaufteilung (gesamt)</th></tr></thead><tbody>
         ${team.map(p => { const k = p.kuerzel, ges = g.ist[k] + vnMin(k); return `<tr><td>${esc(p.name)}</td><td>${esc(k)}</td>
           ${noetig ? `<td>${hDe(A.stufe1.ist[k])} h</td><td>${hDe(A.audit.ist[k])} h</td>` : ""}
           <td>${hDe(g.ist[k])} h</td><td>${proz(g.ist[k], g.summe)}</td><td>${hDe(g.remote[k])} h</td>
           <td><input data-vn="${esc(k)}" inputmode="decimal" value="${esc(vn[k] ?? "")}" style="width:70px"></td><td>${hDe(ges)} h</td>
-          ${Object.keys(auft).length ? `<td>${auft[k] != null ? hDe(auft[k]) + " h" : "–"}</td><td>${auft[k] != null ? diffBadge(ges, auft[k] / 60, "") : ""}</td>` : ""}</tr>`; }).join("")}
+</tr>`; }).join("")}
         <tr class="summe"><td colspan="2">Summe</td>${noetig ? `<td>${hDe(A.stufe1.summe)} h</td><td>${hDe(A.audit.summe)} h</td>` : ""}<td>${hDe(g.summe)} h</td><td></td>
-          <td>${hDe(g.remoteSumme)} h</td><td>${hDe(vnSumme)} h</td><td>${hDe(g.summe + vnSumme)} h</td>${Object.keys(auft).length ? `<td>${hDe(Object.values(auft).reduce((x, y) => x + y, 0))} h</td><td></td>` : ""}</tr>
+          <td>${hDe(g.remoteSumme)} h</td><td>${hDe(vnSumme)} h</td><td>${hDe(g.summe + vnSumme)} h</td></tr>
         </tbody></table></div>
         <div class="row klein" style="margin-top:6px">V/N verteilen:
           <button type="button" class="klein sekundaer" data-verteilen="anteil" ${s.vn == null ? "disabled" : ""}>nach Anteil an der Auditzeit</button>
           <button type="button" class="klein sekundaer" data-verteilen="gleich" ${s.vn == null ? "disabled" : ""}>gleichmäßig</button>
-          ${Object.keys(auft).length ? `<button type="button" class="klein sekundaer" data-verteilen="aufteilung">Rest laut Stundenaufteilung</button>` : ""}
-          ${s.vn == null ? `<span class="muted">(erst „Vor- und Nachbereitung“ oben eintragen)</span>` : ""}</div>
+          ${s.vn == null ? `<span class="muted">(erst die V/N-Zeit aus der Beauftragung übernehmen)</span>` : ""}</div>
         ${g.unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(g.unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}`
         : `<p class="muted klein">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
     </div>
@@ -411,6 +420,10 @@ async function tabPlanung(t) {
         S.audit = neu; Object.assign(sd, neu.stammdaten); zeigeGespeichert(); render();
       } catch (e) { toast(e.message, true); }
     });
+    if ($("#bf-datei", t)) $("#bf-datei", t).onchange = async e => {
+      const files = [...e.target.files]; if (!files.length) return;
+      try { await quellenEinlesen(files); } catch (err) { toast(err.message, true); }
+    };
     $$("[data-vn]", t).forEach(inp => inp.onchange = async () => {
       if (inp.value.trim() && zahlDe(inp.value) == null) { toast("Bitte Stunden als Zahl eingeben, z. B. 2,5.", true); return; }
       await piSpeichern({ vn: { ...vn, [inp.dataset.vn]: inp.value.trim() } }); render();
@@ -419,10 +432,9 @@ async function tabPlanung(t) {
       const art = b.dataset.verteilen, neu = {}, ziel = (s.vn || 0) * 60;
       const min = {}, q = m => Math.round(m / 15) * 15; // auf Viertelstunden
       if (art === "anteil" && g.summe) team.forEach(p => min[p.kuerzel] = q(ziel * g.ist[p.kuerzel] / g.summe));
-      else if (art === "aufteilung") team.forEach(p => { if (auft[p.kuerzel] != null) min[p.kuerzel] = q(Math.max(0, auft[p.kuerzel] - g.ist[p.kuerzel])); });
       else team.forEach(p => min[p.kuerzel] = q(ziel / team.length));
       // Rundungsrest beim Auditteamleiter (erster im Team), damit die Summe der Beauftragung entspricht
-      if (art !== "aufteilung" && team.length) min[team[0].kuerzel] = Math.max(0, min[team[0].kuerzel] + ziel - Object.values(min).reduce((x, y) => x + y, 0));
+      if (team.length) min[team[0].kuerzel] = Math.max(0, min[team[0].kuerzel] + ziel - Object.values(min).reduce((x, y) => x + y, 0));
       Object.entries(min).forEach(([k, m]) => neu[k] = (Math.round(m) / 60).toLocaleString("de-DE", { maximumFractionDigits: 2 }));
       if (Object.values(vn).some(v => String(v).trim()) && !confirm("Die bisher eingetragenen V/N-Stunden werden ersetzt. Fortfahren?")) return;
       await piSpeichern({ vn: neu }); render();
@@ -445,7 +457,15 @@ async function tabPlanung(t) {
     if (stufe === "uebersicht") return renderUebersicht(navHtml, probleme);
     const { ist, unbekannt, summe: istSumme, remoteSumme } = auswertung(tage);
     const sollH = sollStufe(stufe);
+    const spAlle = info.spalten_alle, spAus = Array.isArray(pi && pi.spalten) ? spAlle.map(x => x.key).filter(k => pi.spalten.includes(k)) : info.spalten_standard;
+    const spName = k => (spAlle.find(x => x.key === k) || {}).name || k;
+    const autoNorm = (z, sp) => ((kat[z.prozess] || {}).norm || {})[sp] ? kat[z.prozess].norm[sp].join(", ") : "";
+    const auditorWahl = z => { const toks = String(z.auditor || "").split(/[,;/+&]/).map(x => x.trim()).filter(Boolean);
+      const alle = toks.some(istTeam), sel = new Set(toks.map(kuerzelVon).filter(Boolean));
+      return `<div class="aud-wahl">${team.map(p => `<button type="button" class="aud ${alle || sel.has(p.kuerzel) ? "an" : ""}" data-aud="${esc(p.kuerzel)}" title="${esc(p.name)}">${esc(p.kuerzel)}</button>`).join("")}
+        ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
     const zeile = (tag, z, i, [b, e]) => {
+      if (z.norm && !z.norm_sp && spAus.length) z.norm_sp = { [spAus[0]]: z.norm }; // frühere Einzelspalte
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
       return `<tr data-tag="${tag._id}" data-i="${i}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
@@ -455,9 +475,10 @@ async function tabPlanung(t) {
       <td><input data-k="prozess" value="${esc(z.prozess || "")}" list="dl-thema" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}"></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
       <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
-      <td><input data-k="auditor" value="${esc(z.auditor || "")}" list="dl-auditor" aria-label="Auditor (Kürzel)" style="min-width:60px"></td>
+      <td>${auditorWahl(z)}</td>
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
-      <td><input data-k="norm" value="${esc(z.norm || "")}" placeholder="${esc(auto)}" title="${esc(z.norm || auto)}" aria-label="Normforderungen" class="${z.norm ? "" : "auto"}"></td>
+      ${spAus.map(sp => { const eig = z.norm_sp && sp in z.norm_sp, v = eig ? z.norm_sp[sp] : "", a2 = autoNorm(z, sp);
+        return `<td><input data-sp="${esc(sp)}" value="${esc(v)}" placeholder="${esc(a2)}" title="${esc(eig ? v : a2)}" aria-label="${esc(spName(sp))}" class="norm ${eig ? "" : "auto"}"></td>`; }).join("")}
       <td><button type="button" class="klein ghost" data-zweg title="Zeile löschen">✕</button></td></tr>`;
     };
     const chip = x => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""}" draggable="true" data-thema="${esc(x.thema)}"
@@ -481,6 +502,9 @@ async function tabPlanung(t) {
     <datalist id="dl-partner">${tn.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.funktion || "")}</option>`).join("")}</datalist>
     <datalist id="dl-ort">${orte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     <datalist id="dl-thema">${info.themen.map(x => `<option value="${esc(x.thema)}">`).join("")}</datalist>
+    <div class="spaltenwahl card"><b class="klein">Normspalten:</b>
+      ${spAlle.map(x => `<label class="klein"><input type="checkbox" data-spalte="${esc(x.key)}" ${spAus.includes(x.key) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}
+      <span class="muted klein">(vorausgewählt nach den auditierten Standards; im Auditplan werden die gewählten Spalten je Zeile zusammengefasst)</span></div>
     <div class="plan-layout">
       <div class="plan-tage">
       ${tage.map((tag, n) => {
@@ -495,9 +519,9 @@ async function tabPlanung(t) {
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
         <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
-          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th><th>Normforderungen</th><th></th></tr></thead>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}<th></th></tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
-            || `<tr class="leer-zeile"><td colspan="12">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+            || `<tr class="leer-zeile"><td colspan="${11 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
       <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
@@ -528,7 +552,8 @@ async function tabPlanung(t) {
 
   const neueZeile = name => {
     const x = kat[name] || {};
-    return { prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : "Team") : (team.length === 1 ? team[0].kuerzel : "") };
+    const alle = team.map(p => p.kuerzel).join(", ");
+    return { prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
   };
   const tagVon = id => alleTage.find(x => String(x._id) === String(id));
 
@@ -536,6 +561,9 @@ async function tabPlanung(t) {
 
   function binden(tage, stufe, von, bis) {
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
+    $$("[data-spalte]", t).forEach(cb => cb.onchange = async () => {
+      await piSpeichern({ spalten: $$("[data-spalte]", t).filter(x => x.checked).map(x => x.dataset.spalte) }); planSync(); render();
+    });
     if ($("#fremd-ueber", t)) $("#fremd-ueber", t).onclick = async () => {
       for (const x of alleTage.filter(x => x.stufe1)) { x.stufe1 = false; await speichern(x, true); }
       render();
@@ -623,6 +651,18 @@ async function tabPlanung(t) {
             speichern(tag, true); render();
           };
           else inp.oninput = () => { z[k] = inp.value; if (k === "norm") inp.classList.toggle("auto", !inp.value); speichern(tag); };
+        });
+        $$("[data-aud]", tr).forEach(btn => btn.onclick = () => {
+          const toks = String(z.auditor || "").split(/[,;/+&]/).map(x => x.trim()).filter(Boolean);
+          const sel = new Set(toks.some(istTeam) ? team.map(p => p.kuerzel) : toks.map(kuerzelVon).filter(Boolean));
+          if (sel.has(btn.dataset.aud)) sel.delete(btn.dataset.aud); else sel.add(btn.dataset.aud);
+          z.auditor = team.map(p => p.kuerzel).filter(k => sel.has(k)).join(", ");
+          aktiverTag = tag._id; speichern(tag, true); render();
+        });
+        $$("input[data-sp]", tr).forEach(inp => inp.oninput = () => {
+          z.norm_sp = z.norm_sp || {};
+          if (inp.value.trim()) z.norm_sp[inp.dataset.sp] = inp.value; else delete z.norm_sp[inp.dataset.sp];
+          delete z.norm; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag);
         });
         $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
         $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); speichern(tag, true); render(); };
@@ -1168,6 +1208,10 @@ async function quellenEinlesen(files) {
   renderAudit();
   if (r.auswirkung) zeigeAuswirkung(r.auswirkung);
   const fm = feldMap();
+  if (!$("#quellen-ergebnis")) {
+    toast(`${r.uebernommen.length} Angabe(n) aus den Quelldokumenten übernommen${r.konflikte.length ? `, ${r.konflikte.length} widersprüchlich – bitte im Stammdatenblatt prüfen` : ""}.`, !!r.konflikte.length, 7000);
+    return;
+  }
   $("#quellen-ergebnis").innerHTML = `<div class="hinweis ${r.konflikte.length ? "warn" : "ok"}">
     ${r.uebernommen.length} Angabe(n) übernommen${r.uebernommen.length ? ": " + r.uebernommen.map(k => esc(fm[k]?.label || k)).join(", ") : ""}.
     ${r.konflikte.length ? `<br><b>${r.konflikte.length} widersprüchliche Angabe(n)</b> – bitte bei den markierten Feldern den gültigen Wert wählen: ${r.konflikte.map(k => esc(fm[k]?.label || k)).join(", ")}` : ""}

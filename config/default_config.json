@@ -723,7 +723,6 @@
   {"key": "Beauftragt_Auditzeit", "label": "Auditzeit lt. Beauftragung (h, gesamt)", "gruppe": "Auditzeiten", "typ": "zahl", "synonyme": ["Audit vor Ort"], "hilfe": "Summe der Audit-Positionen der Beauftragung für das Auditteam (inkl. Stufe 1). Grundlage für das Dashboard der Auditplanung."},
   {"key": "Beauftragt_AuditzeitS1", "label": "davon Stufe 1 (h)", "gruppe": "Auditzeiten", "typ": "zahl"},
   {"key": "Beauftragt_VN", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Auditzeiten", "typ": "zahl", "synonyme": ["Vor- und Nachbereitung"], "hilfe": "Wird in der Auditplanung (Übersicht) auf die Auditoren verteilt."},
-  {"key": "Beauftragt_Stundenaufteilung", "label": "Stundenaufteilung lt. Beauftragung", "gruppe": "Auditzeiten", "typ": "text"},
   {"key": "RemoteAnteilMax", "label": "Max. Remote-Anteil (% der Auditzeit)", "gruppe": "Auditzeiten", "typ": "zahl", "hilfe": "Leer = 30 %."},
   {
    "key": "Standort",
@@ -870,6 +869,10 @@
     "Zertifikat gültig bis"
    ]
   },
+  {"key": "Beauftragt_Audit1", "label": "Auditzeit lt. Beauftragung (h)", "gruppe": "Details zu Standard 1", "typ": "zahl"},
+  {"key": "Beauftragt_S11", "label": "davon Stufe 1 (h)", "gruppe": "Details zu Standard 1", "typ": "zahl"},
+  {"key": "Beauftragt_VN1", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Details zu Standard 1", "typ": "zahl"},
+  {"key": "Beauftragt_Gruppe1", "label": "Gemeinsame Position der Beauftragung", "gruppe": "Details zu Standard 1", "typ": "text", "hilfe": "Standards, die in der Beauftragung in einer Position zusammengefasst sind; die Stunden stehen beim ersten Standard."},
   {
    "key": "RelevDat1",
    "label": "Planungsrelevantes Datum",
@@ -941,6 +944,10 @@
    "typ": "datum",
    "synonyme": []
   },
+  {"key": "Beauftragt_Audit2", "label": "Auditzeit lt. Beauftragung (h)", "gruppe": "Details zu Standard 2", "typ": "zahl"},
+  {"key": "Beauftragt_S12", "label": "davon Stufe 1 (h)", "gruppe": "Details zu Standard 2", "typ": "zahl"},
+  {"key": "Beauftragt_VN2", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Details zu Standard 2", "typ": "zahl"},
+  {"key": "Beauftragt_Gruppe2", "label": "Gemeinsame Position der Beauftragung", "gruppe": "Details zu Standard 2", "typ": "text", "hilfe": "Standards, die in der Beauftragung in einer Position zusammengefasst sind; die Stunden stehen beim ersten Standard."},
   {
    "key": "RelevDat2",
    "label": "Planungsrelevantes Datum",
@@ -1012,6 +1019,10 @@
    "typ": "datum",
    "synonyme": []
   },
+  {"key": "Beauftragt_Audit3", "label": "Auditzeit lt. Beauftragung (h)", "gruppe": "Details zu Standard 3", "typ": "zahl"},
+  {"key": "Beauftragt_S13", "label": "davon Stufe 1 (h)", "gruppe": "Details zu Standard 3", "typ": "zahl"},
+  {"key": "Beauftragt_VN3", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Details zu Standard 3", "typ": "zahl"},
+  {"key": "Beauftragt_Gruppe3", "label": "Gemeinsame Position der Beauftragung", "gruppe": "Details zu Standard 3", "typ": "text", "hilfe": "Standards, die in der Beauftragung in einer Position zusammengefasst sind; die Stunden stehen beim ersten Standard."},
   {
    "key": "RelevDat3",
    "label": "Planungsrelevantes Datum",
@@ -1083,6 +1094,10 @@
    "typ": "datum",
    "synonyme": []
   },
+  {"key": "Beauftragt_Audit4", "label": "Auditzeit lt. Beauftragung (h)", "gruppe": "Details zu Standard 4", "typ": "zahl"},
+  {"key": "Beauftragt_S14", "label": "davon Stufe 1 (h)", "gruppe": "Details zu Standard 4", "typ": "zahl"},
+  {"key": "Beauftragt_VN4", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Details zu Standard 4", "typ": "zahl"},
+  {"key": "Beauftragt_Gruppe4", "label": "Gemeinsame Position der Beauftragung", "gruppe": "Details zu Standard 4", "typ": "text", "hilfe": "Standards, die in der Beauftragung in einer Position zusammengefasst sind; die Stunden stehen beim ersten Standard."},
   {
    "key": "RelevDat4",
    "label": "Planungsrelevantes Datum",

@@ -129,13 +129,56 @@ def beauftragung(text: str, datei: str) -> tuple[list[dict], list[dict]]:
         add("Beauftragt_AuditzeitS1", _zahl(z["stufe1"]), "Positionen „Stufe 1“ (Summe, h)")
     if z["vn"]:
         add("Beauftragt_VN", _zahl(z["vn"]), "Positionen „Vor- und Nachbereitung“ (Summe, h)")
-    if z["aufteilung"]:
-        add("Beauftragt_Stundenaufteilung", "; ".join(f"{n}: {_zahl(h)} h" for n, h in z["aufteilung"]), "„Stundenaufteilung“")
+    # je Position (Kopfzeile mit Standards, darunter die Stunden) -> je Standard; zusammengefasste Standards:
+    # Stunden beim ersten Standard, alle erhalten den Gruppentext
+    for pos in positionen(text):
+        stds = pos["standards"]
+        for n, std in enumerate(stds):
+            r = _rec(recs, std)
+            r.setdefault("datei", datei)
+            if len(stds) > 1:
+                r["gruppe"] = " + ".join(stds)
+            if n == 0:
+                for k in ("audit", "stufe1", "vn"):
+                    if pos[k]:
+                        r["h_" + k] = _zahl(pos[k])
     return out, recs
 
 
 def _zahl(x: float) -> str:
     return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def _stunden(zeile: str):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:H|Std\.?|h)\s*$", zeile.strip())
+    if not m or re.search(r"Reise|km\b|Pauschale", zeile, re.I):
+        return None
+    return float(m.group(1).replace(".", "").replace(",", ".")) if "," in m.group(1) else float(m.group(1))
+
+
+def positionen(text: str) -> list[dict]:
+    """Positionen der Beauftragung: [{standards, audit, stufe1, vn}] – Kopfzeile mit Standard(s), darunter Stunden."""
+    out, cur = [], None
+    for zeile in text.splitlines():
+        stds = []
+        for sm in _STD.finditer(zeile):
+            st = f"ISO {sm.group(1)}"
+            if st not in stds:
+                stds.append(st)
+        h = _stunden(zeile)
+        if stds and h is None:
+            cur = {"standards": stds, "audit": 0.0, "stufe1": 0.0, "vn": 0.0}
+            out.append(cur)
+            continue
+        if cur is None or h is None:
+            continue
+        if re.search(r"Vor-?\s*und\s*Nachbereitung|V\s*/\s*N", zeile, re.I):
+            cur["vn"] += h
+        elif re.search(r"Audit|Prüfung|Stufe", zeile, re.I):
+            cur["audit"] += h
+            if re.search(r"Stufe\s*-?\s*1|\bS1\b", zeile, re.I):
+                cur["stufe1"] += h
+    return [p for p in out if p["audit"] or p["vn"]]
 
 
 def beauftragte_zeiten(text: str) -> dict:
@@ -271,6 +314,10 @@ def zuordnen(recs: list[dict], sd: dict, optionen: list[str], modus: str = "ze")
             add(f"Standard{i}", "Sonstiges")
             add(f"Stand{i}", std + (":" + r["ausgabe"] if r.get("ausgabe") else ""))
         add(f"Auditart{i}", r.get("auditart", ""))
+        add(f"Beauftragt_Audit{i}", r.get("h_audit", ""))
+        add(f"Beauftragt_S1{i}", r.get("h_stufe1", ""))
+        add(f"Beauftragt_VN{i}", r.get("h_vn", ""))
+        add(f"Beauftragt_Gruppe{i}", r.get("gruppe", ""))
         add(f"Gueltig{i}", r.get("gueltig", ""))
         add(f"ZNR{i}", r.get("tp", ""))
         if modus == "za":
