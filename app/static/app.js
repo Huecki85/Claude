@@ -981,7 +981,7 @@ function kiEinstellung(D, fertig) {
       <option value="aus">Keine KI (Stichwortsuche, keine automatische Notiz)</option>
       <option value="ollama">Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
     <label>Modell (Ollama)<input id="ki-mod" value=""></label>
-    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull qwen2.5:14b</span>.</p>
+    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.</p>
     <h3>Claude für dieses Audit</h3>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ki-claude" style="margin-top:3px" ${st.claude ? "checked" : ""}>
       <span>Dieses Audit mit Claude (Anthropic-API) auswerten – Transkripte, Notizen und mögliche Feststellungen dieses Audits werden dabei an Anthropic übertragen.</span></label>
@@ -993,12 +993,13 @@ function kiEinstellung(D, fertig) {
   api("GET", "/api/config").then(c => {
     const k = c.ki || {};
     $("#ki-anb", form).value = k.anbieter === "ollama" ? "ollama" : "aus";
-    $("#ki-mod", form).value = k.ollama_modell || "qwen2.5:14b";
+    $("#ki-mod", form).value = (k.stand >= 2 && k.ollama_modell) || "gemma4:26b";
+    if (!(k.stand >= 2)) $("#ki-anb", form).value = "ollama";
   });
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const c = await api("GET", "/api/config");
-    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "qwen2.5:14b" } });
+    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "gemma4:26b", stand: 2 } });
     const body = { claude: $("#ki-claude", form).checked };
     if ($("#ki-key", form).value.trim()) body.schluessel = $("#ki-key", form).value.trim();
     await tryApi("PUT", `/api/audits/${S.audit.id}/eigene/ki`, body, "Gespeichert.");

@@ -21,13 +21,17 @@ from pathlib import Path
 
 from . import config, db
 
-STANDARD = {"anbieter": "aus", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "qwen2.5:14b", "zeitlimit": 600,
+STANDARD = {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900,
             "claude_modell": "claude-opus-5-5", "claude_effort": "high"}
 
 
 def einstellungen() -> dict:
     k = config.load().get("ki") or {}
-    return {**STANDARD, **(k if isinstance(k, dict) else {})}
+    k = dict(k) if isinstance(k, dict) else {}
+    if int(k.get("stand") or 0) < 2:  # ältere Einstellung: neue Voreinstellung (Ben, 13.12.: Ollama mit gemma4:26b)
+        for f in ("stand", "anbieter", "ollama_modell", "zeitlimit"):
+            k.pop(f, None)
+    return {**STANDARD, **k}
 
 
 # ------------------------------------------------------------------ Claude je Audit
@@ -113,9 +117,9 @@ class KiFehler(Exception):
     pass
 
 
-def _ollama(system: str, prompt: str) -> str:
+def _ollama(system: str, prompt: str, schema: dict | None = None) -> str:
     e = einstellungen()
-    body = json.dumps({"model": e["ollama_modell"], "stream": False, "format": "json",
+    body = json.dumps({"model": e["ollama_modell"], "stream": False, "format": schema or "json",
                        "options": {"temperature": 0.2, "num_ctx": 32768},
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}).encode()
     req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,
@@ -178,7 +182,7 @@ def frage(system: str, prompt: str, audit_id: str = "", schema: dict | None = No
     if claude_fuer_audit(audit_id):
         return _json(_claude(system, prompt, schema))
     if e["anbieter"] == "ollama":
-        return _json(_ollama(system, prompt))
+        return _json(_ollama(system, prompt, schema))
     raise KiFehler("Keine KI eingerichtet.")
 
 
