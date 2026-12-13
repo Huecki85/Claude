@@ -783,7 +783,8 @@ async function tabMeineNotizen(t) {
     <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
       nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für dieses Audit ist Claude eingeschaltet: Transkripte und Notizen werden beim Auswerten/Konsolidieren an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
     <div class="card mn-transkripte">
-      <div class="row"><h3 style="margin:0">Transkripte</h3><span class="muted klein">allgemeine Ablage – beim Auswerten werden die Inhalte thematisch den Sessions zugeordnet</span></div>
+      <div class="row"><h3 style="margin:0">Transkripte</h3><span class="muted klein">allgemeine Ablage – beim Auswerten werden die Inhalte thematisch den Sessions zugeordnet</span>
+        <span class="spacer"></span>${transkripte.length ? `<button type="button" id="mn-alle-auswerten">Alle auswerten (${transkripte.length})</button>` : ""}</div>
       <div class="dropzone mn-zone" id="mn-tr-zone" tabindex="0"><input type="file" accept=".txt,.md,.vtt,.srt,.docx,.pdf,.json" multiple hidden>
         <span class="dz-text">Transkripte hierher ziehen oder klicken (mehrere möglich: .txt, .docx, .pdf, .vtt, .srt, .json)</span></div>
       ${transkripte.length ? `<table class="mn-tr"><tbody>${transkripte.map(d => `<tr data-datei="${d._id}">
@@ -890,6 +891,20 @@ async function tabMeineNotizen(t) {
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.dweg}/loeschen`);
     if (r) toast("Gelöscht. Die Datei liegt im Papierkorb der App (Datenordner/eigene/…/entfernt)."); neu(); planSync();
   });
+  if ($("#mn-alle-auswerten")) $("#mn-alle-auswerten").onclick = async () => {
+    const b = $("#mn-alle-auswerten"); b.disabled = true;
+    $$("[data-analyse]", t).forEach(x => x.disabled = true);
+    let ok = 0, fs = 0, mod = "";
+    const fehler = [];
+    for (const [i, d] of transkripte.entries()) {
+      b.textContent = `Wird ausgewertet … ${i + 1} von ${transkripte.length}`;
+      try { const r = await api("POST", `/api/audits/${a.id}/eigene/transkripte/${d._id}/analysieren`); ok++; fs += r.vorschlaege; mod = r.modus; }
+      catch (e) { fehler.push(`${d.name}: ${e.message}`); }
+    }
+    toast(`${ok} von ${transkripte.length} Transkript(en) ausgewertet, ${fs} mögliche Feststellung(en)${mod === "stichwort" ? " (Stichwortsuche, ohne KI)" : ""}.`
+      + (fehler.length ? " Fehler: " + fehler.join("; ") : ""), !!fehler.length, 10000);
+    neu(); planSync();
+  };
   $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Wird ausgewertet …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
