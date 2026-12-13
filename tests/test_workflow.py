@@ -1076,6 +1076,45 @@ Audit spätestens am: 19.08.2027
             self.assertFalse(ki.status(a1)["claude"])
             ki.schluessel_speichern("")
 
+    def test_33_ollama_erkennt_installiertes_modell(self):
+        import json as _json
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from app import ki
+        gesendet = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _ok(self, obj):
+                b = _json.dumps(obj).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                self._ok({"models": [{"name": "nomic-embed-text:latest"}, {"name": "gemma4:26b"}]})
+
+            def do_POST(self):
+                gesendet.append(_json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self._ok({"message": {"content": _json.dumps({"sessions": [], "feststellungen": []})}})
+
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            config.save({"ki": {"anbieter": "ollama", "ollama_modell": "qwen2.5:14b", "ollama_url": f"http://127.0.0.1:{srv.server_port}"}})
+            st = ki.status()
+            self.assertTrue(st["bereit"])
+            self.assertEqual(st["modell"], "gemma4:26b")  # alte Einstellung -> neue Voreinstellung bzw. installiertes Modell
+            ki.transkript_auswerten("Text", [], [], [])
+            self.assertEqual(gesendet[0]["model"], "gemma4:26b")
+            self.assertEqual(gesendet[0]["format"]["type"], "object")  # JSON-Schema
+        finally:
+            srv.shutdown()
+            config.save({"ki": {"stand": 2, "anbieter": "aus"}})
+
 
 if __name__ == "__main__":
     unittest.main()

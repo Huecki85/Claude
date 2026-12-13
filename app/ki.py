@@ -101,16 +101,43 @@ def _lokal_status(e: dict) -> dict:
         try:
             with urllib.request.urlopen(e["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as r:
                 tags = json.loads(r.read() or b"{}")
-            modelle = [m.get("name") for m in tags.get("models", [])]
-            ok = any(m == e["ollama_modell"] or m.split(":")[0] == e["ollama_modell"].split(":")[0] for m in modelle)
-            return {"anbieter": "ollama", "bereit": ok, "modell": e["ollama_modell"], "modelle": modelle,
-                    "text": f"Lokales Modell {e['ollama_modell']} (Ollama)" if ok else
-                    f"Ollama läuft, aber das Modell „{e['ollama_modell']}“ fehlt – im Terminal: ollama pull {e['ollama_modell']}"}
+            modelle = [m.get("name") for m in tags.get("models", []) if m.get("name")]
+            modell, ersatz = modell_waehlen(e["ollama_modell"], modelle)
+            if not modell:
+                return {"anbieter": "ollama", "bereit": False, "modell": e["ollama_modell"], "modelle": modelle,
+                        "text": "Ollama läuft, aber es ist kein Sprachmodell installiert – im Terminal: ollama pull gemma4:26b"}
+            return {"anbieter": "ollama", "bereit": True, "modell": modell, "modelle": modelle,
+                    "text": f"Lokales Modell {modell} (Ollama)" + (f" – „{e['ollama_modell']}“ ist nicht installiert, daher wird "
+                                                                  f"„{modell}“ verwendet" if ersatz else "")}
         except Exception:
             return {"anbieter": "ollama", "bereit": False, "modell": e["ollama_modell"],
                     "text": "Ollama ist nicht erreichbar – bitte Ollama starten (https://ollama.com)."}
     return {"anbieter": "aus", "bereit": False,
             "text": "Keine KI eingerichtet: Feststellungen werden per Stichwortsuche vorgeschlagen."}
+
+
+def modell_waehlen(gewuenscht: str, modelle: list[str]) -> tuple[str, bool]:
+    """Eingestelltes Modell, wenn installiert; sonst ein installiertes Sprachmodell (gemma bevorzugt). (Name, Ersatz?)"""
+    g = (gewuenscht or "").strip()
+    if g in modelle:
+        return g, False
+    if g and ":" not in g and f"{g}:latest" in modelle:
+        return f"{g}:latest", False
+    sprach = [m for m in modelle if not re.search(r"embed|bge|minilm|nomic|rerank|vision|llava|whisper", m, re.I)]
+    for vorzug in ("gemma4", "gemma", "qwen", "llama", "mistral"):
+        treffer = [m for m in sprach if m.lower().startswith(vorzug)]
+        if treffer:
+            return treffer[0], True
+    return (sprach[0], True) if sprach else ("", False)
+
+
+def _ollama_modell(e: dict) -> str:
+    try:
+        with urllib.request.urlopen(e["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as r:
+            modelle = [m.get("name") for m in json.loads(r.read() or b"{}").get("models", []) if m.get("name")]
+        return modell_waehlen(e["ollama_modell"], modelle)[0] or e["ollama_modell"]
+    except Exception:
+        return e["ollama_modell"]
 
 
 class KiFehler(Exception):
@@ -119,7 +146,7 @@ class KiFehler(Exception):
 
 def _ollama(system: str, prompt: str, schema: dict | None = None) -> str:
     e = einstellungen()
-    body = json.dumps({"model": e["ollama_modell"], "stream": False, "format": schema or "json",
+    body = json.dumps({"model": _ollama_modell(e), "stream": False, "format": schema or "json",
                        "options": {"temperature": 0.2, "num_ctx": 32768},
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}).encode()
     req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,

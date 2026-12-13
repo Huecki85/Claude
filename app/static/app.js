@@ -980,7 +980,9 @@ function kiEinstellung(D, fertig) {
     <label>Lokale Auswertung<select id="ki-anb">
       <option value="aus">Keine KI (Stichwortsuche, keine automatische Notiz)</option>
       <option value="ollama">Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
-    <label>Modell (Ollama)<input id="ki-mod" value=""></label>
+    <label>Modell (Ollama)<input id="ki-mod" value="" list="ki-modelle" placeholder="gemma4:26b"></label>
+    <datalist id="ki-modelle">${(st.modelle || []).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+    ${(st.modelle || []).length ? `<p class="muted klein">Installiert: ${st.modelle.map(esc).join(", ")}</p>` : ""}
     <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.</p>
     <h3>Claude für dieses Audit</h3>
     <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ki-claude" style="margin-top:3px" ${st.claude ? "checked" : ""}>
