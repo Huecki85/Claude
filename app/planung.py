@@ -418,7 +418,7 @@ def _controls_vereinigt(normtexte) -> list[str]:
             for c in re.split(r"\s*,\s*", teil[len(name):].lstrip(": ").strip()):
                 if c and c not in liste:
                     liste.append(c)
-    return [f"{n}: {', '.join(l)}" for n, l in je.items() if l] + sonst
+    return [f"{n} {', '.join(l)}" for n, l in je.items() if l] + sonst
 
 
 def _bloecke(einzeln: list) -> list[list[str]]:
@@ -442,12 +442,10 @@ def _bloecke(einzeln: list) -> list[list[str]]:
         bis_max = max((x[3] for x in teil if x[3]), default="")
         unter = [x[0][3] for x in teil if x[0][3]]
         prozess = ober + "".join(f"\n• {u}" for u in unter)
-        controls = _controls_vereinigt(x[0][6] for x in teil)
-        if controls:
-            prozess += "\nControls:" + "".join(f"\n{c}" for c in controls)
-        # Ben: Hauptthema, Unterthemen und alle zugeordneten Controls in einer Zelle (Normspalte bleibt leer)
+        # Ben: Hauptthema + Unterthemen in einer Zelle; rechts in der Normspalte alle Controls der Unterpunkte
+        controls = "; ".join(_controls_vereinigt(x[0][6] for x in teil))
         out.append([nr, _zeit(teil[0][2], bis_max), _vereinigt(x[0][2] for x in teil), prozess,
-                    _vereinigt(x[0][4] for x in teil), _vereinigt(x[0][5] for x in teil), ""])
+                    _vereinigt(x[0][4] for x in teil), _vereinigt(x[0][5] for x in teil), controls])
         i = j + 1
     return out
 

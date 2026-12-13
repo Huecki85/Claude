@@ -1181,7 +1181,7 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(len(rows), 3)
         self.assertEqual(rows[1][:5], ["2.–3.", "09:30 - 11:30", "HH", "Managementsystem\n• Kontext\n• Risiko", "BH, SH"])
         self.assertEqual(planung._controls_vereinigt(["ISO 27001 A.7.1, A.7.2; ISO 27019 A.7.1", "ISO 27001 A.7.2, A.5.15"]),
-                         ["ISO 27001: A.7.1, A.7.2, A.5.15", "ISO 27019: A.7.1"])
+                         ["ISO 27001 A.7.1, A.7.2, A.5.15", "ISO 27019 A.7.1"])
         self.assertEqual(rows[2][3], "Sonstiges\n• Pause")
 
 
