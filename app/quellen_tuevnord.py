@@ -121,7 +121,42 @@ def beauftragung(text: str, datei: str) -> tuple[list[dict], list[dict]]:
             r.setdefault("quelle", "Position „" + zeile.strip()[:60] + "“")
             if sm.group(2):
                 r.setdefault("ausgabe", sm.group(2))
+    # Zeiten je Position: „710  Audit vor Ort in 2026   46,500 H“, „720  Vor- und Nachbereitung   20,500 H“
+    z = beauftragte_zeiten(text)
+    if z["audit"]:
+        add("Beauftragt_Auditzeit", _zahl(z["audit"]), "Positionen „Audit …“ (Summe, h)")
+    if z["stufe1"]:
+        add("Beauftragt_AuditzeitS1", _zahl(z["stufe1"]), "Positionen „Stufe 1“ (Summe, h)")
+    if z["vn"]:
+        add("Beauftragt_VN", _zahl(z["vn"]), "Positionen „Vor- und Nachbereitung“ (Summe, h)")
+    if z["aufteilung"]:
+        add("Beauftragt_Stundenaufteilung", "; ".join(f"{n}: {_zahl(h)} h" for n, h in z["aufteilung"]), "„Stundenaufteilung“")
     return out, recs
+
+
+def _zahl(x: float) -> str:
+    return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def beauftragte_zeiten(text: str) -> dict:
+    """Summen der Stunden-Positionen: Audit (inkl. Stufe 1), davon Stufe 1, Vor- und Nachbereitung, Stundenaufteilung."""
+    out = {"audit": 0.0, "stufe1": 0.0, "vn": 0.0, "aufteilung": []}
+    for zeile in text.splitlines():
+        m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:H|Std\.?|h)\s*$", zeile.strip())
+        if not m or re.search(r"Reise|km\b|Pauschale", zeile, re.I):
+            continue
+        h = float(m.group(1).replace(".", "").replace(",", ".")) if "," in m.group(1) else float(m.group(1))
+        if re.search(r"Vor-?\s*und\s*Nachbereitung|V\s*/\s*N", zeile, re.I):
+            out["vn"] += h
+        elif re.search(r"Audit|Prüfung|Stufe", zeile, re.I) and not re.search(r"^\s*\S+:\s", zeile.strip()):
+            out["audit"] += h
+            if re.search(r"Stufe\s*-?\s*1|\bS1\b", zeile, re.I):
+                out["stufe1"] += h
+    m = re.search(r"Stundenaufteilung\s*\n((?:\s*[^\n:]{2,40}:\s*\d+(?:,\d+)?\s*h\s*\n?)+)", text)
+    if m:
+        for n, h in re.findall(r"([^\n:]{2,40}):\s*(\d+(?:,\d+)?)\s*h", m.group(1)):
+            out["aufteilung"].append((n.strip(), float(h.replace(",", "."))))
+    return out
 
 
 # ------------------------------------------------------------------ Kundeninformation (docx-Tabellen)

@@ -350,7 +350,10 @@ def plan_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[li
         out.append([KOPF + f"{n}. Audittag" + (f": {dt}" if dt else "") + (" (Stufe 1)" if t.get("stufe1") and art is None else "")])
         for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], zeiten(t)), 1):
             norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd)
-            out.append([f"{i}.", _zeit(von, bis), str(z.get("ort") or "").strip(), str(z.get("prozess") or "").strip(),
+            ort = str(z.get("ort") or "").strip()
+            if z.get("remote") and "remote" not in ort.lower():
+                ort = f"{ort} (remote)" if ort else "Remote"
+            out.append([f"{i}.", _zeit(von, bis), ort, str(z.get("prozess") or "").strip(),
                         str(z.get("auditor") or "").strip(), str(z.get("partner") or "").strip(), norm])
     return out
 

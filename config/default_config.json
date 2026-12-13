@@ -720,6 +720,11 @@
    "gruppe": "Auditzeiten",
    "typ": "datum"
   },
+  {"key": "Beauftragt_Auditzeit", "label": "Auditzeit lt. Beauftragung (h, gesamt)", "gruppe": "Auditzeiten", "typ": "zahl", "synonyme": ["Audit vor Ort"], "hilfe": "Summe der Audit-Positionen der Beauftragung für das Auditteam (inkl. Stufe 1). Grundlage für das Dashboard der Auditplanung."},
+  {"key": "Beauftragt_AuditzeitS1", "label": "davon Stufe 1 (h)", "gruppe": "Auditzeiten", "typ": "zahl"},
+  {"key": "Beauftragt_VN", "label": "Vor- und Nachbereitung lt. Beauftragung (h)", "gruppe": "Auditzeiten", "typ": "zahl", "synonyme": ["Vor- und Nachbereitung"], "hilfe": "Wird in der Auditplanung (Übersicht) auf die Auditoren verteilt."},
+  {"key": "Beauftragt_Stundenaufteilung", "label": "Stundenaufteilung lt. Beauftragung", "gruppe": "Auditzeiten", "typ": "text"},
+  {"key": "RemoteAnteilMax", "label": "Max. Remote-Anteil (% der Auditzeit)", "gruppe": "Auditzeiten", "typ": "zahl", "hilfe": "Leer = 30 %."},
   {
    "key": "Standort",
    "label": "Auditierte(r) Standort(e)",

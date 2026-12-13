@@ -274,8 +274,7 @@ async function tabPlanung(t) {
     api("GET", `/api/audits/${a.id}/eintraege?art=planungsinfo`)]);
   let pi = pinfo[0] || null;
   const noetig = info.stufe1.noetig;
-  if (!noetig) S.planStufe = "audit";
-  else if (!["stufe1", "audit"].includes(S.planStufe)) S.planStufe = "stufe1";
+  if (!["uebersicht", "stufe1", "audit"].includes(S.planStufe) || (!noetig && S.planStufe === "stufe1")) S.planStufe = "uebersicht";
   const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
   const team = info.team;
   const orte = [...(sd.Standorte || []).map(x => x.name).filter(Boolean), "Remote", "Vor Ort"];
@@ -295,30 +294,157 @@ async function tabPlanung(t) {
     return h;
   };
   const kuerzelVon = tok => { tok = tok.trim().toLowerCase(); const m = team.find(p => p.kuerzel.toLowerCase() === tok || p.name.toLowerCase() === tok); return m ? m.kuerzel : null; };
-  const zeitUebersicht = tage => {
-    const ist = Object.fromEntries(team.map(p => [p.kuerzel, 0])), unbekannt = new Set();
+  const zahlDe = v => { let s = String(v ?? "").trim(); if (!s) return null; if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); const n = parseFloat(s); return isNaN(n) ? null : n; };
+  const hDe = min => (Math.round(min / 60 * 100) / 100).toLocaleString("de-DE", { maximumFractionDigits: 2 });
+  const proz = (x, y) => y ? `${Math.round(x / y * 100)} %` : "–";
+  // wie „Auditaufteilung“: je Zeile zählt die Dauer für jedes Kürzel in der Spalte Auditor („Team“ = alle)
+  const auswertung = tage => {
+    const ks = team.map(p => p.kuerzel), ist = {}, remote = {}, allein = {}, getrennt = {}, unbekannt = new Set();
+    ks.forEach(x => { ist[x] = 0; remote[x] = 0; allein[x] = 0; getrennt[x] = Object.fromEntries(ks.map(y => [y, 0])); });
     tage.forEach(tag => (tag.zeilen || []).forEach(z => {
       const d = zeilenDauer(z) || 0, toks = String(z.auditor || "").split(/[,;/+&]|\s+und\s+/).map(x => x.trim()).filter(Boolean);
       if (!d || !toks.length) return;
-      if (toks.some(istTeam)) { team.forEach(p => ist[p.kuerzel] += d); return; }
-      toks.forEach(tok => { const k = kuerzelVon(tok); if (k) ist[k] += d; else unbekannt.add(tok); });
+      const da = new Set();
+      if (toks.some(istTeam)) ks.forEach(x => da.add(x));
+      else toks.forEach(tok => { const x = kuerzelVon(tok); if (x) da.add(x); else unbekannt.add(tok); });
+      da.forEach(x => {
+        ist[x] += d; if (z.remote) remote[x] += d; if (da.size === 1) allein[x] += d;
+        ks.forEach(y => { if (y !== x && !da.has(y)) getrennt[x][y] += d; });
+      });
     }));
-    return { ist, unbekannt: [...unbekannt] };
+    const summe = Object.values(ist).reduce((x, y) => x + y, 0), remoteSumme = Object.values(remote).reduce((x, y) => x + y, 0);
+    return { ist, remote, allein, getrennt, summe, remoteSumme, unbekannt: [...unbekannt] };
   };
+  const soll = () => ({ audit: zahlDe(sd.Beauftragt_Auditzeit), s1: zahlDe(sd.Beauftragt_AuditzeitS1), vn: zahlDe(sd.Beauftragt_VN),
+    remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 });
+  const sollStufe = st => { const s = soll(); if (!noetig) return s.audit; if (st === "stufe1") return s.s1; return s.audit != null ? s.audit - (s.s1 || 0) : null; };
+  const diffBadge = (istMin, sollH, text) => sollH == null ? "" : (() => { const d = Math.round(istMin - sollH * 60);
+    return `<span class="badge ${Math.abs(d) < 1 ? "ok" : d > 0 ? "warn" : "err"}">${esc(text || "Ist – Soll")}: ${d < 0 ? "−" : "+"}${esc(hDe(Math.abs(d)))} h</span>`; })();
+  // „Hücker: 48 h; Theis: 20,75 h“ -> {Kürzel: Minuten}
+  const aufteilung = () => {
+    const out = {};
+    String(sd.Beauftragt_Stundenaufteilung || "").split(/[;\n]+/).forEach(teil => {
+      const m = /^\s*(.+?):\s*([\d.,]+)\s*h?\s*$/i.exec(teil); if (!m) return;
+      const p = team.find(p => p.name.toLowerCase().includes(m[1].trim().toLowerCase()) || p.kuerzel.toLowerCase() === m[1].trim().toLowerCase());
+      if (p) out[p.kuerzel] = Math.round(zahlDe(m[2]) * 60);
+    });
+    return out;
+  };
+  const piSpeichern = async d => {
+    d = { ...(pi || {}), ...d }; delete d._id;
+    if (pi) { await api("PUT", `/api/audits/${a.id}/eintraege/${pi._id}`, { daten: d }); pi = { ...d, _id: pi._id }; }
+    else { const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "planungsinfo", daten: d }); pi = { ...d, _id: r.id }; }
+    zeigeGespeichert();
+  };
+
+  function renderUebersicht(navHtml, probleme) {
+    const tageVon = st => alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig));
+    const stufen = noetig ? ["stufe1", "audit"] : ["audit"];
+    const A = { gesamt: auswertung(stufen.flatMap(tageVon)) };
+    stufen.forEach(st => A[st] = auswertung(tageVon(st)));
+    const s = soll(), vn = (pi && pi.vn) || {}, auft = aufteilung();
+    const vnMin = k => Math.round((zahlDe(vn[k]) || 0) * 60);
+    const vnSumme = team.reduce((x, p) => x + vnMin(p.kuerzel), 0);
+    const g = A.gesamt, remoteMaxMin = s.audit != null ? s.audit * 60 * s.remoteMax / 100 : null;
+    const ansicht = S.planMatrix && A[S.planMatrix] ? S.planMatrix : "gesamt";
+    const M = A[ansicht];
+    const kachel = (titel, wert, unter, badge) => `<div class="kachel"><div class="muted klein">${titel}</div><div class="kachel-wert">${wert}</div>
+      <div class="klein">${unter || ""} ${badge || ""}</div></div>`;
+    const sollFeld = (k, label, hilfe) => `<label class="klein">${esc(label)}<input data-soll="${k}" inputmode="decimal" value="${esc(sd[k] || "")}" placeholder="${esc(hilfe || "")}"></label>`;
+    const tageInfo = st => { const l = tageVon(st); return `${l.length} Tag(e)${l.length ? ": " + l.map(x => esc(deDatum(x.datum) || "ohne Datum")).join(", ") : ""}`; };
+    t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span></div>
+    <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
+      Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
+    ${navHtml}
+    ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
+    <div class="kacheln">
+      ${kachel("Auditzeit (geplant / beauftragt)", `${hDe(g.summe)} h <span class="muted">/ ${s.audit != null ? hDe(s.audit * 60) + " h" : "–"}</span>`,
+        noetig ? `Stufe 1: ${hDe(A.stufe1.summe)} h · Stufe 2: ${hDe(A.audit.summe)} h` : `${(g.summe / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Tage à 8 h`, diffBadge(g.summe, s.audit))}
+      ${kachel("Vor- und Nachbereitung (verteilt / beauftragt)", `${hDe(vnSumme)} h <span class="muted">/ ${s.vn != null ? hDe(s.vn * 60) + " h" : "–"}</span>`,
+        s.vn != null ? (Math.abs(vnSumme - s.vn * 60) < 1 ? "vollständig verteilt" : `noch ${hDe(Math.max(0, s.vn * 60 - vnSumme))} h zu verteilen`) : "", diffBadge(vnSumme, s.vn, "Verteilt – Soll"))}
+      ${kachel("Gesamtzeit (Audit + V/N)", `${hDe(g.summe + vnSumme)} h <span class="muted">/ ${s.audit != null || s.vn != null ? hDe(((s.audit || 0) + (s.vn || 0)) * 60) + " h" : "–"}</span>`,
+        "", s.audit != null || s.vn != null ? diffBadge(g.summe + vnSumme, (s.audit || 0) + (s.vn || 0)) : "")}
+      ${kachel("Remote-Anteil", `${hDe(g.remoteSumme)} h <span class="muted">= ${proz(g.remoteSumme, g.summe)}</span>`,
+        remoteMaxMin != null ? `max. ${s.remoteMax} % der beauftragten Auditzeit = ${hDe(remoteMaxMin)} h` : `max. ${s.remoteMax} %`,
+        remoteMaxMin != null && g.remoteSumme > remoteMaxMin ? `<span class="badge err">überschritten um ${hDe(g.remoteSumme - remoteMaxMin)} h</span>` : g.remoteSumme ? `<span class="badge ok">im Rahmen</span>` : "")}
+      ${kachel("Audittage", stufen.map(st => tageVon(st).length).reduce((x, y) => x + y, 0),
+        stufen.map(st => `${noetig ? STUFEN_NAME[st] + " " : ""}(${esc(info.zeitraum[st][0] ? deDatum(info.zeitraum[st][0]) + " – " + deDatum(info.zeitraum[st][1]) : "Zeitraum fehlt")}): ${tageInfo(st)}`).join("<br>"),
+        probleme.length ? `<span class="badge err">⚠ ${probleme.length} Hinweis(e)</span>` : `<span class="badge ok">passt zum Stammdatenblatt</span>`)}
+    </div>
+    <div class="card"><b>Vorgaben aus der Beauftragung</b> <span class="muted klein">(beim Einlesen der Beauftragung automatisch übernommen, hier oder im Stammdatenblatt änderbar)</span>
+      <div class="soll-felder">${sollFeld("Beauftragt_Auditzeit", "Auditzeit gesamt (h)")}${noetig ? sollFeld("Beauftragt_AuditzeitS1", "davon Stufe 1 (h)") : ""}
+        ${sollFeld("Beauftragt_VN", "Vor- und Nachbereitung (h)")}${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}
+        ${sollFeld("Beauftragt_Stundenaufteilung", "Stundenaufteilung", "z. B. Hücker: 48; Theis: 20,75")}</div></div>
+    <div class="card"><b>Zeiten je Auditor</b> <span class="muted klein">(Stufe 1 und Stufe 2 gemeinsam; V/N-Stunden hier eintragen)</span>
+      ${team.length ? `<div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Auditor</th><th>Kürzel</th>${noetig ? "<th>Stufe 1</th><th>Stufe 2</th>" : ""}
+        <th>Auditzeit</th><th>Anteil</th><th>davon remote</th><th>V/N (h)</th><th>Gesamt</th>${Object.keys(auft).length ? "<th>lt. Stundenaufteilung</th><th>Differenz</th>" : ""}</tr></thead><tbody>
+        ${team.map(p => { const k = p.kuerzel, ges = g.ist[k] + vnMin(k); return `<tr><td>${esc(p.name)}</td><td>${esc(k)}</td>
+          ${noetig ? `<td>${hDe(A.stufe1.ist[k])} h</td><td>${hDe(A.audit.ist[k])} h</td>` : ""}
+          <td>${hDe(g.ist[k])} h</td><td>${proz(g.ist[k], g.summe)}</td><td>${hDe(g.remote[k])} h</td>
+          <td><input data-vn="${esc(k)}" inputmode="decimal" value="${esc(vn[k] ?? "")}" style="width:70px"></td><td>${hDe(ges)} h</td>
+          ${Object.keys(auft).length ? `<td>${auft[k] != null ? hDe(auft[k]) + " h" : "–"}</td><td>${auft[k] != null ? diffBadge(ges, auft[k] / 60, "") : ""}</td>` : ""}</tr>`; }).join("")}
+        <tr class="summe"><td colspan="2">Summe</td>${noetig ? `<td>${hDe(A.stufe1.summe)} h</td><td>${hDe(A.audit.summe)} h</td>` : ""}<td>${hDe(g.summe)} h</td><td></td>
+          <td>${hDe(g.remoteSumme)} h</td><td>${hDe(vnSumme)} h</td><td>${hDe(g.summe + vnSumme)} h</td>${Object.keys(auft).length ? `<td>${hDe(Object.values(auft).reduce((x, y) => x + y, 0))} h</td><td></td>` : ""}</tr>
+        </tbody></table></div>
+        <div class="row klein" style="margin-top:6px">V/N verteilen:
+          <button type="button" class="klein sekundaer" data-verteilen="anteil" ${s.vn == null ? "disabled" : ""}>nach Anteil an der Auditzeit</button>
+          <button type="button" class="klein sekundaer" data-verteilen="gleich" ${s.vn == null ? "disabled" : ""}>gleichmäßig</button>
+          ${Object.keys(auft).length ? `<button type="button" class="klein sekundaer" data-verteilen="aufteilung">Rest laut Stundenaufteilung</button>` : ""}
+          ${s.vn == null ? `<span class="muted">(erst „Vor- und Nachbereitung“ oben eintragen)</span>` : ""}</div>
+        ${g.unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(g.unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}`
+        : `<p class="muted klein">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
+    </div>
+    ${team.length > 1 ? `<div class="card"><div class="row"><b>Getrennt auditiert</b>
+        ${noetig ? `<span class="spacer"></span>${["gesamt", "stufe1", "audit"].map(k => `<button type="button" class="klein ${k === ansicht ? "" : "ghost"}" data-matrix="${k}">${k === "gesamt" ? "Gesamt" : STUFEN_NAME[k]}</button>`).join("")}` : ""}</div>
+      <p class="muted klein">Anteil der Auditzeit des Auditors in der Zeile, in der der Auditor in der Spalte nicht dabei ist. „Allein“ = ohne jeden anderen Auditor.</p>
+      <div class="tabelle-scroll"><table class="zeiten matrix"><thead><tr><th></th><th>Auditzeit</th>${team.map(p => `<th>ohne ${esc(p.kuerzel)}</th>`).join("")}<th>allein</th></tr></thead><tbody>
+      ${team.map(p => `<tr><td><b>${esc(p.kuerzel)}</b> <span class="muted klein">${esc(p.name)}</span></td><td>${hDe(M.ist[p.kuerzel])} h</td>
+        ${team.map(q => q.kuerzel === p.kuerzel ? `<td class="muted">–</td>` : `<td title="${hDe(M.getrennt[p.kuerzel][q.kuerzel])} h">${proz(M.getrennt[p.kuerzel][q.kuerzel], M.ist[p.kuerzel])}</td>`).join("")}
+        <td title="${hDe(M.allein[p.kuerzel])} h">${proz(M.allein[p.kuerzel], M.ist[p.kuerzel])}</td></tr>`).join("")}
+      </tbody></table></div></div>` : ""}`;
+    $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
+    $$("[data-matrix]", t).forEach(el => el.onclick = () => { S.planMatrix = el.dataset.matrix; render(); });
+    $$("[data-soll]", t).forEach(inp => inp.onchange = async () => {
+      try {
+        const neu = await api("PUT", `/api/audits/${a.id}/stammdaten`, { werte: { [inp.dataset.soll]: inp.value.trim() } });
+        S.audit = neu; Object.assign(sd, neu.stammdaten); zeigeGespeichert(); render();
+      } catch (e) { toast(e.message, true); }
+    });
+    $$("[data-vn]", t).forEach(inp => inp.onchange = async () => {
+      if (inp.value.trim() && zahlDe(inp.value) == null) { toast("Bitte Stunden als Zahl eingeben, z. B. 2,5.", true); return; }
+      await piSpeichern({ vn: { ...vn, [inp.dataset.vn]: inp.value.trim() } }); render();
+    });
+    $$("[data-verteilen]", t).forEach(b => b.onclick = async () => {
+      const art = b.dataset.verteilen, neu = {}, ziel = (s.vn || 0) * 60;
+      const min = {}, q = m => Math.round(m / 15) * 15; // auf Viertelstunden
+      if (art === "anteil" && g.summe) team.forEach(p => min[p.kuerzel] = q(ziel * g.ist[p.kuerzel] / g.summe));
+      else if (art === "aufteilung") team.forEach(p => { if (auft[p.kuerzel] != null) min[p.kuerzel] = q(Math.max(0, auft[p.kuerzel] - g.ist[p.kuerzel])); });
+      else team.forEach(p => min[p.kuerzel] = q(ziel / team.length));
+      // Rundungsrest beim Auditteamleiter (erster im Team), damit die Summe der Beauftragung entspricht
+      if (art !== "aufteilung" && team.length) min[team[0].kuerzel] = Math.max(0, min[team[0].kuerzel] + ziel - Object.values(min).reduce((x, y) => x + y, 0));
+      Object.entries(min).forEach(([k, m]) => neu[k] = (Math.round(m) / 60).toLocaleString("de-DE", { maximumFractionDigits: 2 }));
+      if (Object.values(vn).some(v => String(v).trim()) && !confirm("Die bisher eingetragenen V/N-Stunden werden ersetzt. Fortfahren?")) return;
+      await piSpeichern({ vn: neu }); render();
+    });
+  }
 
   function render() {
     const stufe = S.planStufe, s1 = stufe === "stufe1";
     const tage = sortiert(alleTage.filter(x => tagStufe(x) === stufe && !(x.stufe1 && !noetig)));
     const fremd = alleTage.filter(x => x.stufe1 && !noetig);
-    const [von, bis] = info.zeitraum[stufe];
+    const [von, bis] = info.zeitraum[stufe] || ["", ""];
     const probleme = sortiert([...alleTage]).flatMap(tag => tagHinweise(tag).map(h => `${noetig ? STUFEN_NAME[tagStufe(tag)] + ", " : ""}${tag.datum ? deDatum(tag.datum) : "Tag ohne Datum"}: ${h}`));
     const nProb = st => alleTage.filter(x => tagStufe(x) === st && tagHinweise(x).length).length;
     const zr = st => { const [v, b] = info.zeitraum[st]; return v ? (v === b ? deDatum(v) : `${deDatum(v)} – ${deDatum(b)}`) : "Zeitraum fehlt"; };
     const genutzt = {};
     tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (z.prozess) genutzt[z.prozess] = (genutzt[z.prozess] || 0) + 1; }));
-    const { ist, unbekannt } = zeitUebersicht(tage);
-    const istSumme = Object.values(ist).reduce((x, y) => x + y, 0);
-    const soll = pi && pi["soll_" + stufe] != null && pi["soll_" + stufe] !== "" ? +pi["soll_" + stufe] : null;
+    const navHtml = `<nav class="tabs unterreiter"><a href="#" data-stufe="uebersicht" class="${stufe === "uebersicht" ? "aktiv" : ""}">Übersicht</a>
+      ${(noetig ? ["stufe1", "audit"] : ["audit"]).map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${noetig ? STUFEN_NAME[k] : "Auditplan"}
+      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>`;
+    if (stufe === "uebersicht") return renderUebersicht(navHtml, probleme);
+    const { ist, unbekannt, summe: istSumme, remoteSumme } = auswertung(tage);
+    const sollH = sollStufe(stufe);
     const zeile = (tag, z, i, [b, e]) => {
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
       return `<tr data-tag="${tag._id}" data-i="${i}">
@@ -328,6 +454,7 @@ async function tabPlanung(t) {
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" title="Dauer, z. B. 1:30 oder 90"></td>
       <td><input data-k="prozess" value="${esc(z.prozess || "")}" list="dl-thema" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}"></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
+      <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
       <td><input data-k="auditor" value="${esc(z.auditor || "")}" list="dl-auditor" aria-label="Auditor (Kürzel)" style="min-width:60px"></td>
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
       <td><input data-k="norm" value="${esc(z.norm || "")}" placeholder="${esc(auto)}" title="${esc(z.norm || auto)}" aria-label="Normforderungen" class="${z.norm ? "" : "auto"}"></td>
@@ -344,8 +471,7 @@ async function tabPlanung(t) {
       Themen aus der rechten Leiste in die Audittage ziehen. Beginn und Ende rechnen sich wie in deiner Excel aus der Dauer; die Normforderungen
       kommen aus der Themenliste (nur für die auditierten Standards: ${esc(info.standards.join(", ") || "–")}) und lassen sich überschreiben.
       Alles wird sofort in die Auditpläne übertragen.</p>
-    ${noetig ? `<nav class="tabs unterreiter">${["stufe1", "audit"].map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${STUFEN_NAME[k]}
-      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>` : ""}
+    ${navHtml}
     ${!von ? `<div class="hinweis warn">Im Stammdatenblatt ist für ${noetig ? STUFEN_NAME[stufe] : "das Audit"} noch kein Zeitraum eingetragen
       (${s1 ? "„Termin Stufe 1 von/bis“" : "„Audit von/bis“"}). Ohne Zeitraum kann nicht geprüft werden, ob die Audittage passen.</div>` : ""}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
@@ -369,9 +495,9 @@ async function tabPlanung(t) {
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
         <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
-          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th>Auditor</th><th>Gesprächspartner</th><th>Normforderungen</th><th></th></tr></thead>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th><th>Normforderungen</th><th></th></tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
-            || `<tr class="leer-zeile"><td colspan="11">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+            || `<tr class="leer-zeile"><td colspan="12">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
       <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
@@ -379,9 +505,9 @@ async function tabPlanung(t) {
           ${team.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.kuerzel)}</td><td>${esc(dauerText(ist[p.kuerzel]))} h</td><td>${(ist[p.kuerzel] / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr>`).join("")}
           <tr class="summe"><td colspan="2">Summe (Ist)</td><td>${esc(dauerText(istSumme))} h</td><td>${(istSumme / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr></tbody></table>`
           : `<p class="muted klein">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
-        <div class="row klein" style="margin-top:6px"><label>Auditzeit gemäß Beauftragung (Soll, h)
-          <input id="soll" type="number" min="0" step="0.5" value="${soll ?? ""}" style="width:90px"></label>
-          ${soll != null ? `<span class="badge ${Math.abs(soll * 60 - istSumme) < 1 ? "ok" : istSumme > soll * 60 ? "warn" : "err"}">Differenz Ist – Soll: ${istSumme - soll * 60 < 0 ? "−" : "+"}${esc(dauerText(Math.abs(Math.round(istSumme - soll * 60))))} h</span>` : ""}</div>
+        <div class="row klein" style="margin-top:6px">Beauftragt${noetig ? " für " + STUFEN_NAME[stufe] : ""}: ${sollH != null ? hDe(sollH * 60) + " h" : "–"}
+          ${diffBadge(istSumme, sollH)} ${remoteSumme ? `<span class="muted">davon remote ${hDe(remoteSumme)} h</span>` : ""}
+          <a href="#" data-stufe="uebersicht">Vorgaben und V/N-Verteilung in der Übersicht</a></div>
         ${unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}
       </div>
       </div>
@@ -422,12 +548,6 @@ async function tabPlanung(t) {
       const d = { datum, stufe1: stufe === "stufe1", beginn: "09:00", zeilen: [neueZeile(erster ? "Eröffnungsgespräch" : "Abstimmung des Audittages")] };
       const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "audittag", daten: d });
       alleTage.push({ ...d, _id: r.id }); aktiverTag = r.id; planSync(); render();
-    };
-    $("#soll", t).onchange = async e => {
-      const d = { ...(pi || {}), ["soll_" + stufe]: e.target.value === "" ? null : +e.target.value }; delete d._id;
-      if (pi) { await api("PUT", `/api/audits/${a.id}/eintraege/${pi._id}`, { daten: d }); pi = { ...d, _id: pi._id }; }
-      else { const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "planungsinfo", daten: d }); pi = { ...d, _id: r.id }; }
-      render();
     };
     $("#th-suche", t).oninput = e => { const q = e.target.value.toLowerCase(); $$(".thema-chip", t).forEach(c => c.style.display = c.dataset.thema.toLowerCase().includes(q) ? "" : "none"); };
     $$(".thema-chip", t).forEach(c => {
@@ -504,6 +624,7 @@ async function tabPlanung(t) {
           };
           else inp.oninput = () => { z[k] = inp.value; if (k === "norm") inp.classList.toggle("auto", !inp.value); speichern(tag); };
         });
+        $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
         $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); speichern(tag, true); render(); };
       });
     });

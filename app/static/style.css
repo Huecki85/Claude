@@ -206,3 +206,13 @@ table.zeiten tr.summe td { font-weight: 600; border-top: 1px solid var(--rand); 
 table.plan input[data-k=prozess] { min-width: 200px; }
 table.plan input[data-k=norm] { min-width: 240px; }
 table.plan input[data-k=auditor] { min-width: 84px; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 10px 0 14px; }
+.kachel { background: #fff; border: 1px solid var(--rand); border-radius: var(--radius); padding: 10px 12px; }
+.kachel-wert { font-size: 22px; font-weight: 600; margin: 2px 0 4px; }
+.kachel-wert .muted { font-size: 15px; font-weight: 400; }
+.soll-felder { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.soll-felder label { display: flex; flex-direction: column; gap: 3px; }
+table.plan td.mitte { text-align: center; padding-top: 9px; }
+table.plan td.mitte input { width: auto; min-width: 0; }
+table.zeiten.matrix td, table.zeiten.matrix th { text-align: center; }
+table.zeiten.matrix td:first-child { text-align: left; }

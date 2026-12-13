@@ -783,6 +783,24 @@ class Ablauf(unittest.TestCase):
         # Stammdaten: kein Stufe-1-Audit mehr -> Stufe-1-Tag wird gemeldet
         h = planung.datum_hinweise(aid, {**sd, "ddAuditStufe1": "nicht erforderlich"})
         self.assertTrue(any("kein Stufe-1-Audit" in x["text"] for x in h))
+
+    def test_27_beauftragte_zeiten_und_remote_im_plan(self):
+        from app import quellen_tuevnord
+        text = ("700 1. ÜA ISO 27001:2022+ISO 27017\n710 Audit vor Ort in 2026 46,500 H\n720 Vor- und Nachbereitung 20,500 H\n"
+                "730 Verfahrenspauschale (inklusive) 1,000 ST\n810 Audit Stufe 1 vor Ort 8,000 H\n820 Vor- und Nachbereitung 5,000 H\n1000 Reisezeit 3,000 H\n")
+        z = quellen_tuevnord.beauftragte_zeiten("Stundenaufteilung\nMuster: 48,00h\nBeispiel: 20,75h\n" + text)
+        self.assertEqual((z["audit"], z["stufe1"], z["vn"]), (54.5, 8.0, 25.5))
+        self.assertEqual(z["aufteilung"], [("Muster", 48.0), ("Beispiel", 20.75)])
+        aid = new_confirmed(("A00F206 - Auditplan-2.docx",))
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "zeilen": [
+                            {"prozess": "Einkauf", "dauer": 60, "remote": True},
+                            {"prozess": "Lager", "dauer": 60, "ort": "Halle 2", "remote": True}]}), 1, db.now(), db.now()))
+        audits.sync_all(aid)
+        p = planung.lies_plan(wordsync.WordDoc(folder / "A00F206 - Auditplan-2.docx"))
+        self.assertEqual([p[1][2], p[2][2]], ["Remote", "Halle 2 (remote)"])
         # Ergebnistabelle: jede Spalte erhält ihr eigenes Kapitel
         vals = dict(VALS, Standard2="ISO 27001", Auditart2="1. Überwachungsaudit")
         aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), vals)
