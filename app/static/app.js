@@ -216,14 +216,6 @@ function renderAudit() {
 const WT = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 const naechsterTag = iso => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
 const wochentag = iso => iso ? WT[new Date(iso + "T12:00:00").getDay()] : "";
-const PLAN_FELDER = [["von", "von", "time"], ["bis", "bis", "time"], ["ort", "Standort / Schicht / Organisationseinheit", "ort"],
-  ["prozess", "Prozesse / Schwerpunkte", ""], ["auditor", "Auditor (Kürzel)", "auditor"], ["partner", "Gesprächspartner", "partner"],
-  ["norm", "Normforderungen / Abschn.-Nr.", ""]];
-const RAHMEN = [
-  { von: "08:30", bis: "09:00", ort: "Eröffnungsbesprechung", auditor: "Team" },
-  { von: "16:30", bis: "17:00", ort: "Abschlussbesprechung", auditor: "Team" },
-];
-
 // Speichern mit kurzer Verzögerung; danach werden die Dokumente im Hintergrund abgeglichen
 const _speicherTimer = {};
 function speichereEintrag(id, daten, sofort) {
@@ -242,76 +234,281 @@ function planSync() {
 }
 function zeigeGespeichert() { const el = $("#gespeichert"); if (el) { el.textContent = "Gespeichert"; setTimeout(() => el.textContent = "", 1500); } }
 
+const STUFEN_NAME = { stufe1: "Stufe 1", audit: "Stufe 2" };
+const minuten = s => { const m = /^\s*(\d{1,2})[:.](\d{2})/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
+const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const dauerText = m => m == null || isNaN(m) ? "" : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+// „1:30“ = 1 h 30 min, „1,5“ = 1,5 h, „90“ = 90 min
+function dauerLesen(s) {
+  s = String(s || "").trim().replace(",", ".");
+  if (!s) return null;
+  const m = /^(\d+):(\d{1,2})$/.exec(s);
+  if (m) return +m[1] * 60 + +m[2];
+  const n = parseFloat(s);
+  if (isNaN(n) || n < 0) return null;
+  return n <= 12 ? Math.round(n * 60) : Math.round(n);
+}
+function zeilenDauer(z) {
+  if (z.dauer !== undefined && z.dauer !== null && z.dauer !== "") return +z.dauer;
+  const v = minuten(z.von), b = minuten(z.bis);
+  return v != null && b != null && b >= v ? b - v : null;
+}
+// wie in der Excel-Planung: Beginn = Ende der Vorzeile, Ende = Beginn + Dauer
+function planZeiten(tag) {
+  const zeilen = tag.zeilen || [];
+  let cur = minuten(tag.beginn);
+  if (cur == null) cur = zeilen.map(z => minuten(z.von)).find(v => v != null) ?? 9 * 60;
+  return zeilen.map(z => {
+    if (z.dauer === undefined && minuten(z.von) != null) cur = minuten(z.von); // ältere Zeile mit fester Uhrzeit
+    const d = zeilenDauer(z);
+    if (d == null) return [hhmm(cur), ""];
+    const r = [hhmm(cur), hhmm(cur + d)]; cur += d; return r;
+  });
+}
+const istTeam = s => /^(team|alle)$/i.test(s.trim());
+
 async function tabPlanung(t) {
   const a = S.audit, sd = a.stammdaten;
-  const [tage, tn, cfg] = await Promise.all([api("GET", `/api/audits/${a.id}/eintraege?art=audittag`),
-    api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`), Promise.resolve(S.cfg)]);
-  tage.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
-  const team = ["Auditleiter", ...[1, 2, 3, 4, 5, 6].map(i => "Auditor" + i), ...[1, 2, 3, 4, 5, 6].map(i => "Experte" + i)]
-    .map(k => String(sd[k] || "").trim()).filter((v, i, l) => v && l.indexOf(v) === i);
-  const orte = [...(sd.Standorte || []).map(x => x.name).filter(Boolean), "Eröffnungsbesprechung", "Betriebsrundgang", "Pause", "Abschlussbesprechung", "Remote"];
-  const zuo = cfg.auditplan_zuordnung || {};
-  const zeilenHtml = (tag, z, i) => `<tr data-tag="${tag._id}" data-i="${i}">
+  const [alleTage, tn, info, pinfo] = await Promise.all([api("GET", `/api/audits/${a.id}/eintraege?art=audittag`),
+    api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`), api("GET", `/api/audits/${a.id}/planung`),
+    api("GET", `/api/audits/${a.id}/eintraege?art=planungsinfo`)]);
+  let pi = pinfo[0] || null;
+  const noetig = info.stufe1.noetig;
+  if (!noetig) S.planStufe = "audit";
+  else if (!["stufe1", "audit"].includes(S.planStufe)) S.planStufe = "stufe1";
+  const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
+  const team = info.team;
+  const orte = [...(sd.Standorte || []).map(x => x.name).filter(Boolean), "Remote", "Vor Ort"];
+  const tagStufe = tag => noetig && tag.stufe1 ? "stufe1" : "audit";
+  const sortiert = l => l.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
+  const daten = tag => { const d = { ...tag }; delete d._id; return d; };
+  const speichern = (tag, sofort) => speichereEintrag(tag._id, daten(tag), sofort);
+  let aktiverTag = null;
+
+  const tagHinweise = tag => {
+    const st = tagStufe(tag), [von, bis] = info.zeitraum[st], h = [];
+    if (tag.stufe1 && !noetig) return h;
+    if (!tag.datum) h.push("Noch kein Datum.");
+    else if (von && bis && (tag.datum < von || tag.datum > bis))
+      h.push(`Liegt außerhalb des Auditzeitraums ${deDatum(von)} – ${deDatum(bis)} laut Stammdatenblatt.`);
+    if (tag.datum && alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig) && x.datum === tag.datum).length > 1) h.push("Datum ist doppelt geplant.");
+    return h;
+  };
+  const kuerzelVon = tok => { tok = tok.trim().toLowerCase(); const m = team.find(p => p.kuerzel.toLowerCase() === tok || p.name.toLowerCase() === tok); return m ? m.kuerzel : null; };
+  const zeitUebersicht = tage => {
+    const ist = Object.fromEntries(team.map(p => [p.kuerzel, 0])), unbekannt = new Set();
+    tage.forEach(tag => (tag.zeilen || []).forEach(z => {
+      const d = zeilenDauer(z) || 0, toks = String(z.auditor || "").split(/[,;/+&]|\s+und\s+/).map(x => x.trim()).filter(Boolean);
+      if (!d || !toks.length) return;
+      if (toks.some(istTeam)) { team.forEach(p => ist[p.kuerzel] += d); return; }
+      toks.forEach(tok => { const k = kuerzelVon(tok); if (k) ist[k] += d; else unbekannt.add(tok); });
+    }));
+    return { ist, unbekannt: [...unbekannt] };
+  };
+
+  function render() {
+    const stufe = S.planStufe, s1 = stufe === "stufe1";
+    const tage = sortiert(alleTage.filter(x => tagStufe(x) === stufe && !(x.stufe1 && !noetig)));
+    const fremd = alleTage.filter(x => x.stufe1 && !noetig);
+    const [von, bis] = info.zeitraum[stufe];
+    const probleme = sortiert([...alleTage]).flatMap(tag => tagHinweise(tag).map(h => `${noetig ? STUFEN_NAME[tagStufe(tag)] + ", " : ""}${tag.datum ? deDatum(tag.datum) : "Tag ohne Datum"}: ${h}`));
+    const nProb = st => alleTage.filter(x => tagStufe(x) === st && tagHinweise(x).length).length;
+    const zr = st => { const [v, b] = info.zeitraum[st]; return v ? (v === b ? deDatum(v) : `${deDatum(v)} – ${deDatum(b)}`) : "Zeitraum fehlt"; };
+    const genutzt = {};
+    tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (z.prozess) genutzt[z.prozess] = (genutzt[z.prozess] || 0) + 1; }));
+    const { ist, unbekannt } = zeitUebersicht(tage);
+    const istSumme = Object.values(ist).reduce((x, y) => x + y, 0);
+    const soll = pi && pi["soll_" + stufe] != null && pi["soll_" + stufe] !== "" ? +pi["soll_" + stufe] : null;
+    const zeile = (tag, z, i, [b, e]) => {
+      const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
+      return `<tr data-tag="${tag._id}" data-i="${i}">
+      <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
       <td class="muted">${i + 1}.</td>
-      ${PLAN_FELDER.map(([k, l, typ]) => `<td><input data-k="${k}" ${typ === "time" ? 'type="time" step="300"' : ""} value="${esc(z[k] || "")}"
-        ${["ort", "auditor", "partner"].includes(typ) ? `list="dl-${typ}"` : ""} aria-label="${esc(l)}"></td>`).join("")}
-      <td style="white-space:nowrap"><button type="button" class="klein ghost" data-auf="${i}" title="nach oben">↑</button><button type="button" class="klein ghost" data-ab="${i}" title="nach unten">↓</button><button type="button" class="klein ghost" data-zweg="${i}" title="Zeile löschen">✕</button></td></tr>`;
-  t.innerHTML = `
-    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
-      <button class="sekundaer" id="tag-neu">+ Audittag</button></div>
-    <p class="muted klein">Audit vom ${esc(deDatum(sd.Von) || "–")} bis ${esc(deDatum(sd.Bis) || "–")}. Jeder Audittag wird als eigene Plan-Tabelle in den Auditplan übernommen
-      (${Object.entries(zuo).map(([k, v]) => `„${esc(k)}“: ${v === "stufe1" ? "Tage mit Haken „Stufe 1“" : "alle übrigen Tage"}`).join(", ")}).
-      Änderungen werden sofort gespeichert und in die Dokumente übertragen.</p>
-    <datalist id="dl-auditor">${team.map(x => `<option value="${esc(x)}">`).join("")}<option value="Team"></datalist>
+      <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
+      <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" title="Dauer, z. B. 1:30 oder 90"></td>
+      <td><input data-k="prozess" value="${esc(z.prozess || "")}" list="dl-thema" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}"></td>
+      <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
+      <td><input data-k="auditor" value="${esc(z.auditor || "")}" list="dl-auditor" aria-label="Auditor (Kürzel)" style="min-width:60px"></td>
+      <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
+      <td><input data-k="norm" value="${esc(z.norm || "")}" placeholder="${esc(auto)}" title="${esc(z.norm || auto)}" aria-label="Normforderungen" class="${z.norm ? "" : "auto"}"></td>
+      <td><button type="button" class="klein ghost" data-zweg title="Zeile löschen">✕</button></td></tr>`;
+    };
+    const chip = x => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""}" draggable="true" data-thema="${esc(x.thema)}"
+        title="${esc([...(x.inhalt || []), x.norm_text ? "Normbezug: " + x.norm_text : ""].filter(Boolean).join("\n"))}">
+        <span>${esc(x.thema)}</span><span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
+    const fe = document.activeElement, ftr = fe && t.contains(fe) ? fe.closest("tr[data-i]") : null;
+    const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] input[data-k="${fe.dataset.k}"]` : null;
+    t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span></div>
+    <p class="muted klein">${esc(info.stufe1.grund)}.${noetig ? " Deshalb gibt es je einen Plan für Stufe 1 und Stufe 2." : ""}
+      Themen aus der rechten Leiste in die Audittage ziehen. Beginn und Ende rechnen sich wie in deiner Excel aus der Dauer; die Normforderungen
+      kommen aus der Themenliste (nur für die auditierten Standards: ${esc(info.standards.join(", ") || "–")}) und lassen sich überschreiben.
+      Alles wird sofort in die Auditpläne übertragen.</p>
+    ${noetig ? `<nav class="tabs unterreiter">${["stufe1", "audit"].map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${STUFEN_NAME[k]}
+      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>` : ""}
+    ${!von ? `<div class="hinweis warn">Im Stammdatenblatt ist für ${noetig ? STUFEN_NAME[stufe] : "das Audit"} noch kein Zeitraum eingetragen
+      (${s1 ? "„Termin Stufe 1 von/bis“" : "„Audit von/bis“"}). Ohne Zeitraum kann nicht geprüft werden, ob die Audittage passen.</div>` : ""}
+    ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
+    ${fremd.length ? `<div class="hinweis warn">Laut Stammdatenblatt ist kein Stufe-1-Audit vorgesehen, es sind aber ${fremd.length} Tag(e) als Stufe 1 geplant
+      (${fremd.map(x => esc(deDatum(x.datum) || "ohne Datum")).join(", ")}). <button type="button" class="klein sekundaer" id="fremd-ueber">Als normale Audittage übernehmen</button></div>` : ""}
+    <datalist id="dl-auditor">${team.map(p => `<option value="${esc(p.kuerzel)}">${esc(p.name)}</option>`).join("")}${team.length > 1 ? `<option value="${esc(team.map(p => p.kuerzel).join(", "))}">alle</option>` : ""}</datalist>
     <datalist id="dl-partner">${tn.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.funktion || "")}</option>`).join("")}</datalist>
     <datalist id="dl-ort">${orte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
-    ${tage.length ? tage.map((tag, n) => `<div class="card plantag" data-tag="${tag._id}">
-      <div class="row"><b>${n + 1}. Audittag</b>
-        <input type="date" data-datum value="${esc(tag.datum || "")}" style="width:auto"> <span class="muted">${esc(wochentag(tag.datum))}</span>
-        <label class="row klein" style="gap:4px"><input type="checkbox" data-stufe1 ${tag.stufe1 ? "checked" : ""}> Stufe 1</label>
-        <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg="${tag._id}">Audittag löschen</button></div>
-      <div class="tabelle-scroll"><table class="plan"><thead><tr><th>Nr.</th>${PLAN_FELDER.map(f => `<th>${esc(f[1])}</th>`).join("")}<th></th></tr></thead>
-        <tbody>${(tag.zeilen || []).map((z, i) => zeilenHtml(tag, z, i)).join("")}</tbody></table></div>
-      <div class="row" style="margin-top:6px"><button type="button" class="klein sekundaer" data-zneu>+ Zeile</button>
-        ${!(tag.zeilen || []).some(z => /eröffnung/i.test(z.ort || "")) ? `<button type="button" class="klein sekundaer" data-rahmen>Eröffnungs- und Abschlussbesprechung einfügen</button>` : ""}</div>
-    </div>`).join("") : `<div class="card leer">Noch keine Audittage geplant. ${sd.Von ? "Mit „+ Audittag“ wird der erste Tag mit dem Auditdatum angelegt." : ""}</div>`}`;
-  const tagVon = id => tage.find(x => String(x._id) === String(id));
-  const daten = tag => { const d = { ...tag }; delete d._id; return d; };
-  $("#tag-neu").onclick = async () => {
-    const letzte = tage.map(x => x.datum).filter(Boolean).sort().pop();
-    let datum = letzte ? naechsterTag(letzte) : (sd.Von || "");
-    if (letzte && sd.Bis && datum > sd.Bis) datum = "";
-    await api("POST", `/api/audits/${a.id}/eintraege`, { art: "audittag", daten: { datum, stufe1: false, zeilen: tage.length ? [] : RAHMEN.map(z => ({ ...z })) } });
-    planSync(); tabPlanung(t);
+    <datalist id="dl-thema">${info.themen.map(x => `<option value="${esc(x.thema)}">`).join("")}</datalist>
+    <div class="plan-layout">
+      <div class="plan-tage">
+      ${tage.map((tag, n) => {
+        const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z) => s + (zeilenDauer(z) || 0), 0);
+        const ende = zt.length ? zt[zt.length - 1][1] || zt[zt.length - 1][0] : "";
+        return `<div class="card plantag ${h.length ? "fehler" : ""}" data-tag="${tag._id}">
+        <div class="row"><b>${n + 1}. Audittag</b>
+          <input type="date" data-datum value="${esc(tag.datum || "")}" ${von ? `min="${von}"` : ""} ${bis ? `max="${bis}"` : ""} style="width:auto">
+          <span class="muted">${esc(wochentag(tag.datum))}</span>
+          <label class="row klein" style="gap:4px">Beginn <input type="time" step="300" data-beginn value="${esc(tag.beginn || zt[0]?.[0] || "09:00")}" style="width:auto"></label>
+          <span class="muted klein">${zt.length ? `bis ${esc(ende)} · ${esc(dauerText(summe))} h` : ""}</span>
+          <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
+        ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
+        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th>Prozess / Thema</th>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th>Auditor</th><th>Gesprächspartner</th><th>Normforderungen</th><th></th></tr></thead>
+          <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
+            || `<tr class="leer-zeile"><td colspan="11">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+      </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
+      <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
+      <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
+        ${team.length ? `<table class="zeiten"><thead><tr><th>Auditor</th><th>Kürzel</th><th>Auditzeit</th><th>Tage (8 h)</th></tr></thead><tbody>
+          ${team.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.kuerzel)}</td><td>${esc(dauerText(ist[p.kuerzel]))} h</td><td>${(ist[p.kuerzel] / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr>`).join("")}
+          <tr class="summe"><td colspan="2">Summe (Ist)</td><td>${esc(dauerText(istSumme))} h</td><td>${(istSumme / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr></tbody></table>`
+          : `<p class="muted klein">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
+        <div class="row klein" style="margin-top:6px"><label>Auditzeit gemäß Beauftragung (Soll, h)
+          <input id="soll" type="number" min="0" step="0.5" value="${soll ?? ""}" style="width:90px"></label>
+          ${soll != null ? `<span class="badge ${Math.abs(soll * 60 - istSumme) < 1 ? "ok" : istSumme > soll * 60 ? "warn" : "err"}">Differenz Ist – Soll: ${istSumme - soll * 60 < 0 ? "−" : "+"}${esc(dauerText(Math.abs(Math.round(istSumme - soll * 60))))} h</span>` : ""}</div>
+        ${unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}
+      </div>
+      </div>
+      <aside class="plan-themen card">
+        <b>Themen</b>
+        <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
+        <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
+        <div class="reihe-titel" style="margin-top:8px">Ablauf</div>
+        ${info.themen.filter(x => x.art === "ablauf").map(chip).join("")}
+        <div class="reihe-titel" style="margin-top:8px">Fachliche Themen</div>
+        ${info.themen.filter(x => x.art !== "ablauf").map(chip).join("")}
+        <p class="muted klein" style="margin-top:8px">Die Themenliste stammt aus deiner Excel-Planung und lässt sich in den Einstellungen („planung_themen“) anpassen.</p>
+      </aside>
+    </div>`;
+    binden(tage, stufe, von, bis);
+    if (fokus && $(fokus, t)) $(fokus, t).focus();
+  }
+
+  const neueZeile = name => {
+    const x = kat[name] || {};
+    return { prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : "Team") : (team.length === 1 ? team[0].kuerzel : "") };
   };
-  $$(".plantag", t).forEach(card => {
-    const tag = tagVon(card.dataset.tag);
-    const neu = () => { speichereEintrag(tag._id, daten(tag), true).then(() => tabPlanung(t)); };
-    $("[data-datum]", card).onchange = e => { tag.datum = e.target.value; neu(); };
-    $("[data-stufe1]", card).onchange = e => { tag.stufe1 = e.target.checked; speichereEintrag(tag._id, daten(tag), true); };
-    $("[data-tagweg]", card).onclick = async () => {
-      if (!confirm("Diesen Audittag mit allen Zeilen löschen?")) return;
-      await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${tag._id}`); planSync(); tabPlanung(t);
+  const tagVon = id => alleTage.find(x => String(x._id) === String(id));
+
+  function einfuegen(tag, idx, zeile) { tag.zeilen = tag.zeilen || []; tag.zeilen.splice(idx, 0, zeile); aktiverTag = tag._id; speichern(tag, true); render(); }
+
+  function binden(tage, stufe, von, bis) {
+    $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
+    if ($("#fremd-ueber", t)) $("#fremd-ueber", t).onclick = async () => {
+      for (const x of alleTage.filter(x => x.stufe1)) { x.stufe1 = false; await speichern(x, true); }
+      render();
     };
-    $("[data-zneu]", card).onclick = () => {
-      const z = tag.zeilen = tag.zeilen || [];
-      const letzteBis = [...z].reverse().find(x => x.bis && !/abschluss/i.test(x.ort || ""))?.bis || "";
-      const idx = z.findIndex(x => /abschluss/i.test(x.ort || ""));
-      const zeile = { von: letzteBis };
-      if (idx >= 0) z.splice(idx, 0, zeile); else z.push(zeile);
-      neu();
+    $("#tag-neu", t).onclick = async () => {
+      const letzte = tage.map(x => x.datum).filter(Boolean).sort().pop();
+      let datum = letzte ? naechsterTag(letzte) : (von || "");
+      if (letzte && bis && datum > bis) { datum = ""; toast("Der Auditzeitraum laut Stammdatenblatt ist bereits verplant – bitte Datum prüfen.", true); }
+      const erster = !tage.length;
+      const d = { datum, stufe1: stufe === "stufe1", beginn: "09:00", zeilen: [neueZeile(erster ? "Eröffnungsgespräch" : "Abstimmung des Audittages")] };
+      const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "audittag", daten: d });
+      alleTage.push({ ...d, _id: r.id }); aktiverTag = r.id; planSync(); render();
     };
-    if ($("[data-rahmen]", card)) $("[data-rahmen]", card).onclick = () => {
-      tag.zeilen = [{ ...RAHMEN[0] }, ...(tag.zeilen || []), { ...RAHMEN[1] }]; neu();
+    $("#soll", t).onchange = async e => {
+      const d = { ...(pi || {}), ["soll_" + stufe]: e.target.value === "" ? null : +e.target.value }; delete d._id;
+      if (pi) { await api("PUT", `/api/audits/${a.id}/eintraege/${pi._id}`, { daten: d }); pi = { ...d, _id: pi._id }; }
+      else { const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "planungsinfo", daten: d }); pi = { ...d, _id: r.id }; }
+      render();
     };
-    $$("tbody tr", card).forEach(tr => {
-      const i = +tr.dataset.i;
-      $$("input[data-k]", tr).forEach(inp => inp.oninput = () => { tag.zeilen[i][inp.dataset.k] = inp.value; speichereEintrag(tag._id, daten(tag)); });
-      $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); neu(); };
-      $("[data-auf]", tr).onclick = () => { if (i > 0) { [tag.zeilen[i - 1], tag.zeilen[i]] = [tag.zeilen[i], tag.zeilen[i - 1]]; neu(); } };
-      $("[data-ab]", tr).onclick = () => { if (i < tag.zeilen.length - 1) { [tag.zeilen[i + 1], tag.zeilen[i]] = [tag.zeilen[i], tag.zeilen[i + 1]]; neu(); } };
+    $("#th-suche", t).oninput = e => { const q = e.target.value.toLowerCase(); $$(".thema-chip", t).forEach(c => c.style.display = c.dataset.thema.toLowerCase().includes(q) ? "" : "none"); };
+    $$(".thema-chip", t).forEach(c => {
+      c.ondragstart = e => { e.dataTransfer.setData("text/x-thema", c.dataset.thema); e.dataTransfer.effectAllowed = "copy"; };
+      c.onclick = () => {
+        const tag = tagVon(aktiverTag) && tage.includes(tagVon(aktiverTag)) ? tagVon(aktiverTag) : tage[tage.length - 1];
+        if (!tag) { toast("Bitte zuerst einen Audittag anlegen.", true); return; }
+        const z = tag.zeilen || [];
+        const idx = z.length && /abschluss|ende des audittages/i.test(z[z.length - 1].prozess || z[z.length - 1].ort || "") ? z.length - 1 : z.length;
+        einfuegen(tag, idx, neueZeile(c.dataset.thema));
+      };
     });
-  });
+    $$(".plantag", t).forEach(card => {
+      const tag = tagVon(card.dataset.tag);
+      card.addEventListener("focusin", () => aktiverTag = tag._id);
+      $("[data-datum]", card).onchange = e => { tag.datum = e.target.value; speichern(tag, true); render(); };
+      $("[data-beginn]", card).onchange = e => { tag.beginn = e.target.value; speichern(tag, true); render(); };
+      $("[data-tagweg]", card).onclick = async () => {
+        if (!confirm("Diesen Audittag mit allen Zeilen löschen?")) return;
+        await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${tag._id}`);
+        alleTage.splice(alleTage.indexOf(tag), 1); planSync(); render();
+      };
+      const tbody = $("tbody.ablage", card);
+      const zielIndex = e => {
+        const rows = $$("tr[data-i]", tbody);
+        const r = rows.find(tr => { const b = tr.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+        return r ? +r.dataset.i : rows.length;
+      };
+      const markieren = e => {
+        $$(".drop-vor", t).forEach(x => x.classList.remove("drop-vor")); tbody.classList.remove("drop-ende");
+        const i = zielIndex(e), r = $(`tr[data-i="${i}"]`, tbody);
+        if (r) r.classList.add("drop-vor"); else tbody.classList.add("drop-ende");
+      };
+      tbody.ondragover = e => {
+        if (![...e.dataTransfer.types].some(x => x === "text/x-thema" || x === "text/x-zeile")) return;
+        e.preventDefault(); markieren(e);
+      };
+      tbody.ondragleave = e => { if (!tbody.contains(e.relatedTarget)) { $$(".drop-vor", tbody).forEach(x => x.classList.remove("drop-vor")); tbody.classList.remove("drop-ende"); } };
+      tbody.ondrop = e => {
+        e.preventDefault();
+        let idx = zielIndex(e);
+        const thema = e.dataTransfer.getData("text/x-thema");
+        if (thema) return einfuegen(tag, idx, neueZeile(thema));
+        const quelle = JSON.parse(e.dataTransfer.getData("text/x-zeile") || "null");
+        if (!quelle) return;
+        const qtag = tagVon(quelle.tag);
+        if (!qtag) return;
+        const [z] = qtag.zeilen.splice(quelle.i, 1);
+        if (qtag === tag && quelle.i < idx) idx--;
+        if (qtag !== tag) speichern(qtag, true);
+        einfuegen(tag, idx, z);
+      };
+      $$("tr[data-i]", tbody).forEach(tr => {
+        const i = +tr.dataset.i, z = tag.zeilen[i];
+        $(".griff", tr).ondragstart = e => {
+          e.dataTransfer.setData("text/x-zeile", JSON.stringify({ tag: tag._id, i })); e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setDragImage(tr, 10, 10);
+        };
+        $$("input[data-k]", tr).forEach(inp => {
+          const k = inp.dataset.k;
+          if (k === "dauer") inp.onchange = () => {
+            const d = dauerLesen(inp.value);
+            if (d == null && inp.value.trim()) { toast("Dauer bitte als h:mm (z. B. 1:30) oder in Minuten angeben.", true); return; }
+            z.dauer = d ?? 0;
+            if (i === 0 && z.von && !tag.beginn) tag.beginn = z.von;
+            delete z.von; delete z.bis;
+            speichern(tag, true); render();
+          };
+          else if (k === "prozess") inp.onchange = () => {
+            const neu = !z.prozess && kat[inp.value];
+            z.prozess = inp.value;
+            if (neu && z.dauer === undefined && !z.von) z.dauer = kat[inp.value].dauer;
+            speichern(tag, true); render();
+          };
+          else inp.oninput = () => { z[k] = inp.value; if (k === "norm") inp.classList.toggle("auto", !inp.value); speichern(tag); };
+        });
+        $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); speichern(tag, true); render(); };
+      });
+    });
+  }
+  render();
 }
 
 async function tabTeilnehmer(t) {

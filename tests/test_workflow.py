@@ -739,6 +739,50 @@ class Ablauf(unittest.TestCase):
         self.assertIn("ITSiKat 1b A.7.15", v["normbezug"])
         v = normkatalog.vorschlag("Mandantentrennung der virtuellen Maschinen ist nicht nachgewiesen", {1: "ISO 27017"}, c)
         self.assertEqual(v["normbezug"], "ISO 27017 A.8.35")
+
+    def test_26_auditplanung_stufen_zeitraum_und_themen(self):
+        vals = {**VALS, "Standard1": "ISO 27001", "Standard2": "ITSiKat 1b", "Auditart1": "Zertifizierungsaudit",
+                "Auditart2": "Zertifizierungsaudit", "Stufe1Von": "2027-01-20", "Stufe1Bis": "2027-01-20",
+                "Auditleiter": "Benjamin Hücker", "Auditor1": "Sandra Hof"}
+        aid = new_confirmed(("A00F206 - Auditplan-2.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        sd = audits.get_audit(aid)["stammdaten"]
+        # Zertifizierungsaudit ohne Auswahl bei „Stufe 1“ -> Stufe 1 nötig; „nicht erforderlich“ -> nicht nötig
+        self.assertTrue(planung.stufe1_noetig(sd)[0])
+        self.assertFalse(planung.stufe1_noetig({**sd, "ddAuditStufe1": "nicht erforderlich"})[0])
+        self.assertTrue(planung.stufe1_noetig({"ddAuditStufe1": "Vor-Ort-Besuch"})[0])
+        self.assertFalse(planung.stufe1_noetig({"Auditart1": "1. Überwachungsaudit"})[0])
+
+        def add(data):
+            with db.tx() as con:
+                con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (aid, "audittag", db.j(data), 1, db.now(), db.now()))
+        add({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+            {"prozess": "Eröffnungsgespräch", "dauer": 30, "auditor": "Team"},
+            {"prozess": "Risikomanagement", "dauer": 90, "auditor": "BH", "ort": "IT"},
+            {"prozess": "Pause", "dauer": 30},
+            {"prozess": "Personalsicherheit", "dauer": 60, "auditor": "SH", "norm": "eigene Angabe"}]})
+        add({"datum": "2027-02-12", "zeilen": []})                 # nach „Audit bis“ (11.02.)
+        add({"datum": "2027-01-21", "stufe1": True, "zeilen": []})  # nach „Termin Stufe 1 bis“
+        h = [x["text"] for x in planung.datum_hinweise(aid, sd)]
+        self.assertEqual(len(h), 2)
+        self.assertTrue(any("12.02.2027" in x and "außerhalb" in x and "Stufe 2" in x for x in h))
+        self.assertTrue(any("21.01.2027" in x and "Stufe 1" in x for x in h))
+        self.assertTrue(any("12.02.2027" in x for x in (w["text"] for w in audits.validate(aid)["warnungen"])))
+        info = planung.info(aid, sd)
+        self.assertEqual([p["kuerzel"] for p in info["team"]], ["BH", "SH"])
+        self.assertEqual(info["zeitraum"]["stufe1"], ("2027-01-20", "2027-01-20"))
+        # Zeiten verketten sich wie in der Excel; Normforderungen aus der Themenliste nur für die auditierten Standards
+        audits.sync_all(aid)
+        p = planung.lies_plan(wordsync.WordDoc(folder / "A00F206 - Auditplan-2.docx"))
+        self.assertEqual(p[1][:2], ["1.", "09:00 - 09:30"])
+        self.assertEqual(p[2], ["2.", "09:30 - 11:00", "IT", "Risikomanagement", "BH", "",
+                                "ISO 27001 6.1, 8.2, 8.3; IT-SiKat E.V, E.VI; ISO 27019 A.5.38, A.5.39"])
+        self.assertEqual(p[3][1], "11:00 - 11:30")
+        self.assertEqual(p[4][1:], ["11:30 - 12:30", "", "Personalsicherheit", "SH", "", "eigene Angabe"])
+        # Stammdaten: kein Stufe-1-Audit mehr -> Stufe-1-Tag wird gemeldet
+        h = planung.datum_hinweise(aid, {**sd, "ddAuditStufe1": "nicht erforderlich"})
+        self.assertTrue(any("kein Stufe-1-Audit" in x["text"] for x in h))
         # Ergebnistabelle: jede Spalte erhält ihr eigenes Kapitel
         vals = dict(VALS, Standard2="ISO 27001", Auditart2="1. Überwachungsaudit")
         aid = new_confirmed(("A00F207 - Auditbericht-2.docx",), vals)

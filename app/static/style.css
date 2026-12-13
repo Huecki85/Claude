@@ -179,3 +179,30 @@ table.plan th { font-size: 12px; }
 .nb-zeile select { width: auto; max-width: 520px; }
 .nb-std { min-width: 110px; font-weight: 600; }
 input.vorgeschlagen { background: #eaf6ea; transition: background .3s; }
+
+/* Auditplanung mit Themenleiste (Drag & Drop) */
+.tabs.unterreiter { margin: 8px 0 10px; }
+.tabs.unterreiter a { font-size: 14px; }
+.plan-layout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 14px; align-items: start; }
+.plan-themen { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; padding: 10px; }
+.plan-themen .reihe-titel { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--grau); }
+.thema-chip { display: flex; gap: 6px; align-items: center; padding: 5px 8px; margin: 3px 0; border: 1px solid var(--rand); border-left: 4px solid var(--blau);
+  border-radius: 6px; background: #fff; cursor: grab; font-size: 13px; }
+.thema-chip span:first-child { flex: 1; }
+.thema-chip.ablauf { border-left-color: var(--grau); background: #f7f8fa; }
+.thema-chip:hover { background: var(--blau-hell); }
+.plantag.fehler { border-color: var(--rot); }
+.tag-hinweis { color: var(--rot); background: var(--rot-hell); padding: 4px 8px; border-radius: 4px; margin-top: 6px; font-size: 13px; }
+table.plan td.griff { cursor: grab; color: var(--grau); user-select: none; width: 14px; padding-top: 8px; }
+table.plan td.zeit { white-space: nowrap; padding-top: 8px; font-variant-numeric: tabular-nums; }
+table.plan input.dauer { min-width: 52px; width: 58px; }
+table.plan input.auto::placeholder { color: #6b7a90; font-style: italic; }
+table.plan tr.drop-vor td { box-shadow: inset 0 3px 0 var(--blau); }
+table.plan tbody.drop-ende tr:last-child td { box-shadow: inset 0 -3px 0 var(--blau); }
+table.plan tr.leer-zeile td { text-align: center; color: var(--grau); padding: 14px; border: 2px dashed var(--rand); }
+table.zeiten { margin-top: 6px; }
+table.zeiten tr.summe td { font-weight: 600; border-top: 1px solid var(--rand); }
+@media (max-width: 1100px) { .plan-layout { grid-template-columns: 1fr; } .plan-themen { position: static; max-height: none; } }
+table.plan input[data-k=prozess] { min-width: 200px; }
+table.plan input[data-k=norm] { min-width: 240px; }
+table.plan input[data-k=auditor] { min-width: 84px; }

@@ -399,6 +399,8 @@ def validate(audit_id: str) -> dict:
             fehler.append({"feld": f"Standard{i}", "text": f"Auditart {i} ist gesetzt, aber der Standard fehlt."})
     if d("Gueltig1") and d("Von") and d("Gueltig1") < d("Von"):
         warnungen.append({"feld": "Gueltig1", "text": "Zertifikat läuft vor dem Audittermin ab – bitte prüfen."})
+    for h in planung.datum_hinweise(audit_id, sd):
+        warnungen.append({"feld": "", "text": h["text"]})
     sel = db.conn().execute("SELECT COUNT(*) FROM selections WHERE audit_id=? AND selected=1", (audit_id,)).fetchone()[0]
     if sel == 0 and a["phase"] != "angelegt":
         warnungen.append({"feld": "", "text": "Es sind noch keine Dokumente zur Übernahme ausgewählt."})

@@ -15,10 +15,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, config, db, dokfelder, extract, normkatalog, report, vorschau
+from . import audits, bericht, config, db, dokfelder, extract, normkatalog, planung, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
-ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer"}
+ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo"}
 MAX_UPLOAD = 40 * 1024 * 1024
 PORT = 8765
 
@@ -305,6 +305,12 @@ def post_normbezug(h, body, q, aid):
         if v and v not in bereiche:
             bereiche.append(v)
     return normkatalog.vorschlag(str(body.get("text") or ""), bericht._standards(a["stammdaten"]), None, bereiche)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/planung")
+def get_planung(h, body, q, aid):
+    a = audits.get_audit(aid)
+    return planung.info(aid, a["stammdaten"])
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/eintraege")

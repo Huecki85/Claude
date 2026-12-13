@@ -158,9 +158,50 @@ def _datum_text(d: str) -> str:
     return f"{WOCHENTAGE[x.weekday()]}, {x.strftime('%d.%m.%Y')}" if x else ""
 
 
-def _zeit(z: dict) -> str:
-    von, bis = str(z.get("von") or "").strip(), str(z.get("bis") or "").strip()
-    return f"{von} - {bis}" if von and bis else (von or bis)
+def _minuten(s) -> int | None:
+    m = re.match(r"^\s*(\d{1,2})[:.](\d{2})", str(s or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _hhmm(m: int) -> str:
+    return f"{(m // 60) % 24:02d}:{m % 60:02d}"
+
+
+def dauer(z: dict) -> int | None:
+    """Dauer einer Zeile in Minuten. Ältere Zeilen (nur von/bis) werden umgerechnet."""
+    d = z.get("dauer")
+    if d not in (None, ""):
+        try:
+            return max(0, int(round(float(str(d).replace(",", ".")))))
+        except ValueError:
+            return None
+    v, b = _minuten(z.get("von")), _minuten(z.get("bis"))
+    return b - v if v is not None and b is not None and b >= v else None
+
+
+def zeiten(tag: dict) -> list[tuple[str, str]]:
+    """Beginn/Ende je Zeile wie in der Excel-Planung: Beginn = Ende der Vorzeile, Ende = Beginn + Dauer."""
+    zeilen = tag.get("zeilen") or []
+    cur = _minuten(tag.get("beginn"))
+    if cur is None:
+        cur = next((_minuten(z.get("von")) for z in zeilen if _minuten(z.get("von")) is not None), None)
+    if cur is None:
+        cur = 9 * 60
+    out = []
+    for z in zeilen:
+        if "dauer" not in z and _minuten(z.get("von")) is not None:
+            cur = _minuten(z.get("von"))  # ältere Zeile mit fester Uhrzeit
+        d = dauer(z)
+        if d is None:
+            out.append((_hhmm(cur), ""))
+            continue
+        out.append((_hhmm(cur), _hhmm(cur + d)))
+        cur += d
+    return out
+
+
+def _zeit(von: str, bis: str) -> str:
+    return f"{von} - {bis}" if von and bis and von != bis else (von or bis)
 
 
 def tage(audit_id: str) -> list[dict]:
@@ -168,19 +209,149 @@ def tage(audit_id: str) -> list[dict]:
     return sorted(ts, key=lambda t: (str(t.get("datum") or "9999"), t["_id"]))
 
 
-def plan_zeilen(audit_id: str, rel_path: str) -> list[list[str]] | None:
+# ------------------------------------------------------------------ Stufe 1, Auditzeitraum, Themen
+
+def stufe1_noetig(sd: dict) -> tuple[bool, str]:
+    v = str(sd.get("ddAuditStufe1") or "").strip().lower()
+    if v.startswith("vor-ort") or v.startswith("vor ort"):
+        return True, "Stufe 1 laut Stammdatenblatt: Vor-Ort-Besuch"
+    if v.startswith("nicht"):
+        return False, "Stufe 1 laut Stammdatenblatt nicht erforderlich"
+    if v.startswith("durch"):
+        return False, "Stufe 1 laut Stammdatenblatt durch die Bewertung der Vorperiode ersetzt"
+    if any("zertifizierungsaudit" in str(sd.get(f"Auditart{i}") or "").lower() for i in range(1, 5)):
+        return True, "Zertifizierungsaudit – im Stammdatenblatt ist bei „Stufe 1“ noch nichts ausgewählt"
+    return False, "Kein Stufe-1-Audit (keine Erstzertifizierung)"
+
+
+def zeitraum(sd: dict, stufe1: bool) -> tuple[str, str]:
+    """(von, bis) als ISO-Datum; bei nur einem Datum gilt es für beide."""
+    k = ("Stufe1Von", "Stufe1Bis") if stufe1 else ("Von", "Bis")
+    v, b = (wordsync.parse_date(str(sd.get(x) or "")) for x in k)
+    v, b = v or b, b or v
+    return (v.isoformat() if v else "", b.isoformat() if b else "")
+
+
+def _de(iso: str) -> str:
+    x = wordsync.parse_date(iso)
+    return x.strftime("%d.%m.%Y") if x else ""
+
+
+def datum_hinweise(audit_id: str, sd: dict) -> list[dict]:
+    """Audittage außerhalb des Auditzeitraums, ohne Datum oder doppelt (je Stufe)."""
+    noetig, _ = stufe1_noetig(sd)
+    out, gesehen = [], set()
+    for t in tage(audit_id):
+        s1 = bool(t.get("stufe1"))
+        name = ("Stufe 1" if s1 else ("Stufe 2" if noetig else "Audit"))
+        dat = str(t.get("datum") or "")
+        if s1 and not noetig:
+            out.append({"tag": t["_id"], "text": f"Auditplanung: Ein Audittag ist als Stufe 1 geplant ({_de(dat) or 'ohne Datum'}), "
+                                                  "laut Stammdatenblatt ist aber kein Stufe-1-Audit vorgesehen."})
+            continue
+        if not dat:
+            out.append({"tag": t["_id"], "text": f"Auditplanung ({name}): Ein Audittag hat noch kein Datum."})
+            continue
+        v, b = zeitraum(sd, s1)
+        if v and b and not (v <= dat <= b):
+            out.append({"tag": t["_id"], "text": f"Auditplanung ({name}): Der Audittag {_de(dat)} liegt außerhalb des Auditzeitraums "
+                                                  f"{_de(v)} – {_de(b)} laut Stammdatenblatt."})
+        if (s1, dat) in gesehen:
+            out.append({"tag": t["_id"], "text": f"Auditplanung ({name}): Der {_de(dat)} ist doppelt geplant."})
+        gesehen.add((s1, dat))
+    return out
+
+
+def standards(sd: dict) -> list[str]:
+    out = []
+    for i in range(1, 5):
+        v = str(sd.get(f"Standard{i}") or "").strip()
+        if not v or re.fullmatch(r"[-–—.\s]*", v):
+            continue
+        if v.lower().startswith("sonstig"):
+            v = str(sd.get(f"Stand{i}") or "").split(":")[0].strip() or v
+        if v not in out:
+            out.append(v)
+    return out
+
+
+THEMEN_SPALTEN = ["ISO 27001", "ITSiKat", "ISO 27017", "ISO 27018", "ISO 27019", "§8a BSiG", "SzA", "ISO 9001", "B3S SAE"]
+SPALTEN_ANZEIGE = {"ITSiKat": "IT-SiKat", "SzA": "SzA"}
+
+
+def themen_spalten(std: str) -> list[str]:
+    n = re.sub(r"[\s/]", "", std.lower()).replace("isoiec", "iso").replace("dinen", "")
+    if "sikat" in n:
+        return ["ITSiKat", "ISO 27019"]
+    if "bsig" in n or "8a" in n:
+        return ["§8a BSiG"]
+    if "angriffserkennung" in n or n.startswith("sza"):
+        return ["SzA"]
+    if "b3s" in n:
+        return ["B3S SAE"]
+    return [s for s in THEMEN_SPALTEN if s.startswith("ISO") and s.lower().replace(" ", "") in n]
+
+
+def norm_text(thema: dict | None, sd: dict) -> str:
+    if not thema:
+        return ""
+    norm, teile, spalten = thema.get("norm") or {}, [], []
+    if str(thema.get("norm_allgemein") or "").strip():
+        teile.append(str(thema["norm_allgemein"]).strip())
+    for std in standards(sd):
+        for sp in themen_spalten(std):
+            if sp not in spalten:
+                spalten.append(sp)
+    for sp in spalten:
+        codes = [str(c) for c in norm.get(sp) or [] if str(c).strip()]
+        if codes:
+            teile.append(f"{SPALTEN_ANZEIGE.get(sp, sp)} {', '.join(codes)}")
+    return "; ".join(teile)
+
+
+def themen(c: dict | None = None) -> list[dict]:
+    c = c or config.load()
+    return [t for t in c.get("planung_themen") or [] if isinstance(t, dict) and t.get("thema")]
+
+
+def kuerzel(name: str) -> str:
+    teile = [t for t in re.split(r"[\s\-]+", re.sub(r"\(.*?\)", "", name or "")) if t and not re.match(r"^(dr|prof|dipl|ing|mba|msc)\.?$", t, re.I)]
+    return "".join(t[0].upper() for t in teile if t[0].isalpha())
+
+
+def info(audit_id: str, sd: dict) -> dict:
+    noetig, grund = stufe1_noetig(sd)
+    th = themen()
+    return {
+        "stufe1": {"noetig": noetig, "grund": grund},
+        "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
+        "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],
+        "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
+        "standards": standards(sd),
+        "hinweise": datum_hinweise(audit_id, sd),
+    }
+
+
+def plan_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[list[str]] | None:
     """Soll-Inhalt der Plan-Tabellen für dieses Dokument (None = keine Audittage geplant)."""
-    zuo = config.load().get("auditplan_zuordnung", {})
+    c = config.load()
+    zuo = c.get("auditplan_zuordnung", {})
     art = next((v for k, v in zuo.items() if k.lower() in rel_path.lower()), None)
     ts = [t for t in tage(audit_id) if art is None or bool(t.get("stufe1")) == (art == "stufe1")]
     if not ts:
         return None
+    if sd is None:
+        r = db.conn().execute("SELECT stammdaten FROM audits WHERE id=?", (audit_id,)).fetchone()
+        sd = db.pj(r["stammdaten"], {}) if r else {}
+    kat = {t["thema"]: t for t in themen(c)}
     out = []
     for n, t in enumerate(ts, 1):
         dt = _datum_text(t.get("datum"))
         out.append([KOPF + f"{n}. Audittag" + (f": {dt}" if dt else "") + (" (Stufe 1)" if t.get("stufe1") and art is None else "")])
-        for i, z in enumerate(t.get("zeilen") or [], 1):
-            out.append([f"{i}.", _zeit(z)] + [str(z.get(k) or "").strip() for k in PLAN_SPALTEN[1:]])
+        for i, (z, (von, bis)) in enumerate(zip(t.get("zeilen") or [], zeiten(t)), 1):
+            norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd)
+            out.append([f"{i}.", _zeit(von, bis), str(z.get("ort") or "").strip(), str(z.get("prozess") or "").strip(),
+                        str(z.get("auditor") or "").strip(), str(z.get("partner") or "").strip(), norm])
     return out
 
 
