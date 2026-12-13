@@ -415,13 +415,20 @@ def fuellstaende(audit_id: str) -> list[dict]:
     sd = a["stammdaten"]
     stdkey = tuple(sd.get(f"Standard{i}") for i in range(1, 5))
     out = []
-    for r in db.conn().execute("SELECT id, rel_path, managed FROM documents WHERE audit_id=? ORDER BY rel_path",
+    import hashlib
+    import json
+    from . import bericht
+    # Füllstand hängt nicht nur von der Datei ab: auch Stammdaten, n.A.-Markierungen, dokumentbezogene Werte,
+    # Feststellungen/Planung und Programmstand fließen ein
+    basis = hashlib.md5(json.dumps([sd, a.get("na"), bericht.items_hash(audit_id), audits.SYNC_VERSION, stdkey],
+                                   ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
+    for r in db.conn().execute("SELECT id, rel_path, managed, werte, na FROM documents WHERE audit_id=? ORDER BY rel_path",
                                (audit_id,)).fetchall():
         p = folder / r["rel_path"]
         if not r["managed"] or p.suffix.lower() not in wordsync.EDITABLE_SUFFIXES or not p.exists():
             continue
         st = p.stat()
-        key = (audit_id, r["id"], st.st_mtime, st.st_size, stdkey)
+        key = (audit_id, r["id"], st.st_mtime_ns, st.st_size, basis, r["werte"], r["na"])
         if key not in _fs_cache:
             try:
                 v = ansicht(audit_id, r["id"])

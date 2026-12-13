@@ -442,6 +442,15 @@ class Ablauf(unittest.TestCase):
                          "in Word geändert")
         fs = {d["datei"]: d for d in dokfelder.fuellstaende(aid)}
         self.assertIn("A00F241 - NK Management.docx", fs)
+        # Füllstand der Reiterleiste folgt n.A.-Markierungen, auch wenn sich die Datei nicht ändert
+        leer = [f["name"] for f in dokfelder.ansicht(aid, did)["felder"] if f.get("leer") and f.get("relevant")]
+        if leer:
+            vorher = fs["A00F241 - NK Management.docx"]["gefuellt"]
+            with db.tx() as con:
+                con.execute("UPDATE documents SET na=? WHERE id=?", (db.j(leer[:1]), did))
+            nachher = {d["datei"]: d for d in dokfelder.fuellstaende(aid)}["A00F241 - NK Management.docx"]
+            self.assertEqual(nachher["gefuellt"], dokfelder.ansicht(aid, did)["gefuellt"])
+            self.assertNotEqual(nachher["gefuellt"], vorher)
         with self.assertRaises(audits.Fehler):
             dokfelder.ansicht("anderes-audit", did)
         # Vorschau zeigt die Felder mit ihren Namen und aktuellen Werten

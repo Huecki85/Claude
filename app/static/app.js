@@ -1217,6 +1217,9 @@ async function tabDokument(t, did) {
       g.felder.push(f);
     }
     const scroll = window.scrollY;
+    // Reiter-Badge dieses Dokuments sofort an den aktuellen Füllstand angleichen
+    const badge = document.querySelector(`#doktabs a[href$="/dok-${did}"] .badge`);
+    if (badge) { badge.textContent = `${pz} %`; badge.className = `badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}`; }
     $("#dok-kopf").innerHTML = `<div class="card">
         <div class="row"><h3 style="margin:0">${esc(kurzName(v.datei))}</h3><span class="spacer"></span>
           <label class="row klein" style="gap:6px">Ansicht <select id="opt-ansicht" style="width:auto">
