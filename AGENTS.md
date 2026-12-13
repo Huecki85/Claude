@@ -11,7 +11,9 @@
   - Jede Abfrage/Änderung filtert nach `audit_id`.
   - Auditordner erst nach Bestätigung (`phase == "bestaetigt"`, unveränderter `confirmed_hash`) anlegen.
 - Word-Zuordnung ausschließlich über Formularfeld-Namen, Dokumentvariablen, Inhaltssteuerelement-Tags
-  oder `{{Platzhalter}}` – keine Ersetzung beliebiger Textstellen. Ausnahme: die Tabellen VP/PA/Anm/IS im
-  Auditbericht, erkannt an ihrer Kopfzeile (`app/bericht.py`, `config` → `bericht_tabellen`).
+  oder `{{Platzhalter}}` – keine Ersetzung beliebiger Textstellen. Ausnahmen, jeweils an ihrer Kopfzeile erkannt:
+  die Tabellen VP/PA/Anm/IS im Auditbericht (`app/bericht.py`, `config` → `bericht_tabellen`) sowie die
+  Plan-Tabellen „Audittag (Datum)“ und die Teilnehmerliste (`app/planung.py`). Auch diese nur schreiben, wenn
+  die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).
 - Echte Vorlagen und Auditdaten gehören nicht ins Repository.

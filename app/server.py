@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 from . import audits, bericht, config, db, dokfelder, extract, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
-ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme"}
+ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer"}
 MAX_UPLOAD = 40 * 1024 * 1024
 PORT = 8765
 

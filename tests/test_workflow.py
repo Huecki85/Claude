@@ -15,7 +15,7 @@ import fixtures  # noqa: E402
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
 
-from app import audits, bericht, config, db, dokfelder, server, standorte, wordsync  # noqa: E402
+from app import audits, bericht, config, db, dokfelder, planung, server, standorte, wordsync  # noqa: E402
 
 VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
         "Auditbeauftragter": "Frau Beispiel", "ZE": "ZE-1", "Standard1": "ISO 9001", "Auditart1": "1. Überwachungsaudit",
@@ -35,6 +35,8 @@ def setUpModule():
     fixtures.standortdokument(tpl / "Standorte.docx")
     fixtures.berechnete_felder(tpl / "Berechnet.docx")
     fixtures.freigabeprotokoll(tpl / "A00F251 - Freigabeprotokoll.docx")
+    fixtures.auditplan(tpl / "A00F206 - Auditplan-2.docx")
+    fixtures.teilnehmerliste(tpl / "A00F203 - Teilnehmerliste.docx")
     (tpl / "Altes Format.doc").write_bytes(b"\xd0\xcf\x11\xe0 alt")
     config.save({"vorlagen_ordner": str(tpl), "audit_ablage": str(TMP / "ablage")})
     db.init()
@@ -648,6 +650,48 @@ class Ablauf(unittest.TestCase):
         audits.sync_all(aid)
         self.assertTrue((folder / n9).exists() and (folder / n14).exists())
         self.assertFalse((folder / fp).exists())
+
+    def test_24_auditplanung_und_teilnehmer_fliessen_in_dokumente(self):
+        aid = new_confirmed(("A00F206 - Auditplan-2.docx", "A00F203 - Teilnehmerliste.docx"))
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+
+        def add(kind, data):
+            with db.tx() as con:
+                con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (aid, kind, db.j(data), 1, db.now(), db.now()))
+        add("audittag", {"datum": "2027-02-10", "zeilen": [
+            {"von": "08:30", "bis": "09:00", "ort": "Eröffnungsbesprechung", "auditor": "Team"},
+            {"von": "09:00", "bis": "12:00", "ort": "Produktion", "auditor": "BH", "partner": "Hans Meier", "norm": "8.5"},
+            {"von": "13:00", "bis": "14:00", "ort": "Einkauf", "auditor": "BH"}]})
+        add("audittag", {"datum": "2027-02-11", "zeilen": [{"von": "08:30", "bis": "10:00", "ort": "Vertrieb"}]})
+        add("audittag", {"datum": "2027-01-20", "stufe1": True, "zeilen": [{"ort": "nur Stufe 1"}]})
+        add("teilnehmer", {"name": "Hans Meier", "funktion": "Produktion"})
+        audits.sync_all(aid)
+        plan = folder / "A00F206 - Auditplan-2.docx"
+        p = planung.lies_plan(wordsync.WordDoc(plan))
+        self.assertEqual(p[0], ["## 1. Audittag: Mittwoch, 10.02.2027"])
+        self.assertEqual(p[2], ["2.", "09:00 - 12:00", "Produktion", "", "BH", "Hans Meier", "8.5"])
+        self.assertEqual(p[4], ["## 2. Audittag: Donnerstag, 11.02.2027"])
+        self.assertEqual(len(p), 6)  # Stufe-1-Tag gehört nicht in Auditplan-2
+        self.assertEqual(len(planung.finde_plaene(wordsync.WordDoc(plan))), 2)
+        wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Hans Meier", "Produktion"]])
+        # In Word geänderte Plan-Tabelle wird nicht überschrieben, sondern zur Prüfung angeboten
+        wd = wordsync.WordDoc(plan)
+        tbl = planung.finde_plaene(wd)[0]
+        bericht._set_cell(tbl.findall(bericht.W_TR)[2].findall(bericht.W_TC)[2], "Geändert in Word")
+        wd.save()
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE audit_id=? AND kind='teilnehmer'",
+                        (db.j({"name": "Hans Meier", "funktion": "Leitung Produktion"}), aid))
+        audits.sync_all(aid)
+        pend = [x for x in audits.list_pending(aid) if x["field"] == "_tab:Auditplan"]
+        self.assertEqual(len(pend), 1)
+        self.assertIn("Geändert in Word", pend[0]["doc_value"])
+        wd = wordsync.WordDoc(folder / "A00F203 - Teilnehmerliste.docx")
+        self.assertEqual(planung.lies_teilnehmer(*planung.finde_teilnehmer(wd)), [["Hans Meier", "Leitung Produktion"]])
+        audits.resolve_pending(aid, pend[0]["id"], "app")
+        self.assertEqual(planung.lies_plan(wordsync.WordDoc(plan))[1][2], "Eröffnungsbesprechung")
 
     def test_22_beauftragung_und_kundeninfo_auch_bei_bestehendem_audit(self):
         from app import quellen_tuevnord as tn

@@ -42,7 +42,7 @@ def _items(audit_id: str, kind: str) -> list[dict]:
 
 
 def items_hash(audit_id: str) -> str:
-    rows = db.conn().execute("SELECT id, kind, data FROM items WHERE audit_id=? AND kind IN ('feststellung','massnahme') "
+    rows = db.conn().execute("SELECT id, kind, data FROM items WHERE audit_id=? AND kind IN ('feststellung','massnahme','audittag','teilnehmer') "
                              "ORDER BY id", (audit_id,)).fetchall()
     return hashlib.md5(json.dumps([tuple(r) for r in rows], ensure_ascii=False).encode()).hexdigest()
 

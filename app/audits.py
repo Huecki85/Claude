@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, feldberechnung, config, db, dokfelder, standorte, wordsync
+from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "2"
+SYNC_VERSION = "3"
 
 
 def _standort_teile(v) -> list[str]:
@@ -1323,7 +1323,10 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
         karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields)
         tab_resolved += karten_resolved
-        needs_write = bool(to_write or dv_changes or need_header or converted or tab_write or struktur or karten_write)
+        plan_write, plan_resolved = planung.planen(audit_id, r["rel_path"], wd, lw, new_pending, pend_fields)
+        tab_resolved += plan_resolved
+        needs_write = bool(to_write or dv_changes or need_header or converted or tab_write or struktur or karten_write
+                           or plan_write)
 
         if needs_write and locked:
             _store_pending(audit_id, doc_id, new_pending)
@@ -1348,6 +1351,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 bericht.schreibe_tabelle(tbl, start, rows)
             for key, (tbl, werte_) in karten_write.items():
                 standorte.karte_schreiben(tbl, werte_)
+            for key, (fn, rows) in plan_write.items():
+                fn(rows)
         if not locked:
             calc = wd.refresh_refs() + feldberechnung.aktualisieren(wd)
             warn = feldberechnung.datumswarnung(wd, daten_ok(a["stammdaten"]))
@@ -1375,6 +1380,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             for key, (tbl, start, rows) in tab_write.items():
                 lw["_tab:" + key] = rows
                 res["aenderungen"].append(f"Tabelle „{key}“ aktualisiert")
+            for key, (fn, rows) in plan_write.items():
+                lw[key] = rows
+                res["aenderungen"].append(f"Tabelle „{key[5:]}“ aktualisiert")
             if to_write:
                 res["aenderungen"].append(f"{len(to_write)} Feld(er) aktualisiert: " + ", ".join(
                     sorted(extra_fdefs[k]["label"] if k in extra_fdefs else k for k in to_write)))
@@ -1502,7 +1510,7 @@ def list_pending(audit_id: str) -> list[dict]:
             for k in ("doc_value", "app_value"):
                 d[k] = " | ".join(d[k] or []) or "(leer)"
         elif r["field"].startswith("_tab:"):
-            d["label"] = f"Tabelle „{r['field'][5:]}“ im Bericht"
+            d["label"] = f"Tabelle „{r['field'][5:]}“"
             d["typ"] = "textarea"
             d["tabelle"] = True
             for k in ("doc_value", "app_value"):
@@ -1524,8 +1532,9 @@ def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
         if aktion == "word":
             fmap = fields()
             if p["field"].startswith(("_tab:", "_karte:")):
-                raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Feststellungen "
-                             "in der App so anpassen, wie es in Word steht, oder „App-Wert in Word schreiben“ wählen.")
+                raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Einträge "
+                             "(Feststellungen, Auditplanung, Teilnehmer) in der App so anpassen, wie es in Word steht, "
+                             "oder „App-Wert in Word schreiben“ wählen.")
             if p["field"] in fmap:
                 update_stammdaten(audit_id, {p["field"]: docv})
             else:

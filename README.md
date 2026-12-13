@@ -250,3 +250,11 @@ Aufbau: `app/server.py` (HTTP/API), `app/audits.py` (Ablauf, Ordner, Synchronisi
 - In jedem Exemplar erhalten Felder ohne Nummer (Standard, Stand, ZA, ZNR, VerAuditor, EMailVerAuditor, nNCA, nNCB …) die Werte des jeweiligen Standards.
 - Wird später ein Standard ergänzt, legt die nächste Synchronisierung das fehlende Exemplar an. Wird ein Standard entfernt, bleibt dessen Exemplar unverändert liegen (Status „Standard nicht mehr im Audit“) und kann über „Entfernen“ herausgenommen werden.
 - Eine ältere einzelne Kopie ohne Standard im Namen wird dem ersten Standard zugeordnet und entsprechend umbenannt.
+
+## Reiterleiste in zwei Reihen, Arbeitsblätter
+
+- Obere Reihe **Arbeitsblätter**: Stammdatenblatt, Auditplanung, Teilnehmer, Feststellungen (rechts: ⚙ Dokumente verwalten). Hier wird geplant und aufgezeichnet; die App trägt alles in die Dokumente ein.
+- Untere Reihe **Dokumente**: je Word-Dokument ein Reiter mit Füllstand.
+- **Auditplanung**: Audittage mit Datum und Zeilen (von/bis, Standort/Schicht/OE, Prozesse, Auditor, Gesprächspartner, Normforderungen). Jeder Tag wird eine eigene Plan-Tabelle „Audittag (Datum)“ im Auditplan (weitere Tage als Kopie der Tabelle). Tage mit Haken „Stufe 1“ gehen in „Auditplan-1“, die übrigen in „Auditplan-2“ (`auditplan_zuordnung`). Solange kein Audittag geplant ist, bleibt die Tabelle der Vorlage unverändert.
+- **Teilnehmer**: Name und Funktion → Teilnehmerliste (Unterschriftsspalten bleiben leer); stehen in der Planung als Gesprächspartner zur Auswahl.
+- Wurde eine dieser Tabellen in Word geändert, wird nichts überschrieben, sondern unter „Dokumente verwalten“ zur Prüfung angeboten.

@@ -158,3 +158,17 @@ details.card[open] summary { margin-bottom: 12px; }
 .dz-dateien{list-style:none;margin:10px 0;padding:0}
 .dz-dateien li{display:flex;gap:10px;align-items:center;padding:5px 8px;border-bottom:1px solid #e5e9f0}
 .dz-dateien li span:first-child{flex:1}
+
+/* Zwei Reiterreihen: oben Arbeitsblätter, unten Dokumente */
+.tabs.blaetter { margin-bottom: 0; align-items: center; }
+.tabs.dokreihe { margin-top: 0; background: #f4f6fa; border-radius: 0 0 8px 8px; padding: 0 4px; align-items: center; }
+.tabs.dokreihe a { font-size: 13.5px; padding: 6px 10px; }
+.tabs .reihe-titel { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--grau); padding: 0 10px 0 4px; min-width: 104px; }
+/* Auditplanung */
+.plantag { margin-top: 12px; }
+.tabelle-scroll { overflow-x: auto; }
+table.plan { margin-top: 8px; }
+table.plan td { padding: 3px 4px; vertical-align: top; }
+table.plan input { width: 100%; min-width: 70px; padding: 5px 6px; }
+table.plan input[type=time] { min-width: 92px; }
+table.plan th { font-size: 12px; }

@@ -173,8 +173,10 @@ async function renderUebersicht(filter = {}) {
 // Reiterleiste: Stammdatenblatt, dann je Dokument ein Reiter, dann Feststellungen und Verwaltung.
 // Ansprechpartner, Notizen, Checkliste, Nachweise, Maßnahmen, Bericht und Protokoll haben keinen eigenen
 // Reiter mehr (Daten bleiben erhalten; das Änderungsprotokoll ist über „Dokumente verwalten“ erreichbar).
+// Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
-  ["stammdaten", "Stammdatenblatt"], ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
+  ["feststellung", "Feststellungen"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -198,15 +200,143 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs" id="reiter">${reiterHtml(TABS.slice(0, 1))}${angelegt ? `<span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span>` : ""}${reiterHtml(TABS.slice(1).filter(([k]) => angelegt || k !== "dokumente"))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || k !== "dokumente"))}</nav>
+    ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
+}
+
+/* ---------------------------------------------------------------- Arbeitsblätter Auditplanung / Teilnehmer */
+const WT = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const naechsterTag = iso => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+const wochentag = iso => iso ? WT[new Date(iso + "T12:00:00").getDay()] : "";
+const PLAN_FELDER = [["von", "von", "time"], ["bis", "bis", "time"], ["ort", "Standort / Schicht / Organisationseinheit", "ort"],
+  ["prozess", "Prozesse / Schwerpunkte", ""], ["auditor", "Auditor (Kürzel)", "auditor"], ["partner", "Gesprächspartner", "partner"],
+  ["norm", "Normforderungen / Abschn.-Nr.", ""]];
+const RAHMEN = [
+  { von: "08:30", bis: "09:00", ort: "Eröffnungsbesprechung", auditor: "Team" },
+  { von: "16:30", bis: "17:00", ort: "Abschlussbesprechung", auditor: "Team" },
+];
+
+// Speichern mit kurzer Verzögerung; danach werden die Dokumente im Hintergrund abgeglichen
+const _speicherTimer = {};
+function speichereEintrag(id, daten, sofort) {
+  clearTimeout(_speicherTimer[id]);
+  const los = async () => {
+    try { await api("PUT", `/api/audits/${S.audit.id}/eintraege/${id}`, { daten }); zeigeGespeichert(); planSync(); }
+    catch (e) { toast(e.message, true); }
+  };
+  if (sofort) return los();
+  _speicherTimer[id] = setTimeout(los, 700);
+}
+let _planSyncT;
+function planSync() {
+  clearTimeout(_planSyncT);
+  _planSyncT = setTimeout(() => { if (S.audit && S.audit.phase === "angelegt") syncJetzt(true).then(ladeDokReiter); }, 1500);
+}
+function zeigeGespeichert() { const el = $("#gespeichert"); if (el) { el.textContent = "Gespeichert"; setTimeout(() => el.textContent = "", 1500); } }
+
+async function tabPlanung(t) {
+  const a = S.audit, sd = a.stammdaten;
+  const [tage, tn, cfg] = await Promise.all([api("GET", `/api/audits/${a.id}/eintraege?art=audittag`),
+    api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`), Promise.resolve(S.cfg)]);
+  tage.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
+  const team = ["Auditleiter", ...[1, 2, 3, 4, 5, 6].map(i => "Auditor" + i), ...[1, 2, 3, 4, 5, 6].map(i => "Experte" + i)]
+    .map(k => String(sd[k] || "").trim()).filter((v, i, l) => v && l.indexOf(v) === i);
+  const orte = [...(sd.Standorte || []).map(x => x.name).filter(Boolean), "Eröffnungsbesprechung", "Betriebsrundgang", "Pause", "Abschlussbesprechung", "Remote"];
+  const zuo = cfg.auditplan_zuordnung || {};
+  const zeilenHtml = (tag, z, i) => `<tr data-tag="${tag._id}" data-i="${i}">
+      <td class="muted">${i + 1}.</td>
+      ${PLAN_FELDER.map(([k, l, typ]) => `<td><input data-k="${k}" ${typ === "time" ? 'type="time" step="300"' : ""} value="${esc(z[k] || "")}"
+        ${["ort", "auditor", "partner"].includes(typ) ? `list="dl-${typ}"` : ""} aria-label="${esc(l)}"></td>`).join("")}
+      <td style="white-space:nowrap"><button type="button" class="klein ghost" data-auf="${i}" title="nach oben">↑</button><button type="button" class="klein ghost" data-ab="${i}" title="nach unten">↓</button><button type="button" class="klein ghost" data-zweg="${i}" title="Zeile löschen">✕</button></td></tr>`;
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      <button class="sekundaer" id="tag-neu">+ Audittag</button></div>
+    <p class="muted klein">Audit vom ${esc(deDatum(sd.Von) || "–")} bis ${esc(deDatum(sd.Bis) || "–")}. Jeder Audittag wird als eigene Plan-Tabelle in den Auditplan übernommen
+      (${Object.entries(zuo).map(([k, v]) => `„${esc(k)}“: ${v === "stufe1" ? "Tage mit Haken „Stufe 1“" : "alle übrigen Tage"}`).join(", ")}).
+      Änderungen werden sofort gespeichert und in die Dokumente übertragen.</p>
+    <datalist id="dl-auditor">${team.map(x => `<option value="${esc(x)}">`).join("")}<option value="Team"></datalist>
+    <datalist id="dl-partner">${tn.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.funktion || "")}</option>`).join("")}</datalist>
+    <datalist id="dl-ort">${orte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+    ${tage.length ? tage.map((tag, n) => `<div class="card plantag" data-tag="${tag._id}">
+      <div class="row"><b>${n + 1}. Audittag</b>
+        <input type="date" data-datum value="${esc(tag.datum || "")}" style="width:auto"> <span class="muted">${esc(wochentag(tag.datum))}</span>
+        <label class="row klein" style="gap:4px"><input type="checkbox" data-stufe1 ${tag.stufe1 ? "checked" : ""}> Stufe 1</label>
+        <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg="${tag._id}">Audittag löschen</button></div>
+      <div class="tabelle-scroll"><table class="plan"><thead><tr><th>Nr.</th>${PLAN_FELDER.map(f => `<th>${esc(f[1])}</th>`).join("")}<th></th></tr></thead>
+        <tbody>${(tag.zeilen || []).map((z, i) => zeilenHtml(tag, z, i)).join("")}</tbody></table></div>
+      <div class="row" style="margin-top:6px"><button type="button" class="klein sekundaer" data-zneu>+ Zeile</button>
+        ${!(tag.zeilen || []).some(z => /eröffnung/i.test(z.ort || "")) ? `<button type="button" class="klein sekundaer" data-rahmen>Eröffnungs- und Abschlussbesprechung einfügen</button>` : ""}</div>
+    </div>`).join("") : `<div class="card leer">Noch keine Audittage geplant. ${sd.Von ? "Mit „+ Audittag“ wird der erste Tag mit dem Auditdatum angelegt." : ""}</div>`}`;
+  const tagVon = id => tage.find(x => String(x._id) === String(id));
+  const daten = tag => { const d = { ...tag }; delete d._id; return d; };
+  $("#tag-neu").onclick = async () => {
+    const letzte = tage.map(x => x.datum).filter(Boolean).sort().pop();
+    let datum = letzte ? naechsterTag(letzte) : (sd.Von || "");
+    if (letzte && sd.Bis && datum > sd.Bis) datum = "";
+    await api("POST", `/api/audits/${a.id}/eintraege`, { art: "audittag", daten: { datum, stufe1: false, zeilen: tage.length ? [] : RAHMEN.map(z => ({ ...z })) } });
+    planSync(); tabPlanung(t);
+  };
+  $$(".plantag", t).forEach(card => {
+    const tag = tagVon(card.dataset.tag);
+    const neu = () => { speichereEintrag(tag._id, daten(tag), true).then(() => tabPlanung(t)); };
+    $("[data-datum]", card).onchange = e => { tag.datum = e.target.value; neu(); };
+    $("[data-stufe1]", card).onchange = e => { tag.stufe1 = e.target.checked; speichereEintrag(tag._id, daten(tag), true); };
+    $("[data-tagweg]", card).onclick = async () => {
+      if (!confirm("Diesen Audittag mit allen Zeilen löschen?")) return;
+      await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${tag._id}`); planSync(); tabPlanung(t);
+    };
+    $("[data-zneu]", card).onclick = () => {
+      const z = tag.zeilen = tag.zeilen || [];
+      const letzteBis = [...z].reverse().find(x => x.bis && !/abschluss/i.test(x.ort || ""))?.bis || "";
+      const idx = z.findIndex(x => /abschluss/i.test(x.ort || ""));
+      const zeile = { von: letzteBis };
+      if (idx >= 0) z.splice(idx, 0, zeile); else z.push(zeile);
+      neu();
+    };
+    if ($("[data-rahmen]", card)) $("[data-rahmen]", card).onclick = () => {
+      tag.zeilen = [{ ...RAHMEN[0] }, ...(tag.zeilen || []), { ...RAHMEN[1] }]; neu();
+    };
+    $$("tbody tr", card).forEach(tr => {
+      const i = +tr.dataset.i;
+      $$("input[data-k]", tr).forEach(inp => inp.oninput = () => { tag.zeilen[i][inp.dataset.k] = inp.value; speichereEintrag(tag._id, daten(tag)); });
+      $("[data-zweg]", tr).onclick = () => { tag.zeilen.splice(i, 1); neu(); };
+      $("[data-auf]", tr).onclick = () => { if (i > 0) { [tag.zeilen[i - 1], tag.zeilen[i]] = [tag.zeilen[i], tag.zeilen[i - 1]]; neu(); } };
+      $("[data-ab]", tr).onclick = () => { if (i < tag.zeilen.length - 1) { [tag.zeilen[i + 1], tag.zeilen[i]] = [tag.zeilen[i], tag.zeilen[i + 1]]; neu(); } };
+    });
+  });
+}
+
+async function tabTeilnehmer(t) {
+  const a = S.audit;
+  const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`);
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      <button class="sekundaer" id="tn-neu">+ Teilnehmer</button></div>
+    <p class="muted klein">Gesprächspartner und Teilnehmer der Eröffnungs- und Abschlussbesprechung. Name und Funktion werden in die Teilnehmerliste übernommen
+      (die Unterschriftsspalten bleiben leer) und stehen in der Auditplanung als Gesprächspartner zur Auswahl.</p>
+    <div class="card">${liste.length ? `<table><thead><tr><th>Name</th><th>Abteilung / Bereich bzw. Funktion</th><th></th></tr></thead><tbody>
+      ${liste.map(x => `<tr data-id="${x._id}"><td><input data-k="name" value="${esc(x.name || "")}"></td>
+        <td><input data-k="funktion" value="${esc(x.funktion || "")}"></td>
+        <td><button type="button" class="klein ghost" data-weg="${x._id}" title="Löschen">✕</button></td></tr>`).join("")}</tbody></table>`
+      : `<div class="leer">Noch keine Teilnehmer erfasst.</div>`}</div>`;
+  $("#tn-neu").onclick = async () => {
+    await api("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: { name: "", funktion: "" } });
+    await tabTeilnehmer(t);
+    const l = $$("input[data-k=name]", t).pop(); if (l) l.focus();
+  };
+  $$("tr[data-id]", t).forEach(tr => {
+    const x = liste.find(y => String(y._id) === tr.dataset.id);
+    $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); });
+    $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); tabTeilnehmer(t); };
+  });
 }
 
 /* ---------------------------------------------------------------- Dokument-Reiter */

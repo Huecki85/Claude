@@ -213,3 +213,26 @@ def freigabeprotokoll(path: Path):
     _para(doc, "NC A", _formtext("nNCA"))
     _para(doc, "Alle Standards", _formtext("Standard1") + _formtext("Standard2"))
     doc.save(path)
+
+
+def auditplan(path: Path):
+    """Plan-Tabelle wie in A00F206: Kopf „Audittag (Datum)“, Spaltenköpfe, Leerzeilen, Fußnote."""
+    doc = Document()
+    doc.add_paragraph("Auditplan (Testvorlage)")
+    t = doc.add_table(rows=5, cols=7)
+    t.rows[0].cells[0].text = "Audittag (Datum)"
+    for c, txt in zip(t.rows[1].cells, ["Nr.", "Uhrzeit1)", "Standort", "Prozesse", "Auditor", "Gesprächspartner", "Normforderungen"]):
+        c.text = txt
+    t.rows[4].cells[0].text = "1) von  bis; Umstellungen sind möglich"
+    doc.add_paragraph("Verteiler")
+    doc.save(path)
+
+
+def teilnehmerliste(path: Path):
+    doc = Document()
+    k = doc.add_table(rows=2, cols=4)
+    k.rows[0].cells[0].text = "Teilnehmerliste"
+    k.rows[1].cells[0].text = "Name"
+    doc.add_paragraph("")
+    doc.add_table(rows=1, cols=4)
+    doc.save(path)
