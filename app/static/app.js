@@ -468,7 +468,7 @@ async function renderPrompts() {
     ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
     ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
-      ["reise_berechnen", "Reise berechnen (Entfernung, Reisezeit, Verkehrslage, Aufschlag)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Start und Ziel gehen an die gewählte KI. Sie ermittelt die Autoentfernung und Fahrzeit, schätzt die übliche Verkehrslage und schlägt einen Aufschlag vor. Genau wird es nur mit Claude und erlaubter Internetrecherche (Routenplaner); die lokale KI schätzt aus ihrem Wissen.", true]]],
+      ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
     ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
@@ -3969,13 +3969,13 @@ async function abrechnungBereich(el, aid) {
             <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI" : ""}. Sie werden ${esc(D.ich || "dir")} zugeordnet.</span></div>
         </div>
         <div class="card"><div class="row"><h2 style="margin:0">Reisen</h2><span class="spacer"></span><button type="button" id="ab-reise-neu">＋ Reise eingeben</button></div>
-          ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km</th><th class="zahl">Reisezeit</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
+          ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km inkl. Aufschlag</th><th class="zahl">Reisezeit inkl. Aufschlag</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
             ${D.reisen.map(r => { const f = r.hin_rueck === false ? 1 : 2; return `<tr class="klickbar" data-reise="${r.id}"><td>${r.datum ? deDatum(r.datum) : ""}</td><td>${esc(r.auditor || "")}</td>
-              <td>${esc(r.start)} → ${esc(r.ziel)}${r.verkehr ? `<div class="klein muted">${esc(r.verkehr)}${r.aufschlag_prozent ? ` · +${r.aufschlag_prozent} % Aufschlag` : ""}</div>` : ""}</td>
-              <td class="zahl">${h((r.km || 0) * f)}</td><td class="zahl">${h((r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
+              <td>${esc(r.start)} → ${esc(r.ziel)}${r.verkehr ? `<div class="klein muted">${esc(r.verkehr)}${r.aufschlag_km_prozent ? ` · Strecke +${r.aufschlag_km_prozent} %` : ""}${r.aufschlag_prozent ? ` · Zeit +${r.aufschlag_prozent} %` : ""}</div>` : ""}</td>
+              <td class="zahl">${h((r.strecke_km ?? r.km ?? 0) * f)}</td><td class="zahl">${h((r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
               <td><button type="button" class="klein ghost" data-reiseweg="${r.id}" title="Reise löschen">✕</button></td></tr>`; }).join("")}</tbody>
             <tfoot><tr><th colspan="3">Summe</th><th class="zahl">${h(D.reise_km)} km</th><th class="zahl">${h(D.reise_h)} h</th><th colspan="2"></th></tr></tfoot></table>`
-            : `<p class="muted">Noch keine Reise. „＋ Reise eingeben“: Start und Ziel – die KI ermittelt Entfernung und Reisezeit mit Aufschlag für die übliche Verkehrslage.</p>`}
+            : `<p class="muted">Noch keine Reise. „＋ Reise eingeben“: Start und Ziel – der Routenplaner ermittelt Entfernung und Fahrzeit, die KI schlägt die Aufschläge für die übliche Verkehrslage vor.</p>`}
         </div>
         <div class="card"><h2 style="margin-top:0">Gesamtübersicht</h2>
           ${D.auditoren.length ? `<table class="ab-tab"><thead><tr><th>Auditor</th><th class="zahl">Reisestrecke</th><th class="zahl">Reisezeit</th><th class="zahl">Übernachtung</th><th class="zahl">Tickets</th><th class="zahl">Sonstige</th><th class="zahl">Summe netto</th></tr></thead><tbody>
@@ -4110,10 +4110,13 @@ async function abrechnungBereich(el, aid) {
     dlg.addEventListener("cancel", zu);
     dlg.showModal();
   };
-  // Fenster „Reise eingeben“: Start/Ziel → KI ermittelt Strecke, Fahrzeit, Verkehrslage und Aufschlag
+  // Fenster „Reise eingeben“: Start/Ziel → Routendienst (Apple Karten/OpenStreetMap) für Strecke und Fahrzeit,
+  // KI für Verkehrslage und Aufschläge; am Ende das Ergebnis inkl. Aufschlag (so geht es in die Auditabrechnung)
+  const DIENSTE = { apple: "Apple Karten", osm: "OpenStreetMap", ki: "nur KI-Schätzung" };
   const reiseDialog = r => {
     const ziel = sd ? [sd.Strasse, [sd.PLZ, sd.Ort].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
     const v = r || { datum: (sd && sd.Von) || "", start: localStorage.getItem("abStart") || "", ziel, auditor: D.ich, hin_rueck: true };
+    const dez = x => (x == null || x === "" ? "" : String(x).replace(".", ","));
     const dlg = document.createElement("dialog");
     dlg.className = "ab-reise";
     dlg.innerHTML = `<h3 style="margin-top:0">${r ? "Reise bearbeiten" : "Reise eingeben"}</h3>
@@ -4122,37 +4125,83 @@ async function abrechnungBereich(el, aid) {
         <label>Auditor${audSel('name="auditor"', v.auditor || D.ich, false)}</label>
         <label>Start<input name="start" placeholder="z. B. Musterstraße 1, 20095 Hamburg" value="${esc(v.start || "")}"></label>
         <label>Ziel<input name="ziel" value="${esc(v.ziel || "")}"></label>
-        <label class="row" style="gap:6px"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (Werte × 2)</label>
-        <div class="row"><button type="button" id="rd-rechnen">🤖 Entfernung und Reisezeit berechnen</button><span class="klein muted" id="rd-status">${esc(D.ki_reise === "aus" ? "Keine KI eingestellt – Werte von Hand eintragen." : "")}</span></div>
-        <label>Entfernung einfach (km)<input name="km" inputmode="decimal" value="${v.km != null ? String(v.km).replace(".", ",") : ""}"></label>
-        <label>Fahrzeit ohne Verkehr (min)<input name="fahrzeit_min" inputmode="decimal" value="${v.fahrzeit_min ?? ""}"></label>
-        <label>Aufschlag Verkehrslage (%)<input name="aufschlag_prozent" inputmode="decimal" value="${v.aufschlag_prozent ?? ""}"></label>
-        <label>Reisezeit einfach inkl. Aufschlag (h)<input name="reisezeit_h" inputmode="decimal" value="${v.reisezeit_h != null ? String(v.reisezeit_h).replace(".", ",") : ""}"></label>
+        <label class="rd-haken"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (Werte × 2)</label>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><button type="button" id="rd-rechnen">🗺 Entfernung und Reisezeit berechnen</button>
+          <span class="klein muted" id="rd-dienst"></span></div>
+        <div class="klein muted" id="rd-status"></div>
+        <div id="rd-wahl"></div>
+        <div class="rd-zwei">
+          <label>Entfernung einfach (km)<input name="km" inputmode="decimal" value="${dez(v.km)}"></label>
+          <label>Aufschlag Strecke (%)<input name="aufschlag_km_prozent" inputmode="decimal" value="${v.aufschlag_km_prozent ?? ""}"></label>
+          <label>Fahrzeit ohne Verkehr (min)<input name="fahrzeit_min" inputmode="decimal" value="${v.fahrzeit_min ?? ""}"></label>
+          <label>Aufschlag Verkehrslage (%)<input name="aufschlag_prozent" inputmode="decimal" value="${v.aufschlag_prozent ?? ""}"></label>
+        </div>
         <label>Übliche Verkehrslage<input name="verkehr" value="${esc(v.verkehr || "")}"></label>
+        <fieldset class="rd-ergebnis"><legend>Ergebnis (inkl. Aufschlag) – geht so in die Auditabrechnung</legend>
+          <div class="rd-zwei">
+            <label>Reisestrecke einfach (km)<input name="strecke_km" inputmode="decimal" value="${dez(v.strecke_km ?? (v.km != null ? v.km : ""))}"></label>
+            <label>Reisezeit einfach (h)<input name="reisezeit_h" inputmode="decimal" value="${dez(v.reisezeit_h)}"></label>
+          </div>
+          <div id="rd-summe" class="rd-summe"></div></fieldset>
       </div>
       <div class="row" style="margin-top:12px"><span class="spacer"></span><button type="button" class="sekundaer" data-abbruch>Abbrechen</button><button type="button" data-ok>Übernehmen</button></div>`;
     document.body.appendChild(dlg);
     const f = n => dlg.querySelector(`[name=${n}]`);
-    const zahl = s => parseFloat(String(s || "").replace(",", "."));
-    const neuRechnen = () => { const fz = zahl(f("fahrzeit_min").value), a = zahl(f("aufschlag_prozent").value) || 0; if (!isNaN(fz)) f("reisezeit_h").value = String(Math.round(fz * (1 + a / 100) / 60 * 4) / 4).replace(".", ","); };
-    f("fahrzeit_min").oninput = neuRechnen; f("aufschlag_prozent").oninput = neuRechnen;
-    $("#rd-rechnen", dlg).onclick = async () => {
-      const st = $("#rd-status", dlg); st.textContent = "⏳ Die KI rechnet …";
+    const zahl = s_ => parseFloat(String(s_ || "").replace(",", "."));
+    const fmt = (x, st) => (isNaN(x) ? "–" : x.toLocaleString("de-DE", { maximumFractionDigits: st }));
+    const summe = () => {
+      const k = zahl(f("strecke_km").value), h_ = zahl(f("reisezeit_h").value), x = f("hin_rueck").checked ? 2 : 1;
+      $("#rd-summe", dlg).innerHTML = `<b>${fmt(k * x, 1)} km</b> Reisestrecke · <b>${fmt(h_ * x, 2)} h</b> Reisezeit${x === 2 ? " <span class=\"muted\">(hin und zurück)</span>" : ""}`;
+    };
+    const neuRechnen = () => {
+      const km = zahl(f("km").value), ak = zahl(f("aufschlag_km_prozent").value) || 0;
+      const fz = zahl(f("fahrzeit_min").value), a_ = zahl(f("aufschlag_prozent").value) || 0;
+      if (!isNaN(km)) f("strecke_km").value = dez(Math.round(km * (1 + ak / 100) * 10) / 10);
+      if (!isNaN(fz)) f("reisezeit_h").value = dez(Math.round(fz * (1 + a_ / 100) / 60 * 4) / 4);
+      summe();
+    };
+    ["km", "aufschlag_km_prozent", "fahrzeit_min", "aufschlag_prozent"].forEach(n => (f(n).oninput = neuRechnen));
+    f("strecke_km").oninput = summe; f("reisezeit_h").oninput = summe; f("hin_rueck").onchange = summe;
+    const dienstZeigen = () => {
+      $("#rd-dienst", dlg).innerHTML = D.routendienst ? `Routenplaner: ${esc(DIENSTE[D.routendienst])} · <a href="#" data-rdwechsel>ändern</a>` : "";
+      if ($("[data-rdwechsel]", dlg)) $("[data-rdwechsel]", dlg).onclick = e => { e.preventDefault(); wahlZeigen(); };
+    };
+    const wahlZeigen = (apple = true) => {
+      $("#rd-wahl", dlg).innerHTML = `<div class="hinweis klein"><b>Womit soll die Route berechnet werden?</b> Einmal wählen, gilt für alle Reisen (änderbar).
+        <div class="rd-dienste">
+          <button type="button" data-rdd="apple" ${apple ? "" : "disabled"}>Apple Karten</button><span>genaue Route, findet auch Hotels und Firmen. Start und Ziel gehen an Apple.</span>
+          <button type="button" class="sekundaer" data-rdd="osm">OpenStreetMap</button><span>genaue Route über die freien OSM-Dienste (Nominatim, OSRM). Start und Ziel gehen an diese Dienste.</span>
+          <button type="button" class="sekundaer" data-rdd="ki">Nur KI-Schätzung</button><span>nichts geht an einen Kartendienst; die Entfernung ist nur geschätzt und oft falsch.</span>
+        </div></div>`;
+      $$("[data-rdd]", dlg).forEach(b_ => b_.onclick = async () => {
+        if (!(await tryApi("POST", "/api/abrechnung/routendienst", { dienst: b_.dataset.rdd }))) return;
+        D.routendienst = b_.dataset.rdd; $("#rd-wahl", dlg).innerHTML = ""; dienstZeigen(); rechnen();
+      });
+    };
+    const rechnen = async () => {
+      const st = $("#rd-status", dlg); st.textContent = "⏳ Route wird berechnet …";
       try {
         const e = await api("POST", "/api/abrechnung/reise-berechnen", { start: f("start").value, ziel: f("ziel").value, datum: f("datum").value });
-        f("km").value = String(e.km).replace(".", ","); f("fahrzeit_min").value = e.fahrzeit_min; f("aufschlag_prozent").value = e.aufschlag_prozent;
-        f("reisezeit_h").value = String(e.reisezeit_h).replace(".", ","); f("verkehr").value = e.verkehr;
-        st.textContent = `${e.quelle}: ${e.begruendung || ""} – bitte prüfen.`;
-        dlg.dataset.quelle = e.quelle; dlg.dataset.begruendung = e.begruendung || "";
+        if (e.waehlen) { st.textContent = ""; return wahlZeigen(e.apple); }
+        f("km").value = dez(e.km); f("fahrzeit_min").value = e.fahrzeit_min;
+        f("aufschlag_prozent").value = e.aufschlag_prozent; f("aufschlag_km_prozent").value = e.aufschlag_km_prozent;
+        f("verkehr").value = e.verkehr;
+        neuRechnen();
+        st.textContent = `${e.quelle}${e.gefunden ? ` (${e.gefunden})` : ""}: ${dez(e.km)} km, ${e.fahrzeit_min} min.`
+          + (e.dienst !== "ki" ? (e.ki_aufschlag ? ` Aufschläge und Verkehrslage von der KI${e.begruendung ? ": " + e.begruendung : ""}.` : " Keine KI für die Aufschläge bereit – bitte selbst eintragen.") : "")
+          + " Bitte prüfen.";
+        dlg.dataset.quelle = e.quelle; dlg.dataset.begruendung = [e.gefunden, e.begruendung].filter(Boolean).join(" – ");
       } catch (err) { st.textContent = err.message; }
     };
+    $("#rd-rechnen", dlg).onclick = rechnen;
+    dienstZeigen(); summe();
     const zu = () => { dlg.close(); dlg.remove(); };
     $("[data-abbruch]", dlg).onclick = zu;
     dlg.addEventListener("cancel", zu);
     $("[data-ok]", dlg).onclick = async () => {
       const body = { datum: f("datum").value, auditor: f("auditor").value, start: f("start").value.trim(), ziel: f("ziel").value.trim(),
         hin_rueck: f("hin_rueck").checked, km: f("km").value, fahrzeit_min: f("fahrzeit_min").value, aufschlag_prozent: f("aufschlag_prozent").value,
-        reisezeit_h: f("reisezeit_h").value, verkehr: f("verkehr").value };
+        aufschlag_km_prozent: f("aufschlag_km_prozent").value, strecke_km: f("strecke_km").value, reisezeit_h: f("reisezeit_h").value, verkehr: f("verkehr").value };
       if (dlg.dataset.quelle) { body.quelle = dlg.dataset.quelle; body.begruendung = dlg.dataset.begruendung; }
       if (body.start) localStorage.setItem("abStart", body.start);
       const res = await tryApi(r ? "PUT" : "POST", `/api/audits/${aid}/abrechnung/reisen${r ? "/" + r.id : ""}`, body);

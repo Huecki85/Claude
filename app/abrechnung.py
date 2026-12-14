@@ -255,7 +255,7 @@ def _je_auditor(audit_id: str, sd: dict) -> dict:
         n = r.get("auditor")
         if n in out:
             f = 2 if r.get("hin_rueck", True) else 1
-            out[n]["strecke"] += (r.get("km") or 0) * f
+            out[n]["strecke"] += strecke(r) * f
             out[n]["zeit"] += (r.get("reisezeit_h") or 0) * f
     co = {c.get("auditor"): c for c in _liste(audit_id, "coabrechnung") if c.get("auditor") in out}
     for b in _belege(audit_id):
@@ -341,7 +341,7 @@ def uebersicht(audit_id: str) -> dict:
     return {"belege": belege, "kategorien": KATEGORIEN, "dashboard": dash,
             "gesamt_netto": round(sum(summen.values()), 2), "ohne_betrag": offen,
             "naechte": sum(int(b.get("naechte") or 1) for b in belege if b.get("kategorie") == "Hotel"),
-            "reisen": reisen, "reise_km": round(sum((r.get("km") or 0) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 1),
+            "reisen": reisen, "reise_km": round(sum(strecke(r) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 1),
             "reise_h": round(sum((r.get("reisezeit_h") or 0) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 2),
             "auditoren": auditoren(sd), "ich": ich(sd), "je_auditor": je,
             "gesamt": {k: round(sum(v[k] for v in je.values()), 2) for k in ("strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige", "netto")},
@@ -350,7 +350,7 @@ def uebersicht(audit_id: str) -> dict:
                               + [{"art": "coabrechnung", "id": c["id"], "name": c["name"]} for c in _liste(audit_id, "coabrechnung") if not c.get("auditor")],
             "bemerkung": einst.get("bemerkung") if einst.get("bemerkung") is not None else auditzeit_bemerkung(audit_id, sd),
             "bemerkung_vorschlag": auditzeit_bemerkung(audit_id, sd),
-            "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"),
+            "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"), "routendienst": _routendienst(),
             "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {}}
 
 
@@ -519,38 +519,106 @@ def datei(audit_id: str, iid: int, kind: str = "beleg") -> Path:
 # ------------------------------------------------------------------ Reisen (Ben, 14.12.2026)
 
 SCHEMA_REISE = {"type": "object", "additionalProperties": False,
-                "required": ["km", "fahrzeit_min", "verkehr", "aufschlag_prozent", "begruendung"],
+                "required": ["km", "fahrzeit_min", "verkehr", "aufschlag_prozent", "aufschlag_km_prozent", "begruendung"],
                 "properties": {"km": {"type": "number"}, "fahrzeit_min": {"type": "number"}, "verkehr": {"type": "string"},
-                               "aufschlag_prozent": {"type": "number"}, "begruendung": {"type": "string"}}}
+                               "aufschlag_prozent": {"type": "number"}, "aufschlag_km_prozent": {"type": "number"},
+                               "begruendung": {"type": "string"}}}
+SCHEMA_VERKEHR = {"type": "object", "additionalProperties": False,
+                  "required": ["verkehr", "aufschlag_prozent", "aufschlag_km_prozent", "begruendung"],
+                  "properties": {"verkehr": {"type": "string"}, "aufschlag_prozent": {"type": "number"},
+                                 "aufschlag_km_prozent": {"type": "number"}, "begruendung": {"type": "string"}}}
 
 
-def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "") -> dict:
-    """KI (Einsatzfall reise_berechnen): Autoentfernung, Fahrzeit, übliche Verkehrslage und Aufschlag. Nur Vorschlag –
-    gespeichert wird erst, was Ben im Fenster übernimmt."""
+def _q(x: float) -> float:
+    return round(x * 4) / 4
+
+
+def reise_ergebnis(km, fahrzeit_min, aufschlag_km=0.0, aufschlag_zeit=0.0) -> dict:
+    """Strecke und Reisezeit einfach, jeweils inkl. Aufschlag (Ben, 14.12.2026: in die Abrechnung immer inkl. Aufschlag)."""
+    km, fz = float(km or 0), float(fahrzeit_min or 0)
+    return {"strecke_km": round(km * (1 + float(aufschlag_km or 0) / 100), 1),
+            "reisezeit_h": _q(fz * (1 + float(aufschlag_zeit or 0) / 100) / 60)}
+
+
+def strecke(r: dict) -> float:
+    """Reisestrecke einfach inkl. Aufschlag (ältere Einträge ohne Aufschlag auf die Strecke: km)."""
+    if r.get("strecke_km") is not None:
+        return float(r.get("strecke_km") or 0)
+    return float(r.get("km") or 0) * (1 + float(r.get("aufschlag_km_prozent") or 0) / 100)
+
+
+def _routendienst() -> str:
+    from . import route
+    return route.dienst()
+
+
+def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "", dienst: str = "") -> dict:
+    """Strecke und Fahrzeit aus einem Routendienst (Apple Karten oder OpenStreetMap, einmalig von Ben gewählt), die KI
+    (Einsatzfall reise_berechnen) nur für übliche Verkehrslage und Aufschläge. Mit „nur KI-Schätzung“ schätzt die KI
+    alles. Nur Vorschlag – gespeichert wird erst, was Ben im Fenster übernimmt."""
+    from . import route
     start, ziel = str(start or "").strip(), str(ziel or "").strip()
     if not start or not ziel:
         raise Fehler("Bitte Start und Ziel angeben.")
-    if ki.wahl("reise_berechnen") == "aus":
-        raise Fehler("Für „Reise berechnen“ ist keine KI eingestellt (Seite Prompts). Bitte Entfernung und Zeit von Hand eintragen.")
-    st = ki.status("reise_berechnen")
-    if not st.get("bereit"):
-        raise Fehler(st.get("hinweis") or "Die KI ist nicht bereit.")
-    p = ((ki.prompt("reise_berechnen") or "Ermittle die Strecke mit dem Auto.")
-         + f"\n\nStart: {start}\nZiel: {ziel}" + (f"\nReisetag: {datum}" if datum else "") + (f"\nAbfahrt: {uhrzeit}" if uhrzeit else "")
-         + "\nAntworte mit: km (einfache Strecke, Auto, schnellste übliche Route), fahrzeit_min (ohne Verkehr), verkehr "
-           "(übliche Verkehrslage auf der Strecke zu dieser Zeit, kurz), aufschlag_prozent (Zuschlag auf die Fahrzeit für die "
-           "übliche Verkehrslage), begruendung (Route in einem Satz).")
-    r = ki.frage(ki.system(), p, "reise_berechnen", SCHEMA_REISE)
-    try:
-        km = round(float(r.get("km")), 1)
-        fz = float(r.get("fahrzeit_min"))
-        auf = max(0.0, min(100.0, float(r.get("aufschlag_prozent") or 0)))
-    except (TypeError, ValueError, AttributeError):
-        raise Fehler("Die KI hat keine verwertbare Strecke geliefert – bitte von Hand eintragen.")
-    gesamt = fz * (1 + auf / 100)
+    dienst = dienst if dienst in route.DIENSTE else route.dienst()
+    if not dienst:
+        return {"waehlen": True, "dienste": route.DIENSTE, "apple": route.apple_moeglich()}
+    kiwahl = ki.wahl("reise_berechnen")
+    ki_bereit = kiwahl != "aus" and bool(ki.status("reise_berechnen").get("bereit"))
+    basis = ki.prompt("reise_berechnen") or "Ermittle die Strecke mit dem Auto."
+    zeit = (f"\nReisetag: {datum}" if datum else "") + (f"\nAbfahrt: {uhrzeit}" if uhrzeit else "")
+    if dienst == "ki":
+        if not ki_bereit:
+            raise Fehler("Für „Reise berechnen“ ist keine KI bereit (Seite Prompts). Bitte Entfernung und Zeit von Hand eintragen.")
+        p = (basis + f"\n\nStart: {start}\nZiel: {ziel}" + zeit
+             + "\nAntworte mit: km (einfache Strecke, Auto, schnellste übliche Route), fahrzeit_min (ohne Verkehr), verkehr "
+               "(übliche Verkehrslage, kurz), aufschlag_prozent (Zuschlag auf die Fahrzeit), aufschlag_km_prozent (Zuschlag auf "
+               "die Strecke für übliche Umleitungen/Baustellen, meist 0–10), begruendung (Route in einem Satz).")
+        r = ki.frage(ki.system(), p, "reise_berechnen", SCHEMA_REISE)
+        try:
+            km, fz = round(float(r.get("km")), 1), float(r.get("fahrzeit_min"))
+        except (TypeError, ValueError, AttributeError):
+            raise Fehler("Die KI hat keine verwertbare Strecke geliefert – bitte von Hand eintragen.")
+        quelle, gefunden = f"Schätzung der KI ({kiwahl}) – ungenau", ""
+    else:
+        try:
+            rt = route.berechnen(start, ziel, dienst)
+        except route.RoutenFehler as e:
+            raise Fehler(f"{route.DIENSTE[dienst]}: {e}")
+        km, fz = rt["km"], float(rt["fahrzeit_min"])
+        quelle = route.DIENSTE[dienst]
+        gefunden = " → ".join(x for x in (rt.get("start_gefunden"), rt.get("ziel_gefunden")) if x)
+        r = {}
+        if ki_bereit:
+            p = (basis + f"\n\nStart: {start}\nZiel: {ziel}" + zeit
+                 + f"\nDie Route ist bereits berechnet ({quelle}): {km} km, reine Fahrzeit {round(fz)} min. Diese Werte NICHT "
+                   "ändern. Antworte nur mit: verkehr (übliche Verkehrslage auf dieser Strecke zu dieser Zeit, kurz), "
+                   "aufschlag_prozent (Zuschlag auf die Fahrzeit für die übliche Verkehrslage), aufschlag_km_prozent (Zuschlag "
+                   "auf die Strecke für übliche Umleitungen/Baustellen, meist 0–10), begruendung (ein Satz).")
+            try:
+                r = ki.frage(ki.system(), p, "reise_berechnen", SCHEMA_VERKEHR) or {}
+            except Exception:
+                r = {}
+
+    def pz(v):
+        try:
+            return max(0.0, min(100.0, float(v or 0)))
+        except (TypeError, ValueError):
+            return 0.0
+    auf, auf_km = pz(r.get("aufschlag_prozent")), pz(r.get("aufschlag_km_prozent"))
     return {"start": start, "ziel": ziel, "km": km, "fahrzeit_min": round(fz), "aufschlag_prozent": round(auf),
-            "reisezeit_h": round(gesamt / 60 * 4) / 4, "verkehr": str(r.get("verkehr") or ""),
-            "begruendung": str(r.get("begruendung") or ""), "quelle": f"KI ({ki.wahl('reise_berechnen')})"}
+            "aufschlag_km_prozent": round(auf_km), **reise_ergebnis(km, fz, auf_km, auf),
+            "verkehr": str(r.get("verkehr") or ""), "begruendung": str(r.get("begruendung") or ""),
+            "quelle": quelle, "dienst": dienst, "gefunden": gefunden,
+            "ki_aufschlag": bool(r) if dienst != "ki" else True}
+
+
+def routendienst_setzen(d: str) -> dict:
+    from . import route
+    if d not in route.DIENSTE:
+        raise Fehler("Unbekannter Routendienst.")
+    config.save({"routendienst": d})
+    return {"routendienst": d}
 
 
 def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
@@ -567,9 +635,11 @@ def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
     for k in ("datum", "start", "ziel", "verkehr", "begruendung", "quelle"):
         if k in d:
             r[k] = str(d[k] or "")
-    for k in ("km", "reisezeit_h", "fahrzeit_min", "aufschlag_prozent"):
+    for k in ("km", "reisezeit_h", "fahrzeit_min", "aufschlag_prozent", "aufschlag_km_prozent", "strecke_km"):
         if k in d:
             r[k] = zahl(d[k])
+    if "strecke_km" not in d and ("km" in d or "aufschlag_km_prozent" in d):
+        r["strecke_km"] = round((r.get("km") or 0) * (1 + (r.get("aufschlag_km_prozent") or 0) / 100), 1)
     if "hin_rueck" in d:
         r["hin_rueck"] = bool(d["hin_rueck"])
     r.setdefault("hin_rueck", True)
@@ -584,7 +654,7 @@ def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
         else:
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                         (audit_id, "reise", db.j(r), 0, db.now(), db.now()))
-        db.log(con, audit_id, "Reise gespeichert", f"{r['start']} → {r['ziel']}: {r.get('km')} km, {r.get('reisezeit_h')} h ({r['auditor']})")
+        db.log(con, audit_id, "Reise gespeichert", f"{r['start']} → {r['ziel']}: {strecke(r)} km, {r.get('reisezeit_h')} h inkl. Aufschlag ({r['auditor']})")
     return uebersicht(audit_id)
 
 
@@ -884,7 +954,7 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     eintr = {"strecke": [], "zeit": [], "uebernachtung": [], "ticket": [], "sonstige": []}
     for r in reisen:
         if r.get("auditor") in col:
-            eintr["strecke"].append((r.get("datum") or "", r["auditor"], (r.get("km") or 0) * f(r)))
+            eintr["strecke"].append((r.get("datum") or "", r["auditor"], strecke(r) * f(r)))
             eintr["zeit"].append((r.get("datum") or "", r["auditor"], (r.get("reisezeit_h") or 0) * f(r)))
     mit_co = {c.get("auditor") for c in _liste(audit_id, "coabrechnung") if c.get("auditor")}
     for b in _belege(audit_id):
@@ -930,7 +1000,7 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
         km.append((f"C{4 + i}", _serial(r.get("datum") or "")))
         km.append((f"D{4 + i}", r.get("start")))
         km.append((f"E{4 + i}", r.get("ziel")))
-        km.append((f"{spalte_km}{4 + i}", round((r.get("km") or 0) * f(r), 1)))
+        km.append((f"{spalte_km}{4 + i}", round(strecke(r) * f(r), 1)))
         km.append((f"C{18 + i}", _serial(r.get("datum") or "")))
         km.append((f"D{18 + i}", r.get("start")))
         km.append((f"E{18 + i}", r.get("ziel")))

@@ -603,3 +603,12 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .tr-vorschau-rahmen .vorschau { height: auto; max-height: none; overflow: visible; font-size: 9.5pt; }
 .tr-ki-status { margin-top: 3px; font-size: 11px; }
 #tr-begr { border-color: #b197fc; background: #f8f5ff; }
+/* Reise eingeben: Routenplaner, Ergebnisfeld (Ben, 14.12.2026) */
+.ab-reise-form label.rd-haken { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.ab-reise-form label.rd-haken input { width: auto; margin: 0; }
+.rd-zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.rd-ergebnis { border: 2px solid var(--blau, #1e4e79); border-radius: 8px; padding: 6px 12px 10px; margin-top: 8px; background: #f3f7fc; }
+.rd-ergebnis legend { font-weight: 600; padding: 0 4px; }
+.rd-ergebnis input { font-weight: 600; }
+.rd-summe { margin-top: 4px; font-size: 15px; }
+.rd-dienste { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; margin-top: 8px; }

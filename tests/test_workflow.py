@@ -2903,8 +2903,30 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         # Reise: KI-Vorschlag (simuliert) mit Aufschlag, dann gespeichert
         with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "status", return_value={"bereit": True}), \
                 mock.patch.object(ki, "frage", return_value={"km": 120, "fahrzeit_min": 80, "verkehr": "Berufsverkehr A1", "aufschlag_prozent": 20, "begruendung": "A1"}):
-            v = abrechnung.reise_berechnen("Bremen", "Hamburg")
-        self.assertEqual((v["km"], v["reisezeit_h"]), (120.0, 1.5))                 # 80 min + 20 % = 96 min → 1,5 h
+            v = abrechnung.reise_berechnen("Bremen", "Hamburg", dienst="ki")
+        self.assertEqual((v["km"], v["reisezeit_h"], v["strecke_km"]), (120.0, 1.5, 120.0))   # 80 min + 20 % = 96 min → 1,5 h
+        # ohne gewählten Routendienst: erst fragen (nichts geht ohne Bens Wahl an einen Dienst)
+        self.assertTrue(abrechnung.reise_berechnen("Bremen", "Hamburg").get("waehlen"))
+        # Routendienst liefert Strecke/Zeit, die KI nur die Aufschläge; Ergebnis inkl. Aufschlag
+        from app import route
+        abrechnung.routendienst_setzen("osm")
+        gesehen = {}
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            gesehen["prompt"], gesehen["schema"] = prompt, schema
+            return {"verkehr": "Elbtunnel", "aufschlag_prozent": 25, "aufschlag_km_prozent": 10, "begruendung": "A1"}
+        with mock.patch.object(route, "osm", return_value={"km": 284.3, "fahrzeit_min": 170, "dienst": "osm",
+                                                           "start_gefunden": "Leopoldshöhe", "ziel_gefunden": "Hamburg"}), \
+                mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "frage", frage):
+            w = abrechnung.reise_berechnen("Leopoldshöhe, Am Anger 12a", "Novotel Hamburg Hbf")
+        self.assertIn("284.3 km", gesehen["prompt"])
+        self.assertIs(gesehen["schema"], abrechnung.SCHEMA_VERKEHR)
+        self.assertEqual((w["km"], w["fahrzeit_min"], w["strecke_km"], w["reisezeit_h"], w["quelle"]),
+                         (284.3, 170, 312.7, 3.5, "OpenStreetMap"))                 # 170 min + 25 % = 212,5 min → 3,5 h
+        x = abrechnung.reise_speichern(aid, {**w, "datum": "2027-02-11"})
+        self.assertEqual((x["reise_km"], x["reise_h"]), (625.4, 7.0))               # hin/rück, jeweils inkl. Aufschlag
+        abrechnung.entfernen(aid, next(r["id"] for r in x["reisen"] if r.get("datum") == "2027-02-11"), "reise")
+        config.save({"routendienst": ""})
         abrechnung.reise_speichern(aid, {**v, "datum": "2027-02-10"})
         u = abrechnung.reise_speichern(aid, {"datum": "2027-02-10", "start": "Kiel", "ziel": "Hamburg", "km": "95", "reisezeit_h": "1,25",
                                              "auditor": "Bernd Zwei", "hin_rueck": False})

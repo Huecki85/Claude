@@ -1240,7 +1240,13 @@ def put_abrechnung_bemerkung(h, body, q, aid):
 
 @route("POST", r"/api/abrechnung/reise-berechnen")
 def post_reise_berechnen(h, body, q):
-    return abrechnung.reise_berechnen(body.get("start"), body.get("ziel"), str(body.get("datum") or ""), str(body.get("uhrzeit") or ""))
+    return abrechnung.reise_berechnen(body.get("start"), body.get("ziel"), str(body.get("datum") or ""), str(body.get("uhrzeit") or ""),
+                                      str(body.get("dienst") or ""))
+
+
+@route("POST", r"/api/abrechnung/routendienst")
+def post_routendienst(h, body, q):
+    return abrechnung.routendienst_setzen(str(body.get("dienst") or ""))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/reisen")
