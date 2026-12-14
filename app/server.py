@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, coauditoren, fs_validieren, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import audits, bericht, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -468,6 +468,37 @@ def put_zusammenfassung_entwurf(h, body, q, aid, did, nr):
 @route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/ki")
 def post_zusammenfassung_ki(h, body, q, aid, did, nr):
     return zusammenfassung.ki_entwurf(aid, int(did), int(nr), str(body.get("text") or ""))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/unterschriften")
+def get_unterschriften(h, body, q, aid):
+    """Reiter „Digitale Unterschriften“: Dokumente, Status nach tatsächlichem Inhalt von „unterschriebene Dokumente“."""
+    return unterschriften.status(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/unterschriften/auswahl")
+def put_unterschriften_auswahl(h, body, q, aid):
+    return unterschriften.auswahl_setzen(aid, body.get("auswahl") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/pruefen")
+def post_unterschriften_pruefen(h, body, q, aid):
+    return unterschriften.pruefen(aid, body.get("auswahl") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/erzeugen")
+def post_unterschriften_erzeugen(h, body, q, aid):
+    return unterschriften.erzeugen(aid, body.get("auswahl") or [], body.get("ersetzen") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/oeffnen")
+def post_unterschriften_oeffnen(h, body, q, aid):
+    return unterschriften.oeffnen(aid, str(body.get("datei") or ""), bool(body.get("pdf")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/ordner-oeffnen")
+def post_unterschriften_ordner(h, body, q, aid):
+    return unterschriften.ordner_oeffnen(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/workflow-doku")

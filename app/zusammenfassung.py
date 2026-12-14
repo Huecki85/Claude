@@ -410,7 +410,13 @@ def workflow_plan(audit_id: str) -> dict:
         quellen.append({"id": d["id"], "datei": d["rel_path"], "pdf": p.with_suffix(".pdf").name})
     vorhanden = [q["pdf"] for q in quellen if (ziel / q["pdf"]).exists()]
     ausgelassen = [d["rel_path"] for d in audits.list_documents(audit_id) if FREIGABE.search(Path(d["rel_path"]).name)]
-    return {"ordner": ziel.name, "dokumente": quellen, "vorhanden": vorhanden, "ausgelassen": ausgelassen}
+    # Ben, 14.12.2026: PDFs aus „unterschriebene Dokumente“ haben Vorrang (werden unverändert übernommen)
+    from . import unterschriften
+    for q in quellen:
+        sig = unterschriften.vorhandene_pdf(folder, q["datei"], q["pdf"])
+        q["unterschrieben"] = sig.name if sig is not None else ""
+    return {"ordner": ziel.name, "dokumente": quellen, "vorhanden": vorhanden, "ausgelassen": ausgelassen,
+            "uebernahme": sum(1 for q in quellen if q["unterschrieben"]), "unterschrieben_ordner": unterschriften.ORDNER}
 
 
 def workflow_starten(audit_id: str, modus: str = "") -> dict:
@@ -423,7 +429,7 @@ def workflow_starten(audit_id: str, modus: str = "") -> dict:
         raise Fehler("Die Workflow-Doku wird gerade erzeugt.", 409)
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "audit": audit_id, "fertig": False, "gesamt": len(plan["dokumente"]), "erledigt": 0,
-           "aktuell": "", "ergebnisse": [], "fehler": [], "ordner": plan["ordner"]}
+           "aktuell": "", "ergebnisse": [], "fehler": [], "warnungen": [], "uebernommen": 0, "neu": 0, "ordner": plan["ordner"]}
     _jobs[jid] = job
     threading.Thread(target=_workflow_lauf, args=(job, plan, modus), daemon=True).start()
     return {"job": jid, **plan}
@@ -437,10 +443,36 @@ def _workflow_lauf(job: dict, plan: dict, modus: str) -> None:
         folder = audits.audit_folder(a)
         ziel_ordner = folder / plan["ordner"]
         ziel_ordner.mkdir(exist_ok=True)
+        from . import unterschriften
         for q in plan["dokumente"]:
             job["aktuell"] = q["datei"]
             src = folder / q["datei"]
             ziel = ziel_ordner / q["pdf"]
+            # Prüfung je Dokument am tatsächlichen Bestand in „unterschriebene Dokumente“ (unabhängig von der Auswahl dort)
+            try:
+                vorhanden = unterschriften.vorhandene_pdf(folder, q["datei"], q["pdf"])
+            except OSError as e:
+                job["fehler"].append({"datei": q["datei"], "fehler": f"Ordner „{unterschriften.ORDNER}“ nicht lesbar: {e} – "
+                                      "keine neue PDF erzeugt, um eine unterschriebene Fassung nicht zu ersetzen."})
+                job["erledigt"] += 1
+                continue
+            if vorhanden is not None:   # Fall A/C: vorhandene PDF unverändert übernehmen, nie neu erzeugen
+                try:
+                    if src.exists() and src.stat().st_mtime > vorhanden.stat().st_mtime + unterschriften.TOLERANZ:
+                        job["warnungen"].append({"datei": q["datei"], "pdf": vorhanden.name,
+                                                 "text": "Original wurde nach der vorhandenen PDF geändert – vorhandene PDF verwendet."})
+                    if ziel.exists() and modus == "beide":
+                        ziel = pdfexport._frei(ziel)
+                    elif ziel.exists():
+                        wordsync.backup_file(ziel, folder / audits.MANAGED_DIR / "sicherungen", ziel.relative_to(folder).as_posix())
+                    h = unterschriften.uebernehmen(vorhanden, ziel)
+                    job["ergebnisse"].append({"datei": q["datei"], "pdf": ziel.name, "mit": "übernommen", "quelle": vorhanden.name, "sha256": h})
+                    job["uebernommen"] += 1
+                except Exception as e:
+                    job["fehler"].append({"datei": q["datei"], "fehler": f"Vorhandene PDF „{vorhanden.name}“ konnte nicht übernommen werden ({e}) "
+                                          "– es wurde KEINE neue PDF erzeugt."})
+                job["erledigt"] += 1
+                continue
             try:
                 if ziel.exists() and modus == "beide":
                     ziel = pdfexport._frei(ziel)
@@ -453,12 +485,13 @@ def _workflow_lauf(job: dict, plan: dict, modus: str) -> None:
                     if tmp.exists():
                         tmp.unlink()
                 job["ergebnisse"].append({"datei": q["datei"], "pdf": ziel.name, "mit": weg})
+                job["neu"] += 1
             except Exception as e:
                 job["fehler"].append({"datei": q["datei"], "fehler": str(e)})
             job["erledigt"] += 1
         with db.tx() as con:
             db.log(con, job["audit"], "Workflow-Doku erzeugt",
-                   f"{plan['ordner']}: {len(job['ergebnisse'])} PDF, {len(job['fehler'])} Fehler")
+                   f"{plan['ordner']}: {job['uebernommen']} übernommen, {job['neu']} neu erzeugt, {len(job['fehler'])} Fehler")
     except Exception as e:
         job["fehler"].append({"datei": "", "fehler": str(e)})
     finally:

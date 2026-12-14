@@ -514,3 +514,12 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .st-tabelle tr.st-ziel td{border-top:2px solid var(--akzent,#2b6cb0)}
 .st-tabelle tr.st-sitz input.st-sitzfeld{background:transparent;border-color:transparent;color:var(--text)}
 .st-tabelle tr.st-sitz td{background:var(--bg2,#f6f7f9)}
+
+/* Digitale Unterschriften */
+.badge.grau { background: #eef0f3; color: var(--grau); }
+.badge.orange { background: #fdebd8; color: #b54708; }
+.ds-kacheln { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.ds-kacheln > div { background: #fff; border: 1px solid var(--rand); border-radius: 8px; padding: 8px 14px; min-width: 130px; }
+.ds-kacheln b { font-size: 20px; display: block; }
+.ds-kacheln span { font-size: 12px; color: var(--grau); }
+.ds-tab td { vertical-align: top; }

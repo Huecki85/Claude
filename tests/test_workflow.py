@@ -2634,5 +2634,97 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             server.post_fs_zusammenfuehren(None, {"ids": [ids[0]], "behalten": ids[0], "daten": {}}, {}, aid)
 
 
+    def test_66_digitale_unterschriften_und_workflow_uebernahme(self):
+        import hashlib, os, time as _t
+        from unittest import mock
+        from app import pdfexport, unterschriften as us, zusammenfassung as zf
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx", "A00F251 - Freigabeprotokoll.docx"))
+        audits.create_audit_folder(aid)
+        folder = Path(audits.get_audit(aid)["folder"])
+        aufrufe = []
+
+        def konv(src, name, fmt, ext):
+            aufrufe.append(Path(src).name)
+            tmp = Path(tempfile.mkdtemp()) / name
+            tmp.write_bytes(b"%PDF-1.4 neu " + Path(src).name.encode())
+            return tmp, "Test"
+        st = us.status(aid)
+        docs = {Path(d["datei"]).name: d for d in st["dokumente"]}
+        self.assertNotIn("A00F251 - Freigabeprotokoll.docx", docs)          # gleiche Auswahl wie die Workflow-Doku
+        stamm, notes = "A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"
+        self.assertEqual({d["status"] for d in st["dokumente"]}, {"grau"})
+        self.assertFalse(st["ordner_vorhanden"])
+        # Auswahl bleibt gespeichert
+        us.auswahl_setzen(aid, [docs[stamm]["datei"]])
+        self.assertEqual(us.status(aid)["uebersicht"]["ausgewaehlt"], 1)
+        # erzeugen: Ordner entsteht, je Dokument eine eigene PDF mit gleichem Namen
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            r = us.erzeugen(aid, [docs[stamm]["datei"], docs[notes]["datei"]])
+        ordner = folder / us.ORDNER
+        self.assertEqual(sorted(x.name for x in ordner.iterdir()), ["A00F200 - Stammdatenblatt.pdf", "A00F211 - Notes 1a.pdf"])
+        self.assertEqual(len(r["erzeugt"]), 2)
+        # extern unterschrieben (Datei ersetzt, mit Signaturfeld) -> nie ungefragt überschrieben
+        signiert = b"%PDF-1.7 SIGNIERT /Type /Sig /ByteRange [0 10 20 30] " + os.urandom(64)
+        (ordner / "A00F200 - Stammdatenblatt.pdf").write_bytes(signiert)
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            r = us.erzeugen(aid, [docs[stamm]["datei"]])
+        self.assertEqual((len(r["beibehalten"]), (ordner / "A00F200 - Stammdatenblatt.pdf").read_bytes()), (1, signiert))
+        self.assertEqual(us.pruefen(aid, [docs[stamm]["datei"]])["vorhanden"][0]["signatur"], True)
+        z = {Path(d["datei"]).name: d for d in us.status(aid)["dokumente"]}
+        self.assertEqual((z[stamm]["status"], z[stamm]["signatur"]), ("gruen", True))
+        self.assertEqual(z[notes]["signatur"], False)
+        # Original danach geändert -> orange
+        t_alt = (ordner / "A00F211 - Notes 1a.pdf").stat().st_mtime
+        os.utime(folder / docs[notes]["datei"], (t_alt + 100, t_alt + 100))
+        self.assertEqual({Path(d["datei"]).name: d for d in us.status(aid)["dokumente"]}[notes]["status"], "orange")
+        # ausdrücklich ersetzen: alte Fassung gesichert
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            r = us.erzeugen(aid, [docs[notes]["datei"]], ersetzen=[docs[notes]["datei"]])
+        self.assertEqual(len(r["ersetzt"]), 1)
+        self.assertTrue(any(p.name == "A00F211 - Notes 1a.pdf" for p in (folder / audits.MANAGED_DIR / "sicherungen").rglob("*.pdf")))
+        # Workflow-Doku: vorhandene PDF byte-identisch übernehmen (SHA-256), fehlende wie bisher erzeugen
+        (ordner / "A00F211 - Notes 1a.pdf").rename(ordner / "A00F211 - Notes 1a - signed.pdf")   # außerhalb der App umbenannt
+        t_pdf = (ordner / "A00F211 - Notes 1a - signed.pdf").stat().st_mtime
+        os.utime(folder / docs[notes]["datei"], (t_pdf + 100, t_pdf + 100))    # Original danach geändert (Fall C)
+        plan = zf.workflow_plan(aid)
+        self.assertEqual(plan["uebernahme"], 2)
+
+        def warten(j):
+            for _ in range(200):
+                s_ = zf.workflow_status(aid, j)
+                if s_["fertig"]:
+                    return s_
+                _t.sleep(0.05)
+            self.fail("Workflow nicht fertig")
+        aufrufe.clear()
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            s_ = warten(zf.workflow_starten(aid)["job"])
+        wf = folder / plan["ordner"]
+        h = lambda p_: hashlib.sha256(p_.read_bytes()).hexdigest()
+        self.assertEqual(h(wf / "A00F200 - Stammdatenblatt.pdf"), h(ordner / "A00F200 - Stammdatenblatt.pdf"))
+        self.assertEqual(h(wf / "A00F211 - Notes 1a.pdf"), h(ordner / "A00F211 - Notes 1a - signed.pdf"))
+        self.assertEqual((wf / "A00F200 - Stammdatenblatt.pdf").read_bytes(), signiert)
+        self.assertEqual(s_["uebernommen"], 2)
+        self.assertEqual(s_["neu"], len(plan["dokumente"]) - 2)
+        self.assertNotIn(stamm, aufrufe)
+        self.assertNotIn(notes, aufrufe)
+        self.assertEqual(len(s_["warnungen"]), 1)            # Notes: Original neuer als die PDF
+        self.assertEqual((ordner / "A00F200 - Stammdatenblatt.pdf").read_bytes(), signiert)   # Quelle unverändert
+        self.assertFalse([x for x in wf.iterdir() if x.name.startswith(".")])                 # keine Reste
+        # Kopie schlägt fehl -> Fehler, und KEINE neu erzeugte PDF an ihrer Stelle
+        aufrufe.clear()
+        with mock.patch.object(pdfexport, "_konvertieren", konv), \
+                mock.patch.object(us, "uebernehmen", side_effect=OSError("kein Zugriff")):
+            s_ = warten(zf.workflow_starten(aid, "ueberschreiben")["job"])
+        self.assertEqual(len(s_["fehler"]), 2)
+        self.assertIn("KEINE neue PDF", s_["fehler"][0]["fehler"])
+        self.assertNotIn(stamm, aufrufe)
+        self.assertEqual((wf / "A00F200 - Stammdatenblatt.pdf").read_bytes(), signiert)
+        # Pfade nur aus der Liste
+        r = us.erzeugen(aid, ["../ausserhalb.docx"])
+        self.assertEqual(len(r["fehler"]), 1)
+        self.assertFalse((folder.parent / "ausserhalb.pdf").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

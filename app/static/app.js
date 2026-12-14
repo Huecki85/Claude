@@ -446,7 +446,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -470,14 +470,14 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr")))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -1259,7 +1259,8 @@ async function tabZusammenfassung(t) {
     <div class="row"><h2 style="margin:0">Auditzusammenfassung</h2><span class="spacer"></span>
       <button type="button" id="wf-start">Workflow-Doku erzeugen</button></div>
     <p class="muted klein">Workflow-Doku: alle ${wf.dokumente.length} Dokumente als PDF in den Ordner <b>${esc(wf.ordner)}</b> im Auditordner
-      – ohne Freigabeprotokolle${wf.ausgelassen.length ? ` (${esc(wf.ausgelassen.map(x => kurzName(x)).join(", "))})` : ""}.</p>
+      – ohne Freigabeprotokolle${wf.ausgelassen.length ? ` (${esc(wf.ausgelassen.map(x => kurzName(x)).join(", "))})` : ""}.
+      ${wf.uebernahme ? `<b>${wf.uebernahme}</b> davon liegen schon als PDF in „${esc(wf.unterschrieben_ordner)}“ und werden unverändert übernommen (keine neue PDF, Unterschriften bleiben erhalten).` : ""}</p>
     <div id="wf-status"></div>
     <div class="zf-layout">
       <div>
@@ -1412,6 +1413,96 @@ async function tabZusammenfassung(t) {
   $("#wf-start", t).onclick = () => workflowStarten(a.id, "", $("#wf-start", t), $("#wf-status", t));
 }
 
+/* ---------------------------------------------------------------- Digitale Unterschriften (Ben, 14.12.2026) */
+// Je Dokument eine eigene PDF in „unterschriebene Dokumente“; vorhandene PDFs (evtl. unterschrieben) werden nie ungefragt ersetzt.
+const DSIG_FARBE = { grau: "grau", gruen: "ok", orange: "orange", rot: "err" };
+async function tabUnterschriften(t) {
+  const a = S.audit, aid = a.id, schl = `dsig-${aid}`;
+  let D;
+  try { D = await api("GET", `/api/audits/${aid}/unterschriften`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const zeit = x => x ? new Date(x).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
+  const u = D.uebersicht;
+  t.innerHTML = `<div class="row"><h2 style="margin:0">Digitale Unterschriften</h2><span class="spacer"></span>
+      <button class="ghost" id="ds-ordner" title="Ordner „${esc(D.ordner)}“ im Auditordner öffnen (wird bei Bedarf angelegt)">📂 Ordner „${esc(D.ordner)}“ öffnen</button>
+      <button class="sekundaer" id="ds-neu">↻ Dokumentenliste aktualisieren</button></div>
+    <p class="muted klein">Je ausgewähltem Dokument entsteht eine eigene PDF im Ordner <b>${esc(D.ordner)}</b> im Auditordner (gleicher Dateiname, Endung .pdf). Dort kannst du sie digital unterschreiben (lassen).
+      Vorhandene PDFs werden nie ungefragt ersetzt und bei der Workflow-Doku unverändert übernommen. Der Status richtet sich nach dem tatsächlichen Ordnerinhalt.</p>
+    <div class="ds-kacheln"><div><b>${u.gesamt}</b><span>Dokumente insgesamt</span></div><div><b id="ds-n-ausw">${u.ausgewaehlt}</b><span>ausgewählt</span></div>
+      <div><b>${u.vorhanden}</b><span>PDF-Dateien vorhanden</span></div><div><b>${u.fehlend}</b><span>noch zu erzeugen</span></div></div>
+    <div class="row" style="gap:8px;margin:10px 0"><button id="ds-erzeugen">Ausgewählte PDFs erzeugen</button>
+      <button class="ghost" id="ds-alle">Alle auswählen</button><button class="ghost" id="ds-keine">Auswahl aufheben</button>
+      <span class="spacer"></span><span class="muted klein">${D.dienst.verbunden ? `Signaturdienst: ${esc(D.dienst.name)}` : "Kein Signaturdienst angebunden – Unterschreiben z. B. in Adobe Acrobat."}</span></div>
+    <div id="ds-fortschritt"></div>
+    <div class="card"><table class="ds-tab"><thead><tr><th></th><th>Dokument</th><th>Dateiname</th><th>Format</th><th>PDF-Status</th><th>Letzte Änderung</th><th>Aktionen</th></tr></thead><tbody>
+      ${D.dokumente.map(d => `<tr data-ds="${esc(d.datei)}"><td><input type="checkbox" data-dsw ${d.ausgewaehlt ? "checked" : ""}></td>
+        <td>${esc(d.bezeichnung)}${d.workflow ? "" : ` <span class="muted klein" title="Nicht Teil der Workflow-Doku">(PDF im Auditordner)</span>`}</td>
+        <td class="klein">${esc(d.datei)}</td><td>${esc(d.format)}</td>
+        <td><span class="badge ${DSIG_FARBE[d.status]}" title="${esc(d.hinweis || d.status_text)}">● ${esc(d.status_text)}</span>
+          ${d.pdf_datei ? `<div class="muted klein">${esc(d.pdf_datei)} · ${zeit(d.pdf_geaendert)}${d.signatur ? ` · <span title="In der Datei steht ein Signaturfeld mit signierten Bytebereichen. Die Gültigkeit der Signatur wurde nicht geprüft.">Signatur enthalten (Gültigkeit nicht geprüft)</span>` : ""}</div>` : ""}
+          ${d.status === "rot" && d.hinweis ? `<div class="klein" style="color:var(--rot)">${esc(d.hinweis)}</div>` : ""}</td>
+        <td class="klein">${zeit(d.geaendert)}</td>
+        <td style="white-space:nowrap"><button class="klein ghost" data-dsoff="0">Dokument öffnen</button>${d.pdf_datei ? `<button class="klein ghost" data-dsoff="1">PDF öffnen</button>` : ""}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="muted">Keine Dokumente im Auditordner.</td></tr>`}</tbody></table></div>`;
+  const auswahl = () => $$("tr[data-ds]", t).filter(tr => $("[data-dsw]", tr).checked).map(tr => tr.dataset.ds);
+  const merken = async () => { $("#ds-n-ausw", t).textContent = auswahl().length; await tryApi("PUT", `/api/audits/${aid}/unterschriften/auswahl`, { auswahl: auswahl() }); };
+  $$("[data-dsw]", t).forEach(c => c.onchange = merken);
+  $("#ds-alle", t).onclick = () => { $$("[data-dsw]", t).forEach(c => c.checked = true); merken(); };
+  $("#ds-keine", t).onclick = () => { $$("[data-dsw]", t).forEach(c => c.checked = false); merken(); };
+  $("#ds-neu", t).onclick = () => tabUnterschriften(t);
+  $("#ds-ordner", t).onclick = () => tryApi("POST", `/api/audits/${aid}/unterschriften/ordner-oeffnen`);
+  $$("[data-dsoff]", t).forEach(b => b.onclick = () => tryApi("POST", `/api/audits/${aid}/unterschriften/oeffnen`, { datei: b.closest("tr").dataset.ds, pdf: b.dataset.dsoff === "1" }));
+  // Fortschritt im Reiter (Hintergrundaufgabe läuft weiter, auch wenn der Reiter verlassen wird)
+  const fbox = $("#ds-fortschritt", t);
+  const zeigeFortschritt = async () => {
+    if (!document.body.contains(fbox)) return;
+    const j = Object.values(JOBS.bekannt).find(x => x.schluessel === schl && x.status === "laeuft");
+    if (!j) { fbox.innerHTML = ""; return; }
+    let l; try { l = await api("GET", "/api/jobs"); } catch (e) { l = []; }
+    const x = l.find(y => y.id === j.id) || j;
+    fbox.innerHTML = `<div class="card klein"><b>PDFs werden erzeugt …</b> <span class="muted">${esc(x.fortschritt || "")}</span>
+      <div class="fortschritt"><div style="width:${Math.round(100 * (x.anteil || 0))}%"></div></div></div>`;
+    setTimeout(zeigeFortschritt, 1000);
+  };
+  zeigeFortschritt();
+  const frage = (v, rest) => new Promise(res => {
+    const dlg = $("#modal"), form = $("#modal-form");
+    form.innerHTML = `<h2 style="margin-top:0">PDF bereits vorhanden: ${esc(v.pdf)}</h2>
+      <p class="muted klein">${esc(v.datei)}${v.signatur ? " – enthält ein Signaturfeld (Gültigkeit nicht geprüft)" : ""}</p>
+      <p>Für dieses Dokument existiert bereits eine PDF-Datei. Diese kann bereits digitale Unterschriften enthalten. Bei einer erneuten Erstellung gehen vorhandene Unterschriften verloren. Möchten Sie die Datei wirklich ersetzen?</p>
+      ${rest ? `<label class="row klein" style="gap:6px"><input type="checkbox" id="ds-fuer-alle"> für die übrigen ${rest} vorhandenen PDF(s) genauso entscheiden</label>` : ""}
+      <p class="muted klein">Beim Ersetzen wird die bisherige Datei vorher unter .auditmanager/sicherungen gesichert.</p>
+      <div class="row" style="gap:8px"><span class="spacer"></span><button value="abbrechen" class="ghost">Abbrechen</button>
+        <button value="neu" class="sekundaer">PDF neu erzeugen</button><button value="behalten" autofocus>Vorhandene Datei beibehalten</button></div>`;
+    dlg.returnValue = "";
+    dlg.onclose = () => res({ wahl: dlg.returnValue || "abbrechen", alle: !!(form.querySelector("#ds-fuer-alle") || {}).checked });
+    dlg.showModal();
+  });
+  $("#ds-erzeugen", t).onclick = async () => {
+    const aw = auswahl();
+    if (!aw.length) return toast("Bitte zuerst Dokumente auswählen.", true);
+    if (jobLaeuft(schl)) return toast("Die PDFs werden bereits erzeugt.");
+    const p = await tryApi("POST", `/api/audits/${aid}/unterschriften/pruefen`, { auswahl: aw });
+    if (!p) return;
+    const ersetzen = [];
+    for (let i = 0; i < p.vorhanden.length; i++) {
+      const f = await frage(p.vorhanden[i], p.vorhanden.length - i - 1);
+      if (f.wahl === "abbrechen") return toast("Abgebrochen – nichts erzeugt.");
+      const neu = f.wahl === "neu";
+      if (neu) ersetzen.push(p.vorhanden[i].datei);
+      if (f.alle) { if (neu) p.vorhanden.slice(i + 1).forEach(x => ersetzen.push(x.datei)); break; }
+    }
+    const b = $("#ds-erzeugen", t); b.disabled = true;
+    const lauf = apiJob("POST", `/api/audits/${aid}/unterschriften/erzeugen`, { auswahl: aw, ersetzen }, "PDFs für digitale Unterschriften", schl);
+    setTimeout(zeigeFortschritt, 300);
+    try {
+      const r = await lauf;
+      const neu = r.erzeugt.length + r.kopiert.length;
+      toast(`PDFs: ${neu} neu${r.ersetzt.length ? `, ${r.ersetzt.length} ersetzt` : ""}${r.beibehalten.length ? `, ${r.beibehalten.length} vorhandene beibehalten` : ""}${r.fehler.length ? `, ${r.fehler.length} Fehler: ${r.fehler.map(f => kurzName(f.datei)).join(", ")}` : ""}.`, !!r.fehler.length, 9000);
+    } catch (e) { toast(e.message, true, 9000); }
+    if (S.audit && S.audit.id === aid && S.tab === "unterschriften") tabUnterschriften($("#tab"));
+  };
+}
+
 async function workflowStarten(aid, modus, knopf, box) {
   let r;
   knopf.disabled = true;
@@ -1440,9 +1531,12 @@ async function workflowStarten(aid, modus, knopf, box) {
     box.innerHTML = `<div class="card klein"><div class="row"><b>${s.fertig ? "Workflow-Doku fertig" : "Erzeuge PDFs …"}</b>
         <span class="muted">${s.erledigt} von ${s.gesamt}${s.aktuell ? " – " + esc(kurzName(s.aktuell)) : ""}</span></div>
       <div class="fortschritt"><div style="width:${pz}%"></div></div>
-      ${s.fertig ? `<div>Ordner: <b>${esc(s.ordner)}</b> im Auditordner – ${s.ergebnisse.length} PDF(s) erzeugt.</div>` : ""}
+      ${s.fertig ? `<div><b>${s.fehler.length ? "Workflowdokumentation mit Fehlern erstellt" : "Workflowdokumentation erfolgreich erstellt"}</b> – Ordner <b>${esc(s.ordner)}</b> im Auditordner
+        <ul style="margin:4px 0"><li>${s.gesamt} Dokumente insgesamt</li><li>${s.uebernommen || 0} vorhandene PDF-Dateien übernommen</li>
+          <li>${s.neu ?? s.ergebnisse.length} PDF-Dateien neu erzeugt</li><li>${s.fehler.length} Fehler</li></ul></div>` : ""}
+      ${(s.warnungen || []).length ? `<div class="hinweis warn"><b>Hinweis:</b><ul>${s.warnungen.map(w => `<li>${esc(kurzName(w.datei))}: ${esc(w.text)} (${esc(w.pdf)})</li>`).join("")}</ul></div>` : ""}
       ${s.fehler.length ? `<div class="hinweis err"><b>Nicht erzeugt:</b><ul>${s.fehler.map(f => `<li>${esc(kurzName(f.datei))}: ${esc(f.fehler)}</li>`).join("")}</ul></div>` : ""}</div>`;
-    if (s.fertig) { knopf.disabled = false; knopf.textContent = alt; toast(`Workflow-Doku: ${s.ergebnisse.length} PDF(s) in „${s.ordner}“.`, !!s.fehler.length, 7000); }
+    if (s.fertig) { knopf.disabled = false; knopf.textContent = alt; toast(`Workflow-Doku: ${s.uebernommen || 0} übernommen, ${s.neu ?? s.ergebnisse.length} neu erzeugt, ${s.fehler.length} Fehler.`, !!s.fehler.length, 8000); }
     else setTimeout(tick, 1500);
   };
   tick();
