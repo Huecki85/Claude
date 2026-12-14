@@ -574,6 +574,23 @@ def post_screenshot_aufnehmen(h, body, q, aid):
     return screenshots.aufnehmen(aid, str(body.get("session") or ""))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/screenshots-benennen")
+def post_screenshots_benennen(h, body, q, aid):
+    """Mit id: diesen Screenshot jetzt benennen (auch wenn er schon einen Namen hat). Ohne: alle unbenannten im Hintergrund."""
+    if body.get("id"):
+        try:
+            return eigennotizen.screenshot_benennen(aid, int(body["id"]))
+        except ki.KiFehler as e:
+            raise audits.Fehler(str(e))
+    return {"gestartet": eigennotizen.benennen_im_hintergrund(aid)}
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/eigene/benennung")
+def get_benennung(h, body, q, aid):
+    audits.get_audit(aid)
+    return eigennotizen.benennung_status(aid)
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/aktiv")
 def post_aktiv(h, body, q, aid):
     return screenshots.aktiv_melden(aid, str(body.get("session") or ""))

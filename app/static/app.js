@@ -200,7 +200,8 @@ async function renderPrompts() {
   const gruppen = [
     ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt.", false]]],
     ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`, true])],
-    ["Notizen", [["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
+    ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
+      ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
@@ -225,6 +226,7 @@ async function renderPrompts() {
     <div class="klein" style="margin-top:4px">Claude: ${KI ? `<span class="badge ${KI.claude.bereit ? "ok" : "info"}">${KI.claude.bereit ? "bereit – " + esc(KI.claude.weg === "api" ? "Anthropic-API (Schlüssel)" : "über dein Claude-Abo") : esc(KI.claude.text)}</span>` : "–"}</div>
     <div class="row" style="margin-top:10px;gap:16px;align-items:flex-end">
       <label style="flex:1">Lokales Modell (Ollama)<input id="ki-mod" value="${esc((k.stand >= 2 && k.ollama_modell) || "gemma4:26b")}" list="ki-modelle" placeholder="gemma4:26b"></label>
+      <label style="flex:1" title="Für das Benennen von Screenshots. Leer: das lokale Modell, falls es Bilder versteht, sonst ein installiertes Bildmodell.">Bildmodell (Screenshots)<input id="ki-bildmod" value="${esc(k.ollama_bildmodell || "")}" list="ki-modelle" placeholder="automatisch"></label>
       <label style="flex:1">Claude nutzen über
         <select id="ki-weg"><option value="abo" ${k.claude_weg !== "api" ? "selected" : ""}>mein Claude-Abo (Claude Code, keine Zusatzkosten)</option>
           <option value="api" ${k.claude_weg === "api" ? "selected" : ""}>API-Schlüssel (separat abgerechnet)</option></select></label>
@@ -267,7 +269,7 @@ async function renderPrompts() {
   $("#ki-neu-pruefen").onclick = async () => { await tryApi("PUT", "/api/ki", { neu_pruefen: true }); renderPrompts(); };
   $("#ki-speichern").onclick = async () => {
     const cc = await api("GET", "/api/config");
-    await tryApi("PUT", "/api/config", { ki: { ...(cc.ki || {}), anbieter: "ollama", ollama_modell: $("#ki-mod").value.trim() || "gemma4:26b", stand: 2, claude_weg: $("#ki-weg").value } });
+    await tryApi("PUT", "/api/config", { ki: { ...(cc.ki || {}), anbieter: "ollama", ollama_modell: $("#ki-mod").value.trim() || "gemma4:26b", ollama_bildmodell: $("#ki-bildmod").value.trim(), stand: 2, claude_weg: $("#ki-weg").value } });
     await tryApi("PUT", "/api/ki", { neu_pruefen: true });
     if ($("#ki-key").value.trim()) await tryApi("PUT", "/api/ki", { schluessel: $("#ki-key").value.trim() });
     toast("Gespeichert."); renderPrompts();
@@ -1308,7 +1310,7 @@ function ablageEinrichten(zone, onFiles) {
   zone.ondrop = e => { e.preventDefault(); tiefe = 0; zone.classList.toggle("aktiv", false); if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]); };
 }
 
-let _mnPaste = null;
+let _mnPaste = null, _mnBenennTimer = null;
 async function tabMeineNotizen(t) {
   const a = S.audit;
   let D;
@@ -1317,6 +1319,7 @@ async function tabMeineNotizen(t) {
   const meinKz = ich ? ich.kuerzel : "";
   if (S.mnNurMeine === undefined) S.mnNurMeine = false;
   const sessions = D.sessions;
+  const laeuft = (D.benennung && D.benennung.laeuft) || 0;
   if (!S.mnSession || !sessions.some(s => s.id === S.mnSession)) {
     S.mnSession = (sessions.find(s => s.id !== "allgemein" && (!meinKz || s.kuerzel.includes(meinKz))) || sessions[0]).id;
   }
@@ -1382,6 +1385,7 @@ async function tabMeineNotizen(t) {
       </section>
       <aside class="card mn-bildleiste" id="mn-bildleiste">
         <div class="row"><h3 style="margin:0">Screenshots</h3><span class="spacer"></span><span class="badge info">${D.dateien.filter(d => d.art === "screenshot").length}</span></div>
+        ${laeuft ? `<div class="muted klein" style="margin-top:4px">✨ KI benennt ${laeuft} Screenshot(s) …</div>` : ""}
         <button type="button" id="mn-sc-aufnehmen" style="width:100%;margin-top:6px" title="Bereich auswählen wie mit ⌘⇧4 (Esc bricht ab). Das Bild landet direkt hier und im Auditordner unter „Screenshots“, nicht auf dem Schreibtisch.">📷 Screenshot aufnehmen</button>
         <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
           <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – zu ${esc(cur.id === "allgemein" ? "„allgemein“" : "Session " + cur.nr)}</span></div>
@@ -1389,7 +1393,8 @@ async function tabMeineNotizen(t) {
           <a href="#" class="mn-bkopf" data-sess="${esc(s.id)}">${esc(s.id === "allgemein" ? "Nicht zugeordnet" : `${s.nr} ${s.thema || ""}`)}</a>
           ${dateienVon(s.id, "screenshot").map(d => `<figure data-datei="${d._id}">
             <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
-            <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="Thema">
+            <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="${laeuft ? "KI vergibt Namen …" : "Thema"}" title="${d.thema_ki ? "Name von der KI – überschreiben, wenn er nicht passt" : "Thema / Name"}">
+              ${D.ki_benennen !== "aus" ? `<button type="button" class="klein ghost" data-dki="${d._id}" title="Namen von der KI vergeben lassen (${D.ki_benennen === "claude" ? "Claude" : "lokale KI"})">✨</button>` : ""}
               <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button>
               <select data-dk="session" title="Session${d.session_manuell ? " (von dir gewählt)" : " (automatisch)"}">${sessOptions(d.session)}</select></figcaption></figure>`).join("")}</div>`).join("")
           || `<p class="muted klein">Noch keine Screenshots.</p>`}
@@ -1413,6 +1418,26 @@ async function tabMeineNotizen(t) {
     </div>`;
 
   const neu = () => tabMeineNotizen(t);
+  if (D.benennung && D.benennung.fehler) toast("Screenshot nicht benannt: " + D.benennung.fehler, true, 8000);
+  clearTimeout(_mnBenennTimer);
+  if (laeuft) {   // Hintergrund-Benennung: Namen nachladen, sobald fertig (laufende Eingaben werden nicht unterbrochen)
+    const pruefe = async () => {
+      if (S.tab !== "meinenotizen" || !$("#mn-bildleiste")) return;
+      const st = await api("GET", `/api/audits/${a.id}/eigene/benennung`).catch(() => null);
+      if (!st) return;
+      if (st.fehler) toast("Screenshot nicht benannt: " + st.fehler, true, 8000);
+      const aktiv = document.activeElement;
+      const tippt = aktiv && aktiv.closest && aktiv.closest(".mn-layout") && /INPUT|TEXTAREA/.test(aktiv.tagName);
+      if (!st.laeuft && !tippt) neu();
+      else _mnBenennTimer = setTimeout(pruefe, 2500);
+    };
+    _mnBenennTimer = setTimeout(pruefe, 2500);
+  }
+  $$("[data-dki]", t).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = "…";
+    try { const r = await api("POST", `/api/audits/${a.id}/eigene/screenshots-benennen`, { id: b.dataset.dki }); toast(`Benannt: ${r.name}`); neu(); planSync(); }
+    catch (e) { toast(e.message, true, 8000); b.disabled = false; b.textContent = "✨"; }
+  });
   $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); aktivMelden(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };

@@ -265,7 +265,7 @@ table.plan td.loeschen { padding: 2px 0; width: 22px; } table.plan td.loeschen b
 .mn-bgruppe.aktiv .mn-bkopf{color:#2a5bd7}
 .mn-bgruppe figure{margin:0 0 8px;border:1px solid #ddd;border-radius:6px;padding:4px;background:#fafafa}
 .mn-bgruppe img{width:100%;max-height:160px;object-fit:contain;background:#fff;display:block}
-.mn-bgruppe figcaption{display:grid;grid-template-columns:1fr auto;gap:3px;margin-top:3px}
+.mn-bgruppe figcaption{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:3px;margin-top:3px}
 .mn-bgruppe figcaption input{font-size:12px;padding:2px 4px}
 .mn-bgruppe figcaption select{grid-column:1/-1;font-size:11px;width:100%}
 .mn-sessions ul{list-style:none;margin:6px 0 0;padding:0;max-height:75vh;overflow:auto}
@@ -389,3 +389,4 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .nb-felder .nb-feld{display:grid;grid-template-columns:200px 1fr;gap:8px;align-items:center;margin-top:4px}
 .nb-felder .nb-std-wahl{display:flex;gap:6px;align-items:center;font-weight:600;margin:0}
 .nb-felder.vorgeschlagen{background:#eef6ee;transition:background .3s}
+.mn-bgruppe figcaption button{padding:2px 6px}

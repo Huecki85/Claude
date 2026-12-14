@@ -11,6 +11,7 @@ import difflib
 import io
 import re
 import shutil
+import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -117,7 +118,8 @@ def uebersicht(audit_id: str) -> dict:
     c = config.load()
     return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
             "einstufungen": bericht.einstufungen(sd), "ki": ki.status("notizen_transkript"),
-            "ki_schluessel": ki.schluessel_vorhanden(),
+            "ki_schluessel": ki.schluessel_vorhanden(), "benennung": benennung_status(audit_id),
+            "ki_benennen": ki.wahl("screenshot_benennen"),
             "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
 
 
@@ -169,7 +171,73 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
         neu.append(_neu(audit_id, "eigendatei", d))
     if art == "screenshot" and neu:
         _auditkopien(audit_id)
+        benennen_im_hintergrund(audit_id, neu)
     return {"neu": neu, "abgelehnt": abgelehnt}
+
+
+# ------------------------------------------------------------------ Screenshots per KI benennen (Ben, 14.12.2026)
+
+_benennung_laeuft: dict = {}   # audit_id -> Anzahl offener Screenshots
+_benennung_lock = threading.Lock()
+
+
+def _benennbar(d: dict) -> bool:
+    return d.get("art") == "screenshot" and not str(d.get("thema") or "").strip() and not d.get("thema_manuell")
+
+
+def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) -> dict:
+    """Bild an die KI (Einsatzfall screenshot_benennen, Voreinstellung lokal) → Thema = sprechender Name.
+    Die Kopie im Auditordner („Screenshots/JJJJ_MM_TT_Name“) wird umbenannt."""
+    d = _eintrag(audit_id, iid, "eigendatei")
+    if d.get("art") != "screenshot":
+        raise audits.Fehler("Nur Screenshots können benannt werden.")
+    if nur_wenn_leer and not _benennbar(d):
+        return {"name": d.get("thema") or "", "uebersprungen": True}
+    pfad, _ = datei_pfad(audit_id, iid)
+    a = audits.get_audit(audit_id)
+    s = next((x for x in sessions(audit_id, a["stammdaten"]) if x["id"] == d.get("session")), None)
+    name = ki.screenshot_name(pfad, f"{s['nr']} {s.get('thema') or ''}".strip() if s and s["id"] != ALLGEMEIN else "")
+    d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen: Ben kann inzwischen selbst ein Thema eingetragen haben
+    if nur_wenn_leer and not _benennbar(d):
+        return {"name": d.get("thema") or "", "uebersprungen": True}
+    d["thema"], d["thema_ki"], d["thema_manuell"] = name, True, False
+    _speichern(audit_id, iid, _ohne_id(d))
+    _auditkopien(audit_id)
+    return {"name": name}
+
+
+def benennen_im_hintergrund(audit_id: str, ids: list | None = None) -> int:
+    """Neue bzw. noch unbenannte Screenshots im Hintergrund benennen (nur ohne eigenes Thema)."""
+    if ki.wahl("screenshot_benennen") == "aus":
+        return 0
+    if ids is None:
+        ids = [d["_id"] for d in _items(audit_id, "eigendatei") if _benennbar(d)]
+    if not ids:
+        return 0
+    with _benennung_lock:
+        _benennung_laeuft[audit_id] = _benennung_laeuft.get(audit_id, 0) + len(ids)
+
+    def lauf():
+        for iid in ids:
+            try:
+                screenshot_benennen(audit_id, iid, nur_wenn_leer=True)
+            except Exception as e:  # z. B. Ollama aus: Screenshot bleibt ohne Namen, Ben kann es per ✨ erneut versuchen
+                print(f"Screenshot {iid} nicht benannt: {e}")
+                with _benennung_lock:
+                    _benennung_fehler[audit_id] = str(e)
+            finally:
+                with _benennung_lock:
+                    _benennung_laeuft[audit_id] = max(0, _benennung_laeuft.get(audit_id, 1) - 1)
+    threading.Thread(target=lauf, daemon=True).start()
+    return len(ids)
+
+
+_benennung_fehler: dict = {}
+
+
+def benennung_status(audit_id: str) -> dict:
+    with _benennung_lock:
+        return {"laeuft": _benennung_laeuft.get(audit_id, 0), "fehler": _benennung_fehler.pop(audit_id, "")}
 
 
 def _auditkopien(audit_id: str) -> None:
@@ -279,6 +347,8 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     for k in ("thema", "session"):
         if k in daten:
             d[k] = str(daten[k] or "")
+    if "thema" in daten:
+        d["thema_manuell"], d["thema_ki"] = bool(d["thema"].strip()), False   # eigener Name: KI benennt nicht mehr um
     if "session" in daten:
         d["session_manuell"] = True   # von Hand zugeordnet: „Alle auswerten“ ändert das nicht mehr
         if d["session"] == ALLGEMEIN:
@@ -538,10 +608,13 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
     nr = len(_items(audit_id, "feststellung")) + 1
     nachweis = _nachweis(audit_id, v, s)
     nb = v.get("normbezug") or ""
+    if not nb.strip():  # ohne Normbezug: lokaler Stichwortkatalog schlägt ihn vor (im Dialog änderbar)
+        from . import normkatalog
+        nb = normkatalog.vorschlag(v.get("sachverhalt") or "", bericht._standards(a["stammdaten"]))["normbezug"]
     treffer = sorted((nb.find(x), x) for x in planung.standards(a["stammdaten"]) if x and x in nb)
     std = treffer[0][1] if treffer else ""
     daten = {"nr": str(nr), "einstufung": _einstufung(v.get("einstufung"), bericht.einstufungen(a["stammdaten"])),
-             "standard": std, "kriterium": v.get("normbezug") or "", "bereich": (s or {}).get("thema") or "",
+             "standard": std, "kriterium": nb, "bereich": (s or {}).get("thema") or "",
              "sachverhalt": ki.ohne_transkript(v.get("sachverhalt") or ""), "nachweis": nachweis, "aus_vorschlag": iid}
     res = post_item(h, {"art": "feststellung", "daten": daten}, {}, audit_id)
     v["status"], v["feststellung_id"] = "validiert", res.get("id")

@@ -333,7 +333,7 @@ class Ablauf(unittest.TestCase):
             "nr": "1", "einstufung": "Verbesserungspotenzial (VP)", "kriterium": "7.1.5", "bereich": "Messmittel",
             "sachverhalt": "Prüfmittel zentral führen"}}, {}, aid)
         self.assertTrue(any(d["datei"] == rep.name for d in r["auswirkung"]["dokumente"]))
-        self.assertEqual(tab(rep, "VP"), [["Prüfmittel zentral führen", "Messmittel", "7.1.5"]])
+        self.assertEqual(tab(rep, "VP"), [["Prüfmittel zentral führen", "Messmittel", "ISO 9001:2015 7.1.5"]])
         self.assertEqual(werte(rep, ["result_14_1"])["result_14_1"], "2")
         self.assertTrue(list((docpath(aid, ".auditmanager") / "sicherungen").rglob(rep.name)))
         # Zwei NCs -> NC1 und NC2, Ergebnis 8.5 = 3, Zählung
@@ -1841,7 +1841,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertIn("Session 1.1", f["nachweis"])
         self.assertIn("Organigramm 2026", f["nachweis"])
         self.assertNotIn("Transkript", f["sachverhalt"])
-        self.assertIn(["Die Berichtslinien sind schwer erkennbar.", "Führungs- und Steuerungsprozess", "ISO 27001 5.3"],
+        self.assertIn(["Die Berichtslinien sind schwer erkennbar.", "Führungs- und Steuerungsprozess", "ISO 27001:2022 5.3"],
                       bericht.tabellen_zeilen(aid)["Anm"])
         # alte, schon übernommene Feststellung mit Zitat wird bereinigt
         d = {k: v for k, v in f.items() if not k.startswith("_")}
@@ -1853,6 +1853,78 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertNotIn("durchfinden", f2["nachweis"])
         self.assertEqual(eigennotizen.spuren_bereinigen(aid), 0)
         self.assertEqual(ki.ohne_transkript("Sprecher 1: Laut Transkript (00:12:01) gilt 12:30 Uhr."), "Gilt 12:30 Uhr.")
+
+    def test_54_normspalte_mit_ausgabe_und_screenshot_benennen(self):
+        import base64, io, json as _json, threading, time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from PIL import Image
+        from app import eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Stand1": "2022", "Standard2": "ISO 9001", "Stand2": "",
+                "Auditart2": "1. Überwachungsaudit", "Auditleiter": "Benjamin Hücker"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual(bericht.standard_mit_ausgabe(sd, 1), "ISO 27001:2022")
+        self.assertEqual(bericht.standard_mit_ausgabe(sd, 2), "ISO 9001:2015")
+        self.assertEqual(bericht.normtext({"kriterium": "ISO 27001 A.5.19; ISO 9001 8.4"}, sd), "ISO 27001:2022 A.5.19\nISO 9001:2015 8.4")
+        self.assertEqual(bericht.normtext({"standard": "ISO 27001", "kriterium": ""}, sd), "ISO 27001:2022")
+        self.assertEqual(bericht.normtext({"standard": "ISO 27001", "kriterium": "5.3"}, sd), "ISO 27001:2022 5.3")
+        self.assertEqual(bericht.normtext({"kriterium": "ISO 27001"}, sd), "ISO 27001:2022")
+        # Screenshot benennen: lokales Bildmodell über (gefälschtes) Ollama
+        anfragen = []
+
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _antwort(self, d):
+                b = _json.dumps(d).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+            def do_GET(self):
+                self._antwort({"models": [{"name": "gemma4:26b"}, {"name": "nomic-embed-text"}]})
+
+            def do_POST(self):
+                body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+                if self.path == "/api/show":
+                    return self._antwort({"capabilities": ["completion", "vision"] if body["model"] == "gemma4:26b" else ["embedding"]})
+                anfragen.append(body)
+                self._antwort({"message": {"content": _json.dumps({"name": "Firewall-Regelwerk: Übersicht (00:12:01)"})}})
+
+        srv = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = config.load()
+            config.save({"ki": {**(c.get("ki") or {}), "stand": 2, "anbieter": "ollama",
+                                "ollama_url": f"http://127.0.0.1:{srv.server_port}"}})
+            ki._bildmodell_cache.clear()
+            folder = Path(audits.create_audit_folder(aid)["ordner"])
+            buf = io.BytesIO(); Image.new("RGB", (3000, 1500), "blue").save(buf, "PNG")
+            png = base64.b64encode(buf.getvalue()).decode()
+            r = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+            for _ in range(100):
+                if not eigennotizen.benennung_status(aid)["laeuft"]:
+                    break
+                time.sleep(0.05)
+            d = next(x for x in eigennotizen._items(aid, "eigendatei") if x["_id"] == r["neu"][0])
+            self.assertEqual(d["thema"], "Firewall-Regelwerk Übersicht")
+            self.assertTrue(d["thema_ki"])
+            self.assertEqual(anfragen[0]["model"], "gemma4:26b")
+            bild = base64.b64decode(anfragen[0]["messages"][1]["images"][0])
+            self.assertLessEqual(max(Image.open(io.BytesIO(bild)).size), 1568)
+            self.assertTrue(any("Firewall-Regelwerk Übersicht" in p.name for p in (folder / "Screenshots").iterdir()))
+            # eigenes Thema: keine automatische Umbenennung mehr; ✨ benennt auf Wunsch neu
+            eigennotizen.datei_aendern(aid, r["neu"][0], {"thema": "Mein Name"})
+            self.assertEqual(eigennotizen.benennen_im_hintergrund(aid), 0)
+            self.assertEqual(eigennotizen.screenshot_benennen(aid, r["neu"][0])["name"], "Firewall-Regelwerk Übersicht")
+            # Claude-Abo kann keine Bilder: verständlicher Fehler
+            config.save({"ki_auswahl": {"screenshot_benennen": "claude"}})
+            with self.assertRaises(ki.KiFehler):
+                eigennotizen.screenshot_benennen(aid, r["neu"][0])
+            config.save({"ki_auswahl": {"screenshot_benennen": "aus"}})
+            self.assertEqual(eigennotizen.benennen_im_hintergrund(aid, [r["neu"][0]]), 0)
+        finally:
+            srv.shutdown()
 
 
 if __name__ == "__main__":

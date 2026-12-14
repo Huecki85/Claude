@@ -30,7 +30,7 @@ from . import config, db
 
 STANDARD = {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900,
             "claude_modell": "claude-opus-5-5", "claude_effort": "high", "claude_weg": "abo", "claude_abo_modell": "",
-            "claude_cli": ""}
+            "claude_cli": "", "ollama_bildmodell": ""}
 
 
 def einstellungen() -> dict:
@@ -74,7 +74,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -283,18 +283,83 @@ class KiFehler(Exception):
     pass
 
 
-def _ollama(system: str, prompt: str, schema: dict | None = None) -> str:
+_bildmodell_cache: dict = {}
+
+
+def _faehigkeiten(e: dict, modell: str) -> list[str]:
+    body = json.dumps({"model": modell}).encode()
+    req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/show", data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return list(json.loads(r.read() or b"{}").get("capabilities") or [])
+
+
+def _ollama_bildmodell(e: dict) -> str:
+    """Lokales Modell, das Bilder versteht (Ollama-Fähigkeit „vision“): eingestelltes Modell zuerst."""
+    gewuenscht = str(e.get("ollama_bildmodell") or "").strip() or _ollama_modell(e)
+    if _bildmodell_cache.get("fuer") == gewuenscht and time.time() - _bildmodell_cache.get("t", 0) < 300:
+        return _bildmodell_cache["modell"]
+    try:
+        with urllib.request.urlopen(e["ollama_url"].rstrip("/") + "/api/tags", timeout=3) as r:
+            modelle = [m.get("name") for m in json.loads(r.read() or b"{}").get("models", []) if m.get("name")]
+    except Exception as ex:
+        raise KiFehler(f"Ollama nicht erreichbar: {ex}")
+    kandidaten = ([gewuenscht] if gewuenscht in modelle else []) + sorted(
+        (m for m in modelle if m != gewuenscht), key=lambda m: (not re.match(r"gemma|qwen.*vl|llava|llama3\.2-vision|minicpm", m, re.I), m))
+    for m in kandidaten:
+        try:
+            if "vision" in _faehigkeiten(e, m):
+                _bildmodell_cache.update({"fuer": gewuenscht, "modell": m, "t": time.time()})
+                return m
+        except Exception:
+            continue
+    raise KiFehler("Kein lokales Modell installiert, das Bilder versteht – im Terminal z. B.:  ollama pull gemma3:12b")
+
+
+def bild_vorbereiten(pfad) -> tuple[bytes, str]:
+    """Bild für die KI: verkleinert (max. 1568 px) als JPEG; ohne Pillow macOS sips, sonst unverändert (PNG/JPEG)."""
+    pfad = Path(pfad)
+    try:
+        from PIL import Image
+        import io
+        with Image.open(pfad) as im:
+            im = im.convert("RGB")
+            im.thumbnail((1568, 1568))
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=85)
+            return b.getvalue(), "image/jpeg"
+    except Exception:
+        pass
+    if Path("/usr/bin/sips").exists():
+        with tempfile.TemporaryDirectory(prefix="auditmanager-bild-") as tmp:
+            ziel = Path(tmp) / "bild.jpg"
+            r = subprocess.run(["/usr/bin/sips", "-Z", "1568", "-s", "format", "jpeg", str(pfad), "--out", str(ziel)],
+                               capture_output=True, timeout=60)
+            if r.returncode == 0 and ziel.is_file():
+                return ziel.read_bytes(), "image/jpeg"
+    ext = pfad.suffix.lower()
+    if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
+        return pfad.read_bytes(), {"png": "image/png", "gif": "image/gif", "webp": "image/webp"}.get(ext[1:], "image/jpeg")
+    raise KiFehler(f"Bildformat {ext} kann ohne Umwandlung nicht an die KI gegeben werden.")
+
+
+def _ollama(system: str, prompt: str, schema: dict | None = None, bilder: list | None = None) -> str:
+    import base64
     e = einstellungen()
     # Kontextlänge nach Umfang (ca. 3 Zeichen je Token), mindestens 32k
     ctx = 32768 if len(prompt) < 80000 else 65536 if len(prompt) < 180000 else 131072
-    body = json.dumps({"model": _ollama_modell(e), "stream": False, "format": schema or "json",
+    user = {"role": "user", "content": prompt}
+    if bilder:
+        user["images"] = [base64.b64encode(b).decode() for b, _ in bilder]
+    body = json.dumps({"model": _ollama_bildmodell(e) if bilder else _ollama_modell(e), "stream": False, "format": schema or "json",
                        "options": {"temperature": 0.2 if not schema else 0, "num_ctx": ctx},
-                       "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}).encode()
+                       "messages": [{"role": "system", "content": system}, user]}).encode()
     req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=int(e["zeitlimit"])) as r:
             return json.loads(r.read())["message"]["content"]
+    except urllib.error.HTTPError as ex:
+        raise KiFehler(f"Ollama: {ex.read().decode(errors='replace')[:300] or ex}")
     except urllib.error.URLError as ex:
         raise KiFehler(f"Ollama nicht erreichbar: {ex}")
 
@@ -309,7 +374,7 @@ def _json(text: str) -> dict:
         raise KiFehler("Die KI-Antwort war kein gültiges JSON.")
 
 
-def _claude(system: str, prompt: str, schema: dict | None) -> str:
+def _claude(system: str, prompt: str, schema: dict | None, bilder: list | None = None) -> str:
     anthropic = _sdk()
     if anthropic is None:
         raise KiFehler("Das Paket „anthropic“ ist nicht installiert.")
@@ -325,7 +390,7 @@ def _claude(system: str, prompt: str, schema: dict | None) -> str:
             model=e["claude_modell"], max_tokens=64000, system=system,
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
             output_config=output_config,
-            messages=[{"role": "user", "content": prompt}],
+            messages=[{"role": "user", "content": _inhalt(prompt, bilder)}],
         ) as stream:
             r = stream.get_final_message()
     except anthropic.AuthenticationError:
@@ -345,14 +410,26 @@ def _claude(system: str, prompt: str, schema: dict | None) -> str:
     return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
 
 
-def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None) -> dict:
+def _inhalt(prompt: str, bilder: list | None):
+    if not bilder:
+        return prompt
+    import base64
+    return [{"type": "image", "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(b).decode()}}
+            for b, mt in bilder] + [{"type": "text", "text": prompt}]
+
+
+def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None, bilder: list | None = None) -> dict:
+    """bilder: [(Bytes, Medientyp)] – z. B. ein Screenshot (bild_vorbereiten)."""
     w = wahl(zweck) if zweck else "lokal"
     if w == "claude":
         if einstellungen().get("claude_weg") != "api":
+            if bilder:
+                raise KiFehler("Bilder kann die App nicht über das Claude-Abo senden – für diesen Einsatzfall auf der Seite "
+                               "„Prompts“ die lokale KI wählen (oder Claude mit API-Schlüssel).")
             return _json(_claude_abo(system, prompt, schema))
-        return _json(_claude(system, prompt, schema))
+        return _json(_claude(system, prompt, schema, bilder))
     if w == "lokal":
-        return _json(_ollama(system, prompt, schema))
+        return _json(_ollama(system, prompt, schema, bilder))
     raise KiFehler("Für diesen Einsatzfall ist keine KI gewählt (Seite „Prompts“).")
 
 
@@ -439,6 +516,24 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
     if not out:
         raise KiFehler("Die KI hat keinen Text geliefert.")
     return out
+
+
+SCHEMA_NAME = _obj({"name": _S})
+_UNERLAUBT = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+
+
+def screenshot_name(pfad, kontext: str = "") -> str:
+    """Sprechender Name für einen Screenshot (Einsatzfall screenshot_benennen, Voreinstellung lokal)."""
+    anweisung = prompt("screenshot_benennen") or ("Sieh dir den Screenshot an und gib ihm einen kurzen, sprechenden Namen "
+                                                  "(3–6 Wörter, Deutsch), der sagt, was zu sehen ist.")
+    p = (f"{anweisung}\n\n" + (f"KONTEXT (Audit-Session): {kontext}\n\n" if kontext else "")
+         + 'Nur der Name, ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "..."}')
+    r = frage(system(), p, "screenshot_benennen", SCHEMA_NAME, [bild_vorbereiten(pfad)])
+    name = _UNERLAUBT.sub(" ", ohne_transkript(str((r or {}).get("name") or ""))).strip(" .-_")
+    name = re.sub(r"\s+", " ", name)[:60].strip()
+    if not name:
+        raise KiFehler("Die KI hat keinen Namen geliefert.")
+    return name
 
 
 def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:

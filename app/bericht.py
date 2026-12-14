@@ -101,12 +101,48 @@ def kapitel_kandidaten(text) -> list[str]:
     return [f"{a}.{b}", f"{a}"]  # Hauptkapitel, falls die Tabelle es zusammenfasst (z. B. „10“)
 
 
-def normtext(x: dict) -> str:
-    """Standard + Kriterium für Bericht/NK-Formular; enthält der Normbezug die Standards schon, nur diesen."""
+def standard_mit_ausgabe(sd: dict, i: int) -> str:
+    """„ISO 27001:2022“ – Standard mit Ausgabestand (Feld Stand, sonst Vorschlag aus standard_ausgaben)."""
+    v = str(sd.get(f"Standard{i}") or "").strip()
+    stand = str(sd.get(f"Stand{i}") or "").strip().lstrip(":").strip()
+    if _norm(v) == "sonstiges":
+        return re.sub(r"\s*:\s*", ":", stand) if stand else v
+    if not stand:
+        ausg = {k: x for k, x in config.load().get("standard_ausgaben", {}).items() if not k.startswith("_")}
+        stand = ausg.get(v, "")
+    if not stand or re.search(r":\s*\d{4}\s*$", v):
+        return v
+    if _norm(normkatalog._kurzname(stand)) == _norm(v):  # Stand enthält schon den Namen
+        return re.sub(r"\s*:\s*", ":", stand)
+    return f"{v}:{stand.split(':')[-1].strip()}"
+
+
+def normtext(x: dict, sd: dict | None = None) -> str:
+    """Spalte „Norm: Forderung“ / Anforderungen: je betroffenem Standard „ISO 27001:2022 5.3“ (eine Zeile je Standard).
+    Ohne Stammdaten wie bisher Standard + Kriterium."""
     k = str(x.get("kriterium") or "").strip()
-    if re.match(r"\s*(DIN|EN|ISO|IEC|IT-?SiKat|VDA|IATF|SCC|AZAV)", k, re.I):
-        return k
-    return " ".join(filter(None, [x.get("standard"), k]))
+    if sd is None:
+        if re.match(r"\s*(DIN|EN|ISO|IEC|IT-?SiKat|VDA|IATF|SCC|AZAV)", k, re.I):
+            return k
+        return " ".join(filter(None, [x.get("standard"), k]))
+    st = _standards(sd)
+    if not st:
+        return " ".join(filter(None, [x.get("standard"), k]))
+    teile = normkatalog.normbezug_teile(k, st)
+    zeilen = []
+    for i in sorted(teile):
+        rest = teile[i].strip()
+        if _norm(normkatalog._kurzname(rest)) == _norm(normkatalog._kurzname(st[i])):
+            rest = ""  # nur der Standard genannt
+        zeilen.append(" ".join(filter(None, [standard_mit_ausgabe(sd, i), rest])))
+    if zeilen:
+        return "\n".join(zeilen)
+    i = next((j for j, v in st.items() if x.get("standard") and _norm(v) == _norm(x["standard"])), None)
+    if i is None:
+        if not k and not x.get("standard"):
+            return ""
+        i = min(st)
+    return " ".join(filter(None, [standard_mit_ausgabe(sd, i), k]))
 
 
 def kapitel_aus(text) -> str | None:
@@ -214,7 +250,8 @@ def nk_werte(audit_id: str, rel_path: str) -> dict[str, str] | None:
     ms = _items(audit_id, "massnahme")
     frist = next((m.get("frist") for m in ms if str(m.get("feststellung")) == str(x["_id"]) and m.get("frist")), "")
     total = len([f for f in fs if f.get("nk_datei")])
-    norm = normtext(x)
+    from . import audits
+    norm = normtext(x, audits.get_audit(audit_id)["stammdaten"])
     return {"Einstufung": NK_EINSTUFUNG[0] if is_nc_a(x) else NK_EINSTUFUNG[1],
             "Sachverhalt": ki.ohne_transkript(x.get("sachverhalt", "")), "NCBereich": x.get("bereich", ""),
             "Anforderungen": norm, "ObjNachweise": ki.ohne_transkript(x.get("nachweis", "")),
@@ -263,7 +300,8 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
     c = config.load()
     fs = _items(audit_id, "feststellung")
     out = {}
-    from . import ki
+    from . import ki, audits
+    sd = audits.get_audit(audit_id)["stammdaten"]
     for key, einst in c.get("bericht_tabellen", {}).items():
         muster = [_norm(e) for e in (einst if isinstance(einst, list) else [einst])]
         if key == "Anm" and _norm("Anmerkung") not in muster:
@@ -271,7 +309,7 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
         rows = []
         for x in fs:
             if any(_norm(x.get("einstufung")).startswith(m) for m in muster):
-                norm = normtext(x)
+                norm = normtext(x, sd)
                 rows.append([ki.ohne_transkript(str(x.get("sachverhalt") or "").strip()), str(x.get("bereich") or "").strip(), norm.strip()])
         out[key] = rows
     return out
