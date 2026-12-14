@@ -1382,6 +1382,7 @@ async function tabMeineNotizen(t) {
       </section>
       <aside class="card mn-bildleiste" id="mn-bildleiste">
         <div class="row"><h3 style="margin:0">Screenshots</h3><span class="spacer"></span><span class="badge info">${D.dateien.filter(d => d.art === "screenshot").length}</span></div>
+        <button type="button" id="mn-sc-aufnehmen" style="width:100%;margin-top:6px" title="Bereich auswählen wie mit ⌘⇧4 (Esc bricht ab). Das Bild landet direkt hier und im Auditordner unter „Screenshots“, nicht auf dem Schreibtisch.">📷 Screenshot aufnehmen</button>
         <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
           <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – zu ${esc(cur.id === "allgemein" ? "„allgemein“" : "Session " + cur.nr)}</span></div>
         ${sessions.filter(s => dateienVon(s.id, "screenshot").length).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
@@ -1442,6 +1443,14 @@ async function tabMeineNotizen(t) {
     neu();
   };
   ablageEinrichten($("#mn-sc-zone"), f => ablegen("screenshot", f));
+  $("#mn-sc-aufnehmen").onclick = async () => {
+    const b = $("#mn-sc-aufnehmen"); b.disabled = true; b.textContent = "Bereich auswählen … (Esc = abbrechen)";
+    try {
+      const r = await api("POST", `/api/audits/${a.id}/eigene/screenshot-aufnehmen`, { session: cur.id });
+      if (r.abgebrochen) toast(r.hinweis, false, 9000); else { toast("Screenshot abgelegt."); neu(); planSync(); return; }
+    } catch (e) { toast(e.message, true, 8000); }
+    b.disabled = false; b.textContent = "📷 Screenshot aufnehmen";
+  };
   { const g = $(".mn-bgruppe.aktiv"), l = $("#mn-bildleiste"); if (g && l) l.scrollTop = g.offsetTop - l.offsetTop - 8; }
   ablageEinrichten($("#mn-tr-zone"), f => ablegen("transkript", f));
   if (_mnPaste) document.removeEventListener("paste", _mnPaste);

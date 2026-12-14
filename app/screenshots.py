@@ -228,3 +228,44 @@ def beobachter_starten(intervall: float = 2.0) -> None:
                 print(f"Screenshot-Beobachter: {e}")
             time.sleep(intervall)
     threading.Thread(target=lauf, daemon=True, name="screenshots").start()
+
+
+# ------------------------------------------------------------------ Screenshot direkt aus der App (wie ⌘⇧4)
+
+_aufnahme = threading.Lock()
+
+
+def aufnehmen(audit_id: str, session: str = "", programm: str = "/usr/sbin/screencapture") -> dict:
+    """Bereichsauswahl wie ⌘⇧4 (macOS screencapture -i). Das Bild landet direkt im Audit („Meine Notizen“ und
+    Auditordner/Screenshots), nicht auf dem Schreibtisch. Esc bricht ab. Ben, 14.12.2026."""
+    from . import eigennotizen
+    import tempfile
+    audits.get_audit(audit_id)
+    if not Path(programm).exists():
+        raise audits.Fehler("Screenshots aufnehmen geht nur auf dem Mac (Programm screencapture fehlt).")
+    if not _aufnahme.acquire(blocking=False):
+        raise audits.Fehler("Es läuft bereits eine Aufnahme.", 409)
+    try:
+        jetzt = datetime.now()
+        with tempfile.TemporaryDirectory(prefix="auditmanager-sc-") as tmp:
+            ziel = Path(tmp) / "aufnahme.png"
+            try:
+                subprocess.run([programm, "-i", "-x", "-t", "png", str(ziel)], timeout=300, capture_output=True)
+            except subprocess.TimeoutExpired:
+                raise audits.Fehler("Keine Auswahl innerhalb von 5 Minuten – Aufnahme abgebrochen.")
+            if not ziel.is_file() or ziel.stat().st_size == 0:
+                return {"abgebrochen": True, "hinweis": "Keine Aufnahme (abgebrochen). Falls nichts passiert ist: in den "
+                        "Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme dem Auditmanager erlauben."}
+            name = f"Screenshot {jetzt:%Y-%m-%d-%H-%M-%S}.png"
+            ss = eigennotizen.sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])
+            gewaehlt = session if session and session != eigennotizen.ALLGEMEIN else ""
+            if not gewaehlt:
+                gewaehlt = eigennotizen._session_zur_zeit(jetzt, ss)
+            r = eigennotizen.dateien_ablegen(audit_id, "screenshot", [{
+                "name": name, "daten": base64.b64encode(ziel.read_bytes()).decode(), "aufnahme": jetzt.isoformat(timespec="seconds")}],
+                session=gewaehlt, automatisch=not (session and session != eigennotizen.ALLGEMEIN))
+        with db.tx() as con:
+            db.log(con, audit_id, "Screenshot aufgenommen", name)
+        return {"abgebrochen": False, "neu": r["neu"]}
+    finally:
+        _aufnahme.release()

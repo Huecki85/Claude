@@ -559,6 +559,11 @@ def post_eigene_dateien(h, body, q, aid):
     return eigennotizen.dateien_ablegen(aid, str(body.get("art") or ""), body.get("dateien") or [], str(body.get("session") or ""))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/screenshot-aufnehmen")
+def post_screenshot_aufnehmen(h, body, q, aid):
+    return screenshots.aufnehmen(aid, str(body.get("session") or ""))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/aktiv")
 def post_aktiv(h, body, q, aid):
     return screenshots.aktiv_melden(aid, str(body.get("session") or ""))

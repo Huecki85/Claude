@@ -1788,6 +1788,27 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(plan["gefuellt"], plan["gesamt"])
         self.assertLess(stamm["gefuellt"], stamm["gesamt"])   # im Stammdatenblatt bleiben sie offen
 
+    def test_52_screenshot_aufnehmen_ohne_schreibtisch(self):
+        import stat
+        from app import eigennotizen, screenshots
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",))
+        audits.create_audit_folder(aid)
+        fake = TMP / "fake_screencapture"
+        fake.write_text("#!/bin/sh\nfor a; do z=$a; done\nprintf 'PNGDATA' > \"$z\"\n")
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        r = screenshots.aufnehmen(aid, "", programm=str(fake))
+        self.assertFalse(r["abgebrochen"])
+        d = [x for x in eigennotizen.uebersicht(aid)["dateien"] if x["art"] == "screenshot"]
+        self.assertEqual(len(d), 1)
+        self.assertTrue(d[0]["name"].startswith("Screenshot "))
+        folder = audits.audit_folder(audits.get_audit(aid))
+        self.assertEqual(len(list((folder / "Screenshots").iterdir())), 1)
+        abbr = TMP / "fake_abbruch"
+        abbr.write_text("#!/bin/sh\nexit 1\n"); abbr.chmod(abbr.stat().st_mode | stat.S_IEXEC)
+        self.assertTrue(screenshots.aufnehmen(aid, "", programm=str(abbr))["abgebrochen"])
+        with self.assertRaises(audits.Fehler):
+            screenshots.aufnehmen(aid, "", programm=str(TMP / "gibtsnicht"))
+
 
 if __name__ == "__main__":
     unittest.main()
