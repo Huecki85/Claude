@@ -235,11 +235,12 @@ def _automatisch_umwandeln(audit_id: str, doc: dict) -> None:
     (Wunsch Ben, 14.12.2026; das Original wird vorher unter .auditmanager/sicherungen gesichert)."""
     from . import pdfexport
     try:
-        pdfexport.in_docx_umwandeln(audit_id, doc["id"])
+        r = pdfexport.in_docx_umwandeln(audit_id, doc["id"])
     except audits.Fehler as e:
         raise Fehler(f"Das neue Dokument ist im alten Word-Format (.doc) und konnte nicht automatisch in .docx "
                      f"umgewandelt werden: {e}", 409, {"umwandeln": True})
     doc["altes_format"] = False
+    doc["umwandlung_hinweis"] = r.get("hinweis") or ""
 
 
 def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
@@ -251,7 +252,8 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
     if ziel_doc.get("altes_format"):
         try:
             _automatisch_umwandeln(audit_id, ziel_doc)
-            umgewandelt = f"„{ziel_doc['datei']}“ war im alten Word-Format und wurde in .docx umgewandelt (Original gesichert)."
+            umgewandelt = (f"„{ziel_doc['datei']}“ war im alten Word-Format und wurde in .docx umgewandelt (Original gesichert). "
+                           + ziel_doc.get("umwandlung_hinweis", "")).strip()
         except Fehler as e:
             umgewandelt = str(e)
     neu, abgelehnt = [], []

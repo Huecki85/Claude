@@ -1414,10 +1414,10 @@ function konsolidierungZeigen(r, D, fertig) {
 async function inDocxUmwandeln(aid, did, knopf, fertig) {
   if (!confirm("Datei in ein echtes .docx umwandeln?\n\nDas Original wird vorher unter .auditmanager/sicherungen gesichert. Bitte das Dokument in Word schließen.")) return;
   const text = knopf ? knopf.textContent : "";
-  if (knopf) { knopf.disabled = true; knopf.textContent = "Wird umgewandelt …"; }
+  if (knopf) { knopf.disabled = true; knopf.textContent = "Wird umgewandelt … (bis zu 2 Min.)"; }
   try {
     const r = await api("POST", `/api/audits/${aid}/dokumente/${did}/in-docx`);
-    toast(r.unveraendert ? "Die Datei ist bereits ein .docx." : `Umgewandelt (mit ${r.mit}). Original gesichert: ${r.sicherung}`, false, 7000);
+    toast(r.unveraendert ? "Die Datei ist bereits ein .docx." : `Umgewandelt (mit ${r.mit}). Original gesichert: ${r.sicherung}${r.hinweis ? " " + r.hinweis : ""}`, false, 10000);
     if (fertig) fertig();
     ladeDokReiter();
   } catch (e) { toast(e.message, true, 8000); }

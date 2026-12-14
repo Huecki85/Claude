@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -64,8 +65,10 @@ def _osascript(skript: str, timeout: int = 180) -> str:
     return r.stdout.strip()
 
 
-def _mit_word(src: Path, ziel_tmp: Path, fmt: str = "format PDF") -> None:
-    """src mit Microsoft Word als PDF (bzw. fmt) nach ziel_tmp (im Word-Container) speichern."""
+def _mit_word(src: Path, ziel_tmp: Path, fmt: str = "format PDF", frist: int = 120) -> None:
+    """src mit Microsoft Word als PDF (bzw. fmt) nach ziel_tmp (im Word-Container) speichern.
+    Höchstens „frist“ Sekunden – hängt Word (z. B. an einem Dialog), geht es mit dem nächsten Weg weiter."""
+    ende = time.time() + frist
     such = f'''
 tell application "Microsoft Word"
   set gesucht to {_as(str(src))}
@@ -78,20 +81,20 @@ tell application "Microsoft Word"
 end tell'''
     war_offen = False
     try:
-        war_offen = _osascript(such, 30) == "offen"
+        war_offen = _osascript(such, 10) == "offen"
     except Exception:
         war_offen = False
     if not war_offen:  # über „open“ öffnen: damit hat Word (Sandbox) Zugriff auf die Datei
-        subprocess.run(["open", "-g", "-a", "Microsoft Word", str(src)], capture_output=True, timeout=60)
-        for _ in range(60):
+        subprocess.run(["open", "-g", "-a", "Microsoft Word", str(src)], capture_output=True, timeout=30)
+        while True:
             time.sleep(1)
             try:
-                if _osascript(such, 30) == "offen":
+                if _osascript(such, 10) == "offen":
                     break
             except Exception:
                 pass
-        else:
-            raise Fehler("Word hat das Dokument nicht geöffnet (Zeitüberschreitung).")
+            if time.time() > ende:
+                raise Fehler("Word hat das Dokument nicht rechtzeitig geöffnet (evtl. wartet Word auf eine Eingabe in einem Dialog).")
     skript = f'''
 tell application "Microsoft Word"
   set gesucht to {_as(str(src))}
@@ -107,7 +110,7 @@ tell application "Microsoft Word"
   end repeat
   return "nicht gefunden"
 end tell'''
-    if _osascript(skript) != "ok":
+    if _osascript(skript, int(max(30, ende - time.time()))) != "ok":
         raise Fehler("Word: Dokument nicht gefunden.")
 
 
@@ -180,18 +183,52 @@ def erzeugen(audit_id: str, doc_id: int, modus: str = "") -> dict:
     return {"ok": True, "datei": rel_pdf, "name": ziel.name, "mit": weg, "sicherung": sicherung, "hinweis": hinweis}
 
 
+def _mit_textutil(src: Path, ziel_tmp: Path) -> None:
+    """macOS-Bordmittel (immer vorhanden): .doc → .docx. Tabellen und Text bleiben, Formularfelder können verloren gehen."""
+    tu = shutil.which("textutil") or ("/usr/bin/textutil" if os.path.isfile("/usr/bin/textutil") else None)
+    if not tu:
+        raise Fehler("textutil nicht vorhanden.")
+    r = subprocess.run([tu, "-format", "doc", "-convert", "docx", "-output", str(ziel_tmp), str(src)],
+                       capture_output=True, text=True, timeout=120)
+    if not ziel_tmp.is_file():
+        raise Fehler(f"textutil konnte die Datei nicht umwandeln. {r.stderr.strip()[-300:]}")
+
+
 def _konvertieren(src: Path, tmp_name: str, word_fmt: str, ext: str) -> tuple[Path, str]:
+    """Nacheinander Word, LibreOffice und (nur .docx) textutil versuchen; jeder Weg mit Zeitlimit."""
     wtmp = _word_tmp()
     tmp = (wtmp or Path(tempfile.gettempdir())) / tmp_name
+    fehler = []
+    wege = []
     if wtmp:
+        wege.append(("Microsoft Word", lambda: _mit_word(src, tmp, word_fmt)))
+    if _soffice():
+        wege.append(("LibreOffice", lambda: _mit_libreoffice(src, tmp, ext)))
+    if ext == "docx" and sys.platform == "darwin":
+        wege.append(("textutil (macOS)", lambda: _mit_textutil(src, tmp)))
+    if not wege:
+        raise Fehler("Keine Umwandlung möglich: weder Microsoft Word noch LibreOffice gefunden.")
+    for name, f in wege:
         try:
-            _mit_word(src, tmp, word_fmt)
-            return tmp, "Microsoft Word"
-        except (Fehler, subprocess.TimeoutExpired, OSError) as e:
-            if not _soffice():
-                raise Fehler(f"Umwandlung mit Word fehlgeschlagen: {e}")
-    _mit_libreoffice(src, tmp, ext)
-    return tmp, "LibreOffice"
+            if tmp.exists():
+                tmp.unlink()
+            f()
+            if tmp.is_file() and tmp.stat().st_size > 0:
+                if ext == "docx":
+                    from docx import Document
+                    if wordsync.ist_altes_word(tmp):
+                        raise Fehler("Ergebnis ist wieder im alten Format.")
+                    Document(str(tmp))  # lesbar?
+                return tmp, name
+            fehler.append(f"{name}: keine Datei erzeugt")
+        except Exception as e:  # Zeitüberschreitung, Dialog, kaputte Datei … → nächster Weg
+            fehler.append(f"{name}: {e}")
+    if tmp.exists():
+        tmp.unlink()
+    raise Fehler("Umwandlung fehlgeschlagen – " + " | ".join(fehler))
+
+
+_umwandlung = threading.Lock()
 
 
 def in_docx_umwandeln(audit_id: str, doc_id: int) -> dict:
@@ -200,18 +237,28 @@ def in_docx_umwandeln(audit_id: str, doc_id: int) -> dict:
     if not wordsync.ist_altes_word(src):
         return {"ok": True, "unveraendert": True}
     if wordsync.lock_file(src):
-        raise Fehler("Das Dokument ist in Word geöffnet. Bitte schließen und erneut versuchen.", 409)
-    tmp, weg = _konvertieren(src, f"{uuid.uuid4().hex}.docx", "format document", "docx")
+        raise Fehler("Das Dokument ist in Word geöffnet. Bitte in Word schließen und erneut versuchen.", 409)
+    if not _umwandlung.acquire(blocking=False):
+        raise Fehler("Es läuft bereits eine Umwandlung – bitte einen Moment warten und dann erneut versuchen.", 409)
     try:
-        if not tmp.is_file() or wordsync.ist_altes_word(tmp):
-            raise Fehler("Die Umwandlung hat kein .docx erzeugt.")
-        from docx import Document
-        Document(str(tmp))  # lesbar?
-        b = wordsync.backup_file(src, folder / audits.MANAGED_DIR / "sicherungen", rel)
-        shutil.move(str(tmp), str(src))
+        # Kopie mit der richtigen Endung .doc umwandeln: mit .docx-Endung meldet Word „Datei beschädigt“ und
+        # bleibt an diesem Dialog hängen (Ben, 14.12.2026).
+        ablage = _word_tmp() or Path(tempfile.gettempdir())
+        kopie = ablage / f"{uuid.uuid4().hex}.doc"
+        shutil.copyfile(src, kopie)
+        try:
+            tmp, weg = _konvertieren(kopie, f"{uuid.uuid4().hex}.docx", "format document", "docx")
+        finally:
+            if kopie.exists():
+                kopie.unlink()
+        try:
+            b = wordsync.backup_file(src, folder / audits.MANAGED_DIR / "sicherungen", rel)
+            shutil.move(str(tmp), str(src))
+        finally:
+            if tmp.exists():
+                tmp.unlink()
     finally:
-        if tmp.exists():
-            tmp.unlink()
+        _umwandlung.release()
     with db.tx() as con:
         db.log(con, audit_id, "Dokument in .docx umgewandelt", f"{rel} ({weg}); Original gesichert: {b.relative_to(folder).as_posix()}")
     sync = ""
@@ -219,4 +266,6 @@ def in_docx_umwandeln(audit_id: str, doc_id: int) -> dict:
         sync = audits.sync_document(audit_id, doc_id, force=True).get("status", "")
     except Exception as e:
         sync = f"Fehler: {e}"
-    return {"ok": True, "mit": weg, "sicherung": b.relative_to(folder).as_posix(), "sync": sync}
+    hinweis = ("Umgewandelt mit dem macOS-Bordmittel textutil, weil Word/LibreOffice nicht geklappt haben – bitte Kopf-/Fußzeile "
+               "und Formatierung kurz prüfen." if weg.startswith("textutil") else "")
+    return {"ok": True, "mit": weg, "sicherung": b.relative_to(folder).as_posix(), "sync": sync, "hinweis": hinweis}

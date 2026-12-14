@@ -1489,5 +1489,55 @@ Audit spätestens am: 19.08.2027
             config.save({k: v for k, v in vorher.items()})
 
 
+    def test_46_unabhaengigkeit_freie_plaetze_na_und_umwandlung_robust(self):
+        import subprocess as _sp
+        from unittest import mock
+        from app import pdfexport
+        fixtures.unabhaengigkeit(TMP / "vorlagen" / "A00F202 - Unabhaengigkeit.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F202 - Unabhaengigkeit.docx"),
+                            {**VALS, "Auditor1": "Bea Zwei"})
+        audits.create_audit_folder(aid)
+        did = next(d["id"] for d in audits.list_documents(aid) if "A00F202" in d["rel_path"])
+        by = {f["name"]: f for f in dokfelder.ansicht(aid, did)["felder"]}
+        self.assertFalse(by["Auditteam2"].get("na"))  # besetzt (Auditor1)
+        self.assertFalse(by["DatumAuditteam2"].get("na"))
+        self.assertTrue(by["DatumAuditteam2"]["leer"])  # Datum der Unterschrift bleibt offen
+        self.assertTrue(by["Auditteam3"].get("na") and by["Auditteam3"].get("auto_na"))  # frei → n.A.
+        self.assertTrue(by["DatumAuditteam3"].get("na"))
+        self.assertFalse(by["DatumAuditteam3"]["leer"])
+        # Umwandlung: hängt Word, kommt der nächste Weg; scheitern alle, gibt es eine klare Meldung
+        src = Path(tempfile.mkdtemp()) / "x.doc"
+        src.write_bytes(b"\xd0\xcf\x11\xe0 kaputt")
+        with mock.patch.object(pdfexport, "_word_tmp", lambda: Path(tempfile.mkdtemp())), \
+                mock.patch.object(pdfexport, "_mit_word", mock.Mock(side_effect=_sp.TimeoutExpired("osascript", 10))), \
+                mock.patch.object(pdfexport, "_soffice", lambda: None), mock.patch.object(pdfexport.sys, "platform", "darwin"), \
+                mock.patch.object(pdfexport, "_mit_textutil", mock.Mock(side_effect=pdfexport.Fehler("textutil kaputt"))):
+            with self.assertRaises(pdfexport.Fehler) as cm:
+                pdfexport._konvertieren(src, "y.docx", "format document", "docx")
+        self.assertIn("Microsoft Word", str(cm.exception))
+        self.assertIn("textutil", str(cm.exception))
+
+        def textutil_ok(quelle, ziel):
+            from docx import Document
+            Document().save(str(ziel))
+        with mock.patch.object(pdfexport, "_word_tmp", lambda: Path(tempfile.mkdtemp())), \
+                mock.patch.object(pdfexport, "_mit_word", mock.Mock(side_effect=pdfexport.Fehler("Dialog"))), \
+                mock.patch.object(pdfexport, "_soffice", lambda: None), mock.patch.object(pdfexport.sys, "platform", "darwin"), \
+                mock.patch.object(pdfexport, "_mit_textutil", textutil_ok):
+            tmp, weg = pdfexport._konvertieren(src, "y.docx", "format document", "docx")
+        self.assertTrue(weg.startswith("textutil") and tmp.is_file())
+        # zweite gleichzeitige Umwandlung wird abgewiesen statt Word doppelt zu starten
+        self.assertTrue(pdfexport._umwandlung.acquire(blocking=False))
+        try:
+            p = docpath(aid, "A00F202 - Unabhaengigkeit.docx")
+            orig = p.read_bytes()
+            p.write_bytes(wordsync.OLE_MAGIC + b"\0" * 100)
+            with self.assertRaises(pdfexport.Fehler):
+                pdfexport.in_docx_umwandeln(aid, did)
+            p.write_bytes(orig)
+        finally:
+            pdfexport._umwandlung.release()
+
+
 if __name__ == "__main__":
     unittest.main()

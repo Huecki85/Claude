@@ -391,6 +391,10 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         if not na and leer and q == "feststellungen" and re.match(r"(clause|result)_\d+_\d$", n):
             na = True  # Ergebnistabelle: Zeilen, die der Standard nicht braucht, gelten als n.A. (Ben)
             d["auto_na"] = True
+        m_team = re.fullmatch(r"(?:Datum)?Auditteam(\d+)", n)
+        if not na and leer and m_team and derived.get(f"Auditteam{m_team.group(1)}") == audits.TEAM_FREI:
+            na = True  # Unabhängigkeitsbestätigung: nicht besetzte Unterschriftsplätze gelten als n.A. (Ben, 14.12.)
+            d["auto_na"] = True
         if na and leer is not None:
             d["na"] = True
             leer = False  # n.A.: leer, gilt aber als bearbeitet
