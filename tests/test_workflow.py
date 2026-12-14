@@ -3328,14 +3328,21 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         b = zf_wachsen.bedingungen(aid)
         self.assertEqual((b["ueber8h"], b["isms"], b["remote"], b["itsikat"]), (False, True, False, False))   # 7 h ohne Pause
         eigennotizen.notiz_speichern(aid, eigennotizen.ALLGEMEIN, {"notiz": "Kontextanalyse im Tool XY, jährlich überprüft."})
+        # alter Text (vor den Textbausteinen) im Dokument und als gesicherter Entwurf: wird ersetzt, nicht wiederhergestellt
+        st0 = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
+        zf.speichern(aid, st0["dok"], st0["nr"], "Alter freier Text ohne Bausteine.", st0["stand"])
+        zf.entwurf_speichern(aid, st0["dok"], st0["nr"], "Noch älterer Entwurf.", "ki")
+        self.assertNotIn("entwurf", [x for x in zf.stellen(aid) if x["art"] == "audit"][0])
         gesehen = []
         def frage(system, prompt, zweck="", schema=None, bilder=None):
             gesehen.append(prompt)
-            return {"abschnitte": [{"nr": 4, "text": "Kontext im Tool XY dokumentiert und jährlich überprüft."}]}
+            return {"abschnitte": [{"nr": 3, "text": "4.1 Kontext der Organisation\nKontext im Tool XY dokumentiert und jährlich überprüft."},
+                                   {"nr": 1, "text": "Klima wurde betrachtet, Klima Risiken bewertet."}]}   # verrutscht → verworfen
         with mock.patch.object(ki, "frage", frage), mock.patch.object(ki, "wahl", return_value="lokal"), \
                 mock.patch.object(ki, "status", return_value={"bereit": True}):
             erg = zf_wachsen.aktualisieren(aid)
         self.assertEqual(erg, [{"stelle": "Zusammenfassung", "geschrieben": True}])
+        self.assertNotIn("Alter freier Text", gesehen[0])                   # alter Text wird nicht als „bisheriger Text“ weitergereicht
         self.assertIn("VORGABETEXT: Kontext dokumentiert.", gesehen[0])
         self.assertNotIn("Lange Tage", gesehen[0])                          # Bedingung nicht erfüllt
         self.assertNotIn("Teile remote", gesehen[0])                        # Zusatz nur bei Remote
@@ -3344,6 +3351,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(st["text"].split("\n\n") if "\n\n" in st["text"] else [z for z in st["text"].split("\n") if z],
                          ["Bewertung", "Allgemeine Bemerkungen", "Das Audit verlief planmäßig.", "Klimawandel", "Klima wurde betrachtet.",
                           "Normen", "4.1", "Kontext im Tool XY dokumentiert und jährlich überprüft."])
+        self.assertNotIn("entwurf", st)                                     # Entwurf = neuer Dokumentstand
         d = [x for x in zf_wachsen.dashboard(aid) if x["titel"] == "Zusammenfassung"][0]
         self.assertEqual([p["status"] for p in d["punkte"]], ["entfaellt", "vorgabe", "vorgabe", "ok"])
         # entfallenden Baustein einbeziehen, anderen auf n.A.

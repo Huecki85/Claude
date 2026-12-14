@@ -242,8 +242,18 @@ def stellen(audit_id: str) -> list[dict]:
     for x in out:
         e = ew.get(_entwurf_schluessel(x["dok"], x["nr"]))
         if e and str(e.get("text") or "").strip() and str(e["text"]).strip() != x["text"].strip():
+            if _alter_entwurf_vor_bausteinen(audit_id, x):
+                continue   # Entwurf aus der Zeit vor den Textbausteinen: wird durch die neue Fassung ersetzt
             x["entwurf"], x["entwurf_zeit"], x["entwurf_quelle"] = e["text"], e.get("zeit", ""), e.get("quelle", "")
     return out
+
+
+def _alter_entwurf_vor_bausteinen(audit_id: str, x: dict) -> bool:
+    from . import zf_wachsen
+    try:
+        return zf_wachsen.mit_bausteinen(x) and zf_wachsen.zustand(audit_id, x["dok"], x["nr"]).get("modus") != zf_wachsen.MODUS
+    except Exception:
+        return False
 
 
 def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicherung: bool = True) -> dict:
@@ -269,6 +279,9 @@ def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicher
         schreiben_in(wd.doc, nr, text.strip())
         bk = wordsync.backup_file(p, folder / audits.MANAGED_DIR / "sicherungen", d["rel_path"]) if sicherung else None
         wd.save(expected_mtime=mtime)
+        # Entwurf = Dokumentstand: sonst würde ein älterer Entwurf beim nächsten Öffnen den neuen Text überschreiben
+        # (Ben, 14.12.2026: neue Fassung aus den Textbausteinen wurde durch den alten Entwurf ersetzt)
+        entwurf_speichern(audit_id, doc_id, nr, text.strip(), "dokument")
         with db.tx() as con:
             db.log(con, audit_id, "Auditzusammenfassung gespeichert",
                    f"{d['rel_path']} – {b['titel']}" + (f" (Sicherung: {bk.relative_to(folder).as_posix()})" if bk else ""))
