@@ -46,7 +46,7 @@ EDITABLE_KEYS = {
     "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
     "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
     "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
-    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki_prompts", "ki_auswahl", "ki", "ich",
+    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki_prompts", "ki_auswahl", "ki", "ich", "planung_themen_entfernt", "pruefgrundlagen",
 }
 
 
@@ -69,7 +69,8 @@ def load() -> dict:
                     elif k == "planung_themen" and isinstance(v, list):
                         # neue Themen späterer Versionen ergänzen (Ablauf nach dem Vorgänger einsortieren)
                         out = list(v)
-                        namen = {x.get("thema") for x in v if isinstance(x, dict)}
+                        # vom Benutzer gelöschte Voreinstellungen nicht wieder ergänzen
+                        namen = {x.get("thema") for x in v if isinstance(x, dict)} | set(user.get("planung_themen_entfernt") or [])
                         for i, x in enumerate(cfg[k]):
                             if x.get("thema") in namen:
                                 continue

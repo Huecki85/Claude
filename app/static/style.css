@@ -337,3 +337,26 @@ table.plan tr.block td:first-child { box-shadow: inset 3px 0 0 var(--blau); }
 .bn-dok .bn-alte{width:100%}
 .bn-dok .bn-alte td:first-child,.bn-dok .bn-alte td:last-child{width:1%;white-space:nowrap}
 .bn-dok .bn-alte td:nth-child(3){width:22%}
+/* Themenleiste: Themen pflegen, Prüfgrundlagen */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.grid2 label { display: block; }
+dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
+.pg-vorschau table { width: 100%; border-collapse: collapse; }
+.pg-vorschau td { padding: 2px 3px; border-bottom: 1px solid var(--rand); }
+.pg-vorschau td input:not([type=checkbox]), .pg-vorschau td select { width: 100%; }
+.th-kopf { display: flex; align-items: center; gap: 6px; }
+.th-kopf b { flex: 1; }
+.th-kopf button { padding: 0 9px; font-size: 16px; line-height: 24px; }
+.thema-chip { position: relative; }
+.thema-chip span.th-griff { flex: 0 0 auto; cursor: grab; color: var(--grau); }
+.thema-chip span.th-name { flex: 1; }
+.thema-chip .th-edit { display: none; position: absolute; right: 2px; top: 50%; transform: translateY(-50%); cursor: pointer; padding: 0 5px;
+  color: var(--blau); background: #fff; border: 1px solid var(--rand); border-radius: 4px; }
+.thema-chip:hover .th-edit, .thema-chip:focus-within .th-edit { display: block; }
+.thema-chip.ziel-oben { box-shadow: 0 -3px 0 var(--blau); }
+.thema-chip.ziel-unten { box-shadow: 0 3px 0 var(--blau); }
+.pg-zone { margin-top: 6px; padding: 10px; font-size: 12px; }
+.pg-zone.laeuft { opacity: .7; cursor: progress; }
+.pg-liste { margin: 4px 0; padding: 0; list-style: none; font-size: 12px; }
+.pg-liste li { display: flex; gap: 6px; align-items: center; }
+.pg-liste li span:first-child { flex: 1; }

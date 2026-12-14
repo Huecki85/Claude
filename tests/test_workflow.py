@@ -1410,5 +1410,84 @@ Audit spätestens am: 19.08.2027
         _sh.rmtree(tmp, ignore_errors=True)
 
 
+    def test_45_themen_und_pruefgrundlagen(self):
+        import base64
+        from unittest import mock
+        from app import config, ki, planung, pruefgrundlagen as pg
+        vorher = {k: config.load().get(k) for k in ("planung_themen", "planung_themen_entfernt", "pruefgrundlagen")}
+        try:
+            namen = [t["thema"] for t in pg.themen_roh()]
+            # umsortieren
+            pg.reihenfolge([namen[2], namen[0]] + namen[1:2] + namen[3:])
+            self.assertEqual([t["thema"] for t in pg.themen_roh()][:3], [namen[2], namen[0], namen[1]])
+            # neues Thema mit Normverknüpfungen, bearbeiten, Doppelname abgelehnt
+            pg.thema_speichern("", {"thema": "Lieferkette OT", "art": "thema", "dauer": "45", "inhalt": "Lieferanten\nVerträge",
+                                    "norm": {"ISO 27001": "A.5.19, A.5.20", "ISO 27019": ["A.5.19"]}, "norm_allgemein": ""})
+            t = next(x for x in pg.themen_roh() if x["thema"] == "Lieferkette OT")
+            self.assertEqual(t["norm"]["ISO 27001"], ["A.5.19", "A.5.20"])
+            self.assertEqual(t["inhalt"], ["Lieferanten", "Verträge"])
+            with self.assertRaises(pg.Fehler):
+                pg.thema_speichern("", {"thema": namen[0]})
+            pg.thema_speichern("Lieferkette OT", {"thema": "Lieferkette OT", "dauer": 60, "norm": {"ISO 27001": "A.5.19"}})
+            self.assertEqual(next(x for x in pg.themen_roh() if x["thema"] == "Lieferkette OT")["dauer"], 60)
+            # gelöschte Voreinstellung kommt nicht zurück
+            pg.thema_loeschen(namen[1])
+            self.assertNotIn(namen[1], [x["thema"] for x in pg.themen_roh()])
+            # Prüfgrundlage: KI-Zuordnung (Mock), Vorschau schreibt nichts
+            text = "B3S Musterbranche\n" + "\n".join(f"Anforderung {i}: Lieferanten und Zugang regeln" for i in range(1, 6))
+            datei = {"name": "b3s.txt", "daten": base64.b64encode(text.encode()).decode()}
+            gesehen = {}
+
+            def frage(system, prompt, zweck="", schema=None):
+                gesehen["zweck"] = zweck
+                gesehen["prompt"] = prompt
+                return {"kuerzel": "B3S MB", "name": "B3S Musterbranche", "anforderungen": [
+                    {"id": "3.1", "titel": "Lieferantenmanagement", "iso27001": ["A5.19", "ISO 27001 A.5.20"], "thema": ""},
+                    {"id": "3.2", "titel": "Zugangssteuerung", "iso27001": ["A.5.15", "X.9"], "thema": ""},
+                    {"id": "4.1", "titel": "Branchenspezifische Meldung", "iso27001": [], "thema": "Lieferkette OT"},
+                    {"id": "4.2", "titel": "Sonderanlage", "iso27001": [], "thema": ""}]}
+            with mock.patch.object(ki, "frage", frage), \
+                    mock.patch.object(ki, "status", lambda z="", a="": {"bereit": True, "anbieter": "ollama", "text": ""}):
+                r = pg.analysieren([datei])
+            self.assertEqual(gesehen["zweck"], "planung_pruefgrundlage")
+            self.assertIn("A.5.19", gesehen["prompt"])
+            self.assertIn("Lieferkette OT", gesehen["prompt"])
+            self.assertEqual(r["kuerzel"], "B3S MB")
+            a = {x["id"]: x for x in r["anforderungen"]}
+            self.assertEqual(a["3.1"]["iso27001"], ["A.5.19", "A.5.20"])
+            self.assertEqual(a["3.2"]["iso27001"], ["A.5.15"])  # unbekannte Kennung verworfen
+            self.assertIsNone(config.load().get("pruefgrundlagen") or None)
+            # ohne bereite KI: verständlicher Fehler
+            with mock.patch.object(ki, "status", lambda z="", a="": {"bereit": False, "text": "keine KI"}):
+                with self.assertRaises(pg.Fehler):
+                    pg.analysieren([datei])
+            # übernehmen
+            e = pg.uebernehmen(r)
+            self.assertEqual(e["eigene"], 2)
+            self.assertEqual(e["neues_thema"], "B3S MB – weitere Anforderungen")
+            th = {x["thema"]: x for x in pg.themen_roh()}
+            self.assertIn("3.1", th["Lieferkette OT"]["norm"]["B3S MB"])
+            self.assertIn("4.1", th["Lieferkette OT"]["norm"]["B3S MB"])
+            self.assertEqual(th["B3S MB – weitere Anforderungen"]["norm"]["B3S MB"], ["4.2"])
+            mit_a515 = [x for x in th.values() if "A.5.15" in (x.get("norm") or {}).get("ISO 27001", [])]
+            self.assertTrue(mit_a515 and all("3.2" in x["norm"]["B3S MB"] for x in mit_a515))
+            self.assertIn("B3S MB", planung.alle_spalten())
+            self.assertIn("B3S MB", planung.themen_spalten("B3S MB"))
+            with self.assertRaises(pg.Fehler):
+                pg.uebernehmen({**r, "kuerzel": "ISO 27001"})
+            # über die API: Infos der Auditplanung + Normtext
+            aid = new_confirmed()
+            info = planung.info(aid, {})
+            self.assertTrue(any(x["kuerzel"] == "B3S MB" and x["eigene"] == 2 for x in info["pruefgrundlagen"]))
+            self.assertIn("B3S MB", [x["key"] for x in info["spalten_alle"]])
+            self.assertIn("B3S MB 3.1", planung.norm_text(th["Lieferkette OT"], {}, ["B3S MB"]))
+            # entfernen
+            pg.entfernen("B3S MB")
+            self.assertNotIn("B3S MB", planung.alle_spalten())
+            self.assertFalse(any("B3S MB" in (x.get("norm") or {}) for x in pg.themen_roh()))
+        finally:
+            config.save({k: v for k, v in vorher.items()})
+
+
 if __name__ == "__main__":
     unittest.main()

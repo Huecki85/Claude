@@ -284,8 +284,21 @@ THEMEN_SPALTEN = ["ISO 27001", "ITSiKat", "ISO 27017", "ISO 27018", "ISO 27019",
 SPALTEN_ANZEIGE = {"ITSiKat": "IT-SiKat", "SzA": "SzA"}
 
 
+def alle_spalten() -> list[str]:
+    """Feste Normspalten + selbst aufgenommene Prüfgrundlagen (config pruefgrundlagen)."""
+    out = list(THEMEN_SPALTEN)
+    for p in config.load().get("pruefgrundlagen") or []:
+        k = str((p or {}).get("kuerzel") or "").strip() if isinstance(p, dict) else ""
+        if k and k not in out:
+            out.append(k)
+    return out
+
+
 def themen_spalten(std: str) -> list[str]:
     n = re.sub(r"[\s/]", "", std.lower()).replace("isoiec", "iso").replace("dinen", "")
+    eigene = [k for k in alle_spalten()[len(THEMEN_SPALTEN):] if re.sub(r"[\s/]", "", k.lower()) in n]
+    if eigene:  # selbst aufgenommene Prüfgrundlage (Kürzel im Standardnamen)
+        return eigene
     if "sikat" in n:
         return ["ITSiKat", "ISO 27019"]
     if "bsig" in n or "8a" in n:
@@ -314,7 +327,7 @@ def planungsinfo(audit_id: str) -> dict:
 
 def spalten_auswahl(audit_id: str, sd: dict) -> list[str]:
     sp = planungsinfo(audit_id).get("spalten")
-    return [x for x in THEMEN_SPALTEN if x in sp] if isinstance(sp, list) else spalten_standard(sd)
+    return [x for x in alle_spalten() if x in sp] if isinstance(sp, list) else spalten_standard(sd)
 
 
 def norm_text(thema: dict | None, sd: dict, spalten: list[str] | None = None, eigene: dict | None = None) -> str:
@@ -350,13 +363,17 @@ def info(audit_id: str, sd: dict) -> dict:
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
         "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],
-        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k)} for k in THEMEN_SPALTEN],
+        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k)} for k in alle_spalten()],
         "spalten_standard": spalten_standard(sd),
         "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
         "standards": standards(sd),
         "hinweise": datum_hinweise(audit_id, sd),
         "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or []),
         "ueberwachung": any("überwachung" in str(sd.get(f"Auditart{i}") or "").lower() for i in range(1, 5)),
+        "pruefgrundlagen": [{"kuerzel": p["kuerzel"], "name": p.get("name") or p["kuerzel"],
+                             "anzahl": len(p.get("anforderungen") or []),
+                             "eigene": len([a for a in p.get("anforderungen") or [] if a.get("eigen")])}
+                            for p in config.load().get("pruefgrundlagen") or [] if isinstance(p, dict) and p.get("kuerzel")],
     }
 
 
@@ -405,7 +422,7 @@ def _vereinigt(werte, trenner=", ") -> str:
 
 def _controls_vereinigt(normtexte) -> list[str]:
     """„ISO 27001 A.7.1, A.7.2; ISO 27019 A.7.1“ mehrerer Zeilen je Standard zusammenführen, ohne Doppelte."""
-    namen = sorted(set(SPALTEN_ANZEIGE.values()) | set(SPALTEN_ANZEIGE) | set(THEMEN_SPALTEN), key=len, reverse=True)
+    namen = sorted(set(SPALTEN_ANZEIGE.values()) | set(SPALTEN_ANZEIGE) | set(alle_spalten()), key=len, reverse=True)
     je, sonst = {}, []
     for txt in normtexte:
         for teil in [t.strip() for t in str(txt or "").split(";") if t.strip()]:

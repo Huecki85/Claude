@@ -191,6 +191,7 @@ async function renderPrompts() {
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
+    ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
     const w = ["lokal", "claude", "aus"].includes(wahl[k]) ? wahl[k] : "lokal";
@@ -619,7 +620,8 @@ async function tabPlanung(t) {
     };
     const chip = (x, pflicht) => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""} ${pflicht ? "pflicht" : ""}" draggable="true" data-thema="${esc(x.thema)}"
         title="${esc([...(x.inhalt || []), x.norm_text ? "Normbezug: " + x.norm_text : ""].filter(Boolean).join("\n"))}">
-        <span>${esc(x.thema)}</span><span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
+        <span class="th-griff" title="Ziehen: in einen Audittag einplanen oder in der Leiste umsortieren">⠿</span><span class="th-name">${esc(x.thema)}</span>
+        <span class="th-edit" data-th-edit title="Thema bearbeiten" role="button" aria-label="Thema bearbeiten">✎</span><span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
     const fe = document.activeElement, ftr = fe && t.contains(fe) ? fe.closest("tr[data-i]") : null;
     const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] [data-k="${fe.dataset.k}"]` : null;
     t.innerHTML = `
@@ -675,7 +677,7 @@ async function tabPlanung(t) {
       </div>
       </div>
       <aside class="plan-themen card" ${S.planThemenAus ? "hidden" : ""}>
-        <b>Themen</b>
+        <div class="th-kopf"><b>Themen</b><button type="button" class="klein" id="th-neu" title="Neues Thema anlegen" aria-label="Neues Thema anlegen">+</button></div>
         <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
         <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
         ${(info.pflicht || []).length ? `<div class="reihe-titel pflicht" style="margin-top:8px" title="Pflicht in Überwachungsaudits (ISO/IEC 17021-1)">Pflichtthemen Überwachungsaudit (ISO/IEC 17021-1)</div>
@@ -685,7 +687,13 @@ async function tabPlanung(t) {
         ${info.themen.filter(x => x.art === "ablauf").map(x => chip(x)).join("")}
         <div class="reihe-titel" style="margin-top:8px">Fachliche Themen</div>
         ${info.themen.filter(x => x.art !== "ablauf" && !(info.pflicht || []).includes(x.thema)).map(x => chip(x)).join("")}
-        <p class="muted klein" style="margin-top:8px">Die Themenliste stammt aus deiner Excel-Planung und lässt sich in den Einstellungen („planung_themen“) anpassen.</p>
+        <p class="muted klein" style="margin-top:8px">Reihenfolge per Drag &amp; Drop innerhalb der Leiste ändern, ✎ zum Bearbeiten, + für neue Themen. Gilt für alle Audits.</p>
+        <div class="reihe-titel" style="margin-top:8px">Prüfgrundlagen</div>
+        ${(info.pruefgrundlagen || []).length ? `<ul class="pg-liste">${info.pruefgrundlagen.map(p => `<li><span title="${esc(p.name)}">${esc(p.kuerzel)} <span class="muted">${p.anzahl} Anf., ${p.eigene} eigene</span></span>
+          <button type="button" class="klein sekundaer" data-pg-weg="${esc(p.kuerzel)}" title="Prüfgrundlage entfernen" aria-label="Prüfgrundlage ${esc(p.kuerzel)} entfernen">✕</button></li>`).join("")}</ul>` : ""}
+        <div class="dropzone pg-zone" tabindex="0" id="pg-zone"><input type="file" accept=".pdf,.docx,.xlsx,.txt,.md,.csv" multiple hidden>
+          <div class="dz-text">Neue Prüfgrundlage (Norm, B3S, BSI-Dokument …) hierher ziehen oder klicken. Die KI ordnet die Anforderungen den ISO-27001-Controls zu; du prüfst vor dem Übernehmen.</div>
+          <div class="klein"><a href="#/prompts">KI dafür wählen</a></div></div>
       </aside>
     </div>`;
     binden(tage, stufe, von, bis);
@@ -722,8 +730,42 @@ async function tabPlanung(t) {
       alleTage.push({ ...d, _id: r.id }); aktiverTag = r.id; planSync(); render();
     };
     $("#th-suche", t).oninput = e => { const q = e.target.value.toLowerCase(); $$(".thema-chip", t).forEach(c => c.style.display = c.dataset.thema.toLowerCase().includes(q) ? "" : "none"); };
+    const neuLaden = () => tabPlanung(t);
+    $("#th-neu", t).onclick = () => themaDialog(info, null, neuLaden);
+    ablageEinrichten($("#pg-zone", t), files => pruefgrundlageAnalysieren(files, info, $("#pg-zone", t), neuLaden));
+    $$("[data-pg-weg]", t).forEach(b => b.onclick = async () => {
+      if (!confirm(`Prüfgrundlage „${b.dataset.pgWeg}“ entfernen? Die Normspalte und ihre Verknüpfungen in den Themen werden gelöscht.`)) return;
+      try { await api("POST", "/api/planung/pruefgrundlagen/entfernen", { kuerzel: b.dataset.pgWeg }); neuLaden(); } catch (e) { toast(e.message, true); }
+    });
+    let ziehThema = null;
+    const zielMarke = (c, e) => { const b = c.getBoundingClientRect(); return e.clientY > b.top + b.height / 2 ? "unten" : "oben"; };
     $$(".thema-chip", t).forEach(c => {
-      c.ondragstart = e => { e.dataTransfer.setData("text/x-thema", c.dataset.thema); e.dataTransfer.effectAllowed = "copy"; };
+      c.ondragstart = e => { ziehThema = c.dataset.thema; e.dataTransfer.setData("text/x-thema", c.dataset.thema); e.dataTransfer.effectAllowed = "copyMove"; };
+      c.ondragend = () => { ziehThema = null; $$(".thema-chip", t).forEach(x => x.classList.remove("ziel-oben", "ziel-unten")); };
+      c.ondragover = e => {
+        if (!ziehThema || ziehThema === c.dataset.thema) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = "move";
+        const m = zielMarke(c, e); c.classList.toggle("ziel-oben", m === "oben"); c.classList.toggle("ziel-unten", m === "unten");
+      };
+      c.ondragleave = () => c.classList.remove("ziel-oben", "ziel-unten");
+      c.ondrop = async e => {
+        if (!ziehThema || ziehThema === c.dataset.thema) return;
+        e.preventDefault(); e.stopPropagation();
+        const namen = info.themen.map(x => x.thema).filter(n => n !== ziehThema);
+        const pos = namen.indexOf(c.dataset.thema) + (zielMarke(c, e) === "unten" ? 1 : 0);
+        namen.splice(pos < 0 ? namen.length : pos, 0, ziehThema);
+        const art = (kat[c.dataset.thema] || {}).art === "ablauf" ? "ablauf" : "thema";
+        const quelle = kat[ziehThema] || {};
+        ziehThema = null;
+        try {
+          if ((quelle.art === "ablauf" ? "ablauf" : "thema") !== art && quelle.thema
+              && confirm(`„${quelle.thema}“ zu ${art === "ablauf" ? "„Ablauf“" : "„Fachliche Themen“"} verschieben?`)) {
+            await api("PUT", "/api/planung/themen", { alt: quelle.thema, thema: { ...quelle, art } });
+          }
+          await api("PUT", "/api/planung/themen/reihenfolge", { namen }); neuLaden();
+        } catch (err) { toast(err.message, true); }
+      };
+      $("[data-th-edit]", c).onclick = e => { e.stopPropagation(); themaDialog(info, kat[c.dataset.thema] || { thema: c.dataset.thema }, neuLaden); };
       c.onclick = () => {
         const tag = tagVon(aktiverTag) && tage.includes(tagVon(aktiverTag)) ? tagVon(aktiverTag) : tage[tage.length - 1];
         if (!tag) { toast("Bitte zuerst einen Audittag anlegen.", true); return; }
@@ -1014,6 +1056,97 @@ async function tabBnetza(t) {
 /* ---------------------------------------------------------------- Arbeitsblatt Meine Notizen */
 // Eigene Auditnotizen je Session, eingesehene Dokumente, Screenshots und Transkripte; mögliche Feststellungen rechts.
 // Alles bleibt lokal (Datenordner der App). KI-Auswertung nur, wenn in den Einstellungen ein Anbieter gewählt ist.
+/* ---------------------------------------------------------------- Themenleiste: Themen pflegen, Prüfgrundlagen */
+// Gilt für alle Audits (config planung_themen / pruefgrundlagen). fertig() lädt die Auditplanung neu.
+function themaDialog(info, x, fertig) {
+  const neu = !x;
+  x = x || { thema: "", art: "thema", dauer: 60, inhalt: [], norm: {} };
+  const norm = x.norm || {};
+  const dlg = $("#modal"), form = $("#modal-form");
+  form.innerHTML = `<h2 style="margin-top:0">${neu ? "Neues Thema" : "Thema bearbeiten"}</h2>
+    <div class="grid2">
+      <label>Thema<input id="thd-name" value="${esc(x.thema)}" required></label>
+      <label>Art<select id="thd-art"><option value="thema" ${x.art !== "ablauf" ? "selected" : ""}>Fachliches Thema</option>
+        <option value="ablauf" ${x.art === "ablauf" ? "selected" : ""}>Ablauf (Eröffnung, Pause, Abschluss …)</option></select></label>
+      <label>Dauer (Minuten)<input id="thd-dauer" type="number" min="0" step="15" value="${esc(x.dauer ?? 60)}"></label>
+      <label>Allgemeiner Normbezug <span class="muted klein">(steht vor den Normspalten)</span><input id="thd-allg" value="${esc(x.norm_allgemein || "")}"></label>
+    </div>
+    <label>Unterpunkte / Inhalte <span class="muted klein">(eine Zeile je Punkt – erscheinen als Hinweis und in der Themenzelle)</span>
+      <textarea id="thd-inhalt" rows="4">${esc((x.inhalt || []).join("\n"))}</textarea></label>
+    <div class="reihe-titel" style="margin-top:8px">Normverknüpfungen <span class="muted klein">(je Norm durch Komma getrennt, z. B. „A.5.1, A.5.2“)</span></div>
+    <div class="grid2">${info.spalten_alle.map(sp => `<label>${esc(sp.name)}<input data-thd-sp="${esc(sp.key)}" value="${esc((norm[sp.key] || []).join(", "))}"></label>`).join("")}</div>
+    <p class="muted klein">Neue Normen, B3S oder andere Prüfgrundlagen nimmst du über das Ablagefeld „Neue Prüfgrundlage“ unten in der Themenleiste auf – sie erscheinen dann hier als eigene Spalte.</p>
+    <div class="row">${neu ? "" : `<button value="loeschen" class="sekundaer gefahr">Thema löschen</button>`}<span class="spacer"></span>
+      <button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="speichern">Speichern</button></div>`;
+  dlg.returnValue = "";
+  dlg.onclose = async () => {
+    const w = dlg.returnValue;
+    if (w === "loeschen") {
+      if (!confirm(`Thema „${x.thema}“ aus der Themenleiste löschen? Bereits geplante Zeilen bleiben erhalten.`)) return;
+      try { await api("POST", "/api/planung/themen/loeschen", { thema: x.thema }); toast("Thema gelöscht."); fertig(); }
+      catch (e) { toast(e.message, true, 8000); }
+      return;
+    }
+    if (w !== "speichern") return;
+    const daten = {
+      thema: $("#thd-name", form).value.trim(), art: $("#thd-art", form).value, dauer: +$("#thd-dauer", form).value || 0,
+      norm_allgemein: $("#thd-allg", form).value.trim(), inhalt: $("#thd-inhalt", form).value.split("\n").map(s => s.trim()).filter(Boolean),
+      norm: Object.fromEntries($$("[data-thd-sp]", form).map(i => [i.dataset.thdSp, i.value.split(/[,;\n]/).map(s => s.trim()).filter(Boolean)]).filter(([, v]) => v.length)),
+    };
+    try { await api("PUT", "/api/planung/themen", { alt: neu ? "" : x.thema, thema: daten }); toast(neu ? "Thema angelegt." : "Thema gespeichert."); fertig(); }
+    catch (e) { toast(e.message, true, 8000); themaDialog(info, { ...x, ...daten }, fertig); }
+  };
+  dlg.showModal();
+}
+
+async function pruefgrundlageAnalysieren(files, info, zone, fertig) {
+  const alt = zone.querySelector(".dz-text").innerHTML;
+  zone.querySelector(".dz-text").textContent = "Die KI liest die Prüfgrundlage und ordnet sie den ISO-27001-Controls zu … (kann einige Minuten dauern)";
+  zone.classList.add("laeuft");
+  let r;
+  try { r = await api("POST", "/api/planung/pruefgrundlagen/analysieren", { dateien: await dateienAlsBase64(files) }); }
+  catch (e) { toast(e.message, true, 10000); return; }
+  finally { zone.querySelector(".dz-text").innerHTML = alt; zone.classList.remove("laeuft"); }
+  pruefgrundlageVorschau(r, info, fertig);
+}
+
+function pruefgrundlageVorschau(r, info, fertig) {
+  const themen = info.themen.filter(x => x.art !== "ablauf").map(x => x.thema);
+  const dlg = $("#modal"), form = $("#modal-form");
+  const zeile = (x, i) => `<tr data-pg="${i}">
+      <td><input type="checkbox" data-pg-an checked aria-label="übernehmen"></td>
+      <td><input data-pg-k="id" value="${esc(x.id)}" style="width:7em"></td>
+      <td><input data-pg-k="titel" value="${esc(x.titel)}"></td>
+      <td><input data-pg-k="iso27001" value="${esc((x.iso27001 || []).join(", "))}" placeholder="eigenes Control" style="width:11em"></td>
+      <td><select data-pg-k="thema"><option value="">${x.iso27001 && x.iso27001.length ? "(über ISO 27001)" : "(neues Thema)"}</option>
+        ${themen.map(n => `<option ${n === x.thema ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td></tr>`;
+  const eigene = r.anforderungen.filter(x => !(x.iso27001 || []).length).length;
+  form.innerHTML = `<div class="pg-vorschau"><h2 style="margin-top:0">Neue Prüfgrundlage prüfen</h2>
+    <p class="klein">${esc(r.dateien.join(", "))} – ${r.anforderungen.length} Anforderungen erkannt (${r.anbieter === "claude" ? "Claude" : "lokale KI"}),
+      ${r.anforderungen.length - eigene} davon ISO-27001-Controls zugeordnet, ${eigene} ohne Entsprechung (werden eigene Controls).</p>
+    <div class="grid2"><label>Kürzel (Name der Normspalte)<input id="pg-kz" value="${esc(r.kuerzel)}" required></label>
+      <label>Bezeichnung<input id="pg-name" value="${esc(r.name)}"></label></div>
+    <p class="muted klein">Bitte prüfen: Die Themen der Auditplanung erhalten die Anforderungen über gemeinsame ISO-27001-Controls.
+      Anforderungen ohne ISO-27001-Entsprechung kommen in das gewählte Thema, sonst in ein neues Thema „Kürzel – weitere Anforderungen“.</p>
+    <div style="max-height:50vh;overflow:auto"><table class="tabelle klein"><thead><tr><th></th><th>ID</th><th>Anforderung</th><th>ISO 27001</th><th>Thema (nur ohne ISO-27001-Bezug)</th></tr></thead>
+      <tbody>${r.anforderungen.map(zeile).join("")}</tbody></table></div>
+    <div class="row" style="margin-top:10px"><span class="spacer"></span><button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="ok">Übernehmen</button></div></div>`;
+  dlg.returnValue = "";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const anf = $$("tr[data-pg]", form).filter(tr => $("[data-pg-an]", tr).checked).map(tr => ({
+      id: $("[data-pg-k=id]", tr).value.trim(), titel: $("[data-pg-k=titel]", tr).value.trim(),
+      iso27001: $("[data-pg-k=iso27001]", tr).value.split(/[,;]/).map(s => s.trim()).filter(Boolean), thema: $("[data-pg-k=thema]", tr).value }));
+    const daten = { kuerzel: $("#pg-kz", form).value.trim(), name: $("#pg-name", form).value.trim(), dateien: r.dateien, anforderungen: anf };
+    try {
+      const e = await api("POST", "/api/planung/pruefgrundlagen", daten);
+      toast(`„${e.kuerzel}“ übernommen: ${e.themen} Themen verknüpft, ${e.eigene} eigene Controls${e.neues_thema ? ` (neues Thema „${e.neues_thema}“)` : ""}. Spalte in der Auditplanung per Haken einblenden.`, false, 9000);
+      fertig();
+    } catch (err) { toast(err.message, true, 8000); pruefgrundlageVorschau({ ...r, kuerzel: daten.kuerzel, name: daten.name, anforderungen: anf }, info, fertig); }
+  };
+  dlg.showModal();
+}
+
 async function dateienAlsBase64(files) {
   const out = [];
   for (const f of files) {

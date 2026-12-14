@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
+from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -344,6 +344,37 @@ def post_normbezug(h, body, q, aid):
 def get_planung(h, body, q, aid):
     a = audits.get_audit(aid)
     return planung.info(aid, a["stammdaten"])
+
+
+# Themenleiste der Auditplanung (gilt für alle Audits) und Prüfgrundlagen
+@route("PUT", r"/api/planung/themen/reihenfolge")
+def put_themen_reihenfolge(h, body, q):
+    return pruefgrundlagen.reihenfolge([str(x) for x in body.get("namen") or []])
+
+
+@route("PUT", r"/api/planung/themen")
+def put_thema(h, body, q):
+    return pruefgrundlagen.thema_speichern(str(body.get("alt") or ""), body.get("thema") or {})
+
+
+@route("POST", r"/api/planung/themen/loeschen")
+def post_thema_loeschen(h, body, q):
+    return pruefgrundlagen.thema_loeschen(str(body.get("thema") or ""))
+
+
+@route("POST", r"/api/planung/pruefgrundlagen/analysieren")
+def post_pg_analysieren(h, body, q):
+    return pruefgrundlagen.analysieren(body.get("dateien") or [], str(body.get("kuerzel") or ""), str(body.get("name") or ""))
+
+
+@route("POST", r"/api/planung/pruefgrundlagen")
+def post_pg(h, body, q):
+    return pruefgrundlagen.uebernehmen(body)
+
+
+@route("POST", r"/api/planung/pruefgrundlagen/entfernen")
+def post_pg_entfernen(h, body, q):
+    return pruefgrundlagen.entfernen(str(body.get("kuerzel") or ""))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/eintraege")

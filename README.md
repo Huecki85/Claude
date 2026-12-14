@@ -326,3 +326,17 @@ Jede Dokumentseite hat den Knopf „PDF erzeugen“ (`app/pdfexport.py`). Die PD
 Auditordner. Liegt dort schon eine PDF gleichen Namens, fragt die App immer: „Überschreiben“ (alte PDF wird vorher unter
 `.auditmanager/sicherungen` gesichert) oder „Beide behalten“ (`Name (2).pdf`). Umwandlung mit Microsoft Word per
 AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), sonst mit LibreOffice.
+
+## Themenleiste der Auditplanung pflegen, neue Prüfgrundlagen
+
+- **Umsortieren:** Themen rechts in der Leiste per Drag & Drop auf ein anderes Thema ziehen (Markierung oben/unten zeigt die
+  Einfügestelle). Zwischen „Ablauf“ und „Fachliche Themen“ verschieben fragt nach. Ziehen in einen Audittag plant das Thema wie bisher ein.
+- **„+“** legt ein neues Thema an, **✎** (beim Überfahren) bearbeitet oder löscht eines: Name, Art, Dauer, Unterpunkte, allgemeiner
+  Normbezug und die Normverknüpfungen je Normspalte. Die Liste gilt für alle Audits (config `planung_themen`); gelöschte
+  Voreinstellungen merkt sich die App (`planung_themen_entfernt`), damit sie nach einem Update nicht zurückkommen.
+- **Neue Prüfgrundlage** (Norm, B3S, BSI-Dokument … als PDF, Word, Excel oder Text) ins Ablagefeld unten ziehen. Die KI
+  (Einsatzfall „Neue Prüfgrundlage den ISO-27001-Controls zuordnen“, Auswahl auf der Seite „Prompts“) liest die Anforderungen und
+  ordnet sie den Kapiteln/Controls der ISO/IEC 27001:2022 und den Themen zu. In der Vorschau lässt sich alles korrigieren; erst
+  „Übernehmen“ speichert. Danach ist das Kürzel eine weitere Normspalte; die Themen erhalten die Anforderungen über gemeinsame
+  ISO-27001-Controls. Anforderungen ohne Entsprechung werden eigene Controls – im gewählten Thema oder in einem neuen Thema
+  „Kürzel – weitere Anforderungen“. Gespeichert werden nur Kennung, Kurztitel und Zuordnung (config `pruefgrundlagen`), nicht der Normtext.
