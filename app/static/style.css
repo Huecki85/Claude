@@ -405,3 +405,18 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .zf-offen-dok ul { font-size: 13px; }
 .zf-balken { width: 60px; height: 6px; background: #eee; border-radius: 3px; overflow: hidden; flex: none; }
 .zf-balken i { display: block; height: 100%; background: #3a9a5b; }
+
+/* Kalender für Datumsfelder */
+.kalender { position: fixed; z-index: 10000; background: #fff; border: 1px solid #c9d2dc; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 8px; width: 238px; font-size: 13px; }
+.kalender button { border: 0; background: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; box-shadow: none; min-height: 0; }
+.kal-kopf { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.kal-kopf button { width: 28px; height: 26px; border-radius: 5px; font-size: 18px; line-height: 1; }
+.kal-kopf button:hover, .kal-tage button:hover, .kal-fuss button:hover { background: #eef3f8; }
+.kal-wt, .kal-tage { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.kal-wt span { font-size: 11px; color: #7a8592; padding: 2px 0; }
+.kal-tage button { height: 28px; border-radius: 5px; }
+.kal-tage button.we { color: #8a94a0; }
+.kal-tage button.heute { outline: 1px solid #2c4f78; }
+.kal-tage button.gewaehlt { background: #2c4f78; color: #fff; }
+.kal-fuss { display: flex; justify-content: space-between; margin-top: 6px; border-top: 1px solid #eee; padding-top: 6px; }
+.kal-fuss button { padding: 3px 8px; border-radius: 5px; color: #2c4f78; }

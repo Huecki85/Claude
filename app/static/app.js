@@ -31,6 +31,100 @@ function isoAusDe(s) {
 function datumInput(attr, v) {
   return `<input ${attr} data-datum="1" value="${esc(deDatum(v))}" placeholder="TT.MM.JJJJ" inputmode="numeric" autocomplete="off">`;
 }
+
+/* Kleiner Kalender für alle Datumsfelder TT.MM.JJJJ (Ben, 14.12.2026): öffnet beim Anklicken/Fokus,
+   Tippen bleibt möglich. Auswahl setzt das Feld und löst „input“ + „change“ aus – gespeichert wird wie beim Tippen. */
+const KAL = { el: null, input: null, jahr: 0, monat: 0 };
+const KAL_MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+function kalIso(j, m, t) { return `${j}-${String(m + 1).padStart(2, "0")}-${String(t).padStart(2, "0")}`; }
+function kalenderZu() {
+  if (KAL.el) KAL.el.remove();
+  KAL.el = null; KAL.input = null;
+}
+function kalenderSetzen(iso) {
+  const i = KAL.input;
+  if (!i) return;
+  i.value = iso ? deDatum(iso) : "";
+  i.dispatchEvent(new Event("input", { bubbles: true }));
+  i.dispatchEvent(new Event("change", { bubbles: true }));
+  kalenderZu();
+  i.focus({ preventScroll: true });
+  KAL.unterdruecken = i;   // Fokus zurück: nicht sofort wieder öffnen
+}
+function kalenderLage() {
+  if (!KAL.el || !KAL.input) return;
+  const r = KAL.input.getBoundingClientRect(), h = KAL.el.offsetHeight, w = KAL.el.offsetWidth;
+  if (r.bottom < 0 || r.top > innerHeight) return kalenderZu();
+  const oben = r.bottom + h + 6 > innerHeight && r.top - h - 6 > 0;
+  KAL.el.style.top = `${oben ? r.top - h - 4 : r.bottom + 4}px`;
+  KAL.el.style.left = `${Math.max(4, Math.min(r.left, innerWidth - w - 8))}px`;
+}
+function kalenderMalen() {
+  const k = KAL.el;
+  if (!k) return;
+  const gewaehlt = isoAusDe(KAL.input.value) || "";
+  const h = new Date(), heute = kalIso(h.getFullYear(), h.getMonth(), h.getDate());
+  const erster = new Date(KAL.jahr, KAL.monat, 1), tage = new Date(KAL.jahr, KAL.monat + 1, 0).getDate();
+  const vorne = (erster.getDay() + 6) % 7;   // Montag zuerst
+  let zellen = "";
+  for (let i = 0; i < vorne; i++) zellen += "<span></span>";
+  for (let t = 1; t <= tage; t++) {
+    const iso = kalIso(KAL.jahr, KAL.monat, t), wt = (vorne + t - 1) % 7;
+    zellen += `<button type="button" data-kaltag="${iso}" class="${iso === gewaehlt ? "gewaehlt" : ""} ${iso === heute ? "heute" : ""} ${wt >= 5 ? "we" : ""}">${t}</button>`;
+  }
+  k.innerHTML = `<div class="kal-kopf"><button type="button" data-kalschritt="-1" title="Vormonat">‹</button>
+      <b>${KAL_MONATE[KAL.monat]} ${KAL.jahr}</b><button type="button" data-kalschritt="1" title="Nächster Monat">›</button></div>
+    <div class="kal-wt"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
+    <div class="kal-tage">${zellen}</div>
+    <div class="kal-fuss"><button type="button" data-kalheute>Heute</button><button type="button" data-kalleer>Leeren</button></div>`;
+  kalenderLage();
+}
+function kalenderZeigen(input) {
+  if (KAL.input === input && KAL.el) return;
+  kalenderZu();
+  const iso = isoAusDe(input.value), d = iso ? new Date(iso + "T12:00") : new Date();
+  KAL.input = input; KAL.jahr = d.getFullYear(); KAL.monat = d.getMonth();
+  const k = KAL.el = document.createElement("div");
+  k.className = "kalender";
+  k.addEventListener("mousedown", e => e.preventDefault());   // Fokus bleibt im Feld
+  k.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.kaltag) kalenderSetzen(b.dataset.kaltag);
+    else if (b.dataset.kalschritt) {
+      KAL.monat += +b.dataset.kalschritt;
+      if (KAL.monat < 0) { KAL.monat = 11; KAL.jahr--; } else if (KAL.monat > 11) { KAL.monat = 0; KAL.jahr++; }
+      kalenderMalen();
+    } else if (b.hasAttribute("data-kalheute")) { const h = new Date(); kalenderSetzen(kalIso(h.getFullYear(), h.getMonth(), h.getDate())); }
+    else if (b.hasAttribute("data-kalleer")) kalenderSetzen("");
+  });
+  (input.closest("dialog") || document.body).appendChild(k);   // im offenen Dialog bleibt er sichtbar und klickbar
+  kalenderMalen();
+}
+const kalFeld = el => el && el.matches && el.matches('input[data-datum="1"]') && !el.disabled && !el.readOnly;
+document.addEventListener("focusin", e => {
+  if (kalFeld(e.target)) {
+    if (KAL.unterdruecken === e.target) { KAL.unterdruecken = null; return; }
+    kalenderZeigen(e.target);
+  } else if (KAL.el && !KAL.el.contains(e.target)) kalenderZu();
+});
+document.addEventListener("mousedown", e => {
+  if (kalFeld(e.target)) { KAL.unterdruecken = null; if (!KAL.el || KAL.input !== e.target) setTimeout(() => kalenderZeigen(e.target)); return; }
+  if (KAL.el && !KAL.el.contains(e.target)) kalenderZu();
+});
+document.addEventListener("input", e => {   // getipptes Datum: Kalender springt mit
+  if (!KAL.el || e.target !== KAL.input) return;
+  const iso = isoAusDe(e.target.value);
+  if (iso) { const d = new Date(iso + "T12:00"); KAL.jahr = d.getFullYear(); KAL.monat = d.getMonth(); }
+  kalenderMalen();
+});
+document.addEventListener("keydown", e => {
+  if (!KAL.el) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); kalenderZu(); }   // schließt nur den Kalender, nicht den Dialog
+  else if (e.key === "Tab" || e.key === "Enter") kalenderZu();
+}, true);
+addEventListener("scroll", () => kalenderLage(), true);
+addEventListener("resize", () => kalenderLage());
 function deZeit(iso) {
   if (!iso) return "";
   const d = new Date(iso);
