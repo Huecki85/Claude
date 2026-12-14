@@ -474,7 +474,8 @@ class Ablauf(unittest.TestCase):
               {"name": "Lager Süd", "ort": "München", "land": "Deutschland"},
               {"name": "Büro West", "ort": "Köln", "land": "Deutschland"}]
         a = audits.update_stammdaten(aid, {"Standorte": st})
-        self.assertEqual(a["stammdaten"]["Standort"], "Zentrale, 12345 Musterstadt")
+        # Sitz der Organisation: Firmierung/Anschrift aus „Stammdaten der Organisation“ (Ben, 14.12.2026)
+        self.assertEqual(a["stammdaten"]["Standort"], "Muster GmbH, Hauptstr. 1, 12345 Musterstadt")
         self.assertEqual(a["stammdaten"]["Vorgabe_nStandorte"], "4")
         audits.sync_all(aid)
 
@@ -609,15 +610,17 @@ class Ablauf(unittest.TestCase):
         self.assertNotIn("Auditleiter", a["na"])
         # Standorte durch Komma getrennt -> Einträge der Standortliste und Zeilen im Dokument
         a = audits.update_stammdaten(aid, {"Standort": "Hamburg, Norden, Rendsburg"})
-        self.assertEqual([x["name"] for x in standorte.liste(a["stammdaten"])], ["Hamburg", "Norden", "Rendsburg"])
-        self.assertEqual(a["stammdaten"]["Standort"], "Hamburg")
+        # zusätzliche Standorte; vorn steht der Sitz der Organisation (Ben, 14.12.2026)
+        self.assertEqual([x["name"] for x in standorte.liste(a["stammdaten"])], ["Muster GmbH", "Hamburg", "Norden", "Rendsburg"])
+        self.assertEqual(a["stammdaten"]["Standort"], "Muster GmbH, Hauptstr. 1, 12345 Musterstadt")
         audits.sync_all(aid)
         wd = wordsync.WordDoc(docpath(aid, "Standorte.docx"))
         w = {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in wd.formfields}).items()}
-        self.assertEqual((w["Standort"], w["Standort_2"], w["Standort_3"], w["nSites"]), ("Hamburg", "Norden", "Rendsburg", "3"))
+        self.assertEqual((w["Standort"], w["Standort_2"], w["Standort_3"], w["Standort_4"], w["nSites"]),
+                         ("Muster GmbH, Hauptstr. 1, 12345 Musterstadt", "Hamburg", "Norden", "Rendsburg", "4"))
         # Eine Anschrift mit Komma bleibt ein Standort
         a = audits.update_stammdaten(aid, {"Standort": "Werk Süd, Hauptstr. 1, 12345 Musterstadt"})
-        self.assertEqual(len(standorte.liste(a["stammdaten"])), 3)
+        self.assertEqual(len(standorte.liste(a["stammdaten"])), 4)
 
 
     def test_23_haken_entfernen_und_freigabeprotokoll_je_standard(self):
@@ -1150,11 +1153,11 @@ Audit spätestens am: 19.08.2027
                          ("22,50", "18,50", "7,50", "30,00", "14"))
         self.assertEqual(standorte.zeitwerte({**sd, "ZeitEinheit": "Tage"})["SumTage1"], "3,06")
         self.assertEqual(standorte.zeitwerte({"Standard1": "ISO 9001"}), {})
-        zwei = standorte.zeitwerte({**sd, "Standorte": [{"name": "A", "ort": "X"}, {"name": "B", "ort": "Y"}]})
+        zwei = standorte.zeitwerte({**sd, "Standorte": [{"name": "A", "ort": "X", "zentrale": True}, {"name": "B", "ort": "Y"}]})
         self.assertNotIn("StandortDauer1", zwei)  # noch nicht verteilt
         self.assertEqual(zwei["SumTage"], "30,00")
         zwei = standorte.zeitwerte({**sd, "Beauftragt_S11": "6", "Standorte": [
-            {"name": "A", "ort": "X", "dauer1": "12", "dauer2": "4", "personen": "10"}, {"name": "B", "ort": "Y", "dauer1": "6,5", "personen": "4"}]})
+            {"name": "A", "ort": "X", "dauer1": "12", "dauer2": "4", "personen": "10", "zentrale": True}, {"name": "B", "ort": "Y", "dauer1": "6,5", "personen": "4"}]})
         self.assertEqual((zwei["StandortDauer"], zwei["StandortDauer1"], zwei["StandortDauer_2"], zwei["StandortDauer1_2"],
                           zwei["StandortDauer2_2"], zwei["StandortPersonen_2"]), ("16,00", "12,00", "6,50", "6,50", "0,00", "4"))
         self.assertEqual((zwei["SumTage1"], zwei["Dauer_Stufe1"], zwei["DauerVorOrt"], zwei["DauerGesamt"]), ("24,50", "6,00", "22,50", "36,00"))
@@ -2555,6 +2558,30 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(gesehen["bilder"])
         with mock.patch.object(ki, "wahl", return_value="aus"), self.assertRaises(audits.Fehler):
             screenshots.standorte_lesen(aid, base64.b64encode(b.getvalue()).decode())
+
+
+    def test_64_standorte_sitz_vorn_reihenfolge_und_auditiert(self):
+        aid = new_confirmed(("Standorte.docx",))
+        audits.create_audit_folder(aid)
+        # nur zusätzliche Standorte eingegeben -> Sitz der Organisation wird vorn ergänzt (Anschrift aus den Stammdaten)
+        a = audits.update_stammdaten(aid, {"Standorte": [{"name": "Werk Nord", "ort": "Hamburg", "auditiert": True},
+                                                         {"name": "Lager Süd", "ort": "München"}]})
+        st = a["stammdaten"]["Standorte"]
+        self.assertEqual([(x["name"], x["zentrale"], x["auditiert"]) for x in st],
+                         [("Muster GmbH", True, False), ("Werk Nord", False, True), ("Lager Süd", False, False)])
+        self.assertEqual(st[0]["strasse"], "Hauptstr. 1")
+        # umsortiert (wie per Ziehen) -> Karteikarten folgen der Reihenfolge
+        audits.update_stammdaten(aid, {"Standorte": [st[0], st[2], st[1]]})
+        audits.sync_all(aid)
+        ks = standorte.karten(wordsync.WordDoc(docpath(aid, "Standorte.docx")))
+        self.assertEqual([standorte.karte_lesen(k)[0] for k in ks[:2]], ["Lager Süd", "Werk Nord"])
+        self.assertEqual(audits.list_pending(aid), [])
+        # Organisation geändert -> Sitz folgt; ein Eintrag mit der Anschrift des Sitzes wird zum Sitz
+        a = audits.update_stammdaten(aid, {"Organisation": "Neu AG"})
+        self.assertEqual(standorte.liste(a["stammdaten"])[0]["name"], "Neu AG")
+        x = standorte.ordnen(standorte.bereinigen([{"name": "B", "ort": "Y"}, {"name": "HQ", "strasse": "Hauptstraße 1", "plz": "12345"}]),
+                             {"Organisation": "Neu AG", "Strasse": "Hauptstr. 1", "PLZ": "12345"})
+        self.assertEqual([(s["name"], s["zentrale"]) for s in x], [("Neu AG", True), ("B", False)])
 
 
 if __name__ == "__main__":

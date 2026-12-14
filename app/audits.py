@@ -306,7 +306,7 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
             if fmap[k].get("typ") == "checkbox":
                 v = bool(v)
             elif fmap[k].get("typ") == "standortliste":
-                v = standorte.bereinigen(v)
+                v = standorte.ordnen(standorte.bereinigen(v), {**sd, **values})
             elif v is None:
                 v = ""
             else:

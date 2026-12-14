@@ -85,9 +85,10 @@ def build_report(audit_id: str) -> dict:
     st = standorte.liste(sd)
     if st:
         doc.add_paragraph("Standorte").runs[0].bold = True
-        _table(doc, ["Standort", "Anschrift", "Von", "Bis", "Personen", "Dauer"],
-               [(x["name"] + (" (Zentrale)" if x["zentrale"] else ""), standorte.anzeige({**x, "name": ""}),
-                 de_date(x["von"]), de_date(x["bis"]), x["personen"], x["dauer"]) for x in st])
+        _table(doc, ["Standort", "Anschrift", "Von", "Bis", "Personen", "Dauer", "Auditiert"],
+               [(x["name"] + (" (Sitz der Organisation)" if x["zentrale"] else ""), standorte.anzeige({**x, "name": ""}),
+                 de_date(x["von"]), de_date(x["bis"]), x["personen"], x["dauer"],
+                 "" if x["zentrale"] else ("ja" if x.get("auditiert") else "nein")) for x in st])
 
     k = items(audit_id, "kontakt")
     doc.add_heading("2 Ansprechpartner", 1)

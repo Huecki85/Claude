@@ -137,6 +137,8 @@ def _detail(aid):
         except Exception as e:
             print(f"Bereinigung Feststellungen {aid}: {e}")
     a = audits.get_audit(aid)
+    if a["stammdaten"].get("Standorte"):   # Sitz der Organisation immer vorn, Anschrift aus den Stammdaten
+        a["stammdaten"]["Standorte"] = audits.standorte.liste(a["stammdaten"])
     a["einstufungen"] = bericht.einstufungen(a["stammdaten"])
     a["pruefung"] = audits.validate(aid)
     a["vorschlag_auditname"] = audits.suggested_name(a["stammdaten"])

@@ -22,7 +22,8 @@ KARTE_X = ("zertnr", "sprache1", "pdf1", "a3_1", "a4_1", "scope1", "sprache2", "
            "sprache3", "pdf3", "a3_3", "a4_3", "scope3")
 KARTE_X_VORGABE = {"sprache1": "Deutsch", "sprache2": "Englisch"}
 ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4",
-         "zentrale") + KARTE_X
+         "zentrale", "auditiert") + KARTE_X
+BOOL = ("zentrale", "auditiert")
 SUFFIX = re.compile(r"^(.*)_(\d+)$")
 
 
@@ -33,7 +34,7 @@ def bereinigen(v) -> list[dict]:
     for e in v:
         if not isinstance(e, dict):
             continue
-        d = {k: (bool(e.get(k)) if k == "zentrale" else str(e.get(k) or "").strip()) for k in ATTRS}
+        d = {k: (bool(e.get(k)) if k in BOOL else str(e.get(k) or "").strip()) for k in ATTRS}
         out.append(d)
     return out
 
@@ -43,8 +44,37 @@ def anzeige(s: dict) -> str:
     return ", ".join(filter(None, [s.get("name"), s.get("strasse"), ort]))
 
 
+def _n(t) -> str:
+    return re.sub(r"[^a-z0-9äöüß]", "", re.sub(r"str(\.|asse|aße)", "str", str(t or "").lower()))
+
+
+SITZ = {"name": "Organisation", "strasse": "Strasse", "plz": "PLZ", "ort": "Ort", "land": "Land"}
+
+
+def ordnen(st: list[dict], sd: dict) -> list[dict]:
+    """Ben, 14.12.2026: Die Liste im Stammdatenblatt enthält die zusätzlichen Standorte; der Sitz der Organisation
+    (Abschnitt „Stammdaten der Organisation“) steht immer vorn als Zentrale – Firmierung und Anschrift kommen von dort,
+    Zeiten/Personen bleiben in der Liste. Ein Eintrag mit gleicher Firmierung oder Anschrift wie der Sitz gilt als Sitz."""
+    if not st:
+        return []
+    org = {k: str(sd.get(f) or "").strip() for k, f in SITZ.items()}
+    def ist_sitz(x):
+        return x.get("zentrale") or (org["name"] and _n(x.get("name")) == _n(org["name"])) or (
+            org["strasse"] and _n(x.get("strasse")) == _n(org["strasse"]) and _n(x.get("plz") or x.get("ort")) == _n(org["plz"] or org["ort"]))
+    i = next((j for j, x in enumerate(st) if x.get("zentrale")), None)
+    if i is None:
+        i = next((j for j, x in enumerate(st) if ist_sitz(x)), None)
+    sitz = dict(st[i]) if i is not None else {k: (False if k in BOOL else "") for k in ATTRS}
+    rest = [dict(x, zentrale=False) for j, x in enumerate(st) if j != i]
+    sitz["zentrale"] = True
+    for k, v in org.items():
+        if v:
+            sitz[k] = v
+    return [sitz] + rest
+
+
 def liste(sd: dict) -> list[dict]:
-    return bereinigen(sd.get("Standorte"))
+    return ordnen(bereinigen(sd.get("Standorte")), sd)
 
 
 def ableitungen(sd: dict) -> dict:

@@ -2199,9 +2199,10 @@ function standortPruefung(sd, liste) {
   if (ma != null && pers && Math.abs(pers - ma) > 0.01) hinweise.push(`Personen an den Standorten (${fmtH(pers)}) ≠ Mitarbeiter im Geltungsbereich (${fmtH(ma)})`);
   liste.forEach((s, k) => {
     const h = stds.reduce((b, [i]) => b + (zahlDe(s[`dauer${i}`]) || 0), 0);
-    if (!h) hinweise.push(`Standort ${k + 1} (${s.name || s.ort || "?"}): keine Auditzeit verteilt`);
-    if (s.von && sd.Von && s.von < sd.Von) hinweise.push(`Standort ${k + 1}: Von liegt vor dem Auditbeginn`);
-    if (s.bis && sd.Bis && s.bis > sd.Bis) hinweise.push(`Standort ${k + 1}: Bis liegt nach dem Auditende`);
+    const nm = s.zentrale ? "Sitz der Organisation" : `Standort ${k}`;
+    if (!h) hinweise.push(`${nm} (${s.name || s.ort || "?"}): keine Auditzeit verteilt`);
+    if (s.von && sd.Von && s.von < sd.Von) hinweise.push(`${nm}: Von liegt vor dem Auditbeginn`);
+    if (s.bis && sd.Bis && s.bis > sd.Bis) hinweise.push(`${nm}: Bis liegt nach dem Auditende`);
   });
   return `<div class="card st-plausi"><h3 style="margin-top:0">Plausibilität Auditzeit je Standort</h3>
     <table><thead><tr><th>Standard</th><th>Beauftragt (h)</th><th>Verteilt (h)</th><th></th></tr></thead><tbody>${zeilen.join("")}
@@ -2230,23 +2231,34 @@ function standortZusatzHtml(s, i, kartenNr, spalten) {
 }
 
 function standorteHtml(f, sd) {
+  // Ben, 14.12.2026: Liste = zusätzliche Standorte; der Sitz der Organisation steht fest vorn (Firmierung und Anschrift
+  // aus „Stammdaten der Organisation“), nur Zeiten/Personen sind dort einzutragen. Zusätzliche Standorte per ⠿ umsortieren.
   const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
   const ST_SPALTEN = stSpalten(sd);
-  const nSp = ST_SPALTEN.length + 3;
+  const nSp = ST_SPALTEN.length + 4;
+  const ADR = ["name", "strasse", "plz", "ort", "land"];
   let karte = 0;
+  const zelle = (s, c) => {
+    const sitz = s.zentrale && ADR.includes(c[0]);
+    if (c[3] === "datum") return datumInput(`data-sa="${c[0]}"`, s[c[0]] || "");
+    return `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}" ${c[3] === "zahl" ? 'inputmode="decimal" class="zahl"' : ""}
+      ${sitz ? 'readonly class="st-sitzfeld" title="Kommt aus „Stammdaten der Organisation“ – dort ändern"' : ""}>`;
+  };
   return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
-    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Hauptstandort/Zentrale – bekommt keine eigene Karteikarte in A00F261">Zentrale</th><th></th></tr></thead>
-    <tbody>${liste.map((s, i) => `<tr data-st="${i}"><td class="muted">${i + 1}</td>
-      ${ST_SPALTEN.map(c => `<td>${c[3] === "datum" ? datumInput(`data-sa="${c[0]}"`, s[c[0]] || "") : `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}" ${c[3] === "zahl" ? 'inputmode="decimal" class="zahl"' : ""}>`}</td>`).join("")}
+    <div class="muted klein">Oben steht immer der Sitz der Organisation (aus „Stammdaten der Organisation“). Darunter die zusätzlichen Standorte – mit ⠿ ziehen, um die Reihenfolge zu ändern (bestimmt auch die Reihenfolge der Karteikarten in der Zertifikatsbestellung).</div>
+    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th></th><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Wurde der Standort in diesem Jahr auditiert?">In diesem Jahr auditiert</th><th></th></tr></thead>
+    <tbody>${liste.map((s, i) => `<tr data-st="${i}" ${s.zentrale ? 'data-sitz="1" class="st-sitz"' : ""}>
+      <td>${s.zentrale ? "" : `<span class="st-griff" draggable="true" title="Ziehen zum Umsortieren">⠿</span>`}</td>
+      <td class="muted">${s.zentrale ? `<span title="Sitz der Organisation">Sitz</span>` : i}</td>
+      ${ST_SPALTEN.map(c => `<td>${zelle(s, c)}</td>`).join("")}
       <td class="zahl">${fmtH(stdAktiv(sd).reduce((b, [k]) => b + (zahlDe(s[`dauer${k}`]) || 0), 0))}</td>
-      <td style="text-align:center"><input type="checkbox" data-sa="zentrale" ${s.zentrale ? "checked" : ""}></td>
-      <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>`}
-        <button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button></td></tr>
+      <td style="text-align:center">${s.zentrale ? "" : `<input type="checkbox" data-sa="auditiert" ${s.auditiert ? "checked" : ""}>`}</td>
+      <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>
+        <button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button>`}</td></tr>
       ${s.zentrale ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
-      || `<tr><td colspan="16" class="muted">Noch keine Standorte erfasst.</td></tr>`}</tbody></table></div>
+      || `<tr><td colspan="16" class="muted">Noch keine zusätzlichen Standorte erfasst.</td></tr>`}</tbody></table></div>
     ${liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null)) ? standortPruefung(sd, liste) : ""}</div>
-    <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px"><button class="sekundaer" id="st-neu">+ Standort hinzufügen</button>
-      ${liste.length ? "" : `<button class="ghost" id="st-org">Anschrift der Organisation als ersten Standort übernehmen</button>`}
+    <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px"><button class="sekundaer" id="st-neu">+ Zusätzlichen Standort hinzufügen</button>
       <button class="sekundaer" id="st-sc-auf" title="Bereich auswählen wie ⌘⇧4 – z. B. die Standorttabelle der Kalkulation. Das Bild wird nur gelesen, nicht abgelegt.">📷 Screenshot aus der Kalkulation</button>
       <div class="dropzone st-sc-zone" id="st-sc-zone" tabindex="0" title="Screenshot der Kalkulation hierher ziehen, klicken oder mit ⌘V einfügen"><span class="dz-text">… oder Bild hierher ziehen / ⌘V</span><input type="file" accept="image/*" hidden></div></div>
     <div id="st-vorschlag">${standortVorschlagHtml(liste)}</div>
@@ -2264,11 +2276,11 @@ function standortVorschlagHtml(liste) {
   const sd = S.audit.stammdaten;
   const std = stdAktiv(sd);
   return `<div class="st-vorschlag hinweis"><b>Aus dem Screenshot gelesen: ${V.standorte.length} Standort(e)</b> <span class="muted klein">(Auditzeit in ${esc(V.einheit)}) – bitte prüfen. Ausgewählte Zeilen werden übernommen: bekannte Standorte (gleiche Firmierung oder Anschrift) werden aktualisiert, die übrigen neu angelegt.</span>
-    <table class="st-vtab"><thead><tr><th></th><th>Firmierung</th><th>Straße</th><th>PLZ</th><th>Ort</th><th>Land</th><th>Personen</th><th>Dauer (h)</th>${std.map(([k, n]) => `<th>${esc(n)} (h)</th>`).join("")}<th>Zentrale</th><th></th></tr></thead>
+    <table class="st-vtab"><thead><tr><th></th><th>Firmierung</th><th>Straße</th><th>PLZ</th><th>Ort</th><th>Land</th><th>Personen</th><th>Dauer (h)</th>${std.map(([k, n]) => `<th>${esc(n)} (h)</th>`).join("")}<th>Sitz</th><th></th></tr></thead>
     <tbody>${V.standorte.map((n, j) => { const t = standortTreffer(liste, n); return `<tr><td><input type="checkbox" data-stv="${j}" checked></td>
       ${["name", "strasse", "plz", "ort", "land", "personen", "dauer"].map(k => `<td>${esc(n[k] || "")}</td>`).join("")}
       ${std.map(([k]) => `<td>${esc(n[`dauer${k}`] || "")}</td>`).join("")}
-      <td>${n.zentrale ? "✓" : ""}</td><td class="muted klein">${t >= 0 ? `aktualisiert Standort ${t + 1}` : "neu"}</td></tr>`; }).join("")}</tbody></table>
+      <td>${n.zentrale ? "✓" : ""}</td><td class="muted klein">${n.zentrale || (t >= 0 && liste[t].zentrale) ? "Sitz der Organisation: Zeiten/Personen" : t >= 0 ? `aktualisiert Standort ${t}` : "neu"}</td></tr>`; }).join("")}</tbody></table>
     <div class="row" style="gap:8px;margin-top:6px"><button id="st-v-ok">✓ Übernehmen</button><button class="ghost" id="st-v-weg">Verwerfen</button></div></div>`;
 }
 
@@ -2279,7 +2291,7 @@ function standorteBinden(t) {
   S.stOffen = S.stOffen || new Set();
   const aid = S.audit.id;
   const lies = () => $$("tr[data-st]", box).map(tr => {
-    const o = {};
+    const o = { zentrale: tr.dataset.sitz === "1" };
     const x = $(`tr[data-st-x="${tr.dataset.st}"]`, box);
     [...$$("[data-sa]", tr), ...(x ? $$("[data-sa]", x) : [])].forEach(el => {
       if (el.type === "checkbox") o[el.dataset.sa] = el.checked;
@@ -2324,7 +2336,7 @@ function standorteBinden(t) {
   $$("[data-st-del]", box).forEach(b => b.onclick = e => {
     e.preventDefault();
     const liste = lies(), i = +b.dataset.stDel;
-    if (!confirm(`Standort ${i + 1} „${liste[i].name || liste[i].ort || ""}“ entfernen? Seine Zeile bzw. Karteikarte in den Dokumenten wird ebenfalls entfernt bzw. geleert (vorher wird gesichert).`)) return;
+    if (!confirm(`Standort ${i} „${liste[i].name || liste[i].ort || ""}“ entfernen? Seine Zeile bzw. Karteikarte in den Dokumenten wird ebenfalls entfernt bzw. geleert (vorher wird gesichert).`)) return;
     liste.splice(i, 1);
     S.stOffen.clear();
     speichern(liste);
@@ -2332,15 +2344,31 @@ function standorteBinden(t) {
   $("#st-neu", box).onclick = e => {
     e.preventDefault();
     const liste = lies();
-    liste.push({ name: "", strasse: "", plz: "", ort: "", land: S.audit.stammdaten.Land || "Deutschland", von: "", bis: "", personen: "", dauer: "", zentrale: liste.length === 0 });
+    liste.push({ name: "", strasse: "", plz: "", ort: "", land: S.audit.stammdaten.Land || "Deutschland", von: "", bis: "", personen: "", dauer: "", zentrale: false });
     speichern(liste);
   };
-  if ($("#st-org", box)) $("#st-org", box).onclick = e => {
-    e.preventDefault();
-    const sd = S.audit.stammdaten;
-    speichern([{ name: sd.Organisation || "", strasse: sd.Strasse || "", plz: sd.PLZ || "", ort: sd.Ort || "", land: sd.Land || "",
-      von: sd.Von || "", bis: sd.Bis || "", personen: sd.Mitarbeiter || "", dauer: "", zentrale: true }]);
-  };
+  // Umsortieren per Ziehen (nur zusätzliche Standorte; der Sitz bleibt oben)
+  let vonIdx = null;
+  $$(".st-griff", box).forEach(g => {
+    g.ondragstart = e => { vonIdx = +g.closest("tr").dataset.st; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", "st"); g.closest("tr").classList.add("st-zieht"); };
+    g.ondragend = () => { vonIdx = null; $$("tr.st-zieht, tr.st-ziel", box).forEach(r => r.classList.remove("st-zieht", "st-ziel")); };
+  });
+  $$("tr[data-st]:not([data-sitz])", box).forEach(tr => {
+    tr.ondragover = e => { if (vonIdx == null) return; e.preventDefault(); e.dataTransfer.dropEffect = "move";
+      $$("tr.st-ziel", box).forEach(r => r !== tr && r.classList.remove("st-ziel")); tr.classList.add("st-ziel"); };
+    tr.ondrop = e => {
+      if (vonIdx == null) return;
+      e.preventDefault();
+      const nach = +tr.dataset.st;
+      if (nach === vonIdx) return;
+      const liste = lies();
+      const [x] = liste.splice(vonIdx, 1);
+      liste.splice(nach, 0, x);
+      vonIdx = null;
+      S.stOffen.clear();
+      speichern(liste);
+    };
+  });
   // Screenshot der Kalkulation → Vorschlag je Standort eine Zeile (Ben, 14.12.2026)
   const lesen = async body => {
     if (jobLaeuft(`st-${aid}`)) return toast("Es wird bereits ein Screenshot gelesen.");
@@ -2377,14 +2405,24 @@ function standorteBinden(t) {
     const V = S.stVorschlag[aid];
     const gewaehlt = $$("[data-stv]", box).filter(c => c.checked).map(c => V.standorte[+c.dataset.stv]);
     if (!gewaehlt.length) return toast("Keine Zeile ausgewählt.", true);
-    const liste = lies().filter(s => s.name || s.strasse || s.ort);
-    const hatZentrale = liste.some(s => s.zentrale);
+    const liste = lies().filter(s => s.zentrale || s.name || s.strasse || s.ort);
+    const sd = S.audit.stammdaten;
+    const sitzAdr = { name: sd.Organisation, strasse: sd.Strasse, plz: sd.PLZ, ort: sd.Ort };
     let neu = 0, akt = 0;
     for (const n of gewaehlt) {
-      const i = standortTreffer(liste, n);
       const werte = Object.fromEntries(Object.entries(n).filter(([k, w]) => k !== "zentrale" && String(w || "").trim()));
-      if (i >= 0) { Object.assign(liste[i], werte); akt++; }
-      else { liste.push({ ...werte, zentrale: !hatZentrale && !!n.zentrale }); neu++; }
+      // Sitz der Organisation: nur Zeiten/Personen übernehmen (Firmierung/Anschrift kommen aus den Stammdaten)
+      if (n.zentrale || standortTreffer([sitzAdr], n) === 0) {
+        for (const k of ["name", "strasse", "plz", "ort", "land"]) delete werte[k];
+        let s0 = liste.find(s => s.zentrale);
+        if (!s0) { s0 = { zentrale: true }; liste.unshift(s0); }
+        Object.assign(s0, werte); akt++;
+        continue;
+      }
+      const i = standortTreffer(liste.filter(s => !s.zentrale), n);
+      const ziel = i >= 0 ? liste.filter(s => !s.zentrale)[i] : null;
+      if (ziel) { Object.assign(ziel, werte); akt++; }
+      else { liste.push({ ...werte, zentrale: false }); neu++; }
     }
     delete S.stVorschlag[aid];
     speichern(liste).then(() => toast(`Standorte übernommen: ${neu} neu, ${akt} aktualisiert. Die Dokumente (u. a. Zertifikatsbestellung) werden beim nächsten Abgleich angepasst.`, false, 8000));
