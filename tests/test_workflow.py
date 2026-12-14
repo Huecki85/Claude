@@ -2219,6 +2219,109 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual((v["rohtext"], v["sachverhalt"], v["normbezug"]), ("Schulungsnachweise lagen nur teilweise vor.",
                          "Schulungsnachweise lagen nicht vollständig vor.", "ISO 27001 A.6.3"))
         self.assertEqual(res["ohne_notizen"], 2)   # 1.2/1.3-Datei wurde entfernt
+    def test_59_vorjahresfeststellungen_nc_abschnitt3(self):
+        import base64, io
+        from PIL import Image
+        from pypdf import PdfReader, PdfWriter
+        from app import vorjahr
+
+        def pdf(zeilen, kaestchen=()):
+            w = PdfWriter()
+            seite = w.add_blank_page(width=595, height=842)
+            o = vorjahr._Ueberlagerung()
+            for x, y, text in zeilen:
+                o.text(x, y, text, 10)
+            for x, y in kaestchen:
+                o.ops.append(b"0 0 0 RG 0.5 w %.1f %.1f 8 8 re S" % (x, y))
+            vorjahr._seite_anwenden(w, seite, o, None)
+            b = io.BytesIO(); w.write(b)
+            return b.getvalue()
+
+        nc = pdf([(50, 800, "Abschnitt 1: Festgestellte Nichtkonformität"),
+                  (50, 780, "Nichtkonformitätsbericht Nr.: 2 von 3 Einstufung der Nichtkonformität: NC B (\"minor\")"),
+                  (50, 760, "Sachverhalt: Was wurde festgestellt?"),
+                  (50, 745, "Lieferanten wurden nicht bewertet."),
+                  (50, 730, "Bereich/Ort/Prozess: Einkauf"),
+                  (50, 715, "Normative Anforderungen: Welche Anforderungen müssen in der Situation angewendet werden?"),
+                  (50, 700, "Lieferantenbewertung jährlich"),
+                  (50, 685, "Objektive Nachweise: Wie ist die Nichtkonformität festgestellt worden?"),
+                  (50, 670, "Lieferantenliste ohne Bewertung"),
+                  (50, 655, "Hinweise für den Kunden"),
+                  (50, 400, "Abschnitt 3: Verifizierung der Umsetzung"),
+                  (50, 380, "Art Verifizierung: Nachaudit vor Ort"), (330, 380, "Datum Verifizierung:"),
+                  (50, 360, "Es gibt Konsens über das Ergebnis der Verifizierung:"), (360, 360, "ja"), (420, 360, "n.z."),
+                  (66, 340, "Die wirksame Umsetzung der vereinbarten Maßnahmen ist abschließend verifiziert."),
+                  (66, 325, "Die Behandlung der Nichtkonformität wird endgültig zurückgewiesen."),
+                  (50, 300, "Kommentare/Hinweise/Bemerkungen/Auflagen zum Ergebnis der Verifizierung"),
+                  (50, 250, "Datum:"), (200, 250, "Zuständiger Auditleiter:")],
+                 kaestchen=[(347, 359), (407, 359), (52, 339), (52, 324)])
+        bericht = pdf([(50, 800, "4. Feststellungen"),
+                       (50, 780, "Nr. VP (Verbesserungspotenzial) Bereich / Prozess Norm: Forderung"),
+                       (50, 765, "1 Die Lieferantenbewertung sollte jährlich erfolgen."),
+                       (50, 750, "2 Rollen im Berechtigungskonzept klarer beschreiben."),
+                       (50, 730, "Nr. PA (Positive Aspekte / Good Practice) Bereich / Prozess Norm: Forderung"),
+                       (50, 715, "1 Gute Awareness-Kampagne."),
+                       (50, 695, "Nr. Anm (Anmerkung) Bereich / Prozess Norm: Forderung"),
+                       (50, 680, "1 Hinweis zur Dokumentenlenkung."),
+                       (50, 660, "Anmerkungen zum nächsten Audit")])
+        aid = new_confirmed()
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        r = vorjahr.ablegen(aid, [{"name": "Auditbericht 2025.pdf", "daten": base64.b64encode(bericht).decode()},
+                                  {"name": "NC2.pdf", "daten": base64.b64encode(nc).decode()},
+                                  {"name": "notiz.docx", "daten": ""}])
+        self.assertEqual(r["abgelehnt"], ["notiz.docx"])
+        self.assertTrue((folder / vorjahr.ORDNER / "NC2.pdf").is_file())          # NC im Auditordner
+        self.assertEqual(len(list((folder / vorjahr.ORDNER).iterdir())), 1)      # Bericht nicht
+        for i in r["neu"]:
+            vorjahr.auswerten(aid, i)
+        u = vorjahr.uebersicht(aid)
+        typen = [(p["typ"], p["text"]) for p in u["punkte"]]
+        self.assertIn(("VP", "Die Lieferantenbewertung sollte jährlich erfolgen."), typen)
+        self.assertIn(("VP", "Rollen im Berechtigungskonzept klarer beschreiben."), typen)
+        self.assertIn(("Anm", "Hinweis zur Dokumentenlenkung."), typen)
+        self.assertFalse(any(t == "PA" for t, _ in typen))
+        n = [p for p in u["punkte"] if p["typ"] == "NC"][0]
+        self.assertEqual((n["nr"], n["nc"]["einstufung"], n["text"], n["bereich"]), ("2", "NC B", "Lieferanten wurden nicht bewertet.", "Einkauf"))
+        self.assertEqual(n["nc"]["anforderungen"], "Lieferantenbewertung jährlich")
+        self.assertEqual(n["abschnitt3"]["art"], vorjahr.ARTEN_VERIF[2])       # NC B: im folgenden Audit
+        self.assertEqual(n["abschnitt3"]["auditleiter"], "Ben")
+        # abhaken bleibt beim erneuten Auswerten erhalten
+        v = [p for p in u["punkte"] if p["typ"] == "VP"][0]
+        vorjahr.punkt_aendern(aid, v["_id"], {"besprochen": True})
+        vorjahr.auswerten(aid, r["neu"][0])
+        self.assertTrue([p for p in vorjahr.uebersicht(aid)["punkte"] if p["text"] == v["text"]][0]["besprochen"])
+        # Unterschrift: Weiß wird transparent
+        im = Image.new("RGB", (300, 80), "white")
+        for x in range(20, 280):
+            im.putpixel((x, 40), (0, 0, 0))
+        b = io.BytesIO(); im.save(b, "PNG")
+        self.assertTrue(vorjahr.unterschrift_speichern(base64.b64encode(b.getvalue()).decode())["vorhanden"])
+        with Image.open(vorjahr._unterschrift_pfad()) as gespeichert:
+            self.assertEqual((gespeichert.mode, gespeichert.size[1]), ("RGBA", 1))
+        # Abschnitt 3 schreiben
+        res = vorjahr.nc_uebernehmen(aid, n["_id"], {"datum_verif": "2026-12-10", "konsens": "n.z.", "ergebnis": "verifiziert",
+                                                     "kommentar": "Bewertung aller Lieferanten liegt vor.", "schlussdatum": "2026-12-14"})
+        self.assertEqual((res["weg"], res["unterschrift"]), ("Abschnitt 3", True))
+        aus = folder / vorjahr.ORDNER / "NC2 – verifiziert.pdf"
+        self.assertTrue(aus.is_file())
+        self.assertEqual((folder / vorjahr.ORDNER / "NC2.pdf").read_bytes(), nc)   # Original unverändert
+        text = PdfReader(str(aus)).pages[0].extract_text()
+        for x in ("Im folgenden regulären Audit (nur für NC B)", "10.12.2026", "Bewertung aller Lieferanten liegt vor.", "14.12.2026", "Ben"):
+            self.assertIn(x, text)
+        import pdfplumber
+        with pdfplumber.open(str(aus)) as p:
+            kreuze = [w for w in p.pages[0].extract_words() if w["text"] == "X"]
+            self.assertEqual(sorted(round(w["x0"]) for w in kreuze), [53, 408])           # n.z. und „verifiziert“
+            self.assertEqual(len(p.pages[0].images), 1)                                  # Unterschrift
+        # erneut schreiben: frühere Ausgabe wird gesichert
+        res = vorjahr.nc_uebernehmen(aid, n["_id"], {"kommentar": "Text " * 200})
+        self.assertTrue(res["sicherung"])
+        self.assertEqual(res["weg"], "Abschnitt 3 + Nachtragsseite")
+        self.assertEqual(len(PdfReader(str(aus)).pages), 2)
+        # Formular nicht erkennbar -> Nachtragsseite
+        roh, weg = vorjahr.abschnitt3_schreiben(pdf([(50, 800, "Irgendein Dokument")]), {"art": "Nachaudit vor Ort", "kommentar": "ok"}, None)
+        self.assertEqual(weg, "Nachtragsseite")
+        self.assertIn("Abschnitt 3: Verifizierung der Umsetzung", PdfReader(io.BytesIO(roh)).pages[1].extract_text())
 
 if __name__ == "__main__":
     unittest.main()

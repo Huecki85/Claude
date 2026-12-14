@@ -75,7 +75,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
 WAHL = ("lokal", "claude", "aus")
 
 

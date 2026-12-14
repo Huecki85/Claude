@@ -472,3 +472,22 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 @media (max-width: 900px) { .co-fs-felder { grid-template-columns: 1fr; } }
 .co-dop { margin: 8px 0; }
 .co-dop-zeile { padding: 6px 0; border-bottom: 1px solid #eef1f4; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+
+/* Vorjahresfeststellungen */
+.vj-titel { margin: 16px 0 6px; }
+.vj-nc { margin: 8px 0; }
+.vj-nc.fertig { border-left: 4px solid #2da44e; }
+.vj-nc-kopf { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.vj-pfeil { width: 14px; color: #57606a; }
+.vj-nc-info { background: #f6f8fa; border-radius: 6px; padding: 6px 10px; margin-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.vj-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.vj-form > label { display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.vj-form > label.breit { grid-column: 1 / -1; }
+.vj-form > label.row { flex-direction: row; }
+.vj-zwei { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+.vj-liste { list-style: none; padding: 0; margin: 0; }
+.vj-liste li { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef1f4; font-size: 13px; }
+.vj-liste li.erledigt > div { color: #57606a; }
+.vj-haken input { width: 18px; height: 18px; margin-top: 1px; }
+.vj-sig { max-width: 100%; max-height: 70px; display: block; margin: 4px 0; }
+@media (max-width: 1000px) { .vj-zwei, .vj-form { grid-template-columns: 1fr; } }

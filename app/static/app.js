@@ -355,6 +355,7 @@ async function renderPrompts() {
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true],
+      ["vorjahr_auswerten", "Auditbericht des Vorjahres lesen", "Reiter „Vorjahresfeststellungen“: nur wenn im Bericht-PDF keine Feststellungstabellen erkannt werden – die KI listet VP, Anmerkungen und NC im Wortlaut.", true],
       ["conotizen_auswerten", "Co-Auditoren-Notizen auswerten", "Reiter „Co-Auditoren-Notizen“: Absätze den Sessions des Co-Auditors zuordnen (der Wortlaut bleibt unverändert), mögliche Feststellungen erkennen und mit deinen abgleichen. Die KI-Fassung der Feststellungen nutzt den Prompt der Einstufung.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
@@ -443,7 +444,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -467,14 +468,14 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung")))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -2703,6 +2704,135 @@ function zeigeSyncLeiste() {
     ${docs.length ? ` · ${ok} von ${docs.filter(d => d.managed).length} verwalteten Dokumenten aktuell` : ""}
     ${S.audit.offene_pruefungen ? ` · <a href="#/audit/${S.audit.id}/dokumente"><b>${S.audit.offene_pruefungen} Abweichung(en) prüfen</b></a>` : ""}
     ${docs.some(d => d.sync_status.startsWith("wartet")) ? " · Dokument in Word geöffnet – Aktualisierung folgt nach dem Schließen" : ""}`;
+}
+
+/* ---------------------------------------------------------------- Arbeitsblatt Vorjahresfeststellungen */
+// Auditbericht + NC-Dokumente des vorangegangenen Audits (PDF) → Listen VP / Anmerkungen (abhaken) und NC
+// (Abschnitt 3 ausfüllen → „… – verifiziert.pdf“ mit Unterschrift im Ordner „Nichtkonformitäten aus vorangegangenem Audit“).
+async function tabVorjahr(t) {
+  const a = S.audit;
+  let d, sig;
+  try { [d, sig] = await Promise.all([api("GET", `/api/audits/${a.id}/vorjahr`), api("GET", "/api/unterschrift")]); }
+  catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  if (S.tab !== "vorjahr" || !S.audit || S.audit.id !== a.id) return;
+  const neu = () => (S.tab === "vorjahr" && S.audit && S.audit.id === a.id) ? tabVorjahr(t) : Promise.resolve();
+  const offen = S.vjOffen = S.vjOffen || {};
+  const typ = k => d.punkte.filter(p => p.typ === k);
+  const vp = typ("VP"), anm = typ("Anm"), nc = typ("NC");
+  const zaehler = l => `${l.filter(p => p.besprochen).length}/${l.length} besprochen`;
+  const liste = (l, leer) => l.length ? `<ul class="vj-liste">${l.map(p => `<li class="${p.besprochen ? "erledigt" : ""}">
+      <label class="vj-haken"><input type="checkbox" data-bespr="${p._id}" ${p.besprochen ? "checked" : ""}></label>
+      <div><div>${p.nr ? `<b>${esc(p.nr)}.</b> ` : ""}${esc(p.text)}</div>
+        <div class="muted klein">${[p.bereich, p.norm].filter(Boolean).map(esc).join(" · ")}${p.besprochen_am ? ` · besprochen ${esc(deDatum(String(p.besprochen_am).slice(0, 10)))}` : ""}</div></div></li>`).join("")}</ul>`
+    : `<div class="muted klein">${leer}</div>`;
+  const ncKarte = p => {
+    const w = p.abschnitt3 || {}, n = p.nc || {};
+    const auf = !!offen[p._id];
+    return `<div class="card vj-nc ${p.ausgabe ? "fertig" : ""}" data-nc="${p._id}">
+      <div class="vj-nc-kopf" data-auf="${p._id}"><span class="vj-pfeil">${auf ? "▾" : "▸"}</span>
+        <div style="flex:1"><b>${p.nr ? "NC " + esc(p.nr) : esc(p.quelle_name || "NC")}${n.einstufung ? ` · ${esc(n.einstufung)}` : ""}</b> ${p.bereich ? `<span class="muted">– ${esc(p.bereich)}</span>` : ""}
+          <div class="klein">${esc((p.text || "").slice(0, 220))}${(p.text || "").length > 220 ? " …" : ""}</div></div>
+        ${p.ausgabe ? `<span class="badge ok" title="${esc(p.ausgabe)}">✓ Abschnitt 3 im PDF</span>` : p.nur_bericht ? `<span class="badge warn">nur im Bericht</span>` : `<span class="badge err">Abschnitt 3 offen</span>`}</div>
+      ${auf ? (p.nur_bericht ? `<p class="muted klein">Diese NC steht nur im Auditbericht. Lege das NC-Dokument (PDF) oben ab, um Abschnitt 3 auszufüllen.</p>` : `
+      <div class="vj-nc-info klein">${n.anforderungen ? `<div><b>Anforderung:</b> ${esc(n.anforderungen)}</div>` : ""}${n.norm ? `<div><b>Norm:</b> ${esc(n.norm)}</div>` : ""}
+        ${n.nachweis ? `<div><b>Objektiver Nachweis:</b> ${esc(n.nachweis)}</div>` : ""}<div class="muted">Dokument: ${esc(p.quelle_name || "")}</div></div>
+      <h4 style="margin:10px 0 6px">Abschnitt 3: Verifizierung der Umsetzung</h4>
+      <div class="vj-form">
+        <label>Art Verifizierung<select data-a3="art">${d.arten.map(x => `<option ${x === w.art ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+        <label>Datum Verifizierung${datumInput('data-a3="datum_verif"', w.datum_verif)}</label>
+        <label>Es gibt Konsens über das Ergebnis der Verifizierung<span class="row" style="gap:14px">
+          <label class="row klein" style="gap:4px"><input type="radio" name="k${p._id}" data-a3r="konsens" value="ja" ${w.konsens !== "n.z." ? "checked" : ""}> ja</label>
+          <label class="row klein" style="gap:4px"><input type="radio" name="k${p._id}" data-a3r="konsens" value="n.z." ${w.konsens === "n.z." ? "checked" : ""}> n.z.</label></span></label>
+        <label class="breit">Ergebnis<span>
+          <label class="row klein" style="gap:6px"><input type="radio" name="e${p._id}" data-a3r="ergebnis" value="verifiziert" ${w.ergebnis !== "zurueckgewiesen" ? "checked" : ""}> Die wirksame Umsetzung der vereinbarten Maßnahmen ist abschließend verifiziert.</label>
+          <label class="row klein" style="gap:6px"><input type="radio" name="e${p._id}" data-a3r="ergebnis" value="zurueckgewiesen" ${w.ergebnis === "zurueckgewiesen" ? "checked" : ""}> Die Behandlung der Nichtkonformität wird endgültig zurückgewiesen.</label></span></label>
+        <label class="breit">Kommentare/Hinweise/Bemerkungen/Auflagen zum Ergebnis der Verifizierung<textarea data-a3="kommentar" rows="4">${esc(w.kommentar || "")}</textarea></label>
+        <label>Datum${datumInput('data-a3="schlussdatum"', w.schlussdatum)}</label>
+        <label>Zuständiger Auditleiter<input data-a3="auditleiter" value="${esc(w.auditleiter || "")}"></label>
+        <label class="row klein breit" style="gap:6px"><input type="checkbox" data-a3c="unterschrift" ${w.unterschrift !== false ? "checked" : ""} ${sig.vorhanden ? "" : "disabled"}>
+          Unterschrift darunter setzen ${sig.vorhanden ? "" : `<span class="muted">(noch keine Unterschrift hinterlegt – rechts ablegen)</span>`}</label>
+      </div>
+      <div class="row" style="margin-top:8px"><button data-ncschreiben>${p.ausgabe ? "Erneut ins NC-Dokument übernehmen" : "In NC-Dokument übernehmen (PDF)"}</button>
+        ${p.ausgabe ? `<button class="sekundaer" data-ncoeffnen>PDF öffnen</button><span class="muted klein">${esc(p.ausgabe)}${p.ausgabe_weg ? ` · ${esc(p.ausgabe_weg)}` : ""}</span>` : ""}</div>`) : ""}
+    </div>`;
+  };
+  t.innerHTML = `<div class="zf-layout">
+    <div>
+      <div class="row"><h2 style="margin:0">Validierung der Feststellungen aus dem vorangegangenen Audit</h2></div>
+      <div class="dropzone vj-zone" tabindex="0" style="margin:10px 0"><input type="file" accept=".pdf,application/pdf" multiple hidden>
+        <span class="dz-text">Auditbericht und NC-Dokumente des Vorjahres hierher ziehen oder klicken (PDF). NC-Dokumente werden im Auditordner unter „${esc(d.ordner)}“ abgelegt.</span></div>
+      ${d.dateien.length ? `<ul class="co-dateien">${d.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>
+        <span class="badge">${f.art === "nc" ? "NC-Dokument" : "Auditbericht"}</span>
+        <span class="muted klein">${f.fehler ? esc(f.fehler) : f.ausgewertet ? `${f.anzahl || 0} Eintrag/Einträge` : "wird ausgewertet …"}</span><span class="spacer"></span>
+        <button class="klein sekundaer" data-vjaus="${f._id}" ${jobLaeuft("vj-" + f._id) ? "disabled" : ""}>Neu auswerten</button>
+        <button class="klein ghost" data-vjdel="${f._id}" title="Aus der Liste entfernen (Datei bleibt erhalten)">✕</button></li>`).join("")}</ul>` : ""}
+      <h3 class="vj-titel">Nichtkonformitäten <span class="muted klein">${nc.filter(p => p.ausgabe).length}/${nc.length} mit Abschnitt 3</span></h3>
+      ${nc.length ? nc.map(ncKarte).join("") : `<div class="muted klein">Noch keine NC – NC-Dokumente (PDF) oben ablegen.</div>`}
+      <div class="vj-zwei">
+        <div class="card"><h3 style="margin-top:0">Verbesserungspotenziale <span class="muted klein">${zaehler(vp)}</span></h3>${liste(vp, "Keine VP im Auditbericht gefunden.")}</div>
+        <div class="card"><h3 style="margin-top:0">Anmerkungen <span class="muted klein">${zaehler(anm)}</span></h3>${liste(anm, "Keine Anmerkungen im Auditbericht gefunden.")}</div>
+      </div>
+    </div>
+    <aside class="zf-seite">
+      <div class="card"><h3 style="margin:0 0 6px">Stand</h3>
+        <ul class="co-ampel">
+          <li><span class="ampel ${nc.length && nc.every(p => p.ausgabe || p.nur_bericht) ? "gruen" : nc.length ? "rot" : ""}"></span><span>NC: ${nc.filter(p => p.ausgabe).length} von ${nc.length} verifiziert</span></li>
+          <li><span class="ampel ${vp.length && vp.every(p => p.besprochen) ? "gruen" : vp.length ? "rot" : ""}"></span><span>VP: ${zaehler(vp)}</span></li>
+          <li><span class="ampel ${anm.length && anm.every(p => p.besprochen) ? "gruen" : anm.length ? "rot" : ""}"></span><span>Anmerkungen: ${zaehler(anm)}</span></li></ul></div>
+      <div class="card"><h3 style="margin:0 0 6px">Meine Unterschrift</h3>
+        ${sig.vorhanden ? `<img src="${sig.bild}" alt="Unterschrift" class="vj-sig"><div class="row"><span class="spacer"></span><button class="klein ghost" data-sigdel>Entfernen</button></div>` : ""}
+        <div class="dropzone sig-zone" tabindex="0"><input type="file" accept="image/png,image/jpeg" hidden>
+          <span class="dz-text">${sig.vorhanden ? "Andere Unterschrift ablegen" : "Bild der Unterschrift hierher ziehen (PNG/JPG)"}</span></div>
+        <div class="muted klein">Gilt für alle Audits, liegt nur im Datenordner der App. Weiß wird transparent.</div></div>
+    </aside></div>`;
+  ablageEinrichten($(".vj-zone", t), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/vorjahr/dateien`, { dateien: await dateienAlsBase64(files) }); }
+    catch (e) { return toast(e.message, true, 9000); }
+    if (r.abgelehnt.length) toast(`Bitte nur PDF-Dateien: ${r.abgelehnt.join(", ")}`, true, 8000);
+    r.neu.forEach(id => auswerten(id));
+    neu();
+  });
+  const auswerten = id => apiJob("POST", `/api/audits/${a.id}/vorjahr/dateien/${id}/auswerten`, {}, "Vorjahresdokument auswerten", `vj-${id}`)
+    .then(() => neu()).catch(e => { toast(e.message, true, 9000); neu(); });
+  $$("[data-vjaus]", t).forEach(b => b.onclick = () => { auswerten(b.dataset.vjaus); setTimeout(neu, 300); });
+  $$("[data-vjdel]", t).forEach(b => b.onclick = async () => {
+    if (!confirm("Aus der Liste entfernen? Die abgeleiteten Einträge verschwinden; die PDF-Datei selbst bleibt erhalten.")) return;
+    const r = await tryApi("DELETE", `/api/audits/${a.id}/vorjahr/dateien/${b.dataset.vjdel}`, undefined, "Entfernt.");
+    if (r && r.hinweis) toast(r.hinweis, false, 7000);
+    neu();
+  });
+  $$("[data-bespr]", t).forEach(c => c.onchange = async () => { await tryApi("PUT", `/api/audits/${a.id}/vorjahr/punkte/${c.dataset.bespr}`, { besprochen: c.checked }); neu(); });
+  $$("[data-auf]", t).forEach(k => k.onclick = () => { offen[k.dataset.auf] = !offen[k.dataset.auf]; neu(); });
+  $$(".vj-nc", t).forEach(k => {
+    const werte = () => {
+      const w = {};
+      $$("[data-a3]", k).forEach(x => { w[x.dataset.a3] = x.dataset.datum ? (isoAusDe(x.value) || "") : x.value; });
+      $$("[data-a3r]:checked", k).forEach(x => { w[x.dataset.a3r] = x.value; });
+      $$("[data-a3c]", k).forEach(x => { w[x.dataset.a3c] = x.checked; });
+      return w;
+    };
+    const speichern = () => api("PUT", `/api/audits/${a.id}/vorjahr/punkte/${k.dataset.nc}`, { abschnitt3: werte() }).catch(e => toast(e.message, true));
+    $$("[data-a3], [data-a3r], [data-a3c]", k).forEach(x => x.onchange = speichern);
+    const b = $("[data-ncschreiben]", k);
+    if (b) b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api("POST", `/api/audits/${a.id}/vorjahr/punkte/${k.dataset.nc}/nc`, { abschnitt3: werte() });
+        toast(`Abschnitt 3 geschrieben: ${r.datei}${r.unterschrift ? " (mit Unterschrift)" : ""}${r.weg.includes("Nachtrag") ? " – Kommentar auf Nachtragsseite" : ""}${r.sicherung ? " – frühere Fassung gesichert" : ""}`, false, 9000);
+        neu();
+      } catch (e) { toast(e.message, true, 9000); b.disabled = false; }
+    };
+    const o = $("[data-ncoeffnen]", k);
+    if (o) o.onclick = () => tryApi("POST", `/api/audits/${a.id}/vorjahr/punkte/${k.dataset.nc}/oeffnen`, {});
+  });
+  ablageEinrichten($(".sig-zone", t), async files => {
+    try { await api("POST", "/api/unterschrift", { daten: (await dateienAlsBase64(files.slice(0, 1)))[0].daten }); toast("Unterschrift gespeichert."); }
+    catch (e) { toast(e.message, true, 8000); }
+    neu();
+  });
+  const sd = $("[data-sigdel]", t);
+  if (sd) sd.onclick = async () => { if (confirm("Unterschrift entfernen?")) { await tryApi("DELETE", "/api/unterschrift"); neu(); } };
 }
 
 /* ---------------------------------------------------------------- Arbeitsblatt Co-Auditoren-Notizen */

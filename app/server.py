@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, coauditoren, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import audits, bericht, coauditoren, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -734,6 +734,59 @@ def post_eigene_analysieren(h, body, q, aid, iid):
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)")
 def put_eigener_vorschlag(h, body, q, aid, iid):
     return eigennotizen.vorschlag_aendern(aid, int(iid), body)
+
+
+# ------------------------------------------------------------------ Vorjahresfeststellungen
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/vorjahr")
+def get_vorjahr(h, body, q, aid):
+    return vorjahr.uebersicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/vorjahr/dateien")
+def post_vorjahr_dateien(h, body, q, aid):
+    return vorjahr.ablegen(aid, body.get("dateien") or [])
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/vorjahr/dateien/(?P<iid>\d+)")
+def delete_vorjahr_datei(h, body, q, aid, iid):
+    return vorjahr.datei_loeschen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/vorjahr/dateien/(?P<iid>\d+)/auswerten")
+def post_vorjahr_auswerten(h, body, q, aid, iid):
+    return vorjahr.auswerten(aid, int(iid))
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/vorjahr/punkte/(?P<iid>\d+)")
+def put_vorjahr_punkt(h, body, q, aid, iid):
+    return vorjahr.punkt_aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/vorjahr/punkte/(?P<iid>\d+)/nc")
+def post_vorjahr_nc(h, body, q, aid, iid):
+    with audits.audit_lock(aid):
+        return vorjahr.nc_uebernehmen(aid, int(iid), body.get("abschnitt3"))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/vorjahr/punkte/(?P<iid>\d+)/oeffnen")
+def post_vorjahr_oeffnen(h, body, q, aid, iid):
+    return vorjahr.oeffnen(aid, int(iid))
+
+
+@route("GET", r"/api/unterschrift")
+def get_unterschrift(h, body, q):
+    return vorjahr.unterschrift_status()
+
+
+@route("POST", r"/api/unterschrift")
+def post_unterschrift(h, body, q):
+    return vorjahr.unterschrift_speichern(str(body.get("daten") or ""))
+
+
+@route("DELETE", r"/api/unterschrift")
+def delete_unterschrift(h, body, q):
+    return vorjahr.unterschrift_loeschen()
 
 
 # ------------------------------------------------------------------ Co-Auditoren-Notizen
