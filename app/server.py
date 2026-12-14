@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, coauditoren, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import audits, bericht, coauditoren, fs_validieren, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -575,6 +575,37 @@ def put_item(h, body, q, aid, iid):
             f"Keine Nichtkonformität mehr: „{entfernt['datei']}“ wurde aus dem Auditordner entfernt"
             + (f" (wiederherstellbar unter {entfernt['verschoben_nach']})." if entfernt.get("verschoben_nach") else "."))
     return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/feststellungen/validieren")
+def post_fs_validieren(h, body, q, aid):
+    """Alle Feststellungen abgleichen (Doppelte → Vorschlag) und Texte gegen den Prompt der Einstufung prüfen."""
+    return fs_validieren.pruefen(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/feststellungen/zusammenfuehren")
+def post_fs_zusammenfuehren(h, body, q, aid):
+    """Gruppe doppelter Feststellungen zu einer zusammenführen (auf Bens Klick): die behaltene bekommt den
+    zusammengeführten Text, die übrigen werden gelöscht (NC-Dokumente wiederherstellbar entfernt)."""
+    ids = [int(x) for x in body.get("ids") or []]
+    behalten = int(body.get("behalten") or 0)
+    if behalten not in ids or len(ids) < 2:
+        raise audits.Fehler("Ungültige Gruppe.")
+    for i in ids:
+        if _item(aid, i)["kind"] != "feststellung":
+            raise audits.Fehler("Nur Feststellungen können zusammengeführt werden.")
+    alt = db.pj(_item(aid, behalten)["data"], {})
+    daten = {k: v for k, v in (body.get("daten") or {}).items() if k in ("einstufung", "sachverhalt", "kriterium", "standard", "nachweis")}
+    zusammen = {**alt, **daten, "zusammengefuehrt_aus": sorted(set(ids) - {behalten})}
+    for i in ids:   # zuerst prüfen, ob ein betroffenes NC-Dokument in Word geöffnet ist
+        d = db.pj(_item(aid, i)["data"], {})
+        nk = _nk_dokument(aid, d) if (i != behalten or not bericht.is_nc(zusammen)) else None
+        if nk:
+            audits.pruefe_nicht_geoeffnet(aid, nk)
+    for i in ids:
+        if i != behalten:
+            delete_item(h, {}, q, aid, str(i))
+    return put_item(h, {"daten": zusammen}, q, aid, str(behalten))
 
 
 @route("DELETE", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")

@@ -2592,5 +2592,47 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual([(s["name"], s["zentrale"]) for s in x], [("Neu AG", True), ("B", False)])
 
 
+    def test_65_feststellungen_validieren_und_zusammenfuehren(self):
+        from unittest import mock
+        from app import fs_validieren, ki, report
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",))
+        ids = []
+        for nr, e, t, k in [("1", "Verbesserungspotenzial (VP)", "Die Lieferantenbewertung wird nicht jährlich durchgeführt.", "ISO 9001 8.4"),
+                            ("2", "Hinweis", "Lieferantenbewertung wird nicht jährlich durchgeführt", "ISO 9001 8.4.1"),
+                            ("3", "Positive Feststellung", "Sehr gute Schulungsplanung.", "ISO 9001 7.2")]:
+            ids.append(server.post_item(None, {"art": "feststellung", "daten": {"nr": nr, "einstufung": e, "sachverhalt": t, "kriterium": k,
+                                                                                 "nachweis": f"Nachweis {nr}"}}, {}, aid)["id"])
+        def frage(sys_, p, zweck, schema, bilder=None):
+            if zweck == "feststellungen_abgleich":
+                return {"gruppen": [{"nrn": ["1", "2"], "sachverhalt": "Zusammengeführt.", "einstufung": "Verbesserungspotenzial (VP)"}]}
+            if "Schulungsplanung" in p:
+                return {"passt": False, "grund": "zu knapp", "text": "Die Schulungsplanung war vollständig und nachvollziehbar."}
+            return {"passt": True, "grund": "", "text": ""}
+        with mock.patch.object(ki, "frage", side_effect=frage), mock.patch.object(ki, "wahl", return_value="lokal"):
+            r = fs_validieren.pruefen(aid)
+        self.assertEqual(r["geprueft"], 3)
+        self.assertEqual([x["nr"] for x in r["neu_formuliert"]], ["3"])
+        f3 = [x for x in report.items(aid, "feststellung") if x["nr"] == "3"][0]
+        self.assertEqual(f3["sachverhalt"], "Die Schulungsplanung war vollständig und nachvollziehbar.")
+        self.assertEqual((f3["sachverhalt_vorher"], f3["kriterium"]), ("Sehr gute Schulungsplanung.", "ISO 9001 7.2"))  # Normbezug bleibt
+        self.assertEqual(len(r["gruppen"]), 1)
+        g = r["gruppen"][0]
+        self.assertEqual((sorted(g["ids"]), g["behalten"]), (sorted(ids[:2]), ids[0]))   # VP ist schwerer als Hinweis
+        self.assertEqual(g["daten"]["kriterium"], "ISO 9001 8.4; ISO 9001 8.4.1")
+        self.assertEqual(g["daten"]["nachweis"], "Nachweis 1\nNachweis 2")
+        # ohne KI: lokaler Textvergleich findet die Dublette auch
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            r2 = fs_validieren.pruefen(aid)
+        self.assertEqual(len(r2["gruppen"]), 1)
+        self.assertEqual(r2["neu_formuliert"], [])
+        server.post_fs_zusammenfuehren(None, {"ids": g["ids"], "behalten": g["behalten"], "daten": g["daten"]}, {}, aid)
+        fs = report.items(aid, "feststellung")
+        self.assertEqual(sorted(x["_id"] for x in fs), sorted([ids[0], ids[2]]))
+        f1 = [x for x in fs if x["_id"] == ids[0]][0]
+        self.assertEqual((f1["sachverhalt"], f1["zusammengefuehrt_aus"]), ("Zusammengeführt.", [ids[1]]))
+        with self.assertRaises(audits.Fehler):
+            server.post_fs_zusammenfuehren(None, {"ids": [ids[0]], "behalten": ids[0], "daten": {}}, {}, aid)
+
+
 if __name__ == "__main__":
     unittest.main()

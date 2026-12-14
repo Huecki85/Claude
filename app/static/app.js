@@ -352,6 +352,7 @@ async function renderPrompts() {
     ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt.", false]]],
     ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`, true])],
     ["Stammdaten", [["standorte_auslesen", "Standorte aus einem Screenshot der Kalkulation lesen", "Stammdatenblatt → Standorte: „📷 Screenshot aus der Kalkulation“ (oder Bild ablegen/⌘V). Die App erkennt den Text lokal; der Text – und nur wenn keiner erkannt wurde, das Bild – geht an die gewählte KI. Ergebnis ist ein Vorschlag je Standort, übernommen wird erst nach „✓ Übernehmen“.", true]]],
+    ["Feststellungen abgleichen", [["feststellungen_abgleich", "Doppelte Feststellungen finden und zusammenführen", "Knopf „✓ Validieren“ auf der Seite Feststellungen: alle Feststellungen gegeneinander abgleichen. Die Texte werden zusätzlich mit dem Prompt ihrer Einstufung geprüft (KI der jeweiligen Einstufung).", true]]],
     ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
@@ -372,7 +373,7 @@ async function renderPrompts() {
       <option value="aus" ${w === "aus" ? "selected" : ""}>Keine KI</option></select>`;
   };
   const netz = c.ki_internet || {};
-  const optNetz = k => ["screenshot_benennen", "standorte_auslesen"].includes(k) ? "" : `<label class="klein row" style="gap:4px;margin:0" title="Nur mit Claude: Die KI darf für diesen Einsatzfall im Internet recherchieren (Websuche, Webseiten abrufen). Die lokale KI hat kein Internet – sie schreibt dann nur aus dem Material der App.">
+  const optNetz = k => ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich"].includes(k) ? "" : `<label class="klein row" style="gap:4px;margin:0" title="Nur mit Claude: Die KI darf für diesen Einsatzfall im Internet recherchieren (Websuche, Webseiten abrufen). Die lokale KI hat kein Internet – sie schreibt dann nur aus dem Material der App.">
       <input type="checkbox" data-netz="${esc(k)}" ${netz[k] ? "checked" : ""}> 🌐 Internetrecherche</label>`;
   const k = c.ki || {};
   app().innerHTML = `
@@ -1595,7 +1596,8 @@ async function tabMeineNotizen(t) {
   const n = notizVon(cur.id);
   const offen = D.vorschlaege.filter(v => v.status === "offen");
   const transkripte = D.dateien.filter(d => d.art === "transkript");
-  const fsListe = S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id);
+  if (S.mnOhneValidierte === undefined) S.mnOhneValidierte = localStorage.getItem("mnOhneValidierte") === "1";
+  const fsListe = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => !(S.mnOhneValidierte && v.status === "validiert"));
   const einstOpt = sel => D.einstufungen.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
 
   t.innerHTML = `
@@ -1662,7 +1664,8 @@ async function tabMeineNotizen(t) {
       </aside>
       <aside class="card mn-fs">
         <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span></div>
-        <label class="row klein" style="gap:6px;margin:6px 0"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
+        <div class="row klein" style="gap:14px;margin:6px 0"><label class="row" style="gap:6px"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
+          <label class="row" style="gap:6px" title="Bereits als Feststellung übernommene ausblenden"><input type="checkbox" id="mn-ohne-val" ${S.mnOhneValidierte ? "checked" : ""}> validierte ausblenden</label></div>
         ${fsListe.length ? fsListe.map(v => `<div class="mn-vor ${v.status === "validiert" ? "validiert" : ""}" data-vor="${v._id}">
             <div class="row" style="gap:6px"><button type="button" class="klein ghost" data-vweg="${v._id}" title="Vorschlag löschen">✕</button>
               <select data-vk="einstufung" ${v.status === "validiert" ? "disabled" : ""}>${einstOpt(v.einstufung)}</select><span class="spacer"></span>
@@ -1717,6 +1720,7 @@ async function tabMeineNotizen(t) {
   $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); aktivMelden(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
+  $("#mn-ohne-val").onchange = e => { S.mnOhneValidierte = e.target.checked; localStorage.setItem("mnOhneValidierte", e.target.checked ? "1" : "0"); neu(); };
   $("#mn-ich").onchange = async e => { await tryApi("PUT", "/api/config", { ich: e.target.value }); neu(); };
   // Notiz speichern (verzögert)
   let tm;
@@ -1823,7 +1827,20 @@ async function tabMeineNotizen(t) {
       let tt;
       inp[inp.tagName === "SELECT" ? "onchange" : "oninput"] = () => { clearTimeout(tt); tt = setTimeout(async () => {
         await tryApi("PUT", `/api/audits/${a.id}/eigene/vorschlaege/${id}`, { [inp.dataset.vk]: inp.value === "allgemein" && inp.dataset.vk === "session" ? "" : inp.value }); zeigeGespeichert();
-        if (inp.dataset.vk === "session") neu(); }, inp.tagName === "SELECT" ? 0 : 600); };
+        if (inp.dataset.vk === "session") neu();
+        // Einstufung gewechselt (z. B. NC → VP): Text mit dem Prompt der neuen Einstufung neu formulieren, Normbezug bleibt (Ben, 14.12.2026)
+        if (inp.dataset.vk === "einstufung") {
+          const ta = $('[data-vk="sachverhalt"]', el), nb = $('[data-vk="normbezug"]', el), nw = $('[data-vk="nachweis"]', el);
+          if (!ta || !ta.value.trim()) return;
+          ta.disabled = true; const alt = ta.value; ta.value = "✨ wird für die neue Einstufung neu formuliert …";
+          try {
+            const r = await api("POST", `/api/audits/${a.id}/ki/formulieren`, { art: "feststellung", text: alt,
+              kontext: { einstufung: inp.value, normbezug: nb ? nb.value : "", nachweis: nw ? nw.value : "" } });
+            ta.value = r.text;
+            await tryApi("PUT", `/api/audits/${a.id}/eigene/vorschlaege/${id}`, { sachverhalt: r.text }); zeigeGespeichert();
+          } catch (e) { ta.value = alt; toast(`Neu formulieren nicht möglich: ${e.message}`, true, 7000); }
+          ta.disabled = false;
+        } }, inp.tagName === "SELECT" ? 0 : 600); };
     });
   });
   $$("[data-vweg]", t).forEach(b => b.onclick = async () => { await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.vweg}/loeschen`); neu(); });
@@ -3195,9 +3212,52 @@ function schema(kind) {
     notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
     pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
     nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
-    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", S.audit.einstufungen || L.einstufung], ["standard", "Standard", "versteckt"], ["kriterium", "Normbezug", "versteckt"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", S.audit.einstufungen || L.einstufung], ["standard", "Standard", "versteckt"], ["kriterium", "Normbezug", "versteckt"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["sachverhalt_vorher", "", "versteckt"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
     massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
   }[kind];
+}
+
+// „✓ Validieren“ auf der Seite Feststellungen (Ben, 14.12.2026)
+function fsValidierungHtml() {
+  const aid = S.audit.id, R = (S.fsVal || {})[aid];
+  if (!R) return jobLaeuft(`fsval-${aid}`) ? `<div class="hinweis" style="margin-top:10px">⏳ Feststellungen werden validiert …</div>` : "";
+  return `<div class="card hinweis" style="margin-top:12px"><div class="row"><b>Validierung: ${R.geprueft} Feststellung(en) geprüft</b><span class="spacer"></span><button class="ghost klein" id="fs-val-zu">Schließen</button></div>
+    <div class="klein">${R.neu_formuliert.length ? `Neu formuliert, weil der Text nicht zum Prompt der Einstufung passte: ${R.neu_formuliert.map(x => `Nr. ${esc(x.nr)}${x.grund ? ` <span class="muted">(${esc(x.grund)})</span>` : ""}`).join(", ")}. Der vorige Text steht im Dialog der Feststellung („Vorigen Text wiederherstellen“).` : R.text_geprueft ? `Die geprüften Texte (${R.text_geprueft}) passen zum Prompt ihrer Einstufung.` : ""}</div>
+    ${(R.hinweise || []).map(h => `<div class="muted klein">${esc(h)}</div>`).join("")}
+    ${R.gruppen.length ? `<h3 style="margin:10px 0 4px">Doppelte Feststellungen (${R.gruppen.length})</h3>` + R.gruppen.map((g, j) => `<div class="fs-gruppe" data-g="${j}">
+      <div class="klein"><b>Nr. ${g.nrn.map(esc).join(" + ")}</b> ${g.texte.map(x => `<div class="muted">Nr. ${esc(x.nr)} (${esc(x.einstufung)}): ${esc(x.sachverhalt.slice(0, 220))}</div>`).join("")}</div>
+      <label class="klein">Zusammengeführt (Einstufung ${esc(g.daten.einstufung)}; Normbezug: ${esc(g.daten.kriterium || "–")})</label>
+      <textarea data-gtext="${j}" rows="3">${esc(g.daten.sachverhalt)}</textarea>
+      <div class="row" style="gap:8px"><button class="klein" data-gok="${j}">Zusammenführen</button><button class="klein ghost" data-gweg="${j}">Nicht zusammenführen</button>
+        <span class="muted klein">Nr. ${esc(g.nrn[g.ids.indexOf(g.behalten)])} bleibt, die übrigen werden gelöscht${g.texte.some(x => /^NC/i.test(x.einstufung)) ? " (NC-Dokumente wiederherstellbar entfernt)" : ""}.</span></div></div>`).join("")
+      : `<div class="klein" style="margin-top:6px">Keine doppelten Feststellungen gefunden.</div>`}</div>`;
+}
+function fsValidierungBinden(t) {
+  const aid = S.audit.id, box = $("#fs-val-box", t);
+  S.fsVal = S.fsVal || {};
+  $("#fs-validieren", t).onclick = async () => {
+    if (jobLaeuft(`fsval-${aid}`)) return toast("Die Validierung läuft bereits.");
+    delete S.fsVal[aid]; box.innerHTML = fsValidierungHtml() || `<div class="hinweis" style="margin-top:10px">⏳ Feststellungen werden validiert …</div>`;
+    try {
+      S.fsVal[aid] = await apiJob("POST", `/api/audits/${aid}/feststellungen/validieren`, {}, "Feststellungen validieren", `fsval-${aid}`);
+    } catch (e) { toast(e.message, true, 9000); }
+    if (S.audit && S.audit.id === aid && S.tab === "feststellung") tabEintraege("feststellung");
+  };
+  if (!box) return;
+  const R = S.fsVal[aid];
+  if ($("#fs-val-zu", box)) $("#fs-val-zu", box).onclick = () => { delete S.fsVal[aid]; box.innerHTML = ""; };
+  $$("[data-gweg]", box).forEach(b => b.onclick = () => { R.gruppen.splice(+b.dataset.gweg, 1); box.innerHTML = fsValidierungHtml(); fsValidierungBinden(t); });
+  $$("[data-gok]", box).forEach(b => b.onclick = async () => {
+    const g = R.gruppen[+b.dataset.gok];
+    g.daten.sachverhalt = $(`[data-gtext="${b.dataset.gok}"]`, box).value;
+    if (!confirm(`Feststellungen Nr. ${g.nrn.join(", ")} zusammenführen? Die übrigen Einträge werden gelöscht.`)) return;
+    b.disabled = true;
+    const r = await tryApi("POST", `/api/audits/${aid}/feststellungen/zusammenfuehren`, { ids: g.ids, behalten: g.behalten, daten: g.daten }, "Zusammengeführt.");
+    if (!r) { b.disabled = false; return; }
+    R.gruppen.splice(+b.dataset.gok, 1);
+    if (S.audit.phase === "angelegt") ladeDokReiter();
+    tabEintraege("feststellung");
+  });
 }
 
 async function tabEintraege(kind, t = $("#tab")) {
@@ -3207,13 +3267,16 @@ async function tabEintraege(kind, t = $("#tab")) {
   const fsName = id => { const f = fs.find(x => String(x._id) === String(id)); return f ? `${f.nr || ""} ${f.einstufung || ""} – ${(f.sachverhalt || "").slice(0, 40)}` : ""; };
   const anzeige = (k, v, typ) => typ === "datum" ? deDatum(v) : k === "feststellung" ? fsName(v) : String(v ?? "").slice(0, 160);
   const typen = Object.fromEntries(sc.felder.map(f => [f[0], f[2]]));
-  t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2><span class="spacer"></span><button id="neu">Neuer Eintrag</button></div>
+  t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2><span class="spacer"></span>
+    ${kind === "feststellung" ? `<button class="sekundaer" id="fs-validieren" title="Alle Feststellungen gegeneinander abgleichen (Doppelte zusammenführen) und jeden Text gegen den Prompt seiner Einstufung prüfen">✓ Validieren</button>` : ""}
+    <button id="neu">Neuer Eintrag</button></div>
+    ${kind === "feststellung" ? `<div id="fs-val-box">${fsValidierungHtml()}</div>` : ""}
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
     ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Noch keine Einträge.</div>`}</div>
     ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
-  if (kind === "feststellung") coFeststellungen($("#co-fs-box", t));
+  if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); }
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;
@@ -3328,20 +3391,32 @@ function kiFormulierenKnopf(form, auditId) {
   leiste.innerHTML = `<button type="button" class="klein sekundaer" id="ki-form">✨ Mit KI formulieren</button>
     <span class="muted" id="ki-form-info">nutzt den Prompt der Einstufung (Startseite → Prompts) und die KI-Einstellung dieses Audits</span>`;
   roh.closest(".feld").appendChild(leiste);
-  $("#ki-form", leiste).onclick = async () => {
+  const formulieren = async (automatisch = false) => {
     const wert = n => (form.querySelector(`[name="${n}"]`) || {}).value || "";
-    if (!roh.value.trim()) return toast("Bitte zuerst „Mein Text“ ausfüllen.", true);
-    if (ziel.value.trim() && ziel.value.trim() !== roh.value.trim() && !confirm("Den vorhandenen KI-Text ersetzen?")) return;
+    const quelle = roh.value.trim() || ziel.value.trim();
+    if (!quelle) { if (!automatisch) toast("Bitte zuerst „Mein Text“ ausfüllen.", true); return; }
+    if (!automatisch && roh.value.trim() && ziel.value.trim() && ziel.value.trim() !== roh.value.trim() && !confirm("Den vorhandenen KI-Text ersetzen?")) return;
     const btn = $("#ki-form", leiste), info = $("#ki-form-info", leiste);
-    btn.disabled = true; info.textContent = "KI formuliert … (lokal kann das etwas dauern)";
+    btn.disabled = true; info.textContent = automatisch ? `Einstufung geändert – KI formuliert für „${wert("einstufung")}“ neu … (Normbezug bleibt)` : "KI formuliert … (lokal kann das etwas dauern)";
     try {
-      const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: roh.value,
+      const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: quelle,
         kontext: { einstufung: wert("einstufung"), normbezug: wert("kriterium"), bereich: wert("bereich"), nachweis: wert("nachweis") } });
       ziel.value = r.text; ziel.dispatchEvent(new Event("input"));
       info.textContent = `formuliert (${r.anbieter || "KI"}) – bitte prüfen`;
     } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
     finally { btn.disabled = false; }
   };
+  $("#ki-form", leiste).onclick = () => formulieren(false);
+  // Ben, 14.12.2026: Wechsel der Einstufung (z. B. NC → VP) formuliert automatisch neu; Normbezug bleibt (änderbar)
+  const einst = form.querySelector('[name="einstufung"]');
+  if (einst) { let vorher = einst.value; einst.addEventListener("change", () => { if (einst.value && einst.value !== vorher) { vorher = einst.value; formulieren(true); } }); }
+  // Nach „Validieren“ neu formuliert: vorigen Text wiederherstellen
+  const alt = form.querySelector('[name="sachverhalt_vorher"]');
+  if (alt && alt.value) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "klein ghost"; b.textContent = "Vorigen Text wiederherstellen";
+    b.title = alt.value; b.onclick = () => { ziel.value = alt.value; ziel.dispatchEvent(new Event("input")); };
+    ziel.closest(".feld").appendChild(b);
+  }
 }
 
 function eintragDialog(kind, daten, fs) {
