@@ -1194,7 +1194,7 @@ def get_abrechnung(h, body, q, aid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege")
 def post_abrechnung_belege(h, body, q, aid):
-    return abrechnung.ablegen(aid, body.get("dateien") or [])
+    return abrechnung.ablegen(aid, body.get("dateien") or [], str(body.get("auditor") or ""), bool(body.get("co")))
 
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)")
@@ -1212,9 +1212,69 @@ def post_abrechnung_entfernen(h, body, q, aid, iid):
     return abrechnung.entfernen(aid, int(iid))
 
 
-@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)/oeffnen")
-def post_abrechnung_oeffnen(h, body, q, aid, iid):
-    return {"ergebnis": audits.open_path(abrechnung.datei(aid, int(iid)))}
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/(?P<art>belege|co)/(?P<iid>\d+)/oeffnen")
+def post_abrechnung_oeffnen(h, body, q, aid, art, iid):
+    return {"ergebnis": audits.open_path(abrechnung.datei(aid, int(iid), "beleg" if art == "belege" else "coabrechnung"))}
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/abrechnung/(?P<art>belege|co)/(?P<iid>\d+)/datei")
+def get_abrechnung_datei(h, body, q, aid, art, iid):
+    """Vorschau im Zuordnungsfenster (nur lesen)."""
+    p = abrechnung.datei(aid, int(iid), "beleg" if art == "belege" else "coabrechnung")
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/bemerkung")
+def put_abrechnung_bemerkung(h, body, q, aid):
+    return abrechnung.bemerkung_speichern(aid, body.get("text"))
+
+
+@route("POST", r"/api/abrechnung/reise-berechnen")
+def post_reise_berechnen(h, body, q):
+    return abrechnung.reise_berechnen(body.get("start"), body.get("ziel"), str(body.get("datum") or ""), str(body.get("uhrzeit") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/reisen")
+def post_abrechnung_reise(h, body, q, aid):
+    return abrechnung.reise_speichern(aid, body)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/reisen/(?P<iid>\d+)")
+def put_abrechnung_reise(h, body, q, aid, iid):
+    return abrechnung.reise_speichern(aid, body, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/reisen/(?P<iid>\d+)/entfernen")
+def post_abrechnung_reise_weg(h, body, q, aid, iid):
+    return abrechnung.entfernen(aid, int(iid), "reise")
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/co")
+def post_abrechnung_co(h, body, q, aid):
+    return abrechnung.co_abrechnung_ablegen(aid, body.get("dateien") or [])
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/co/(?P<iid>\d+)")
+def put_abrechnung_co(h, body, q, aid, iid):
+    return abrechnung.co_aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/co/(?P<iid>\d+)/entfernen")
+def post_abrechnung_co_weg(h, body, q, aid, iid):
+    return abrechnung.entfernen(aid, int(iid), "coabrechnung")
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/excel")
+def post_abrechnung_excel(h, body, q, aid):
+    return abrechnung.excel_erzeugen(aid)
+
+
+@route("POST", r"/api/abrechnung/vorlage")
+def post_abrechnung_vorlage(h, body, q):
+    d = (body.get("dateien") or [None])[0]
+    if not d:
+        raise audits.Fehler("Keine Datei.")
+    return abrechnung.vorlage_ablegen(d)
 
 
 def main():

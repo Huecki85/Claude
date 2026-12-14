@@ -362,6 +362,7 @@ const PROMPT_ORTE = {
   bnetza_27019: ["bnetza", "[data-pruefen]"],
   zusammenfassung_firmenprofil: ["zusammenfassung", "[data-ki]"],
   belege_auslesen: ["abrechnung", "#ab-zone"],
+  reise_berechnen: ["abrechnung", "#ab-reise-neu"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
   planung_pruefgrundlage: ["planung", "#pg-zone"],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
@@ -451,7 +452,8 @@ async function renderPrompts() {
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
     ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
-    ["Auditabrechnung", [["belege_auslesen", "Belege auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Alle Werte sind danach von Hand änderbar.", true]]],
+    ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
+      ["reise_berechnen", "Reise berechnen (Entfernung, Reisezeit, Verkehrslage, Aufschlag)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Start und Ziel gehen an die gewählte KI. Sie ermittelt die Autoentfernung und Fahrzeit, schätzt die übliche Verkehrslage und schlägt einen Aufschlag vor. Genau wird es nur mit Claude und erlaubter Internetrecherche (Routenplaner); die lokale KI schätzt aus ihrem Wissen.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
@@ -3938,19 +3940,63 @@ async function tabAbrechnung(t) { await abrechnungBereich(t, S.audit.id); }
 async function abrechnungBereich(el, aid) {
   let D;
   try { D = await api("GET", `/api/audits/${aid}/abrechnung`); } catch (e) { el.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
-  const neu = r => { if (r && r.belege) D = r; zeichnen(); };
+  const sd = (S.audit && S.audit.id === aid) ? S.audit.stammdaten : null;
+  const neu = r => { if (r && r.belege) { D = r; zeichnen(); zuordnenFragen(); } };
+  const h = v => (typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: 2 }) : "–");
+  const audSel = (attr, wert, leer) => `<select ${attr}>${leer ? `<option value="">– bitte wählen –</option>` : ""}${D.auditoren.map(n => `<option ${n === wert ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
   const zeichnen = () => {
+    const je = D.je_auditor, g = D.gesamt;
     el.innerHTML = `<div class="ab-grid">
-      <div class="card ab-links">
-        <h2 style="margin-top:0">Eigene Belege</h2>
-        <div class="dropzone" id="ab-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
-          <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI (⚙ Prompt „Belege auslesen“)" : ""}.</span></div>
-        ${D.belege.length ? `<table class="ab-tab"><thead><tr><th>Beleg</th><th>Datum</th><th>Kategorie</th><th class="zahl">Netto</th><th class="zahl">MwSt</th><th class="zahl">Brutto</th><th>Beschreibung</th><th title="Beleg angesehen">✓</th><th></th></tr></thead><tbody>
-          ${D.belege.map(b => `<tr data-beleg="${b.id}" class="${b.netto == null ? "ab-offen" : ""}">
+      <div class="ab-links">
+        <div class="card"><h2 style="margin-top:0">Eigene Belege</h2>
+          <div class="dropzone" id="ab-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
+            <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI" : ""}. Sie werden ${esc(D.ich || "dir")} zugeordnet.</span></div>
+        </div>
+        <div class="card"><div class="row"><h2 style="margin:0">Reisen</h2><span class="spacer"></span><button type="button" id="ab-reise-neu">＋ Reise eingeben</button></div>
+          ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km</th><th class="zahl">Reisezeit</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
+            ${D.reisen.map(r => { const f = r.hin_rueck === false ? 1 : 2; return `<tr class="klickbar" data-reise="${r.id}"><td>${r.datum ? deDatum(r.datum) : ""}</td><td>${esc(r.auditor || "")}</td>
+              <td>${esc(r.start)} → ${esc(r.ziel)}${r.verkehr ? `<div class="klein muted">${esc(r.verkehr)}${r.aufschlag_prozent ? ` · +${r.aufschlag_prozent} % Aufschlag` : ""}</div>` : ""}</td>
+              <td class="zahl">${h((r.km || 0) * f)}</td><td class="zahl">${h((r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
+              <td><button type="button" class="klein ghost" data-reiseweg="${r.id}" title="Reise löschen">✕</button></td></tr>`; }).join("")}</tbody>
+            <tfoot><tr><th colspan="3">Summe</th><th class="zahl">${h(D.reise_km)} km</th><th class="zahl">${h(D.reise_h)} h</th><th colspan="2"></th></tr></tfoot></table>`
+            : `<p class="muted">Noch keine Reise. „＋ Reise eingeben“: Start und Ziel – die KI ermittelt Entfernung und Reisezeit mit Aufschlag für die übliche Verkehrslage.</p>`}
+        </div>
+        <div class="card"><h2 style="margin-top:0">Gesamtübersicht</h2>
+          ${D.auditoren.length ? `<table class="ab-tab"><thead><tr><th>Auditor</th><th class="zahl">Reisestrecke</th><th class="zahl">Reisezeit</th><th class="zahl">Übernachtung</th><th class="zahl">Tickets</th><th class="zahl">Sonstige</th><th class="zahl">Summe netto</th></tr></thead><tbody>
+            ${D.auditoren.map(n => { const x = je[n]; return `<tr><td>${esc(n)}${x.quelle !== "app" ? `<div class="klein muted">${esc(x.quelle)}</div>` : ""}<div class="klein muted">${x.belege} Beleg(e)</div></td>
+              <td class="zahl">${h(x.strecke)} km</td><td class="zahl">${h(x.zeit)} h</td><td class="zahl">${euro(x.uebernachtung)}<div class="klein muted">${x.naechte} Nacht/Nächte</div></td>
+              <td class="zahl">${euro(x.ticket)}</td><td class="zahl">${euro(x.sonstige)}</td><td class="zahl"><b>${euro(x.netto)}</b></td></tr>`; }).join("")}</tbody>
+            <tfoot><tr><th>Gesamt</th><th class="zahl">${h(g.strecke)} km</th><th class="zahl">${h(g.zeit)} h</th><th class="zahl">${euro(g.uebernachtung)}<div class="klein">${g.naechte} Nächte</div></th><th class="zahl">${euro(g.ticket)}</th><th class="zahl">${euro(g.sonstige)}</th><th class="zahl">${euro(g.netto)}</th></tr></tfoot></table>
+            <p class="klein muted">Verpflegung wird nicht in die Abrechnung übernommen. Hat ein Co-Auditor eine eigene Abrechnung geschickt, gelten für ihn deren Kosten; seine Belege werden nur abgelegt.</p>`
+            : `<p class="muted">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
+          <label class="tr-feld" style="grid-template-columns:1fr"><span><b>Bemerkung</b> (Feld „6. Bemerkungen“ der Auditabrechnung)</span>
+            <textarea id="ab-bemerkung" rows="3">${esc(D.bemerkung || "")}</textarea></label>
+          ${D.bemerkung !== D.bemerkung_vorschlag ? `<button type="button" class="klein sekundaer" id="ab-bem-vorschlag" title="${esc(D.bemerkung_vorschlag)}">Aufteilung der Auditzeit neu übernehmen</button>` : ""}
+          <div class="row" style="margin-top:12px"><button type="button" id="ab-excel">📊 Auditabrechnung (Excel) ausfüllen</button>
+            ${D.ausgabe && D.ausgabe.name ? `<span class="klein muted">zuletzt: ${esc(D.ausgabe.name)} · ${deZeit(D.ausgabe.zeit)}</span>` : ""}</div>
+          ${D.vorlage ? `<p class="klein muted">Vorlage: ${esc(D.vorlage)}</p>` : `<div class="dropzone" id="ab-vorlage" tabindex="0"><input type="file" accept=".xlsx,.xlsm" hidden><span class="dz-text">Excel-Vorlage der Auditabrechnung nicht gefunden (Auditordner/Vorlagenordner) – hier ablegen.</span></div>`}
+        </div>
+        <div class="card"><h2 style="margin-top:0">Co-Auditoren</h2>
+          <div class="ab-co-zonen">
+            <div class="dropzone" id="ab-co-zone" tabindex="0"><input type="file" accept=".xlsx,.xlsm,.pdf" multiple hidden>
+              <span class="dz-text">Auditabrechnungen der Co-Auditoren (Excel im selben Format oder PDF)</span></div>
+            <div class="dropzone" id="ab-cobel-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
+              <span class="dz-text">Belege der Co-Auditoren – die App ordnet sie dem Auditor zu, sonst fragt sie nach</span></div></div>
+          ${D.coabrechnungen.length ? `<table class="ab-tab"><thead><tr><th>Abrechnung</th><th>Auditor</th><th class="zahl">km</th><th class="zahl">h</th><th class="zahl">Übern. €</th><th class="zahl">Nächte</th><th class="zahl">Tickets €</th><th class="zahl">Sonst. €</th><th></th></tr></thead><tbody>
+            ${D.coabrechnungen.map(c => { const w = c.werte || {}; return `<tr data-co="${c.id}"><td><a href="#" data-cooeffnen="${c.id}">${esc(c.name)}</a></td>
+              <td>${audSel('data-cof="auditor"', c.auditor, !c.auditor)}</td>
+              ${["strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige"].map(k => `<td class="zahl"><input data-cof="${k}" inputmode="decimal" value="${w[k] != null ? String(w[k]).replace(".", ",") : ""}"></td>`).join("")}
+              <td><button type="button" class="klein ghost" data-coweg="${c.id}" title="Aus der Abrechnung nehmen">✕</button></td></tr>`; }).join("")}</tbody></table>` : ""}
+        </div>
+        <div class="card"><h2 style="margin-top:0">Belege (${D.belege.length})</h2>
+        ${D.belege.length ? `<table class="ab-tab"><thead><tr><th>Beleg</th><th>Auditor</th><th>Datum</th><th>Kategorie</th><th class="zahl">Netto</th><th class="zahl">MwSt</th><th class="zahl">Brutto</th><th>Beschreibung</th><th title="Beleg angesehen">✓</th><th></th></tr></thead><tbody>
+          ${D.belege.map(b => `<tr data-beleg="${b.id}" class="${b.netto == null || !b.auditor ? "ab-offen" : ""}">
             <td><a href="#" data-aboeffnen="${b.id}" title="Beleg öffnen">${esc(b.name)}</a>${b.fehler ? `<div class="klein fehlertext">${esc(b.fehler)}</div>` : ""}
               <div class="klein muted">${b.quelle === "ki" ? "von der KI gelesen" : b.quelle === "hand" ? "von Hand" : "lokal gelesen"}</div></td>
+            <td>${audSel('data-f="auditor"', b.auditor, !b.auditor)}</td>
             <td><input type="date" data-f="datum" value="${esc(b.datum || "")}"></td>
-            <td><select data-f="kategorie">${D.kategorien.map(k => `<option ${k === b.kategorie ? "selected" : ""}>${esc(k)}</option>`).join("")}</select></td>
+            <td><select data-f="kategorie">${D.kategorien.map(k => `<option ${k === b.kategorie ? "selected" : ""}>${esc(k)}</option>`).join("")}</select>
+              ${b.kategorie === "Hotel" ? `<label class="klein nowrap"><input data-f="naechte" type="number" min="1" style="width:52px" value="${b.naechte || 1}"> Nächte</label>` : ""}</td>
             <td class="zahl"><input data-f="netto" inputmode="decimal" placeholder="fehlt" value="${betragEin(b.netto)}"></td>
             <td class="zahl"><input data-f="mwst" inputmode="decimal" value="${betragEin(b.mwst)}"></td>
             <td class="zahl"><input data-f="brutto" inputmode="decimal" value="${betragEin(b.brutto)}"></td>
@@ -3959,31 +4005,147 @@ async function abrechnungBereich(el, aid) {
             <td class="nowrap"><button type="button" class="klein ghost" data-abneu="${b.id}" title="Neu auslesen">↻</button>
               <button type="button" class="klein ghost" data-abweg="${b.id}" title="Aus der Abrechnung nehmen (Datei wird nach „entfernt“ verschoben)">✕</button></td></tr>`).join("")}
           </tbody></table>` : `<div class="leer">Noch keine Belege.</div>`}
-        <p class="muted klein">Ablage: ${esc(D.ablage)}</p>
+        <p class="muted klein">Ablage: ${esc(D.ablage)} (je Auditor ein Unterordner)</p></div>
       </div>
       <div class="card ab-dash">
         <h2 style="margin-top:0">Übersicht netto</h2>
-        ${D.dashboard.length ? `<table><tbody>${D.dashboard.map(x => `<tr><td>${esc(x.kategorie)} <span class="muted klein">(${x.anzahl})</span></td><td class="zahl">${euro(x.netto)}</td></tr>`).join("")}</tbody>
-          <tfoot><tr><th>Gesamt netto</th><th class="zahl">${euro(D.gesamt_netto)}</th></tr></tfoot></table>` : `<p class="muted">Noch keine Beträge.</p>`}
+        ${D.dashboard.length ? `<table><thead><tr><th>Kategorie</th><th class="zahl">Belege</th><th class="zahl">Netto</th></tr></thead><tbody>${D.dashboard.map(x => `<tr><td>${esc(x.kategorie)}</td><td class="zahl">${x.anzahl}</td><td class="zahl">${euro(x.netto)}</td></tr>`).join("")}</tbody>
+          <tfoot><tr><th>Gesamt netto</th><th class="zahl">${D.belege.length}</th><th class="zahl">${euro(D.gesamt_netto)}</th></tr></tfoot></table>` : `<p class="muted">Noch keine Belege.</p>`}
+        <table style="margin-top:10px"><tbody>
+          <tr><td>Übernachtungen</td><td class="zahl"><b>${D.naechte}</b></td></tr>
+          <tr><td>Reisestrecke</td><td class="zahl">${h(D.reise_km)} km</td></tr>
+          <tr><td>Reisezeit</td><td class="zahl">${h(D.reise_h)} h</td></tr></tbody></table>
         ${D.ohne_betrag ? `<div class="hinweis warn klein">${D.ohne_betrag} Beleg(e) ohne Nettobetrag – bitte in der Liste ergänzen.</div>` : ""}
+        ${D.offen_zuordnen.length ? `<div class="hinweis warn klein">${D.offen_zuordnen.length} Datei(en) noch keinem Auditor zugeordnet. <a href="#" id="ab-zuordnen">Jetzt zuordnen</a></div>` : ""}
       </div></div>`;
     ablageEinrichten($("#ab-zone", el), async files => {
       toast(`${files.length} Beleg(e) werden ausgelesen …`);
       neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege`, { dateien: await dateienAlsBase64(files) }));
     });
+    ablageEinrichten($("#ab-cobel-zone", el), async files => {
+      toast(`${files.length} Beleg(e) werden ausgelesen …`);
+      neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege`, { dateien: await dateienAlsBase64(files), co: true }));
+    });
+    ablageEinrichten($("#ab-co-zone", el), async files => {
+      toast(`${files.length} Abrechnung(en) werden gelesen …`);
+      const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/co`, { dateien: await dateienAlsBase64(files) });
+      if (r && r.hinweise && r.hinweise.length) toast(r.hinweise.join(" · "), true, 9000);
+      neu(r);
+    });
+    if ($("#ab-vorlage", el)) ablageEinrichten($("#ab-vorlage", el), async files => {
+      if (await tryApi("POST", "/api/abrechnung/vorlage", { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage übernommen.")) neu(await api("GET", `/api/audits/${aid}/abrechnung`));
+    });
     $$("tr[data-beleg] [data-f]", el).forEach(inp => inp.onchange = async () => {
       const iid = inp.closest("tr").dataset.beleg, f = inp.dataset.f;
-      const wert = inp.type === "checkbox" ? inp.checked : inp.value;
-      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${iid}`, { [f]: wert }));
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${iid}`, { [f]: inp.type === "checkbox" ? inp.checked : inp.value }));
+    });
+    $$("tr[data-co] [data-cof]", el).forEach(inp => inp.onchange = async () => {
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/co/${inp.closest("tr").dataset.co}`, { [inp.dataset.cof]: inp.value }));
     });
     $$("[data-aboeffnen]", el).forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.aboeffnen}/oeffnen`); });
+    $$("[data-cooeffnen]", el).forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/audits/${aid}/abrechnung/co/${x.dataset.cooeffnen}/oeffnen`); });
     $$("[data-abneu]", el).forEach(x => x.onclick = async () => neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.abneu}/auslesen`)));
     $$("[data-abweg]", el).forEach(x => x.onclick = async () => {
       if (!confirm("Beleg aus der Abrechnung nehmen? Die Datei wird in den Ordner „entfernt“ verschoben.")) return;
       neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.abweg}/entfernen`));
     });
+    $$("[data-coweg]", el).forEach(x => x.onclick = async () => {
+      if (!confirm("Abrechnung aus der Auditabrechnung nehmen? Die Datei wird in den Ordner „entfernt“ verschoben.")) return;
+      neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/co/${x.dataset.coweg}/entfernen`));
+    });
+    $$("[data-reiseweg]", el).forEach(x => x.onclick = async e => {
+      e.stopPropagation();
+      if (confirm("Reise löschen?")) neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/reisen/${x.dataset.reiseweg}/entfernen`));
+    });
+    $$("tr[data-reise]", el).forEach(tr => tr.onclick = () => reiseDialog(D.reisen.find(r => String(r.id) === tr.dataset.reise)));
+    $("#ab-reise-neu", el).onclick = () => reiseDialog(null);
+    $("#ab-bemerkung", el).onchange = async e => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: e.target.value }));
+    if ($("#ab-bem-vorschlag", el)) $("#ab-bem-vorschlag", el).onclick = async () => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: null }));
+    if ($("#ab-zuordnen", el)) $("#ab-zuordnen", el).onclick = e => { e.preventDefault(); zuordnenFragen(true); };
+    $("#ab-excel", el).onclick = async () => {
+      const b = $("#ab-excel", el); b.disabled = true;
+      const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/excel`);
+      b.disabled = false;
+      if (r) { toast(`✓ ${r.name} ausgefüllt (Ordner „Abrechnung“)`, false, 7000); neu(r); }
+    };
+  };
+  // Pop-up: Datei ohne Auditor mit Vorschau und Auswahl der Auditoren (Ben, 14.12.2026)
+  let fragtGerade = false;
+  const zuordnenFragen = (immer = false) => {
+    if (fragtGerade || !D.offen_zuordnen.length || !D.auditoren.length) return;
+    const x = D.offen_zuordnen[0];
+    const url = `/api/audits/${aid}/abrechnung/${x.art === "beleg" ? "belege" : "co"}/${x.id}/datei`;
+    const bild = /\.(png|jpe?g|gif|webp)$/i.test(x.name), pdf = /\.pdf$/i.test(x.name);
+    const dlg = document.createElement("dialog");
+    dlg.className = "ab-zuordnen";
+    dlg.innerHTML = `<h3 style="margin-top:0">Wem gehört ${x.art === "beleg" ? "dieser Beleg" : "diese Abrechnung"}?</h3>
+      <p class="klein muted">${esc(x.name)}${D.offen_zuordnen.length > 1 ? ` · noch ${D.offen_zuordnen.length - 1} weitere` : ""}</p>
+      <div class="ab-vorschau">${bild ? `<img src="${url}" alt="">` : pdf ? `<iframe src="${url}"></iframe>` : `<p class="muted">Keine Vorschau für dieses Format.</p>`}</div>
+      <div class="row" style="flex-wrap:wrap;margin-top:10px">${D.auditoren.map(n => `<button type="button" data-wem="${esc(n)}">${esc(n)}</button>`).join("")}
+        <span class="spacer"></span><button type="button" class="sekundaer" data-spaeter>Später</button></div>`;
+    document.body.appendChild(dlg);
+    fragtGerade = true;
+    const zu = () => { dlg.close(); dlg.remove(); fragtGerade = false; };
+    $$("[data-wem]", dlg).forEach(b => b.onclick = async () => {
+      zu();
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/${x.art === "beleg" ? "belege" : "co"}/${x.id}`, { auditor: b.dataset.wem }));
+    });
+    $("[data-spaeter]", dlg).onclick = zu;
+    dlg.addEventListener("cancel", zu);
+    dlg.showModal();
+  };
+  // Fenster „Reise eingeben“: Start/Ziel → KI ermittelt Strecke, Fahrzeit, Verkehrslage und Aufschlag
+  const reiseDialog = r => {
+    const ziel = sd ? [sd.Strasse, [sd.PLZ, sd.Ort].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
+    const v = r || { datum: (sd && sd.Von) || "", start: localStorage.getItem("abStart") || "", ziel, auditor: D.ich, hin_rueck: true };
+    const dlg = document.createElement("dialog");
+    dlg.className = "ab-reise";
+    dlg.innerHTML = `<h3 style="margin-top:0">${r ? "Reise bearbeiten" : "Reise eingeben"}</h3>
+      <div class="ab-reise-form">
+        <label>Datum<input type="date" name="datum" value="${esc(v.datum || "")}"></label>
+        <label>Auditor${audSel('name="auditor"', v.auditor || D.ich, false)}</label>
+        <label>Start<input name="start" placeholder="z. B. Musterstraße 1, 20095 Hamburg" value="${esc(v.start || "")}"></label>
+        <label>Ziel<input name="ziel" value="${esc(v.ziel || "")}"></label>
+        <label class="row" style="gap:6px"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (Werte × 2)</label>
+        <div class="row"><button type="button" id="rd-rechnen">🤖 Entfernung und Reisezeit berechnen</button><span class="klein muted" id="rd-status">${esc(D.ki_reise === "aus" ? "Keine KI eingestellt – Werte von Hand eintragen." : "")}</span></div>
+        <label>Entfernung einfach (km)<input name="km" inputmode="decimal" value="${v.km != null ? String(v.km).replace(".", ",") : ""}"></label>
+        <label>Fahrzeit ohne Verkehr (min)<input name="fahrzeit_min" inputmode="decimal" value="${v.fahrzeit_min ?? ""}"></label>
+        <label>Aufschlag Verkehrslage (%)<input name="aufschlag_prozent" inputmode="decimal" value="${v.aufschlag_prozent ?? ""}"></label>
+        <label>Reisezeit einfach inkl. Aufschlag (h)<input name="reisezeit_h" inputmode="decimal" value="${v.reisezeit_h != null ? String(v.reisezeit_h).replace(".", ",") : ""}"></label>
+        <label>Übliche Verkehrslage<input name="verkehr" value="${esc(v.verkehr || "")}"></label>
+      </div>
+      <div class="row" style="margin-top:12px"><span class="spacer"></span><button type="button" class="sekundaer" data-abbruch>Abbrechen</button><button type="button" data-ok>Übernehmen</button></div>`;
+    document.body.appendChild(dlg);
+    const f = n => dlg.querySelector(`[name=${n}]`);
+    const zahl = s => parseFloat(String(s || "").replace(",", "."));
+    const neuRechnen = () => { const fz = zahl(f("fahrzeit_min").value), a = zahl(f("aufschlag_prozent").value) || 0; if (!isNaN(fz)) f("reisezeit_h").value = String(Math.round(fz * (1 + a / 100) / 60 * 4) / 4).replace(".", ","); };
+    f("fahrzeit_min").oninput = neuRechnen; f("aufschlag_prozent").oninput = neuRechnen;
+    $("#rd-rechnen", dlg).onclick = async () => {
+      const st = $("#rd-status", dlg); st.textContent = "⏳ Die KI rechnet …";
+      try {
+        const e = await api("POST", "/api/abrechnung/reise-berechnen", { start: f("start").value, ziel: f("ziel").value, datum: f("datum").value });
+        f("km").value = String(e.km).replace(".", ","); f("fahrzeit_min").value = e.fahrzeit_min; f("aufschlag_prozent").value = e.aufschlag_prozent;
+        f("reisezeit_h").value = String(e.reisezeit_h).replace(".", ","); f("verkehr").value = e.verkehr;
+        st.textContent = `${e.quelle}: ${e.begruendung || ""} – bitte prüfen.`;
+        dlg.dataset.quelle = e.quelle; dlg.dataset.begruendung = e.begruendung || "";
+      } catch (err) { st.textContent = err.message; }
+    };
+    const zu = () => { dlg.close(); dlg.remove(); };
+    $("[data-abbruch]", dlg).onclick = zu;
+    dlg.addEventListener("cancel", zu);
+    $("[data-ok]", dlg).onclick = async () => {
+      const body = { datum: f("datum").value, auditor: f("auditor").value, start: f("start").value.trim(), ziel: f("ziel").value.trim(),
+        hin_rueck: f("hin_rueck").checked, km: f("km").value, fahrzeit_min: f("fahrzeit_min").value, aufschlag_prozent: f("aufschlag_prozent").value,
+        reisezeit_h: f("reisezeit_h").value, verkehr: f("verkehr").value };
+      if (dlg.dataset.quelle) { body.quelle = dlg.dataset.quelle; body.begruendung = dlg.dataset.begruendung; }
+      if (body.start) localStorage.setItem("abStart", body.start);
+      const res = await tryApi(r ? "PUT" : "POST", `/api/audits/${aid}/abrechnung/reisen${r ? "/" + r.id : ""}`, body);
+      if (res) { zu(); neu(res); }
+    };
+    dlg.showModal();
   };
   zeichnen();
+  zuordnenFragen();
 }
 
 /* ================================================================ Transferaudit (Ben, 14.12.2026) */

@@ -17,7 +17,8 @@ from pathlib import Path
 from . import audits, config, db, ki
 
 Fehler = audits.Fehler
-UNTERORDNER = "Auditabrechnung/Belege"
+UNTERORDNER = "Abrechnung"
+OHNE_AUDITOR = "_nicht zugeordnet"
 ENDUNGEN = (".pdf", ".png", ".jpg", ".jpeg", ".heic", ".webp", ".gif", ".tif", ".tiff")
 
 KATEGORIEN = ["Hotel", "Taxi", "Bahn", "Flug", "Mietwagen", "Kraftstoff", "Parken", "ÖPNV", "Verpflegung", "Sonstiges"]
@@ -49,13 +50,16 @@ def _betrag(s: str) -> float | None:
 
 
 def _suche(text: str, worte: str) -> list[float]:
+    """Beträge hinter einem Stichwort (in derselben Zeile); steht keiner direkt dahinter, alle Beträge der Zeile."""
     out = []
     for z in text.splitlines():
-        if re.search(worte, z, re.I):
-            for m in re.finditer(_ZAHL, z):
-                v = _betrag(m.group(1))
-                if v is not None:
-                    out.append(v)
+        if not re.search(worte, z, re.I):
+            continue
+        direkt = [m.group(1) for m in re.finditer(rf"(?:{worte})[^\d\n]{{0,40}}?{_ZAHL}", z, re.I)]
+        for x in direkt or [m.group(1) for m in re.finditer(_ZAHL, z)]:
+            v = _betrag(x)
+            if v is not None:
+                out.append(v)
     return out
 
 
@@ -65,6 +69,13 @@ def kategorie_raten(text: str, name: str = "") -> str:
         if re.search(m, s):
             return k
     return "Sonstiges"
+
+
+def naechte(text: str) -> int:
+    m = (re.search(r"(?<![\d.,])(\d{1,2})[ \t]*(?:x[ \t]*)?(?:nächte|naechte|nights?)\b", text or "", re.I)
+         or re.search(r"(?<![\d.,])(\d{1,2})[ \t]*(?:x[ \t]*)?(?:übernachtung(?:en)?|uebernachtung(?:en)?|nacht)\b", text or "", re.I))
+    n = int(m.group(1)) if m else 1
+    return n if 1 <= n <= 30 else 1
 
 
 def auslesen_text(text: str, name: str = "") -> dict:
@@ -97,6 +108,8 @@ def auslesen_text(text: str, name: str = "") -> dict:
         d["mwst"] = round(d["brutto"] - d["netto"], 2)
     elif d["netto"] is not None and d["brutto"]:
         d["mwst"] = round(d["brutto"] - d["netto"], 2)
+    if d["kategorie"] == "Hotel":
+        d["naechte"] = naechte(t)
     return d
 
 
@@ -153,6 +166,7 @@ def text_von(p: Path) -> str:
 # ------------------------------------------------------------------ Ablage
 
 def _ablage(audit_id: str) -> Path:
+    """Ordner „Abrechnung“ im Auditordner (ohne Auditordner im Datenordner); je Auditor ein Unterordner."""
     a = audits.get_audit(audit_id)
     folder = audits.audit_folder(a)
     if folder and folder.is_dir():
@@ -162,17 +176,153 @@ def _ablage(audit_id: str) -> Path:
     return config.data_dir() / "abrechnung" / audit_id
 
 
-def _belege(audit_id: str) -> list[dict]:
+def auditoren(sd: dict) -> list[str]:
+    """Auditteam in der Reihenfolge der Spalten der Abrechnung (Auditteamleiter, 2.–5. Auditor)."""
+    out = []
+    for k in ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]:
+        n = str(sd.get(k) or "").strip()
+        if n and n not in out:
+            out.append(n)
+    return out[:5]
+
+
+def ich(sd: dict) -> str:
+    i = str(config.load().get("ich") or "").strip()
+    team = auditoren(sd)
+    return i if i in team else (team[0] if team else i)
+
+
+def _ordner_fuer(audit_id: str, auditor: str) -> Path:
+    return _ablage(audit_id) / (audits.safe_name(auditor) if auditor else OHNE_AUDITOR)
+
+
+def _frei(ziel: Path, name: str) -> Path:
+    p, i = ziel / name, 2
+    while p.exists():
+        p = ziel / f"{Path(name).stem} ({i}){Path(name).suffix}"
+        i += 1
+    return p
+
+
+def _verschieben(audit_id: str, p: Path, auditor: str) -> Path:
+    """Datei in den Unterordner des Auditors verschieben (nur innerhalb der Ablage)."""
+    ziel = _ordner_fuer(audit_id, auditor)
+    if not p.is_file() or p.parent == ziel:
+        return p
+    ziel.mkdir(parents=True, exist_ok=True)
+    neu = _frei(ziel, p.name)
+    shutil.move(str(p), str(neu))
+    return neu
+
+
+def _liste(audit_id: str, kind: str) -> list[dict]:
     return [{**db.pj(r["data"], {}), "id": r["id"]} for r in db.conn().execute(
-        "SELECT id, data FROM items WHERE audit_id=? AND kind='beleg' ORDER BY id", (audit_id,))]
+        "SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY id", (audit_id, kind))]
+
+
+def _belege(audit_id: str) -> list[dict]:
+    return _liste(audit_id, "beleg")
 
 
 def _pfad(audit_id: str, b: dict) -> Path:
     return Path(b["pfad"])
 
 
+# Zuordnung der Belegkategorien zu den Zeilen der Auditabrechnung (A00F208)
+ZEILE = {"Hotel": "uebernachtung", "Bahn": "ticket", "Flug": "ticket", "Taxi": "sonstige", "Mietwagen": "sonstige",
+         "Kraftstoff": "sonstige", "Parken": "sonstige", "ÖPNV": "sonstige", "Sonstiges": "sonstige", "Verpflegung": None}
+ARTEN = {"strecke": "Reisestrecke (km)", "zeit": "Reisezeit (h)", "uebernachtung": "Übernachtung (netto)",
+         "ticket": "Flug-/Bahnticket (netto)", "sonstige": "Sonstige Fahrt- und Nebenkosten (netto)"}
+
+
+def _auditor_raten(text: str, team: list[str]) -> str:
+    """Auditor aus Dateiname/Text: voller Name oder Nachname eindeutig."""
+    t = (text or "").lower()
+    treffer = [n for n in team if n.lower() in t]
+    if len(treffer) == 1:
+        return treffer[0]
+    treffer = [n for n in team if n.split()[-1].lower() in t and len(n.split()[-1]) > 2]
+    return treffer[0] if len(treffer) == 1 else ""
+
+
+def _je_auditor(audit_id: str, sd: dict) -> dict:
+    """Werte je Auditor: aus Reisen, Belegen und (vorrangig für Kosten) aus abgelegten Abrechnungen der Co-Auditoren."""
+    team = auditoren(sd)
+    leer = lambda: {"strecke": 0.0, "zeit": 0.0, "uebernachtung": 0.0, "naechte": 0, "ticket": 0.0, "sonstige": 0.0,
+                    "belege": 0, "quelle": "app"}
+    out = {n: leer() for n in team}
+    for r in _liste(audit_id, "reise"):
+        n = r.get("auditor")
+        if n in out:
+            f = 2 if r.get("hin_rueck", True) else 1
+            out[n]["strecke"] += (r.get("km") or 0) * f
+            out[n]["zeit"] += (r.get("reisezeit_h") or 0) * f
+    co = {c.get("auditor"): c for c in _liste(audit_id, "coabrechnung") if c.get("auditor") in out}
+    for b in _belege(audit_id):
+        n = b.get("auditor")
+        if n not in out:
+            continue
+        out[n]["belege"] += 1
+        z = ZEILE.get(b.get("kategorie"))
+        if n in co or not z or not isinstance(b.get("netto"), (int, float)):
+            continue
+        out[n][z] += b["netto"]
+        if z == "uebernachtung":
+            out[n]["naechte"] += int(b.get("naechte") or 1)
+    for n, c in co.items():
+        w = c.get("werte") or {}
+        for k in ("uebernachtung", "ticket", "sonstige"):
+            out[n][k] = float(w.get(k) or 0)
+        out[n]["naechte"] = int(w.get("naechte") or 0)
+        if not any(r.get("auditor") == n for r in _liste(audit_id, "reise")):
+            out[n]["strecke"] = float(w.get("strecke") or 0)
+            out[n]["zeit"] = float(w.get("zeit") or 0)
+        out[n]["quelle"] = f"Abrechnung {c.get('name')}"
+    for n in out:
+        for k in ("strecke", "zeit", "uebernachtung", "ticket", "sonstige"):
+            out[n][k] = round(out[n][k], 2)
+        out[n]["netto"] = round(out[n]["uebernachtung"] + out[n]["ticket"] + out[n]["sonstige"], 2)
+    return out
+
+
+def auditzeit_bemerkung(audit_id: str, sd: dict) -> str:
+    """Aufteilung der Auditzeit je Auditor, nur Gesamtergebnisse (Ben, 14.12.2026): Gesamtzeit laut Beauftragung
+    (Audit inkl. Stufe 1 und V/N), verteilt im Verhältnis der geplanten Sessions je Auditor."""
+    from . import planung
+
+    def zahl(v):
+        try:
+            return float(str(v).replace(",", "."))
+        except (TypeError, ValueError):
+            return 0.0
+    gesamt = sum(zahl(sd.get(f"Beauftragt_{k}{i}")) for k in ("Audit", "VN", "S1") for i in range(1, 5)
+                 if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---"))
+    if not gesamt:
+        gesamt = zahl(sd.get("Beauftragt_Auditzeit")) + zahl(sd.get("Beauftragt_VN"))
+    team = planung._auditoren_kz(sd)
+    minuten = {n: 0.0 for n, _ in team}
+    for t in planung.tage(audit_id):
+        for z in t.get("zeilen") or []:
+            for k in planung._session_kuerzel(z, team):
+                n = next((n for n, kz in team if kz == k), None)
+                if n:
+                    minuten[n] += zahl(z.get("dauer"))
+    fmt = lambda x: f"{x:.1f}".replace(".", ",")
+    summe = sum(minuten.values())
+    if not gesamt and not summe:
+        return ""
+    if not gesamt:
+        gesamt = summe / 60
+    if summe:
+        teile = [f"{n} {fmt(gesamt * m / summe)} h" for n, m in minuten.items() if m]
+    else:
+        teile = []
+    return "Aufteilung der Auditzeit: " + ("; ".join(teile) + f" (gesamt {fmt(gesamt)} h)" if teile else f"gesamt {fmt(gesamt)} h")
+
+
 def uebersicht(audit_id: str) -> dict:
-    audits.get_audit(audit_id)
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
     belege = _belege(audit_id)
     summen = {k: 0.0 for k in KATEGORIEN}
     anzahl = {k: 0 for k in KATEGORIEN}
@@ -185,9 +335,45 @@ def uebersicht(audit_id: str) -> dict:
         else:
             offen += 1
     dash = [{"kategorie": k, "anzahl": anzahl[k], "netto": round(summen[k], 2)} for k in KATEGORIEN if anzahl[k]]
+    reisen = _liste(audit_id, "reise")
+    je = _je_auditor(audit_id, sd)
+    _, einst = _einstellungen(audit_id)
     return {"belege": belege, "kategorien": KATEGORIEN, "dashboard": dash,
             "gesamt_netto": round(sum(summen.values()), 2), "ohne_betrag": offen,
-            "ki": ki.wahl("belege_auslesen"), "ablage": str(_ablage(audit_id))}
+            "naechte": sum(int(b.get("naechte") or 1) for b in belege if b.get("kategorie") == "Hotel"),
+            "reisen": reisen, "reise_km": round(sum((r.get("km") or 0) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 1),
+            "reise_h": round(sum((r.get("reisezeit_h") or 0) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 2),
+            "auditoren": auditoren(sd), "ich": ich(sd), "je_auditor": je,
+            "gesamt": {k: round(sum(v[k] for v in je.values()), 2) for k in ("strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige", "netto")},
+            "coabrechnungen": _liste(audit_id, "coabrechnung"),
+            "offen_zuordnen": [{"art": "beleg", "id": b["id"], "name": b["name"]} for b in belege if not b.get("auditor")]
+                              + [{"art": "coabrechnung", "id": c["id"], "name": c["name"]} for c in _liste(audit_id, "coabrechnung") if not c.get("auditor")],
+            "bemerkung": einst.get("bemerkung") if einst.get("bemerkung") is not None else auditzeit_bemerkung(audit_id, sd),
+            "bemerkung_vorschlag": auditzeit_bemerkung(audit_id, sd),
+            "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"),
+            "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {}}
+
+
+def _einstellungen(audit_id: str) -> tuple[int | None, dict]:
+    r = db.conn().execute("SELECT id, data FROM items WHERE audit_id=? AND kind='abrechnung' ORDER BY id LIMIT 1", (audit_id,)).fetchone()
+    return (r["id"], db.pj(r["data"], {})) if r else (None, {})
+
+
+def _einstellungen_speichern(audit_id: str, d: dict) -> None:
+    iid, _ = _einstellungen(audit_id)
+    with db.tx() as con:
+        if iid is None:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "abrechnung", db.j(d), 0, db.now(), db.now()))
+        else:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(d), db.now(), iid, audit_id))
+
+
+def bemerkung_speichern(audit_id: str, text) -> dict:
+    _, e = _einstellungen(audit_id)
+    e["bemerkung"] = None if text is None else str(text)
+    _einstellungen_speichern(audit_id, e)
+    return uebersicht(audit_id)
 
 
 def _auswerten(p: Path) -> dict:
@@ -195,7 +381,7 @@ def _auswerten(p: Path) -> dict:
         t = text_von(p)
     except Exception as e:
         return {"kategorie": kategorie_raten("", p.name), "fehler": f"Text nicht lesbar: {e}", "netto": None,
-                "mwst": None, "brutto": None, "datum": "", "quelle": "lokal"}
+                "mwst": None, "brutto": None, "datum": "", "quelle": "lokal", "_text": ""}
     d = auslesen_text(t, p.name)
     if d["netto"] is None:
         k = _ki_auslesen(t, p.name)
@@ -203,38 +389,50 @@ def _auswerten(p: Path) -> dict:
             d = {**d, **{x: v for x, v in k.items() if v not in (None, "")}}
             if k.get("kategorie") and k["kategorie"] != "Sonstiges":
                 d["kategorie"] = k["kategorie"]
+            if d["kategorie"] == "Hotel" and not d.get("naechte"):
+                d["naechte"] = naechte(t)
+    d["_text"] = t
     return d
 
 
-def ablegen(audit_id: str, dateien: list[dict]) -> dict:
-    audits.get_audit(audit_id)
-    ziel = _ablage(audit_id)
-    ziel.mkdir(parents=True, exist_ok=True)
+def ablegen(audit_id: str, dateien: list[dict], auditor: str = "", co: bool = False) -> dict:
+    """Belege ablegen. Eigene Belege gehören dem eingestellten Auditor („ich“); Belege der Co-Auditoren werden über
+    Dateiname/Text zugeordnet – sonst bleiben sie offen und die Oberfläche fragt nach (Vorschau + Auswahl)."""
+    a = audits.get_audit(audit_id)
+    team = auditoren(a["stammdaten"])
+    if auditor and auditor not in team:
+        auditor = ""
+    if not co and not auditor:
+        auditor = ich(a["stammdaten"])
     neu, abgelehnt = [], []
     for f in dateien or []:
         name = Path(str(f.get("name") or "beleg")).name
         if Path(name).suffix.lower() not in ENDUNGEN or name.startswith("."):
             abgelehnt.append(name)
             continue
-        p, i = ziel / name, 2
-        while p.exists():
-            p = ziel / f"{Path(name).stem} ({i}){Path(name).suffix}"
-            i += 1
+        ziel = _ordner_fuer(audit_id, auditor)
+        ziel.mkdir(parents=True, exist_ok=True)
+        p = _frei(ziel, name)
         with open(p, "xb") as fh:
             fh.write(base64.b64decode(f.get("daten") or ""))
-        d = {"name": p.name, "pfad": str(p), "abgelegt": db.now(), "geprueft": False, **_auswerten(p)}
+        d = _auswerten(p)
+        text = d.pop("_text", "")
+        wer = auditor or _auditor_raten(f"{name}\n{text}", [n for n in team if n != ich(a["stammdaten"])] or team)
+        if wer and wer != auditor:
+            p = _verschieben(audit_id, p, wer)
+        d = {"name": p.name, "pfad": str(p), "abgelegt": db.now(), "geprueft": False, "auditor": wer, "co": co, **d}
         with db.tx() as con:
             cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                               (audit_id, "beleg", db.j(d), 0, db.now(), db.now()))
-            db.log(con, audit_id, "Beleg abgelegt", f"{p.name}: {d['kategorie']}, netto {d.get('netto')}")
+            db.log(con, audit_id, "Beleg abgelegt", f"{p.name}: {d['kategorie']}, netto {d.get('netto')}, {wer or 'noch keinem Auditor zugeordnet'}")
         neu.append(cur.lastrowid)
     return {"neu": neu, "abgelehnt": abgelehnt, **uebersicht(audit_id)}
 
 
-def _eintrag(audit_id: str, iid: int) -> dict:
-    r = db.conn().execute("SELECT data FROM items WHERE id=? AND audit_id=? AND kind='beleg'", (iid, audit_id)).fetchone()
+def _eintrag(audit_id: str, iid: int, kind: str = "beleg") -> dict:
+    r = db.conn().execute("SELECT data FROM items WHERE id=? AND audit_id=? AND kind=?", (iid, audit_id, kind)).fetchone()
     if not r:
-        raise Fehler("Beleg nicht gefunden.", 404)
+        raise Fehler("Eintrag nicht gefunden.", 404)
     return db.pj(r["data"], {})
 
 
@@ -251,48 +449,558 @@ def aendern(audit_id: str, iid: int, werte: dict) -> dict:
             d[k] = None if v in (None, "") else (_betrag(str(v)) if isinstance(v, str) else round(float(v), 2))
     if "kategorie" in werte and werte["kategorie"] in KATEGORIEN:
         d["kategorie"] = werte["kategorie"]
+        if d["kategorie"] == "Hotel" and not d.get("naechte"):
+            d["naechte"] = 1
+    if "naechte" in werte:
+        try:
+            d["naechte"] = max(1, int(werte["naechte"]))
+        except (TypeError, ValueError):
+            pass
     for k in ("datum", "beschreibung"):
         if k in werte:
             d[k] = str(werte[k] or "")
     if "geprueft" in werte:
         d["geprueft"] = bool(werte["geprueft"])
+    if "auditor" in werte:
+        team = auditoren(audits.get_audit(audit_id)["stammdaten"])
+        if werte["auditor"] in team:
+            d["auditor"] = werte["auditor"]
+            d["pfad"] = str(_verschieben(audit_id, Path(d["pfad"]), d["auditor"]))
+            d["name"] = Path(d["pfad"]).name
     if ("netto" in werte or "brutto" in werte) and d.get("netto") is not None and d.get("brutto") is not None and "mwst" not in werte:
         d["mwst"] = round(d["brutto"] - d["netto"], 2)
-    d["quelle"] = "hand" if any(k in werte for k in ("netto", "mwst", "brutto", "kategorie")) else d.get("quelle")
+    if any(k in werte for k in ("netto", "mwst", "brutto", "kategorie")):
+        d["quelle"] = "hand"
     _speichern(audit_id, iid, d)
     return uebersicht(audit_id)
 
 
 def neu_auslesen(audit_id: str, iid: int) -> dict:
     d = _eintrag(audit_id, iid)
-    p = _pfad(audit_id, d)
+    p = Path(d["pfad"])
     if not p.is_file():
         raise Fehler("Die Belegdatei ist nicht mehr vorhanden.", 404)
-    d = {**d, **_auswerten(p)}
+    neu = _auswerten(p)
+    neu.pop("_text", None)
+    _speichern(audit_id, iid, {**d, **neu})
+    return uebersicht(audit_id)
+
+
+def _wegraeumen(audit_id: str, p: Path) -> None:
+    if not p.is_file():
+        return
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    basis = folder / audits.MANAGED_DIR if folder and folder.is_dir() and audits.inside(folder, p) else _ablage(audit_id)
+    ziel = basis / "entfernt" / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    ziel.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(p), str(ziel / p.name))
+
+
+def entfernen(audit_id: str, iid: int, kind: str = "beleg") -> dict:
+    """Aus der Abrechnung nehmen; die Datei wird nach „entfernt“ verschoben, nicht gelöscht."""
+    d = _eintrag(audit_id, iid, kind)
+    if d.get("pfad"):
+        _wegraeumen(audit_id, Path(d["pfad"]))
+    with db.tx() as con:
+        con.execute("DELETE FROM items WHERE id=? AND audit_id=? AND kind=?", (iid, audit_id, kind))
+        db.log(con, audit_id, "Aus der Abrechnung entfernt", d.get("name") or f"{d.get('start')} → {d.get('ziel')}")
+    return uebersicht(audit_id)
+
+
+def datei(audit_id: str, iid: int, kind: str = "beleg") -> Path:
+    d = _eintrag(audit_id, iid, kind)
+    p = Path(d.get("pfad") or "")
+    if not p.is_file():
+        raise Fehler("Die Datei ist nicht mehr vorhanden.", 404)
+    return p
+
+
+# ------------------------------------------------------------------ Reisen (Ben, 14.12.2026)
+
+SCHEMA_REISE = {"type": "object", "additionalProperties": False,
+                "required": ["km", "fahrzeit_min", "verkehr", "aufschlag_prozent", "begruendung"],
+                "properties": {"km": {"type": "number"}, "fahrzeit_min": {"type": "number"}, "verkehr": {"type": "string"},
+                               "aufschlag_prozent": {"type": "number"}, "begruendung": {"type": "string"}}}
+
+
+def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "") -> dict:
+    """KI (Einsatzfall reise_berechnen): Autoentfernung, Fahrzeit, übliche Verkehrslage und Aufschlag. Nur Vorschlag –
+    gespeichert wird erst, was Ben im Fenster übernimmt."""
+    start, ziel = str(start or "").strip(), str(ziel or "").strip()
+    if not start or not ziel:
+        raise Fehler("Bitte Start und Ziel angeben.")
+    if ki.wahl("reise_berechnen") == "aus":
+        raise Fehler("Für „Reise berechnen“ ist keine KI eingestellt (Seite Prompts). Bitte Entfernung und Zeit von Hand eintragen.")
+    st = ki.status("reise_berechnen")
+    if not st.get("bereit"):
+        raise Fehler(st.get("hinweis") or "Die KI ist nicht bereit.")
+    p = ((ki.prompt("reise_berechnen") or "Ermittle die Strecke mit dem Auto.")
+         + f"\n\nStart: {start}\nZiel: {ziel}" + (f"\nReisetag: {datum}" if datum else "") + (f"\nAbfahrt: {uhrzeit}" if uhrzeit else "")
+         + "\nAntworte mit: km (einfache Strecke, Auto, schnellste übliche Route), fahrzeit_min (ohne Verkehr), verkehr "
+           "(übliche Verkehrslage auf der Strecke zu dieser Zeit, kurz), aufschlag_prozent (Zuschlag auf die Fahrzeit für die "
+           "übliche Verkehrslage), begruendung (Route in einem Satz).")
+    r = ki.frage(ki.system(), p, "reise_berechnen", SCHEMA_REISE)
+    try:
+        km = round(float(r.get("km")), 1)
+        fz = float(r.get("fahrzeit_min"))
+        auf = max(0.0, min(100.0, float(r.get("aufschlag_prozent") or 0)))
+    except (TypeError, ValueError, AttributeError):
+        raise Fehler("Die KI hat keine verwertbare Strecke geliefert – bitte von Hand eintragen.")
+    gesamt = fz * (1 + auf / 100)
+    return {"start": start, "ziel": ziel, "km": km, "fahrzeit_min": round(fz), "aufschlag_prozent": round(auf),
+            "reisezeit_h": round(gesamt / 60 * 4) / 4, "verkehr": str(r.get("verkehr") or ""),
+            "begruendung": str(r.get("begruendung") or ""), "quelle": f"KI ({ki.wahl('reise_berechnen')})"}
+
+
+def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
+    a = audits.get_audit(audit_id)
+    team = auditoren(a["stammdaten"])
+
+    def zahl(v):
+        try:
+            return round(float(str(v).replace(",", ".")), 2)
+        except (TypeError, ValueError):
+            return 0.0
+    alt = _eintrag(audit_id, iid, "reise") if iid else {}
+    r = {**alt}
+    for k in ("datum", "start", "ziel", "verkehr", "begruendung", "quelle"):
+        if k in d:
+            r[k] = str(d[k] or "")
+    for k in ("km", "reisezeit_h", "fahrzeit_min", "aufschlag_prozent"):
+        if k in d:
+            r[k] = zahl(d[k])
+    if "hin_rueck" in d:
+        r["hin_rueck"] = bool(d["hin_rueck"])
+    r.setdefault("hin_rueck", True)
+    if "auditor" in d:
+        r["auditor"] = d["auditor"] if d["auditor"] in team else ich(a["stammdaten"])
+    r.setdefault("auditor", ich(a["stammdaten"]))
+    if not r.get("start") or not r.get("ziel"):
+        raise Fehler("Bitte Start und Ziel angeben.")
+    with db.tx() as con:
+        if iid:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='reise'", (db.j(r), db.now(), iid, audit_id))
+        else:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "reise", db.j(r), 0, db.now(), db.now()))
+        db.log(con, audit_id, "Reise gespeichert", f"{r['start']} → {r['ziel']}: {r.get('km')} km, {r.get('reisezeit_h')} h ({r['auditor']})")
+    return uebersicht(audit_id)
+
+
+# ------------------------------------------------------------------ Abrechnungen der Co-Auditoren
+
+COLS = ["J", "K", "L", "M", "N"]
+ZEILEN = {"strecke": range(7, 11), "zeit": range(11, 17), "uebernachtung": range(17, 21), "ticket": range(21, 25), "sonstige": range(25, 29)}
+BLATT = "Auftragsinfo_RK Hinweis"
+BLATT_KM = "Standorte Km_Zeit"
+
+
+def _zahl(v) -> float:
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v)
+    b = _betrag(str(v or "").strip()) if str(v or "").strip() else None
+    return b or 0.0
+
+
+def excel_lesen(roh: bytes) -> list[dict]:
+    """Abrechnung im Format A00F208 lesen: je Auditor-Spalte (Namen aus C10–C14) Summen der Zeilen."""
+    import openpyxl
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(roh), data_only=True)
+    ws = wb[BLATT] if BLATT in wb.sheetnames else wb.worksheets[0]
+    out = []
+    for i, col in enumerate(COLS):
+        name = str(ws[f"C{10 + i}"].value or ws[f"{col}6"].value or "").strip()
+        w = {k: round(sum(_zahl(ws[f"{col}{z}"].value) for z in zeilen), 2) for k, zeilen in ZEILEN.items()}
+        w["naechte"] = sum(1 for z in ZEILEN["uebernachtung"] if _zahl(ws[f"{col}{z}"].value))
+        if name and any(w[k] for k in ZEILEN):
+            out.append({"name_in_datei": name, "werte": w})
+    return out
+
+
+SCHEMA_ABR = {"type": "object", "additionalProperties": False, "required": ["auditoren"],
+              "properties": {"auditoren": {"type": "array", "items": {
+                  "type": "object", "additionalProperties": False,
+                  "required": ["name", "strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige"],
+                  "properties": {"name": {"type": "string"}, "strecke": {"type": "number"}, "zeit": {"type": "number"},
+                                 "uebernachtung": {"type": "number"}, "naechte": {"type": "number"},
+                                 "ticket": {"type": "number"}, "sonstige": {"type": "number"}}}}}}
+
+
+def pdf_lesen(text: str) -> list[dict]:
+    if ki.wahl("belege_auslesen") == "aus" or not ki.status("belege_auslesen").get("bereit"):
+        return []
+    p = ("Die folgende Auditabrechnung (Reisekosten eines Audits) stammt von einem Co-Auditor. Lies je Auditor ab: "
+         "Reisestrecke in km (Summe), Reisezeit in Stunden (Summe), Übernachtungskosten netto in Euro und Anzahl der "
+         "Übernachtungen, Flug-/Bahntickets netto, sonstige Fahrt- und Nebenkosten netto. Nur Werte, die in der Abrechnung "
+         "stehen; fehlende als 0.\n\n" + text[:15000])
+    try:
+        r = ki.frage(ki.system(), p, "belege_auslesen", SCHEMA_ABR)
+    except Exception as e:
+        print(f"Abrechnung per KI lesen: {e}")
+        return []
+    out = []
+    for x in (r or {}).get("auditoren") or []:
+        w = {k: round(_zahl(x.get(k)), 2) for k in ("strecke", "zeit", "uebernachtung", "ticket", "sonstige")}
+        w["naechte"] = int(_zahl(x.get("naechte")))
+        out.append({"name_in_datei": str(x.get("name") or ""), "werte": w})
+    return out
+
+
+def co_abrechnung_ablegen(audit_id: str, dateien: list[dict]) -> dict:
+    a = audits.get_audit(audit_id)
+    team = auditoren(a["stammdaten"])
+    mein = ich(a["stammdaten"])
+    neu, hinweise = [], []
+    for f in dateien or []:
+        name = Path(str(f.get("name") or "abrechnung")).name
+        ext = Path(name).suffix.lower()
+        roh = base64.b64decode(f.get("daten") or "")
+        if ext in (".xlsx", ".xlsm"):
+            try:
+                teile = excel_lesen(roh)
+            except Exception as e:
+                hinweise.append(f"{name}: nicht lesbar ({e})")
+                teile = []
+        elif ext == ".pdf":
+            ziel = _ordner_fuer(audit_id, "")
+            ziel.mkdir(parents=True, exist_ok=True)
+            tmp = _frei(ziel, name)
+            with open(tmp, "xb") as fh:
+                fh.write(roh)
+            try:
+                teile = pdf_lesen(text_von(tmp))
+            except Exception as e:
+                hinweise.append(f"{name}: Text nicht lesbar ({e})")
+                teile = []
+            tmp.unlink()
+            if not teile:
+                hinweise.append(f"{name}: Werte bitte von Hand eintragen (keine KI eingestellt oder nichts erkannt).")
+        elif ext in ENDUNGEN:   # versehentlich ein Beleg in diesem Feld
+            r = ablegen(audit_id, [f], co=True)
+            neu += r["neu"]
+            continue
+        else:
+            hinweise.append(f"{name}: Format nicht unterstützt (Excel oder PDF).")
+            continue
+        teile = [t for t in teile if t["name_in_datei"] != mein] or teile or [{"name_in_datei": "", "werte": {}}]
+        for t in teile:
+            wer = t["name_in_datei"] if t["name_in_datei"] in team else _auditor_raten(f"{t['name_in_datei']} {name}", [n for n in team if n != mein] or team)
+            ziel = _ordner_fuer(audit_id, wer)
+            ziel.mkdir(parents=True, exist_ok=True)
+            p = _frei(ziel, name)
+            with open(p, "xb") as fh:
+                fh.write(roh)
+            d = {"name": p.name, "pfad": str(p), "auditor": wer, "name_in_datei": t["name_in_datei"], "werte": t.get("werte") or {},
+                 "abgelegt": db.now(), "format": ext.lstrip(".")}
+            with db.tx() as con:
+                cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                                  (audit_id, "coabrechnung", db.j(d), 0, db.now(), db.now()))
+                db.log(con, audit_id, "Abrechnung eines Co-Auditors abgelegt", f"{p.name} → {wer or 'noch nicht zugeordnet'}")
+            neu.append(cur.lastrowid)
+            break   # eine Datei = ein Co-Auditor
+    return {"neu": neu, "hinweise": hinweise, **uebersicht(audit_id)}
+
+
+def co_aendern(audit_id: str, iid: int, werte: dict) -> dict:
+    d = _eintrag(audit_id, iid, "coabrechnung")
+    team = auditoren(audits.get_audit(audit_id)["stammdaten"])
+    if werte.get("auditor") in team:
+        d["auditor"] = werte["auditor"]
+        d["pfad"] = str(_verschieben(audit_id, Path(d["pfad"]), d["auditor"]))
+        d["name"] = Path(d["pfad"]).name
+    w = dict(d.get("werte") or {})
+    for k in ("strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige"):
+        if k in werte:
+            w[k] = _zahl(werte[k]) if k != "naechte" else int(_zahl(werte[k]))
+    d["werte"] = w
     _speichern(audit_id, iid, d)
     return uebersicht(audit_id)
 
 
-def entfernen(audit_id: str, iid: int) -> dict:
-    """Aus der Abrechnung nehmen; die Datei wird nach „entfernt“ verschoben, nicht gelöscht."""
-    d = _eintrag(audit_id, iid)
-    p = _pfad(audit_id, d)
-    if p.is_file():
-        a = audits.get_audit(audit_id)
-        folder = audits.audit_folder(a)
-        basis = folder / audits.MANAGED_DIR if folder and folder.is_dir() and audits.inside(folder, p) else _ablage(audit_id).parent
-        ziel = basis / "entfernt" / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        ziel.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(p), str(ziel / p.name))
-    with db.tx() as con:
-        con.execute("DELETE FROM items WHERE id=? AND audit_id=? AND kind='beleg'", (iid, audit_id))
-        db.log(con, audit_id, "Beleg entfernt", d.get("name", ""))
-    return uebersicht(audit_id)
+# ------------------------------------------------------------------ Excel A00F208 ausfüllen
+
+def vorlage_pfad(audit_id: str | None = None) -> Path | None:
+    """Abrechnungsvorlage: zuerst im Auditordner (Dokumentenordner des Audits), dann im Vorlagenordner, dann in der App."""
+    muster = re.compile(r"(auditabrechnung|a00f208)", re.I)
+    kand = []
+    if audit_id:
+        folder = audits.audit_folder(audits.get_audit(audit_id))
+        if folder and folder.is_dir():
+            kand += [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
+                     and not p.name.startswith(("~$", ".")) and audits.MANAGED_DIR not in p.parts and UNTERORDNER not in p.relative_to(folder).parts[:1]]
+    try:
+        root = audits.template_root()
+        if root.is_dir():
+            kand += sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
+                           and not p.name.startswith(("~$", ".")))
+    except Exception:
+        pass
+    eigene = config.data_dir() / "vorlagen-abrechnung"
+    if eigene.is_dir():
+        kand += sorted(p for p in eigene.iterdir() if p.suffix.lower() in (".xlsx", ".xlsm"))
+    return kand[0] if kand else None
 
 
-def datei(audit_id: str, iid: int) -> Path:
-    d = _eintrag(audit_id, iid)
-    p = _pfad(audit_id, d)
-    if not p.is_file():
-        raise Fehler("Die Belegdatei ist nicht mehr vorhanden.", 404)
-    return p
+def vorlage_ablegen(datei: dict) -> dict:
+    name = Path(str(datei.get("name") or "")).name
+    if Path(name).suffix.lower() not in (".xlsx", ".xlsm"):
+        raise Fehler("Bitte die Excel-Vorlage der Auditabrechnung (.xlsx/.xlsm) ablegen.")
+    roh = base64.b64decode(datei.get("daten") or "")
+    try:
+        _blatt_pfad(roh, BLATT)
+    except Exception:
+        raise Fehler(f"In der Datei fehlt das Blatt „{BLATT}“ – ist das die Auditabrechnung (A00F208)?")
+    ziel = config.data_dir() / "vorlagen-abrechnung"
+    ziel.mkdir(parents=True, exist_ok=True)
+    for alt in ziel.glob("*.xls*"):
+        from . import wordsync
+        wordsync.backup_file(alt, ziel / "sicherungen", alt.name)
+        alt.unlink()
+    p = ziel / f"Auditabrechnung{Path(name).suffix.lower()}"
+    p.write_bytes(roh)
+    return {"vorlage": str(p)}
+
+
+NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+NS_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+
+
+def _blatt_pfad(roh: bytes, titel: str) -> str:
+    import zipfile
+    from lxml import etree
+    with zipfile.ZipFile(io.BytesIO(roh)) as z:
+        wb = etree.fromstring(z.read("xl/workbook.xml"))
+        rels = etree.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    rid = next(s.get(NS_R + "id") for s in wb.iter(NS + "sheet") if s.get("name") == titel)
+    ziel = next(r.get("Target") for r in rels if r.get("Id") == rid)
+    return ziel.lstrip("/") if ziel.startswith("/") else "xl/" + ziel
+
+
+def _spalte_nr(ref: str) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]+", ref).group(0):
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _zelle_setzen(ws, ref: str, wert) -> None:
+    """Wert in eine Zelle schreiben (Formatierung bleibt). Zahlen als Zahl, Text als Inline-Text."""
+    from lxml import etree
+    data = ws.find(NS + "sheetData")
+    zeile = int(re.search(r"\d+", ref).group(0))
+    row = next((r for r in data.findall(NS + "row") if int(r.get("r")) == zeile), None)
+    if row is None:
+        row = etree.SubElement(data, NS + "row", r=str(zeile))
+        rows = sorted(data.findall(NS + "row"), key=lambda r: int(r.get("r")))
+        for r in rows:
+            data.append(r)
+    c = next((x for x in row.findall(NS + "c") if x.get("r") == ref), None)
+    if c is None:
+        c = etree.SubElement(row, NS + "c", r=ref)
+        cells = sorted(row.findall(NS + "c"), key=lambda x: _spalte_nr(x.get("r")))
+        for x in cells:
+            row.append(x)
+    for x in list(c):
+        c.remove(x)
+    if wert is None or wert == "":
+        c.attrib.pop("t", None)
+        return
+    if isinstance(wert, (int, float)) and not isinstance(wert, bool):
+        c.attrib.pop("t", None)
+        v = etree.SubElement(c, NS + "v")
+        v.text = repr(float(wert)) if isinstance(wert, float) else str(wert)
+    else:
+        c.set("t", "inlineStr")
+        is_ = etree.SubElement(c, NS + "is")
+        t = etree.SubElement(is_, NS + "t")
+        t.text = str(wert)
+        t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+
+
+def _kopfwerte(roh: bytes) -> dict:
+    """Vorhandene Werte im Kopf der Vorlage (B5:F15)."""
+    import openpyxl
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(roh), data_only=True)
+    ws = wb[BLATT]
+    return {f"{c}{z}": str(ws[f"{c}{z}"].value or "").strip() for c in "CF" for z in range(5, 16)}
+
+
+def _serial(iso: str):
+    try:
+        d = datetime.strptime(iso, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+    return (d - datetime(1899, 12, 30)).days
+
+
+def _gruppen(eintraege: list[tuple[str, str, float]], zeilen: int) -> list[tuple[str, dict]]:
+    """[(datum, auditor, wert)] → je Datum eine Zeile {auditor: summe}; mehr Daten als Zeilen → Rest in die letzte."""
+    tage: dict = {}
+    for dat, wer, w in eintraege:
+        tage.setdefault(dat or "", {}).setdefault(wer, 0.0)
+        tage[dat or ""][wer] += w
+    liste = sorted(tage.items(), key=lambda x: x[0] or "9999")
+    if len(liste) > zeilen:
+        rest = {}
+        for _, werte in liste[zeilen - 1:]:
+            for wer, w in werte.items():
+                rest[wer] = rest.get(wer, 0.0) + w
+        liste = liste[:zeilen - 1] + [(liste[zeilen - 1][0], rest)]
+    return liste
+
+
+def spalten(sd: dict, vorhanden: list[str] | None = None) -> dict:
+    """Auditor → Spalte (J–N). Stehen in der Vorlage schon Namen (C10–C14), gilt deren Reihenfolge."""
+    team = auditoren(sd)
+    vorhanden = list(vorhanden or [""] * 5) + [""] * 5
+    col = {}
+    for n in team:
+        if n in vorhanden[:5]:
+            col[n] = COLS[vorhanden.index(n)]
+    frei = [COLS[i] for i in range(5) if not vorhanden[i] and COLS[i] not in col.values()]
+    for n in team:
+        if n not in col and frei:
+            col[n] = frei.pop(0)
+    return col
+
+
+def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
+    """Zellwerte für A00F208 aus Reisen, Belegen und den Abrechnungen der Co-Auditoren."""
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    team = auditoren(sd)
+    col = spalten(sd, vorhanden)
+    je = _je_auditor(audit_id, sd)
+    werte: dict = {}
+    reisen = sorted(_liste(audit_id, "reise"), key=lambda r: r.get("datum") or "9999")
+    f = lambda r: 2 if r.get("hin_rueck", True) else 1
+    eintr = {"strecke": [], "zeit": [], "uebernachtung": [], "ticket": [], "sonstige": []}
+    for r in reisen:
+        if r.get("auditor") in col:
+            eintr["strecke"].append((r.get("datum") or "", r["auditor"], (r.get("km") or 0) * f(r)))
+            eintr["zeit"].append((r.get("datum") or "", r["auditor"], (r.get("reisezeit_h") or 0) * f(r)))
+    mit_co = {c.get("auditor") for c in _liste(audit_id, "coabrechnung") if c.get("auditor")}
+    for b in _belege(audit_id):
+        z = ZEILE.get(b.get("kategorie"))
+        if z and b.get("auditor") in col and b.get("auditor") not in mit_co and isinstance(b.get("netto"), (int, float)):
+            eintr[z].append((b.get("datum") or "", b["auditor"], b["netto"]))
+    # Co-Auditoren mit eigener Abrechnung: Summen ohne Datum
+    for n in mit_co:
+        if n not in col:
+            continue
+        for k in ("uebernachtung", "ticket", "sonstige"):
+            if je[n][k]:
+                eintr[k].append(("", n, je[n][k]))
+        if not any(r.get("auditor") == n for r in reisen):
+            for k in ("strecke", "zeit"):
+                if je[n][k]:
+                    eintr[k].append(("", n, je[n][k]))
+    for k, zeilen in ZEILEN.items():
+        for (dat, w), z in zip(_gruppen(eintr[k], len(zeilen)), zeilen):
+            werte[f"I{z}"] = _serial(dat) if dat else None
+            for n, v in w.items():
+                werte[f"{col[n]}{z}"] = round(v, 2)
+    # Übernachtungen: je Nacht eine Zeile wäre zu viel – Anzahl steht in der Bemerkung
+    naechte = {n: je[n]["naechte"] for n in team if je[n]["naechte"]}
+    _, e = _einstellungen(audit_id)
+    bem = e.get("bemerkung") if e.get("bemerkung") is not None else auditzeit_bemerkung(audit_id, sd)
+    if naechte:
+        bem = (bem + "\n" if bem else "") + "Übernachtungen: " + "; ".join(f"{n} {k}" for n, k in naechte.items())
+    werte["I29"] = bem
+    kopf = {"C6": sd.get("Organisation"), "C7": sd.get("PLZ"), "F7": sd.get("Ort"), "C8": sd.get("ZE"),
+            "F8": sd.get("Auftragsnummer"), "C9": " ".join(str(sd.get(f"ZA{i}") or "") for i in range(1, 5)).strip()}
+    for n, c in col.items():
+        kopf[f"C{10 + COLS.index(c)}"] = n
+    for i in range(1, 5):
+        st = str(sd.get(f"Standard{i}") or "").strip()
+        if st and st != "---":
+            kopf[f"F{9 + i}"] = st + (f":{sd.get(f'Stand{i}')}" if sd.get(f"Stand{i}") and ":" not in st else "")
+    km = []
+    for i, r in enumerate(reisen[:12]):
+        if r.get("auditor") not in col:
+            continue
+        spalte_km = "FGHIJ"[COLS.index(col[r["auditor"]])]
+        km.append((f"C{4 + i}", _serial(r.get("datum") or "")))
+        km.append((f"D{4 + i}", r.get("start")))
+        km.append((f"E{4 + i}", r.get("ziel")))
+        km.append((f"{spalte_km}{4 + i}", round((r.get("km") or 0) * f(r), 1)))
+        km.append((f"C{18 + i}", _serial(r.get("datum") or "")))
+        km.append((f"D{18 + i}", r.get("start")))
+        km.append((f"E{18 + i}", r.get("ziel")))
+        km.append((f"{spalte_km}{18 + i}", round((r.get("reisezeit_h") or 0) * f(r), 2)))
+    return {"werte": werte, "kopf": {k: v for k, v in kopf.items() if v}, "km": km}
+
+
+def excel_erzeugen(audit_id: str) -> dict:
+    """Auditabrechnung (A00F208) ausfüllen: Kopie der Vorlage im Ordner „Abrechnung“; vorhandene Fassung vorher sichern.
+    Eingabezellen werden gesetzt, Formeln bleiben; Excel rechnet beim Öffnen neu."""
+    import zipfile
+    from lxml import etree
+    from . import wordsync
+    a = audits.get_audit(audit_id)
+    vorlage = vorlage_pfad(audit_id)
+    if not vorlage:
+        raise Fehler("Die Excel-Vorlage der Auditabrechnung wurde weder im Auditordner noch im Vorlagenordner gefunden – bitte hier ablegen.", 409)
+    roh = vorlage.read_bytes()
+    blatt = _blatt_pfad(roh, BLATT)
+    try:
+        blatt_km = _blatt_pfad(roh, BLATT_KM)
+    except StopIteration:
+        blatt_km = None
+    vorh = _kopfwerte(roh)
+    w = excel_werte(audit_id, [vorh.get(f"C{10 + i}", "") for i in range(5)])
+    ziel_ordner = _ablage(audit_id)
+    ziel_ordner.mkdir(parents=True, exist_ok=True)
+    org = audits.safe_name(a["stammdaten"].get("Organisation") or "Audit")
+    ziel = ziel_ordner / f"Auditabrechnung - {org}{vorlage.suffix.lower()}"
+    with audits.audit_lock(audit_id):
+        with zipfile.ZipFile(io.BytesIO(roh)) as zin:
+            teile = {n: zin.read(n) for n in zin.namelist()}
+            infos = zin.infolist()
+        ws = etree.fromstring(teile[blatt])
+        for ref, v in w["kopf"].items():
+            if not vorh.get(ref):   # vorhandene Kopfdaten der Vorlage bleiben
+                _zelle_setzen(ws, ref, v)
+        for ref, v in w["werte"].items():
+            _zelle_setzen(ws, ref, v)
+        teile[blatt] = etree.tostring(ws, xml_declaration=True, encoding="UTF-8", standalone=True)
+        if blatt_km:
+            ws2 = etree.fromstring(teile[blatt_km])
+            for ref, v in w["km"]:
+                _zelle_setzen(ws2, ref, v)
+            teile[blatt_km] = etree.tostring(ws2, xml_declaration=True, encoding="UTF-8", standalone=True)
+        wbx = etree.fromstring(teile["xl/workbook.xml"])
+        calc = wbx.find(NS + "calcPr")
+        if calc is None:
+            calc = etree.SubElement(wbx, NS + "calcPr")
+        calc.set("fullCalcOnLoad", "1")
+        teile["xl/workbook.xml"] = etree.tostring(wbx, xml_declaration=True, encoding="UTF-8", standalone=True)
+        teile.pop("xl/calcChain.xml", None)
+        sicherung = ""
+        if ziel.exists():
+            if wordsync.lock_file(ziel):
+                raise Fehler(f"{ziel.name} ist geöffnet – bitte in Excel schließen und erneut versuchen.", 409)
+            sicherung = wordsync.backup_file(ziel, ziel_ordner / ".sicherungen", ziel.name).name
+        tmp = ziel.with_name(".tmp-" + ziel.name)
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for info in infos:
+                if info.filename not in teile:
+                    continue
+                daten = teile[info.filename]
+                if info.filename == "[Content_Types].xml":
+                    daten = daten.replace(b'<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>', b"")
+                zout.writestr(info, daten)
+        tmp.replace(ziel)
+        _, e = _einstellungen(audit_id)
+        e["ausgabe"] = {"datei": str(ziel), "name": ziel.name, "zeit": db.now()}
+        _einstellungen_speichern(audit_id, e)
+        with db.tx() as con:
+            db.log(con, audit_id, "Auditabrechnung ausgefüllt", ziel.name + (f" (alte Fassung gesichert: {sicherung})" if sicherung else ""))
+    return {"ok": True, "datei": str(ziel), "name": ziel.name, **uebersicht(audit_id)}

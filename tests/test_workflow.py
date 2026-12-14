@@ -2878,6 +2878,72 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(u["gesamt_netto"], 120.0)
         self.assertTrue(list((ordner / audits.MANAGED_DIR / "entfernt").rglob("beleg.pdf")))
 
+    def test_72_auditabrechnung_reisen_coauditoren_excel(self):
+        import base64, io
+        from unittest import mock
+        import openpyxl
+        from app import abrechnung, ki
+        vals = {**VALS, "Auditleiter": "Anna Leit", "Auditor1": "Bernd Zwei", "Beauftragt_Audit1": "24", "Beauftragt_VN1": "4"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        config.save({"ich": "Anna Leit"})
+        self.addCleanup(config.save, {"ich": ""})
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "A", "dauer": 240, "auditor": "AL"}, {"prozess": "B", "dauer": 120, "auditor": "BZ"}]}), 1, db.now(), db.now()))
+        # synthetische Vorlage im Aufbau der Auditabrechnung (A00F208)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = abrechnung.BLATT
+        ws["B10"], ws["J6"], ws["E29"] = "Auditteamleiter/-in", "=B10", "=SUM(J7:O10)"
+        wb.create_sheet(abrechnung.BLATT_KM)
+        buf = io.BytesIO(); wb.save(buf)
+        abrechnung.vorlage_ablegen({"name": "Auditabrechnung.xlsx", "daten": base64.b64encode(buf.getvalue()).decode()})
+        # Reise: KI-Vorschlag (simuliert) mit Aufschlag, dann gespeichert
+        with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "frage", return_value={"km": 120, "fahrzeit_min": 80, "verkehr": "Berufsverkehr A1", "aufschlag_prozent": 20, "begruendung": "A1"}):
+            v = abrechnung.reise_berechnen("Bremen", "Hamburg")
+        self.assertEqual((v["km"], v["reisezeit_h"]), (120.0, 1.5))                 # 80 min + 20 % = 96 min → 1,5 h
+        abrechnung.reise_speichern(aid, {**v, "datum": "2027-02-10"})
+        u = abrechnung.reise_speichern(aid, {"datum": "2027-02-10", "start": "Kiel", "ziel": "Hamburg", "km": "95", "reisezeit_h": "1,25",
+                                             "auditor": "Bernd Zwei", "hin_rueck": False})
+        self.assertEqual((u["reise_km"], u["reise_h"]), (335.0, 4.25))
+        # Belege: eigene → Anna; Co-Belege per Name oder Nachfrage
+        texte = {"Hotel.pdf": "Hotel Alster\n10.02.2027\n2 Nächte\nNetto 200,00\nGesamt 214,00",
+                 "Taxi Zwei.pdf": "Taxi\n10.02.2027\nSumme 21,40 EUR\nMwSt 7%", "Parken.pdf": "Parkhaus\nNetto 10,00 Brutto 11,90"}
+        b64 = base64.b64encode(b"%PDF").decode()
+        with mock.patch.object(abrechnung, "text_von", lambda p: texte[p.name]), mock.patch.object(ki, "wahl", return_value="aus"):
+            abrechnung.ablegen(aid, [{"name": "Hotel.pdf", "daten": b64}])
+            u = abrechnung.ablegen(aid, [{"name": n, "daten": b64} for n in ("Taxi Zwei.pdf", "Parken.pdf")], co=True)
+        self.assertEqual([x["name"] for x in u["offen_zuordnen"]], ["Parken.pdf"])
+        self.assertEqual(({x["kategorie"]: x["anzahl"] for x in u["dashboard"]}, u["naechte"]), ({"Hotel": 1, "Taxi": 1, "Parken": 1}, 2))
+        ablage = folder / "Abrechnung"
+        self.assertTrue((ablage / "Anna Leit" / "Hotel.pdf").is_file() and (ablage / "Bernd Zwei" / "Taxi Zwei.pdf").is_file())
+        u = abrechnung.aendern(aid, u["offen_zuordnen"][0]["id"], {"auditor": "Bernd Zwei"})
+        self.assertTrue((ablage / "Bernd Zwei" / "Parken.pdf").is_file())
+        self.assertEqual((u["je_auditor"]["Bernd Zwei"]["sonstige"], u["je_auditor"]["Anna Leit"]["uebernachtung"]), (30.0, 200.0))
+        self.assertIn("Anna Leit 18,7 h; Bernd Zwei 9,3 h (gesamt 28,0 h)", u["bemerkung"])
+        # Abrechnung eines Co-Auditors (Excel im selben Format): seine Kosten gelten, Belege bleiben abgelegt
+        co = openpyxl.Workbook(); w = co.active; w.title = abrechnung.BLATT
+        w["C10"], w["C11"], w["K17"], w["K18"], w["K21"], w["K25"] = "Anna Leit", "Bernd Zwei", 90, 85, 40, 12.5
+        cb = io.BytesIO(); co.save(cb)
+        u = abrechnung.co_abrechnung_ablegen(aid, [{"name": "Abrechnung BZ.xlsx", "daten": base64.b64encode(cb.getvalue()).decode()}])
+        self.assertEqual(u["coabrechnungen"][0]["auditor"], "Bernd Zwei")
+        bz = u["je_auditor"]["Bernd Zwei"]
+        self.assertEqual((bz["uebernachtung"], bz["naechte"], bz["ticket"], bz["sonstige"], bz["strecke"]), (175.0, 2, 40.0, 12.5, 95.0))
+        # Excel ausfüllen
+        r = abrechnung.excel_erzeugen(aid)
+        x = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT]
+        self.assertEqual((x["C10"].value, x["C11"].value, x["J7"].value, x["K7"].value, x["J11"].value, x["J17"].value, x["K18"].value, x["K25"].value),
+                         ("Anna Leit", "Bernd Zwei", 240, 95, 3, 200, 175, 12.5))
+        self.assertIn("Aufteilung der Auditzeit", x["I29"].value)
+        self.assertEqual(x["E29"].value, "=SUM(J7:O10)")                              # Formeln bleiben
+        km = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT_KM]
+        self.assertEqual((km["D4"].value, km["F4"].value, km["G5"].value), ("Bremen", 240, 95))
+        abrechnung.excel_erzeugen(aid)                                                  # zweites Mal: alte Fassung gesichert
+        self.assertTrue(list((ablage / ".sicherungen").rglob("Auditabrechnung*.xlsx")))
+
     def test_69_moegliche_feststellungen_zusammenfuehren_eigener_prompt(self):
         from unittest import mock
         from app import eigennotizen, ki
