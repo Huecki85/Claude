@@ -295,8 +295,12 @@ table.plan td.loeschen { padding: 2px 0; width: 22px; } table.plan td.loeschen b
 .mn-vergleich pre{white-space:pre-wrap;font-family:inherit;font-size:13px;background:#f7f7f7;padding:6px;border-radius:4px;max-height:260px;overflow:auto;margin:2px 0}
 #modal-form:has(.mn-kons){max-width:980px}
 main:has(.mn-layout){max-width:none}
-@media (max-width:1500px){.mn-layout{grid-template-columns:220px minmax(0,1fr) 240px}.mn-fs{grid-column:1/-1;position:static;max-height:none}}
-@media (max-width:1000px){.mn-layout{grid-template-columns:200px minmax(0,1fr)}.mn-bildleiste{grid-column:1/-1;position:static;max-height:none}}
+/* Feststellungen bleiben immer rechts neben der Screenshot-Leiste (Ben, 14.12.): schmaler werden statt umbrechen */
+@media (max-width:1500px){.mn-layout{grid-template-columns:190px minmax(260px,1fr) 210px 270px;gap:10px}
+  .mn-sessions li a{grid-template-columns:40px 1fr;}.mn-sessions .mn-zahl{grid-column:2}}
+@media (max-width:900px){.mn-layout{grid-template-columns:1fr}.mn-bildleiste,.mn-fs{position:static;max-height:none}}
+.mn-fs,.mn-bildleiste{min-width:0}
+.mn-vor textarea{min-height:90px}
 .mn-teil{white-space:pre-wrap;background:#f4f7fb;border-left:3px solid #9bb4e0;padding:6px 8px;margin:6px 0;font-size:14px}
 .mn-transkripte{margin-bottom:12px}
 .mn-transkripte .mn-zone{margin-top:6px}
