@@ -1583,6 +1583,15 @@ Audit spätestens am: 19.08.2027
         self.assertIn("Stichpunkt: gut", gesehen["prompt"])
         self.assertIn("Hervorzuhebende Aspekte", gesehen["prompt"])
         self.assertEqual(p.read_bytes(), vorher)
+        # KI-Entwurf ist sofort in der App gesichert und erscheint beim nächsten Öffnen wieder
+        self.assertEqual(zf.stellen(aid)[1].get("entwurf"), "Das Audit verlief planmäßig.")
+        zf.entwurf_speichern(aid, st[1]["dok"], 2, "Eigener Text")
+        self.assertEqual(zf.stellen(aid)[1].get("entwurf"), "Eigener Text")
+        st3 = zf.stellen(aid)
+        zf.speichern(aid, st3[1]["dok"], 2, "Eigener Text", st3[1]["stand"])
+        self.assertNotIn("entwurf", zf.stellen(aid)[1])   # steht jetzt im Dokument
+        zf.speichern(aid, st3[1]["dok"], 2, "", zf.stellen(aid)[1]["stand"])
+        zf.entwurf_speichern(aid, st[1]["dok"], 2, "")
         # offene Stellen
         o = zf.offene(aid)
         self.assertEqual([x["titel"] for x in o["texte"]], ["Zusammenfassung"])

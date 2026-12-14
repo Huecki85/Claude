@@ -1240,8 +1240,17 @@ async function tabZusammenfassung(t) {
       } catch (err) { info.textContent = "nicht übernommen"; toast(err.message, true, 10000); }
     }));
     card._uebernehmen = () => (tm || ta.value.trim() !== s.text.trim()) ? uebernehmen() : Promise.resolve();
+    let etm = null;
+    const entwurfSichern = () => { clearTimeout(etm); etm = setTimeout(() =>
+      api("PUT", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}/entwurf`, { text: ta.value }).catch(e => toast("Entwurf nicht gesichert: " + e.message, true, 8000)), 400); };
+    if (s.entwurf) {   // gesicherter Text, der noch nicht im Dokument steht → wieder anzeigen und übernehmen
+      ta.value = s.entwurf;
+      info.textContent = `gesicherter Entwurf vom ${deZeit(s.entwurf_zeit)} – wird ins Dokument übernommen …`;
+      setTimeout(uebernehmen, 300);
+    }
     ta.oninput = () => {
       info.textContent = ta.value.trim() !== s.text.trim() ? "wird gleich übernommen …" : "";
+      entwurfSichern();
       clearTimeout(tm); tm = setTimeout(uebernehmen, 1500);
     };
     ta.onblur = () => { if (tm) uebernehmen(); };

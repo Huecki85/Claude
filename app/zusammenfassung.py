@@ -193,6 +193,36 @@ def _dokumente(audit_id: str) -> tuple[dict, Path, list[dict]]:
     return a, folder, docs
 
 
+# ------------------------------------------------------------------ Entwürfe (Ben, 14.12.2026: nichts darf verloren gehen)
+
+def _entwurf_schluessel(doc_id: int, nr: int) -> str:
+    return f"{doc_id}/{nr}"
+
+
+def entwuerfe(audit_id: str) -> dict:
+    rows = db.conn().execute("SELECT id, data FROM items WHERE audit_id=? AND kind='zf_entwurf'", (audit_id,)).fetchall()
+    out = {}
+    for r in rows:
+        d = db.pj(r["data"], {})
+        out[d.get("schluessel")] = {**d, "_id": r["id"]}
+    return out
+
+
+def entwurf_speichern(audit_id: str, doc_id: int, nr: int, text: str, quelle: str = "eingabe") -> dict:
+    """Text sofort in der App-Datenbank sichern – unabhängig davon, ob das Schreiben ins Dokument gelingt."""
+    audits.get_audit(audit_id)
+    k = _entwurf_schluessel(doc_id, nr)
+    vorh = entwuerfe(audit_id).get(k)
+    d = {"schluessel": k, "dok": doc_id, "nr": nr, "text": text, "quelle": quelle, "zeit": db.now()}
+    with db.tx() as con:
+        if vorh:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(d), db.now(), vorh["_id"], audit_id))
+        else:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "zf_entwurf", db.j(d), 0, db.now(), db.now()))
+    return {"ok": True, "zeit": d["zeit"]}
+
+
 def stellen(audit_id: str) -> list[dict]:
     a, folder, docs = _dokumente(audit_id)
     out = []
@@ -206,6 +236,12 @@ def stellen(audit_id: str) -> list[dict]:
             out.append({"dok": d["id"], "datei": d["rel_path"], "nr": b["nr"], "titel": b["titel"], "hinweis": b["hinweis"],
                         "text": b["text"], "leer": b["leer"], "komplex": b["komplex"], "stand": _stand(b["text"]),
                         "art": _art(b["titel"], b["hinweis"]), "zweck": f"zusammenfassung_{_art(b['titel'], b['hinweis'])}"})
+    # gesicherter Entwurf, der (noch) nicht im Dokument steht: wieder anzeigen
+    ew = entwuerfe(audit_id)
+    for x in out:
+        e = ew.get(_entwurf_schluessel(x["dok"], x["nr"]))
+        if e and str(e.get("text") or "").strip() and str(e["text"]).strip() != x["text"].strip():
+            x["entwurf"], x["entwurf_zeit"], x["entwurf_quelle"] = e["text"], e.get("zeit", ""), e.get("quelle", "")
     return out
 
 
@@ -309,6 +345,7 @@ def ki_entwurf(audit_id: str, doc_id: int, nr: int, eigener_text: str = "") -> d
     text = str(r.get("text") or "").strip()
     if not text:
         raise Fehler("Die KI hat keinen Text geliefert.")
+    entwurf_speichern(audit_id, doc_id, nr, text, "ki")   # sofort gesichert, auch wenn die Seite verlassen wird
     return {"text": text, "anbieter": status.get("anbieter"), "zweck": zweck}
 
 

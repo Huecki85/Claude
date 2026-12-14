@@ -373,6 +373,11 @@ def put_zusammenfassung(h, body, q, aid, did, nr):
                                      body.get("sicherung", True) is not False)
 
 
+@route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/entwurf")
+def put_zusammenfassung_entwurf(h, body, q, aid, did, nr):
+    return zusammenfassung.entwurf_speichern(aid, int(did), int(nr), str(body.get("text") or ""))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/ki")
 def post_zusammenfassung_ki(h, body, q, aid, did, nr):
     return zusammenfassung.ki_entwurf(aid, int(did), int(nr), str(body.get("text") or ""))
