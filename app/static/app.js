@@ -4035,6 +4035,16 @@ async function abrechnungBereich(el, aid) {
     const je = D.je_auditor, g = D.gesamt;
     el.innerHTML = `<div class="ab-grid">
       <div class="ab-links">
+        <div class="card"><h2 style="margin-top:0">Vorlage und Auditorenteam</h2>
+          <div class="dropzone" id="ab-vorlage" tabindex="0"><input type="file" accept=".xlsx,.xlsm" hidden><span class="dz-text">${D.vorlage
+            ? `Excel-Vorlage: <b>${esc(D.vorlage.split("/").pop())}</b> – zum Ersetzen eine andere hier ablegen`
+            : "Excel-Vorlage der Auditabrechnung hierher ziehen oder klicken"} – sie wird im Auditordner abgelegt${D.auditordner ? "" : " (erst nach dem Anlegen des Auditordners)"}.</span></div>
+          ${D.auditoren.length ? `<table class="ab-tab ab-team"><thead><tr><th>Auditor</th><th>Kürzel</th><th>Keine Reisekosten angefallen</th></tr></thead><tbody>
+            ${D.auditoren.map(n => { const an = Object.prototype.hasOwnProperty.call(D.ohne_kosten || {}, n); return `<tr data-team="${esc(n)}"><td>${esc(n)}</td><td>${esc((D.kuerzel || {})[n] || "")}</td>
+              <td><label class="nowrap"><input type="checkbox" data-ohne ${an ? "checked" : ""}> keine Reisekosten</label>
+              ${an ? `<input data-ohnekomm class="ab-ohne-komm" placeholder="Kommentar für die Bemerkung, z. B. Anreise mit Firmenwagen" value="${esc(D.ohne_kosten[n] || "")}">` : ""}</td></tr>`; }).join("")}</tbody></table>
+            <p class="klein muted">Angekreuzt: Für diesen Auditor gehen keine Kosten in die Excel-Abrechnung, nur „Kürzel: Kommentar“ ins Bemerkungsfeld.</p>` : ""}
+        </div>
         <div class="card"><h2 style="margin-top:0">Eigene Belege</h2>
           <div class="dropzone" id="ab-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
             <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI" : ""}. Sie werden ${esc(D.ich || "dir")} zugeordnet.</span></div>
@@ -4058,10 +4068,11 @@ async function abrechnungBereich(el, aid) {
             : `<p class="muted">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
           <label class="tr-feld" style="grid-template-columns:1fr"><span><b>Bemerkung</b> (Feld „6. Bemerkungen“ der Auditabrechnung)</span>
             <textarea id="ab-bemerkung" rows="3">${esc(D.bemerkung || "")}</textarea></label>
+          ${D.ohne_kosten_bemerkung ? `<div class="klein muted">Wird in der Excel-Abrechnung angehängt:<pre class="ab-zusatz">${esc(D.ohne_kosten_bemerkung)}</pre></div>` : ""}
           ${D.bemerkung !== D.bemerkung_vorschlag ? `<button type="button" class="klein sekundaer" id="ab-bem-vorschlag" title="${esc(D.bemerkung_vorschlag)}">Aufteilung der Auditzeit neu übernehmen</button>` : ""}
           <div class="row" style="margin-top:12px"><button type="button" id="ab-excel">📊 Auditabrechnung (Excel) ausfüllen</button>
             ${D.ausgabe && D.ausgabe.name ? `<span class="klein muted">zuletzt: ${esc(D.ausgabe.name)} · ${deZeit(D.ausgabe.zeit)}</span>` : ""}</div>
-          ${D.vorlage ? `<p class="klein muted">Vorlage: ${esc(D.vorlage)}</p>` : `<div class="dropzone" id="ab-vorlage" tabindex="0"><input type="file" accept=".xlsx,.xlsm" hidden><span class="dz-text">Excel-Vorlage der Auditabrechnung nicht gefunden (Auditordner/Vorlagenordner) – hier ablegen.</span></div>`}
+          ${D.vorlage ? `<p class="klein muted">Vorlage: ${esc(D.vorlage)}</p>` : `<p class="klein fehlertext">Keine Excel-Vorlage gefunden – bitte oben unter „Vorlage und Auditorenteam“ ablegen.</p>`}
         </div>
         <div class="card"><h2 style="margin-top:0">Co-Auditoren</h2>
           <div class="ab-co-zonen">
@@ -4120,7 +4131,8 @@ async function abrechnungBereich(el, aid) {
       neu(r);
     });
     if ($("#ab-vorlage", el)) ablageEinrichten($("#ab-vorlage", el), async files => {
-      if (await tryApi("POST", "/api/abrechnung/vorlage", { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage übernommen.")) neu(await api("GET", `/api/audits/${aid}/abrechnung`));
+      const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/vorlage`, { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage im Auditordner abgelegt.");
+      if (r) neu(r);
     });
     $$("tr[data-beleg] [data-f]", el).forEach(inp => inp.onchange = async () => {
       const iid = inp.closest("tr").dataset.beleg, f = inp.dataset.f;
@@ -4151,6 +4163,16 @@ async function abrechnungBereich(el, aid) {
     });
     $$("tr[data-reise]", el).forEach(tr => tr.onclick = () => reiseDialog(D.reisen.find(r => String(r.id) === tr.dataset.reise)));
     $("#ab-reise-neu", el).onclick = () => reiseDialog(null);
+    $$("tr[data-team]", el).forEach(tr => {
+      const senden = async () => {
+        const k = $("[data-ohnekomm]", tr);
+        const r = await tryApi("PUT", `/api/audits/${aid}/abrechnung/ohne-kosten`, { auditor: tr.dataset.team, aktiv: $("[data-ohne]", tr).checked, kommentar: k ? k.value : "" });
+        if (r) { neu(r); const f = $(`tr[data-team="${CSS.escape(tr.dataset.team)}"] [data-ohnekomm]`, el); if (f && !f.value) f.focus(); }
+      };
+      $("[data-ohne]", tr).onchange = senden;
+      const k = $("[data-ohnekomm]", tr);
+      if (k) k.onchange = senden;
+    });
     $("#ab-bemerkung", el).onchange = async e => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: e.target.value }));
     if ($("#ab-bem-vorschlag", el)) $("#ab-bem-vorschlag", el).onclick = async () => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: null }));
     if ($("#ab-zuordnen", el)) $("#ab-zuordnen", el).onclick = e => { e.preventDefault(); zuordnenFragen(true); };

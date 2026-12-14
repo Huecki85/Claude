@@ -455,11 +455,44 @@ def _je_auditor(audit_id: str, sd: dict) -> dict:
             out[n]["strecke"] = float(w.get("strecke") or 0)
             out[n]["zeit"] = float(w.get("zeit") or 0)
         out[n]["quelle"] = f"Abrechnung {c.get('name')}"
+    ohne = ohne_kosten(audit_id)
     for n in out:
+        if n in ohne:   # „keine Reisekosten angefallen“: nur die Bemerkung (Ben, 14.12.2026)
+            out[n].update({"strecke": 0.0, "zeit": 0.0, "uebernachtung": 0.0, "naechte": 0, "ticket": 0.0, "sonstige": 0.0,
+                           "quelle": "keine Reisekosten", "ohne_kosten": True})
         for k in ("strecke", "zeit", "uebernachtung", "ticket", "sonstige"):
             out[n][k] = round(out[n][k], 2)
         out[n]["netto"] = round(out[n]["uebernachtung"] + out[n]["ticket"] + out[n]["sonstige"], 2)
     return out
+
+
+def ohne_kosten(audit_id: str) -> dict:
+    """Auditor → Kommentar für Auditoren ohne Reisekosten (Kästchen im Auditorenteam)."""
+    _, e = _einstellungen(audit_id)
+    return {n: str(k or "") for n, k in (e.get("ohne_kosten") or {}).items()}
+
+
+def ohne_kosten_setzen(audit_id: str, auditor: str, aktiv: bool, kommentar: str = "") -> dict:
+    team = auditoren(audits.get_audit(audit_id)["stammdaten"])
+    if auditor not in team:
+        raise Fehler("Unbekannter Auditor.")
+    _, e = _einstellungen(audit_id)
+    ok = dict(e.get("ohne_kosten") or {})
+    if aktiv:
+        ok[auditor] = str(kommentar or "")
+    else:
+        ok.pop(auditor, None)
+    e["ohne_kosten"] = ok
+    _einstellungen_speichern(audit_id, e)
+    return uebersicht(audit_id)
+
+
+def ohne_kosten_bemerkung(audit_id: str, sd: dict) -> str:
+    """„Kürzel: Kommentar“ je Auditor ohne Reisekosten – geht ins Bemerkungsfeld."""
+    from . import planung
+    kz = dict(planung._auditoren_kz(sd))
+    ok = ohne_kosten(audit_id)
+    return "\n".join(f"{kz.get(n, n)}: {k or 'keine Reisekosten angefallen'}" for n, k in ok.items() if n in auditoren(sd))
 
 
 def auditzeit_bemerkung(audit_id: str, sd: dict) -> str:
@@ -527,6 +560,8 @@ def uebersicht(audit_id: str) -> dict:
                               + [{"art": "coabrechnung", "id": c["id"], "name": c["name"]} for c in _liste(audit_id, "coabrechnung") if not c.get("auditor")],
             "bemerkung": einst.get("bemerkung") if einst.get("bemerkung") is not None else auditzeit_bemerkung(audit_id, sd),
             "bemerkung_vorschlag": auditzeit_bemerkung(audit_id, sd),
+            "ohne_kosten": ohne_kosten(audit_id), "ohne_kosten_bemerkung": ohne_kosten_bemerkung(audit_id, sd),
+            "kuerzel": _kuerzel(sd), "auditordner": bool(_auditordner(audit_id)),
             "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"), "routendienst": _routendienst(),
             "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {}}
 
@@ -1034,6 +1069,10 @@ def vorlage_pfad(audit_id: str | None = None) -> Path | None:
     muster = re.compile(r"(auditabrechnung|a00f208)", re.I)
     kand = []
     if audit_id:
+        _, e = _einstellungen(audit_id)
+        f0 = _auditordner(audit_id)
+        if e.get("vorlage") and f0 and (f0 / e["vorlage"]).is_file():   # in der Auditabrechnung abgelegt (Ben, 14.12.2026)
+            kand.append(f0 / e["vorlage"])
         folder = audits.audit_folder(audits.get_audit(audit_id))
         if folder and folder.is_dir():
             kand += [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
@@ -1069,6 +1108,55 @@ def vorlage_ablegen(datei: dict) -> dict:
     p = ziel / f"Auditabrechnung{Path(name).suffix.lower()}"
     p.write_bytes(roh)
     return {"vorlage": str(p)}
+
+
+def _auditordner(audit_id: str) -> Path | None:
+    try:
+        f = audits.audit_folder(audits.get_audit(audit_id))
+    except Exception:
+        return None
+    return f if f and f.is_dir() else None
+
+
+def _kuerzel(sd: dict) -> dict:
+    from . import planung
+    return dict(planung._auditoren_kz(sd))
+
+
+def vorlage_ablegen_audit(audit_id: str, datei: dict) -> dict:
+    """Excel-Vorlage der Auditabrechnung für dieses Audit: wird im Auditordner abgelegt und dort verwendet.
+    Eine vorhandene Datei gleichen Namens wird vorher gesichert (nichts still überschreiben)."""
+    name = Path(str(datei.get("name") or "")).name
+    if Path(name).suffix.lower() not in (".xlsx", ".xlsm"):
+        raise Fehler("Bitte die Excel-Vorlage der Auditabrechnung (.xlsx/.xlsm) ablegen.")
+    roh = base64.b64decode(datei.get("daten") or "")
+    try:
+        _blatt_pfad(roh, BLATT)
+    except Exception:
+        raise Fehler(f"In der Datei fehlt das Blatt „{BLATT}“ – ist das die Auditabrechnung (A00F208)?")
+    folder = _auditordner(audit_id)
+    if not folder:
+        raise Fehler("Bitte zuerst den Auditordner anlegen – die Vorlage wird dort abgelegt.", 409)
+    if not re.search(r"(auditabrechnung|a00f208)", name, re.I):
+        name = f"A00F208 - Auditabrechnung{Path(name).suffix.lower()}"
+    ziel = folder / name
+    with audits.audit_lock(audit_id):
+        if ziel.exists():
+            if ziel.read_bytes() != roh:
+                from . import wordsync
+                if wordsync.lock_file(ziel):
+                    raise Fehler(f"{ziel.name} ist geöffnet – bitte in Excel schließen und erneut versuchen.", 409)
+                wordsync.backup_file(ziel, folder / audits.MANAGED_DIR / "sicherungen", ziel.name)
+                ziel.write_bytes(roh)
+        else:
+            with open(ziel, "xb") as fh:
+                fh.write(roh)
+        _, e = _einstellungen(audit_id)
+        e["vorlage"] = ziel.name
+        _einstellungen_speichern(audit_id, e)
+        with db.tx() as con:
+            db.log(con, audit_id, "Vorlage Auditabrechnung abgelegt", ziel.name)
+    return uebersicht(audit_id)
 
 
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -1184,10 +1272,12 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     team = auditoren(sd)
     col = spalten(sd, vorhanden)
     je = _je_auditor(audit_id, sd)
+    ohne = ohne_kosten(audit_id)
     werte: dict = {}
     reisen = sorted(_liste(audit_id, "reise"), key=lambda r: r.get("datum") or "9999")
     f = lambda r: 2 if r.get("hin_rueck", True) else 1
     eintr = {"strecke": [], "zeit": [], "uebernachtung": [], "ticket": [], "sonstige": []}
+    reisen = [r for r in reisen if r.get("auditor") not in ohne]
     for r in reisen:
         if r.get("auditor") in col:
             eintr["strecke"].append((r.get("datum") or "", r["auditor"], strecke(r) * f(r)))
@@ -1195,11 +1285,11 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     mit_co = {c.get("auditor") for c in _liste(audit_id, "coabrechnung") if c.get("auditor")}
     for b in _belege(audit_id):
         z = ZEILE.get(b.get("kategorie"))
-        if z and b.get("auditor") in col and b.get("auditor") not in mit_co and isinstance(b.get("netto"), (int, float)):
+        if z and b.get("auditor") in col and b.get("auditor") not in mit_co and b.get("auditor") not in ohne and isinstance(b.get("netto"), (int, float)):
             eintr[z].append((b.get("datum") or "", b["auditor"], b["netto"]))
     # Co-Auditoren mit eigener Abrechnung: Summen ohne Datum
     for n in mit_co:
-        if n not in col:
+        if n not in col or n in ohne:
             continue
         for k in ("uebernachtung", "ticket", "sonstige"):
             if je[n][k]:
@@ -1219,6 +1309,9 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     bem = e.get("bemerkung") if e.get("bemerkung") is not None else auditzeit_bemerkung(audit_id, sd)
     if naechte:
         bem = (bem + "\n" if bem else "") + "Übernachtungen: " + "; ".join(f"{n} {k}" for n, k in naechte.items())
+    zusatz = ohne_kosten_bemerkung(audit_id, sd)
+    if zusatz:
+        bem = (bem + "\n" if bem else "") + zusatz
     werte["I29"] = bem
     kopf = {"C6": sd.get("Organisation"), "C7": sd.get("PLZ"), "F7": sd.get("Ort"), "C8": sd.get("ZE"),
             "F8": sd.get("Auftragsnummer"), "C9": " ".join(str(sd.get(f"ZA{i}") or "") for i in range(1, 5)).strip()}

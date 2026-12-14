@@ -1284,6 +1284,19 @@ def post_abrechnung_excel(h, body, q, aid):
     return abrechnung.excel_erzeugen(aid)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/vorlage")
+def post_abrechnung_vorlage_audit(h, body, q, aid):
+    d = (body.get("dateien") or [None])[0]
+    if not d:
+        raise audits.Fehler("Keine Datei.")
+    return abrechnung.vorlage_ablegen_audit(aid, d)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/ohne-kosten")
+def put_abrechnung_ohne_kosten(h, body, q, aid):
+    return abrechnung.ohne_kosten_setzen(aid, str(body.get("auditor") or ""), bool(body.get("aktiv")), str(body.get("kommentar") or ""))
+
+
 @route("POST", r"/api/abrechnung/vorlage")
 def post_abrechnung_vorlage(h, body, q):
     d = (body.get("dateien") or [None])[0]

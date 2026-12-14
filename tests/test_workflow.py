@@ -3268,6 +3268,41 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with mock.patch("subprocess.run", return_value=mock.Mock(stdout='{"km": 284.3, "fahrzeit_min": 170.2}', stderr="")):
             self.assertEqual(route._apple_pyobjc("a", "b")["km"], 284.3)
 
+    def test_75_abrechnung_vorlage_im_auditordner_und_ohne_reisekosten(self):
+        import base64, io
+        import openpyxl
+        from app import abrechnung
+        vals = {**VALS, "Auditleiter": "Anna Leit", "Auditor1": "Bernd Zwei"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        wb = openpyxl.Workbook()
+        wb.active.title = abrechnung.BLATT
+        wb.create_sheet(abrechnung.BLATT_KM)
+        buf = io.BytesIO(); wb.save(buf)
+        datei = {"name": "meine Vorlage.xlsx", "daten": base64.b64encode(buf.getvalue()).decode()}
+        with self.assertRaises(audits.Fehler):                       # ohne Auditordner: nicht ablegen
+            abrechnung.vorlage_ablegen_audit(aid, datei)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        u = abrechnung.vorlage_ablegen_audit(aid, datei)
+        self.assertEqual(Path(u["vorlage"]), folder / "A00F208 - Auditabrechnung.xlsx")
+        # erneut mit anderem Inhalt: alte Fassung gesichert, nicht still überschrieben
+        wb.active["A1"] = "neu"; buf2 = io.BytesIO(); wb.save(buf2)
+        abrechnung.vorlage_ablegen_audit(aid, {**datei, "daten": base64.b64encode(buf2.getvalue()).decode()})
+        self.assertTrue(list((folder / audits.MANAGED_DIR / "sicherungen").rglob("A00F208 - Auditabrechnung*")))
+        # Reise für Bernd, dann „keine Reisekosten“ mit Kommentar
+        abrechnung.reise_speichern(aid, {"datum": "2027-02-10", "start": "Kiel", "ziel": "Hamburg", "strecke_km": "95", "reisezeit_h": "1",
+                                         "auditor": "Bernd Zwei", "hin_rueck": False})
+        self.assertEqual(abrechnung.uebersicht(aid)["je_auditor"]["Bernd Zwei"]["strecke"], 95.0)
+        u = abrechnung.ohne_kosten_setzen(aid, "Bernd Zwei", True, "rechnet direkt ab")
+        self.assertEqual(u["je_auditor"]["Bernd Zwei"]["strecke"], 0.0)
+        kz = u["kuerzel"]["Bernd Zwei"]
+        self.assertEqual(u["ohne_kosten_bemerkung"], f"{kz}: rechnet direkt ab")
+        w = abrechnung.excel_werte(aid)
+        self.assertIn(f"{kz}: rechnet direkt ab", w["werte"]["I29"])
+        self.assertFalse([x for x in w["km"] if x[1] == "Kiel"])
+        self.assertFalse(any(k.startswith("K") and k[1:].isdigit() and int(k[1:]) < 29 for k in w["werte"] if w["werte"][k]))
+        u = abrechnung.ohne_kosten_setzen(aid, "Bernd Zwei", False)
+        self.assertEqual((u["je_auditor"]["Bernd Zwei"]["strecke"], u["ohne_kosten_bemerkung"]), (95.0, ""))
+
 
 if __name__ == "__main__":
     unittest.main()
