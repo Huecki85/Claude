@@ -3349,11 +3349,16 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertIn("Kontextanalyse im Tool XY", gesehen[0])
         st = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
         self.assertEqual(st["text"].split("\n\n") if "\n\n" in st["text"] else [z for z in st["text"].split("\n") if z],
-                         ["Bewertung", "Allgemeine Bemerkungen", "Das Audit verlief planmäßig.", "Klimawandel", "Klima wurde betrachtet.",
-                          "Normen", "4.1", "Kontext im Tool XY dokumentiert und jährlich überprüft."])
+                         ["Das Audit verlief planmäßig.", "Klima wurde betrachtet, Klima Risiken bewertet.",
+                          "Kontext im Tool XY dokumentiert und jährlich überprüft."])
+        # verworfener/fehlender Absatz einzeln nachgefragt; 4.1 hat Material, kam fast wörtlich → einmal mit Nachdruck
+        self.assertEqual(len(gesehen), 4)
+        self.assertIn("MATERIAL ZU BAUSTEIN 1 (", gesehen[3])
+        self.assertIn("Kontextanalyse im Tool XY", gesehen[3])
+        self.assertIn("darf nicht nur der Vorgabetext sein", gesehen[3])
         self.assertNotIn("entwurf", st)                                     # Entwurf = neuer Dokumentstand
         d = [x for x in zf_wachsen.dashboard(aid) if x["titel"] == "Zusammenfassung"][0]
-        self.assertEqual([p["status"] for p in d["punkte"]], ["entfaellt", "vorgabe", "vorgabe", "ok"])
+        self.assertEqual([p["status"] for p in d["punkte"]], ["entfaellt", "vorgabe", "ok", "ok"])
         # entfallenden Baustein einbeziehen, anderen auf n.A.
         zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 1, False, erzwingen=True)
         zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 3, True)
@@ -3361,8 +3366,9 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual([p["status"] for p in d["punkte"]][0::2], ["fehlt", "na"])
         with mock.patch.object(ki, "wahl", return_value="aus"):              # ohne KI: Vorgabetexte
             r = zf_wachsen.schreiben_lassen(aid, st)
-        self.assertEqual(r["text"].split("\n\n"), ["Allgemeine Begründungen", "Überschreitung 8h", "Lange Tage.", "Bewertung",
-                                                    "Allgemeine Bemerkungen", "Das Audit verlief planmäßig.", "Normen", "4.1", "Kontext dokumentiert."])
+        self.assertEqual(r["text"].split("\n\n"), ["Lange Tage.", "Das Audit verlief planmäßig.", "Kontext dokumentiert."])
+        self.assertFalse(zf_wachsen.passt_zu("Klima wurde betrachtet und bewertet.", bs_p := {"vorgabe": "Das Audit verlief planmäßig."},
+                                             [bs_p, {"vorgabe": "Klima wurde betrachtet."}]))
 
 
 if __name__ == "__main__":

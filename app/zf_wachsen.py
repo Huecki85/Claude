@@ -149,19 +149,8 @@ def _na(z: dict, p: dict) -> bool:
 
 
 def zusammensetzen(pkt: list[dict], texte: dict) -> str:
-    """Gruppenüberschrift, Überschrift des Bausteins, dann der Absatz – wie in Bens Vorlage."""
-    zeilen, gruppe = [], None
-    for p in pkt:
-        t = str(texte.get(p["nr"]) or "").strip()
-        if not t:
-            continue
-        if p.get("gruppe") and p["gruppe"] != gruppe:
-            zeilen.append(p["gruppe"])
-            gruppe = p["gruppe"]
-        if p.get("ueberschrift"):
-            zeilen.append(p["ueberschrift"])
-        zeilen.append(t)
-    return "\n\n".join(zeilen)
+    """Nur die Absätze untereinander, ohne Überschriften (Ben, 14.12.2026)."""
+    return "\n\n".join(t for t in (str(texte.get(p["nr"]) or "").strip() for p in pkt) if t)
 
 
 # ------------------------------------------------------------------ Zustand je Stelle (items kind zf_wachsen)
@@ -289,8 +278,8 @@ def schreiben_lassen(audit_id: str, st: dict, eigener_text: str = "") -> dict:
     return {"text": text, "abschnitte": abschnitte}
 
 
-MODUS = "bausteine_v2"
-BLOCK = 6   # Bausteine je KI-Anfrage: kleine Blöcke halten die Zuordnung Absatz ↔ Baustein stabil (auch bei lokaler KI)
+MODUS = "bausteine_v3"
+BLOCK = 3   # Bausteine je KI-Anfrage: kleine Blöcke halten die Zuordnung Absatz ↔ Baustein stabil (auch bei lokaler KI)
 
 
 def _woerter(s: str) -> set:
@@ -301,6 +290,25 @@ def aehnlich(a: str, b: str) -> float:
     """Wortüberlappung 0..1 (robust auch bei langen Absätzen; difflib unterschätzt dort stark)."""
     wa, wb = _woerter(a), _woerter(b)
     return len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+
+
+def abdeckung_vorgabe(t: str, vorgabe: str) -> float:
+    """Anteil der Wörter des Vorgabetexts, die im Absatz vorkommen (individualisierte Fassung behält viele davon)."""
+    wv = _woerter(vorgabe)
+    return len(_woerter(t) & wv) / len(wv) if wv else 0.0
+
+
+def nur_vorgabe(t: str, vorgabe: str) -> bool:
+    """Absatz ist (fast) nur der Vorgabetext – kaum eigene Begriffe hinzugekommen."""
+    return len(_woerter(t) - _woerter(vorgabe)) < 6
+
+
+def passt_zu(t: str, p: dict, alle: list[dict]) -> bool:
+    """Gehört der KI-Absatz wirklich zu seinem Baustein? Sonst bleibt der Vorgabetext (Ben, 14.12.2026: Absätze waren
+    verrutscht, Klimatext unter „Allgemeine Bemerkungen“, 10.2 doppelt)."""
+    eigen = abdeckung_vorgabe(t, p["vorgabe"])
+    fremd = max((abdeckung_vorgabe(t, q["vorgabe"]) for q in alle if q is not p and q["vorgabe"] != p["vorgabe"]), default=0.0)
+    return eigen >= 0.3 and fremd < 0.5 and fremd <= eigen
 
 
 def _ein_absatz(t: str, p: dict) -> str:
@@ -331,31 +339,43 @@ def _bausteine_schreiben(audit_id: str, a: dict, st: dict, pkt: list[dict], eige
         raise zf.Fehler("Für dieses Audit trifft kein Textbaustein zu (Einstellungen → Textbausteine).")
     if ki.wahl(zweck) != "aus" and ki.status(zweck).get("bereit"):
         aufgabe = ki.prompt(zweck) or "Schreibe die Zusammenfassung des Audits aus den Textbausteinen."
-        material = zf._kontext(audit_id, a, mit_transkripten=True)
+        from . import zf_material
+        grund = zf_material.grundlage(audit_id, a)
+        je = zf_material.auswahl(pkt, zf_material.stuecke(audit_id, a))   # passendes Material je Baustein
         stds = ", ".join(planung.standards(a["stammdaten"]))
-        fehler = []
-        for i in range(0, len(pkt), BLOCK):
-            teil = pkt[i:i + BLOCK]
+        fehler, angefragt = [], 0
+
+        def anfrage(teil: list[dict], nachdruck: bool = False) -> None:
+            nonlocal angefragt
+            angefragt += 1
             liste = "\n\n".join(f"BAUSTEIN {k}" + (f" ({p['ueberschrift']})" if p["ueberschrift"] else "")
-                                 + (f" – Abschnitt „{p['gruppe']}“" if p["gruppe"] else "") + f"\nVORGABETEXT: {p['vorgabe']}"
+                                 + (f" – Abschnitt „{p['gruppe']}“" if p["gruppe"] else "") + f"\nVORGABETEXT: {p['vorgabe']}\n"
+                                 + (f"MATERIAL ZU BAUSTEIN {k} (aus Notizen, Auswertungen, Feststellungen und Gesprächen dieses Audits):\n"
+                                    f"{zf_material.als_text(je.get(p['nr']) or [])}" if je.get(p["nr"])
+                                    else f"MATERIAL ZU BAUSTEIN {k}: nichts gefunden → Vorgabetext wörtlich übernehmen.")
                                  for k, p in enumerate(teil, 1))
             prompt = (f"{aufgabe}\n\nAUDITIERTE STANDARDS: {stds}\n\n"
                       f"TEXTBAUSTEINE {', '.join(str(k) for k in range(1, len(teil) + 1))}: Gib für JEDEN Baustein genau einen Absatz "
-                      f"zurück, mit derselben Nummer (nr 1 bis {len(teil)}). Der Absatz behandelt nur das Thema seines Bausteins. "
+                      f"zurück, mit derselben Nummer (nr 1 bis {len(teil)}). Der Absatz behandelt NUR das Thema seines Bausteins "
+                      "und baut auf SEINEM Vorgabetext auf; Inhalte anderer Bausteine gehören nicht hinein. "
                       "Keine Überschrift, keine Kapitelnummer, keine Aufzählung, keine Zeilenumbrüche im Absatz.\n\n"
                       f"{liste}\n"
                       + (f"\nBISHERIGER TEXT (eigene Ergänzungen daraus zum jeweiligen Baustein beibehalten):\n{eigener_text.strip()[:12000]}\n"
                          if eigener_text.strip() else "")
-                      + f"\nMATERIAL AUS DEM AUDIT:\n{material}\n\n"
-                      "Enthält das Material nichts zum Thema eines Bausteins: Vorgabetext WÖRTLICH übernehmen. "
-                      "Lässt sich etwas zuordnen: den Vorgabetext damit individualisieren und ergänzen. Nichts erfinden. "
-                      "Diese Vorgaben zu Aufbau und Format gelten vor abweichenden Angaben oben. "
+                      + f"\nALLGEMEINE ANGABEN ZUM AUDIT:\n{grund}\n\n"
+                      "Enthält das Material zu einem Baustein nichts zu seinem Thema: Vorgabetext WÖRTLICH übernehmen. "
+                      "Enthält es etwas: den Vorgabetext damit konkret individualisieren und ergänzen – mit den konkreten Aussagen "
+                      "aus dem Material (z. B. eingesetzte Methoden, Werkzeuge, Häufigkeiten, Zuständigkeiten, Dokumente, "
+                      "Verbesserungspotenziale), sodass der Absatz detailliert und aussagekräftig für genau dieses Unternehmen ist. "
+                      "Aussagen des Vorgabetexts, die dem Material widersprechen, anpassen. Nichts erfinden. "
+                      + ("WICHTIG: Zu diesem Baustein liegt Material vor; der Absatz darf nicht nur der Vorgabetext sein. " if nachdruck else "")
+                      + "Diese Vorgaben zu Aufbau und Format gelten vor abweichenden Angaben oben. "
                       'JSON-Format: {"abschnitte": [{"nr": 1, "text": "..."}]}')
             try:
                 r = ki.frage(ki.system(), prompt, zweck, SCHEMA)
             except Exception as e:
                 fehler.append(str(e))
-                continue
+                return
             for x in r.get("abschnitte") or []:
                 if not isinstance(x, dict):
                     continue
@@ -363,18 +383,33 @@ def _bausteine_schreiben(audit_id: str, a: dict, st: dict, pkt: list[dict], eige
                     k = int(x.get("nr") or 0)
                 except (TypeError, ValueError):
                     continue
-                if not 1 <= k <= len(teil):
+                if not 1 <= k <= len(teil) or teil[k - 1]["nr"] in ok:
                     continue
                 p = teil[k - 1]
                 t = _ein_absatz(ki.ohne_transkript(str(x.get("text") or "")), p)
-                if not t:
-                    continue
-                eigen = aehnlich(t, p["vorgabe"])
-                fremd = max((aehnlich(t, q["vorgabe"]) for q in pkt if q is not p), default=0.0)
-                if eigen < 0.08 and fremd > max(0.2, eigen * 2):
-                    continue   # Absatz gehört offensichtlich zu einem anderen Baustein → Vorgabetext behalten
-                texte[p["nr"]] = t
-        if fehler and len(fehler) * BLOCK >= len(pkt):
+                if t and passt_zu(t, p, pkt):
+                    texte[p["nr"]] = t
+                    ok.add(p["nr"])
+
+        ok: set = set()
+        for i in range(0, len(pkt), BLOCK):
+            anfrage(pkt[i:i + BLOCK])
+        # was im Paket nicht sauber zuzuordnen war: einzeln nachfragen (eine Anfrage je Baustein)
+        for p in [p for p in pkt if p["nr"] not in ok]:
+            if len(fehler) >= 3:
+                break
+            anfrage([p], nachdruck=bool(je.get(p["nr"])))
+        # Material vorhanden, aber nur der Vorgabetext zurückgekommen: einmal mit Nachdruck einzeln nachfragen
+        for p in [p for p in pkt if p["nr"] in ok and je.get(p["nr"]) and nur_vorgabe(texte[p["nr"]], p["vorgabe"])]:
+            if len(fehler) >= 3:
+                break
+            alt = texte[p["nr"]]
+            ok.discard(p["nr"])
+            anfrage([p], nachdruck=True)
+            if p["nr"] not in ok:
+                texte[p["nr"]] = alt
+                ok.add(p["nr"])
+        if fehler and len(fehler) >= angefragt:
             raise zf.Fehler("KI: " + fehler[0])
     abschnitte = [{"nr": p["nr"], "text": texte[p["nr"]]} for p in pkt]
     return {"text": zusammensetzen(pkt, texte), "abschnitte": abschnitte}
@@ -396,7 +431,7 @@ def material_hash(audit_id: str, st: dict) -> str:
         + "|" + ",".join(map(str, z.get("na") or []))
     if mit_bausteinen(st):
         import json
-        roh += "|v2|" + json.dumps(bausteine(), sort_keys=True, ensure_ascii=False) + "|" + json.dumps(bedingungen(audit_id), sort_keys=True) \
+        roh += "|v3|" + json.dumps(bausteine(), sort_keys=True, ensure_ascii=False) + "|" + json.dumps(bedingungen(audit_id), sort_keys=True) \
             + "|" + ",".join(z.get("na_ids") or []) + "|" + ",".join(z.get("erzwingen_ids") or [])
     return hashlib.sha1(roh.encode("utf-8")).hexdigest()[:16]
 
