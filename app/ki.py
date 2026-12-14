@@ -75,7 +75,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -636,6 +636,41 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
                  "eigenständig, sie werden mit den anderen Abschnitten zusammengeführt.\n" if abschnitt else "")
               + f"\nTRANSKRIPT:\n{text if wahl('notizen_transkript') == 'claude' else text[:60000]}")
     return frage(system(), prompt_, "notizen_transkript", SCHEMA_TRANSKRIPT)
+
+
+SCHEMA_CO = _obj({
+    "zuordnung": {"type": "array", "items": _obj({"absatz": {"type": "integer"}, "session": _S})},
+    "feststellungen": {"type": "array", "items": _obj({"absaetze": {"type": "array", "items": {"type": "integer"}}, "zitat": _S,
+                                                        "einstufung": _S, "normbezug": _S, "session": _S})}})
+SCHEMA_ABGLEICH = _obj({"ergebnisse": {"type": "array", "items": _obj({"id": {"type": "integer"}, "gleich": _S})}})
+
+
+def co_auswerten(absaetze: list[tuple[int, str]], sessions: list[dict], standards: list[str], einstufungen: list[str],
+                 abschnitt: str = "") -> dict:
+    """Notizen eines Co-Auditors: Absätze (Nummer, Text) den Sessions zuordnen und mögliche Feststellungen nennen.
+    Die KI liefert nur Nummern bzw. wörtliche Zitate – der Wortlaut des Co-Auditors bleibt unverändert."""
+    text = "\n".join(f"[{n}] {t}" for n, t in absaetze)
+    p = (f"Auditierte Standards: {', '.join(standards) or '–'}\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
+         "Sessions des Co-Auditors laut Auditplan (id, Session-Nr., Thema, Datum, Zeit):\n"
+         f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
+         "Aufgabe: " + (prompt("conotizen_auswerten") or "Ordne die Absätze den Sessions zu und nenne mögliche Feststellungen.") + "\n"
+         "Feld session = id aus der Sessionliste (ohne passende Session: „allgemein“). Feld absatz/absaetze = Nummern in eckigen Klammern. "
+         "Feld zitat = die Textstelle wörtlich aus den Notizen (nicht umformulieren). Absätze nicht verändern oder zusammenfassen.\n"
+         'JSON-Format: {"zuordnung": [{"absatz": 1, "session": "..."}], "feststellungen": [{"absaetze": [1], "zitat": "...", '
+         '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n'
+         + (f"Dies ist {abschnitt} der Notizen.\n" if abschnitt else "")
+         + f"\nNOTIZEN DES CO-AUDITORS:\n{text}")
+    return frage(system(), p, "conotizen_auswerten", SCHEMA_CO)
+
+
+def co_abgleich(neue: list[dict], eigene: list[dict]) -> dict:
+    """Mögliche Feststellungen eines Co-Auditors gegen die eigenen Feststellungen abgleichen (gleicher Sachverhalt?)."""
+    p = ("Vergleiche die möglichen Feststellungen eines Co-Auditors (NEU) mit den Feststellungen des Auditleiters (VORHANDEN). "
+         "Gib für jede neue Feststellung an, ob derselbe Sachverhalt bereits vorhanden ist (Feld gleich = Schlüssel der vorhandenen "
+         "Feststellung, z. B. „F3“), sonst leer. Nur bei inhaltlich gleichem Sachverhalt, nicht bei bloß gleichem Thema.\n"
+         'JSON-Format: {"ergebnisse": [{"id": 1, "gleich": ""}]}\n\n'
+         f"NEU:\n{json.dumps(neue, ensure_ascii=False)[:30000]}\n\nVORHANDEN:\n{json.dumps(eigene, ensure_ascii=False)[:30000]}")
+    return frage(system(), p, "conotizen_auswerten", SCHEMA_ABGLEICH)
 
 
 def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:

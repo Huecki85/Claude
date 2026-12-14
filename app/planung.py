@@ -772,7 +772,8 @@ def screenshot_bilder(audit_id: str) -> dict:
     return {zeile: p for _, zeile, p in _screenshots(audit_id)}
 
 
-def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[list[str]] | None:
+def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor: str | None = None,
+                   ohne_notizen: bool = False) -> list[list[str]] | None:
     """Eine Zeile je Session des Auditplans (Zeilen mit Auditor): Session-ID, Beschreibung, Normforderungen.
     Im Exemplar eines Auditors stehen bei Sessions ohne ihn „Siehe Notizen <Kürzel>“."""
     ts = tage(audit_id)
@@ -781,14 +782,22 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list
     if sd is None:
         r = db.conn().execute("SELECT stammdaten FROM audits WHERE id=?", (audit_id,)).fetchone()
         sd = db.pj(r["stammdaten"], {}) if r else {}
-    d = db.conn().execute("SELECT auditor FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
-    eigener = d["auditor"] if d is not None and "auditor" in d.keys() else None
+    if auditor is not None:
+        eigener = auditor
+    else:
+        d = db.conn().execute("SELECT auditor FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, rel_path)).fetchone()
+        eigener = d["auditor"] if d is not None and "auditor" in d.keys() else None
     team_kz = _auditoren_kz(sd)
     mein = next((k for n, k in team_kz if n == eigener), None)
     # eigene Notizen (Reiter „Meine Notizen“) nur in das Exemplar dessen, der sie schreibt
     ich = str(config.load().get("ich") or "").strip()
     ich_kz = next((k for n, k in team_kz if n == ich), team_kz[0][1] if team_kz else None)
     eigene_notizen = notiz_texte(audit_id) if (mein and mein == ich_kz) or not eigener else {}
+    if mein and mein != ich_kz:   # Exemplar eines Co-Auditors: seine Notizen im Wortlaut (Reiter „Co-Auditoren-Notizen“)
+        from . import coauditoren
+        eigene_notizen = coauditoren.texte(audit_id, eigener)
+    if ohne_notizen:
+        eigene_notizen = {}
     noetig, _ = stufe1_noetig(sd)
     c = config.load()
     kat = {t["thema"]: t for t in themen(c)}

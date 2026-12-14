@@ -2110,6 +2110,115 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         finally:
             config.save({"ki": c.get("ki") or {}})
             srv.shutdown()
+    def test_58_co_auditoren_notizen_im_wortlaut(self):
+        import base64, io
+        import docx as _docx
+        from app import coauditoren, eigennotizen, ki, server
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz",
+                "EMailAuditor1": "sh@example.org"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "SH"},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH"},
+                            {"prozess": "Personalsicherheit", "dauer": 60, "auditor": "SH"}]}), 1, db.now(), db.now()))
+        u = coauditoren.uebersicht(aid)
+        self.assertEqual([(c["name"], c["kuerzel"], c["email"]) for c in u["coauditoren"]], [("Stefan Herz", "SH", "sh@example.org")])
+        self.assertEqual([s["nr"] for s in u["coauditoren"][0]["sessions"]], ["1.2", "1.3", "1.4"])
+        self.assertFalse(any(s["notizen"] for s in u["coauditoren"][0]["sessions"]))
+        # eigene Feststellung, die der Co-Auditor ebenfalls notiert
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Verbesserungspotenzial (VP)",
+                         "sachverhalt": "Die Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert."}}, {}, aid)
+        # Notizen des Co-Auditors in eigenem Format: Überschrift mit Session-Nr., Tabelle mit Session-Nr., freier Text
+        d = _docx.Document()
+        d.add_paragraph("Notizen Stefan")
+        d.add_paragraph("1.2 Lieferantenmanagement")
+        d.add_paragraph("Lieferantenliste vom 03/2026 eingesehen, 14 Lieferanten.")
+        d.add_paragraph("Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert.")
+        tb = d.add_table(rows=1, cols=3)
+        tb.rows[0].cells[0].text = "1.3"
+        tb.rows[0].cells[1].text = "Zutrittskontrolle per Karte, Besucherbuch fehlt am Empfang."
+        tb.rows[0].cells[2].text = "A.7.2"
+        buf = io.BytesIO(); d.save(buf)
+        r = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "Notizen SH.docx", "daten": base64.b64encode(buf.getvalue()).decode()},
+                                                      {"name": "foto.png", "daten": ""}])
+        self.assertEqual(r["abgelehnt"], ["foto.png"])
+        with mock.patch.object(ki, "status", return_value={"anbieter": "aus", "bereit": False, "text": ""}):
+            res = coauditoren.auswerten(aid, r["neu"][0])
+        self.assertEqual((res["sessions"], res["ohne_notizen"]), (2, 1))
+        ss = {s["nr"]: s["id"] for s in eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])[1:]}
+        tx = coauditoren.texte(aid, "Stefan Herz")
+        self.assertEqual(tx[ss["1.2"]], "Lieferantenliste vom 03/2026 eingesehen, 14 Lieferanten.\n"
+                                         "Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert.")   # Wortlaut
+        self.assertEqual(tx[ss["1.3"]], "Zutrittskontrolle per Karte, Besucherbuch fehlt am Empfang.")
+        allg = [n for n in coauditoren.uebersicht(aid)["coauditoren"][0]["notizen"] if n["session"] == "allgemein"]
+        self.assertEqual(allg[0]["text"], "Notizen Stefan")
+        ampel = {s["nr"]: s["notizen"] for s in coauditoren.uebersicht(aid)["coauditoren"][0]["sessions"]}
+        self.assertEqual(ampel, {"1.2": True, "1.3": True, "1.4": False})
+        # Abgleich: Lieferantenbewertung ist schon eigene Feststellung, Besucherbuch ist neu
+        v = {x["rohtext"]: x for x in coauditoren.vorschlaege(aid)["coauditoren"][0]["vorschlaege"]}
+        self.assertEqual(v["Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert."]["status"], "doppelt")
+        self.assertIn("Feststellung 1", v["Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert."]["gleich"])
+        neu = v["Zutrittskontrolle per Karte, Besucherbuch fehlt am Empfang."]
+        self.assertEqual((neu["status"], neu["session"]), ("offen", ss["1.3"]))
+        # ins Notizen-Exemplar des Co-Auditors (nicht in meins)
+        audits.sync_all(aid)
+        sh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_SH.docx")))
+        bh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx")))
+        z = {x[0]: x[1] for x in sh}
+        self.assertTrue(z["1.2"].startswith("10.02.2027 10:00 - 11:00: Lieferantenmanagement (SH)"))
+        self.assertTrue(z["1.2"].endswith("Lieferantenbewertung für Cloud-Dienstleister ist nicht dokumentiert."))
+        self.assertNotIn("Besucherbuch", " ".join(x[1] for x in bh))
+        # Co-Auditor schickt das ausgefüllte App-Exemplar zurück: Sessionkopf wird nicht doppelt übernommen
+        rueck = coauditoren.bloecke("x.docx", (folder / "A00F213 - Notizen Sessions_SH.docx").read_bytes())
+        alle = eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])[1:]
+        bl = coauditoren.absaetze(rueck)
+        zu = coauditoren.fest_zuordnen(bl, [s for s in alle if "SH" in s["kuerzel"]], alle, coauditoren._koepfe(aid, audits.get_audit(aid)["stammdaten"], "Stefan Herz"))
+        t12 = [b["text"] for b, s in zip(bl, zu) if s == ss["1.2"]]
+        self.assertEqual(t12, [tx[ss["1.2"]]])
+        # Übernahme in Feststellungen
+        with mock.patch.object(ki, "status", return_value={"anbieter": "aus", "bereit": False, "text": ""}):
+            coauditoren.vorschlag_aendern(aid, neu["_id"], {"sachverhalt": "Ein Besucherbuch wurde am Empfang nicht geführt.",
+                                                            "einstufung": "Verbesserungspotenzial (VP)"})
+            f = coauditoren.uebernehmen(None, aid, neu["_id"], server.post_item)
+        fs = [x for x in planung._items(aid, "feststellung") if x["_id"] == f["id"]][0]
+        self.assertEqual((fs["sachverhalt"], fs["rohtext"], fs["bereich"]), ("Ein Besucherbuch wurde am Empfang nicht geführt.",
+                         "Zutrittskontrolle per Karte, Besucherbuch fehlt am Empfang.", "Physische Sicherheit"))
+        with self.assertRaises(audits.Fehler):
+            coauditoren.uebernehmen(None, aid, neu["_id"], server.post_item)
+        # erneutes Auswerten verdoppelt nichts und lässt Übernommenes stehen
+        with mock.patch.object(ki, "status", return_value={"anbieter": "aus", "bereit": False, "text": ""}):
+            coauditoren.auswerten(aid, r["neu"][0])
+        st = [x["status"] for x in coauditoren.vorschlaege(aid)["coauditoren"][0]["vorschlaege"]]
+        self.assertEqual(sorted(st), ["doppelt", "uebernommen"])
+        self.assertEqual(len(coauditoren.texte(aid, "Stefan Herz")), 2)
+        # Datei entfernen: Notizen raus, Übernommenes bleibt
+        coauditoren.datei_loeschen(aid, r["neu"][0])
+        self.assertEqual(coauditoren.texte(aid, "Stefan Herz"), {})
+        self.assertEqual([x["status"] for x in coauditoren.vorschlaege(aid)["coauditoren"][0]["vorschlaege"]], ["uebernommen"])
+        # mit KI: freie Notizen ohne Nummern, KI liefert nur Absatznummern und wörtliche Zitate
+        frei = "Personal\nNDA wird bei Einstellung unterschrieben, Schulungsnachweise lagen nur teilweise vor.\nSonstiges zum Wetter."
+        r2 = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "frei.txt", "daten": base64.b64encode(frei.encode()).decode()}])
+        gesehen = {}
+        def co_auswerten(teil, liste, standards, einst, abschnitt=""):
+            gesehen["teil"] = teil
+            return {"zuordnung": [{"absatz": 2, "session": "1.4"}],
+                    "feststellungen": [{"absaetze": [2], "zitat": "Schulungsnachweise lagen nur teilweise vor.", "einstufung": "Verbesserungspotenzial (VP)",
+                                        "normbezug": "ISO 27001 A.6.3", "session": "1.4"}]}
+        bereit = {"anbieter": "ollama", "bereit": True, "text": ""}
+        with mock.patch.object(ki, "status", return_value=bereit), mock.patch.object(ki, "co_auswerten", co_auswerten), \
+                mock.patch.object(ki, "co_abgleich", return_value={"ergebnisse": []}), \
+                mock.patch.object(ki, "formulieren", return_value="Schulungsnachweise lagen nicht vollständig vor."):
+            res = coauditoren.auswerten(aid, r2["neu"][0])
+        self.assertEqual(gesehen["teil"][1], (2, "NDA wird bei Einstellung unterschrieben, Schulungsnachweise lagen nur teilweise vor."))
+        self.assertEqual(coauditoren.texte(aid, "Stefan Herz")[ss["1.4"]], "NDA wird bei Einstellung unterschrieben, Schulungsnachweise lagen nur teilweise vor.")
+        v = [x for x in coauditoren.vorschlaege(aid)["coauditoren"][0]["vorschlaege"] if x["status"] == "offen"][0]
+        self.assertEqual((v["rohtext"], v["sachverhalt"], v["normbezug"]), ("Schulungsnachweise lagen nur teilweise vor.",
+                         "Schulungsnachweise lagen nicht vollständig vor.", "ISO 27001 A.6.3"))
+        self.assertEqual(res["ohne_notizen"], 2)   # 1.2/1.3-Datei wurde entfernt
 
 if __name__ == "__main__":
     unittest.main()

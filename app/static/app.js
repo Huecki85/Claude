@@ -354,7 +354,8 @@ async function renderPrompts() {
     ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
-      ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true]]],
+      ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true],
+      ["conotizen_auswerten", "Co-Auditoren-Notizen auswerten", "Reiter „Co-Auditoren-Notizen“: Absätze den Sessions des Co-Auditors zuordnen (der Wortlaut bleibt unverändert), mögliche Feststellungen erkennen und mit deinen abgleichen. Die KI-Fassung der Feststellungen nutzt den Prompt der Einstufung.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
     ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
@@ -442,7 +443,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -473,7 +474,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -2704,6 +2705,158 @@ function zeigeSyncLeiste() {
     ${docs.some(d => d.sync_status.startsWith("wartet")) ? " · Dokument in Word geöffnet – Aktualisierung folgt nach dem Schließen" : ""}`;
 }
 
+/* ---------------------------------------------------------------- Arbeitsblatt Co-Auditoren-Notizen */
+// Je Co-Auditor eine Ablage für seine Notizen (beliebige Formate). Inhalte gehen im Wortlaut in die Sessions seines
+// Notizen-Exemplars; rechts Ampel je Session. Mögliche Feststellungen erscheinen im Reiter „Feststellungen“.
+async function tabCoAuditoren(t) {
+  const a = S.audit;
+  let d;
+  try { d = await api("GET", `/api/audits/${a.id}/co`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  if (S.tab !== "coauditoren" || !S.audit || S.audit.id !== a.id) return;
+  const neu = () => (S.tab === "coauditoren" && S.audit && S.audit.id === a.id) ? tabCoAuditoren(t) : Promise.resolve();
+  const sOpt = (liste, wert) => `<option value="allgemein" ${wert === "allgemein" ? "selected" : ""}>Allgemein / nicht zugeordnet</option>` +
+    d.sessions.filter(s => s.id !== "allgemein").map(s => `<option value="${esc(s.id)}" ${s.id === wert ? "selected" : ""}>${esc(s.label)}</option>`).join("");
+  const kiTxt = d.ki && d.ki.bereit ? `Zuordnung mit ${d.ki.anbieter === "claude" ? "Claude" : "lokaler KI"} (Einsatzfall „Co-Auditoren-Notizen auswerten“ auf der Prompts-Seite)`
+    : "Ohne KI: Zuordnung über Session-Nummern (z. B. „1.2“) und Themen-Überschriften in den Notizen";
+  if (!d.coauditoren.length) {
+    t.innerHTML = `<div class="card"><h2 style="margin-top:0">Co-Auditoren-Notizen</h2><p>${esc(d.hinweis)}</p>
+      <p class="muted">Trage die Co-Auditoren im <a href="#/audit/${a.id}/stammdaten">Stammdatenblatt</a> unter „Auditteam“ ein (mit E-Mail-Adresse).</p></div>`;
+    return;
+  }
+  const karte = c => {
+    const jeSession = {};
+    c.notizen.forEach(n => (jeSession[n.session] = jeSession[n.session] || []).push(n));
+    const reihenfolge = ["allgemein", ...d.sessions.filter(s => s.id !== "allgemein").map(s => s.id)];
+    const verwaist = Object.keys(jeSession).filter(k => !reihenfolge.includes(k));
+    const vs = c.vorschlaege;
+    return `<div class="card co-karte" id="co-${esc(c.kuerzel)}">
+      <div class="row"><h3 style="margin:0">${esc(c.name)} <span class="badge">${esc(c.kuerzel)}</span></h3><span class="spacer"></span>
+        ${c.email ? `<a class="klein" href="mailto:${esc(c.email)}">✉ ${esc(c.email)}</a>` : `<span class="muted klein">keine E-Mail im Stammdatenblatt</span>`}</div>
+      <div class="dropzone co-zone" tabindex="0" data-co="${esc(c.name)}"><input type="file" multiple hidden>
+        <span class="dz-text">Notizen von ${esc(c.kuerzel)} hierher ziehen oder klicken – Word, PDF, Text, RTF, Excel … (auch sein ausgefülltes Notizen-Exemplar)</span></div>
+      ${c.dateien.length ? `<ul class="co-dateien">${c.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>
+        <span class="muted klein">${f.analysiert_am ? `ausgewertet ${esc(deDatum(String(f.analysiert_am).slice(0, 10)))} · ${(f.sessions || []).length} Session(s)` : "noch nicht ausgewertet"}</span>
+        <span class="spacer"></span><button class="klein sekundaer" data-coaus="${f._id}" ${jobLaeuft("co-" + f._id) ? "disabled" : ""}>${jobLaeuft("co-" + f._id) ? "läuft …" : f.analysiert_am ? "Neu auswerten" : "Auswerten"}</button>
+        <button class="klein ghost" data-codel="${f._id}" title="Datei entfernen (wiederherstellbar)">✕</button></li>`).join("")}</ul>` : ""}
+      ${vs.offen + vs.doppelt + vs.uebernommen ? `<div class="klein">Mögliche Feststellungen: <b>${vs.offen}</b> neu · ${vs.doppelt} schon in deinen · ${vs.uebernommen} übernommen –
+        <a href="#/audit/${a.id}/feststellung">zum Reiter Feststellungen</a></div>` : ""}
+      ${c.notizen.length ? `<h4>Notizen im Wortlaut (gehen in „Notizen ${esc(c.kuerzel)}“)</h4>
+        ${[...reihenfolge, ...verwaist].filter(k => jeSession[k]).map(k => jeSession[k].map(n => `<div class="co-notiz">
+          <div class="row klein"><select data-cosess="${n._id}" class="klein" style="width:auto;max-width:70%">${sOpt(d.sessions, n.session)}</select>
+            <span class="muted">aus ${esc(n.quelle_name || "")}</span><span class="spacer"></span><button class="klein ghost" data-conotdel="${n._id}" title="Diesen Abschnitt entfernen">✕</button></div>
+          <div class="co-text">${esc(n.text)}</div></div>`).join("")).join("")}` : ""}
+    </div>`;
+  };
+  const dash = c => {
+    const mit = c.sessions.filter(s => s.notizen).length;
+    return `<div class="co-dash-block"><div class="row"><b>${esc(c.kuerzel)}</b> <span class="muted klein">${esc(c.name)}</span><span class="spacer"></span>
+      <span class="badge ${mit === c.sessions.length && mit ? "ok" : mit ? "warn" : "err"}">${mit}/${c.sessions.length}</span></div>
+      ${c.sessions.length ? `<ul class="co-ampel">${c.sessions.map(s => `<li title="${s.notizen ? "Notizen liegen vor" : "Noch keine Notizen"}">
+        <span class="ampel ${s.notizen ? "gruen" : "rot"}"></span><span><b>${esc(s.nr)}</b> ${esc(s.thema || "–")}<br><span class="muted klein">${esc(deDatum(s.datum))} ${esc(s.zeit || "")}</span></span></li>`).join("")}</ul>`
+        : `<div class="muted klein">Keine Sessions mit ${esc(c.kuerzel)} im Auditplan.</div>`}</div>`;
+  };
+  t.innerHTML = `<div class="zf-layout">
+    <div><div class="row"><h2 style="margin:0">Co-Auditoren-Notizen</h2><span class="spacer"></span><span class="muted klein">${esc(kiTxt)}</span></div>
+      <p class="muted klein" style="margin:4px 0 12px">Der Text der Co-Auditoren wird nicht umformuliert: Er steht wörtlich in der Spalte „Beschreibung“ ihres Notizen-Dokuments bei der passenden Session. Die Zuordnung kannst du unten je Abschnitt ändern.</p>
+      ${d.coauditoren.map(karte).join("")}</div>
+    <aside class="zf-seite"><div class="card co-dash"><h3 style="margin:0 0 6px">Sessions laut Auditplan</h3>${d.coauditoren.map(dash).join("")}</div></aside></div>`;
+  $$(".co-zone", t).forEach(zone => ablageEinrichten(zone, async files => {
+    const name = zone.dataset.co;
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/co/dateien`, { auditor: name, dateien: await dateienAlsBase64(files) }); }
+    catch (e) { return toast(e.message, true, 8000); }
+    if (r.abgelehnt.length) toast(`Nicht unterstütztes Format: ${r.abgelehnt.join(", ")}`, true, 8000);
+    r.neu.forEach(id => auswerten(id, files.length === 1 ? files[0].name : "Notizen"));
+    neu();
+  }));
+  const auswerten = (id, name) => {
+    apiJob("POST", `/api/audits/${a.id}/co/dateien/${id}/auswerten`, {}, `Co-Notizen auswerten: ${name}`, `co-${id}`)
+      .then(r => { toast(`Ausgewertet: ${r.sessions} Session(s) zugeordnet, ${r.vorschlaege} mögliche Feststellung(en)${r.ohne_notizen ? `, ${r.ohne_notizen} Session(s) noch ohne Notizen` : ""}.`, false, 8000); neu(); })
+      .catch(e => { toast(e.message, true, 10000); neu(); });
+    setTimeout(neu, 300);
+  };
+  $$("[data-coaus]", t).forEach(b => b.onclick = () => auswerten(b.dataset.coaus, b.closest("li").querySelector("span").textContent.replace("📄 ", "")));
+  $$("[data-codel]", t).forEach(b => b.onclick = async () => {
+    if (!confirm("Datei entfernen? Die daraus übernommenen Notizen verschwinden aus dem Notizen-Dokument; bereits übernommene Feststellungen bleiben. Die Datei wird im Datenordner unter „entfernt“ aufbewahrt.")) return;
+    await tryApi("DELETE", `/api/audits/${a.id}/co/dateien/${b.dataset.codel}`, undefined, "Entfernt."); neu();
+  });
+  $$("[data-cosess]", t).forEach(sel => sel.onchange = async () => { await tryApi("PUT", `/api/audits/${a.id}/co/notizen/${sel.dataset.cosess}`, { session: sel.value }, "Zuordnung geändert."); neu(); });
+  $$("[data-conotdel]", t).forEach(b => b.onclick = async () => {
+    if (!confirm("Diesen Abschnitt aus den Notizen des Co-Auditors entfernen? (Die Originaldatei bleibt; „Neu auswerten“ holt ihn zurück.)")) return;
+    await tryApi("DELETE", `/api/audits/${a.id}/co/notizen/${b.dataset.conotdel}`, undefined, "Entfernt."); neu();
+  });
+}
+
+/* Reiter Feststellungen: je Co-Auditor ein Abschnitt (Text des Co-Auditors, KI-Fassung, Übernahme per Haken) */
+async function coFeststellungen(box) {
+  const a = S.audit;
+  let d;
+  try { d = await api("GET", `/api/audits/${a.id}/co/vorschlaege`); } catch (e) { return; }
+  if (!box.isConnected) return;
+  const mit = d.coauditoren.filter(c => c.vorschlaege.length);
+  if (!mit.length) { box.innerHTML = ""; return; }
+  const einst = d.einstufungen;
+  const karte = v => `<div class="card co-fs" data-cov="${v._id}">
+    <div class="row klein"><select data-f="einstufung" class="klein" style="width:auto">${einst.map(e => `<option ${e === v.einstufung ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
+      <span class="muted">${esc(v.session_label || "ohne Session")} · aus ${esc(v.quelle_name || "")}</span><span class="spacer"></span>
+      <button class="klein ghost" data-verwerfen title="Nicht übernehmen">Verwerfen</button></div>
+    <div class="co-fs-felder">
+      <div class="feld"><label>Text des Co-Auditors (Wortlaut)</label><textarea data-f="rohtext" rows="3">${esc(v.rohtext)}</textarea></div>
+      <div class="feld"><label>KI-überarbeitet gemäß Prompt (geht in die Auditdokumente) <button type="button" class="klein sekundaer" data-ki>✨ Mit KI formulieren</button></label>
+        <textarea data-f="sachverhalt" rows="3" placeholder="leer = Text des Co-Auditors">${esc(v.sachverhalt || "")}</textarea></div>
+    </div>
+    <div class="row"><label class="klein" style="flex:1">Normbezug <input data-f="normbezug" value="${esc(v.normbezug || "")}" placeholder="z. B. ISO 27001 A.7.2"></label>
+      <button data-uebernehmen>✓ Übernahme in Feststellungen</button></div>
+    ${v.fehler ? `<div class="muted klein">KI: ${esc(v.fehler)}</div>` : ""}</div>`;
+  box.innerHTML = mit.map(c => {
+    const offen = c.vorschlaege.filter(v => v.status === "offen"), dop = c.vorschlaege.filter(v => v.status === "doppelt"),
+      ueb = c.vorschlaege.filter(v => v.status === "uebernommen"), verw = c.vorschlaege.filter(v => v.status === "verworfen");
+    return `<div class="co-abschnitt"><div class="row"><h3 style="margin:0">Feststellungen von ${esc(c.name)} ${c.kuerzel ? `<span class="badge">${esc(c.kuerzel)}</span>` : ""}</h3>
+      <span class="spacer"></span><span class="muted klein">${offen.length} neu · ${dop.length} schon bei dir · ${ueb.length} übernommen</span></div>
+      ${offen.length ? offen.map(karte).join("") : `<div class="muted klein" style="margin:6px 0">Keine neuen möglichen Feststellungen.</div>`}
+      ${dop.length ? `<details class="co-dop"><summary>${dop.length} mögliche Feststellung(en) sind schon in deinen Feststellungen enthalten</summary>
+        ${dop.map(v => `<div class="co-dop-zeile" data-cov="${v._id}"><div><b>${esc(c.kuerzel)}:</b> ${esc(v.rohtext)}</div>
+          <div class="muted klein">entspricht ${esc(v.gleich)}${v.gleich_text ? `: „${esc(v.gleich_text.slice(0, 160))}${v.gleich_text.length > 160 ? " …" : ""}“` : ""}</div>
+          <button class="klein sekundaer" data-dochneu>Doch als eigene Feststellung prüfen</button></div>`).join("")}</details>` : ""}
+      ${ueb.length ? `<div class="muted klein">Übernommen: ${ueb.map(v => `Nr. ${esc(v.feststellung_nr || "?")}`).join(", ")}</div>` : ""}
+      ${verw.length ? `<details class="co-dop"><summary>${verw.length} verworfen</summary>${verw.map(v => `<div class="co-dop-zeile" data-cov="${v._id}"><div>${esc(v.rohtext)}</div><button class="klein sekundaer" data-dochneu>Wiederherstellen</button></div>`).join("")}</details>` : ""}
+    </div>`;
+  }).join("");
+  const werte = k => Object.fromEntries([...k.querySelectorAll("[data-f]")].map(x => [x.dataset.f, x.value]));
+  const speichern = (k, extra = {}) => api("PUT", `/api/audits/${a.id}/co/vorschlaege/${k.dataset.cov}`, { ...werte(k), ...extra });
+  $$(".co-fs", box).forEach(k => {
+    $$("[data-f]", k).forEach(x => x.onchange = () => speichern(k).catch(e => toast(e.message, true)));
+    $("[data-verwerfen]", k).onclick = async () => { await speichern(k, { status: "verworfen" }); coFeststellungen(box); };
+    $("[data-ki]", k).onclick = async e => {
+      const b = e.target, roh = $('[data-f="rohtext"]', k), ziel = $('[data-f="sachverhalt"]', k);
+      if (ziel.value.trim() && !confirm("Den vorhandenen KI-Text ersetzen?")) return;
+      b.disabled = true; b.textContent = "KI formuliert …";
+      try {
+        const r = await apiJob("POST", `/api/audits/${a.id}/ki/formulieren`, { art: "feststellung", text: roh.value,
+          kontext: { einstufung: $('[data-f="einstufung"]', k).value, normbezug: $('[data-f="normbezug"]', k).value } }, "Feststellung (Co-Auditor) formulieren", `cofs-${k.dataset.cov}`);
+        await api("PUT", `/api/audits/${a.id}/co/vorschlaege/${k.dataset.cov}`, { sachverhalt: r.text });
+        if (k.isConnected) ziel.value = r.text;
+      } catch (err) { toast(err.message, true, 8000); }
+      finally { b.disabled = false; b.textContent = "✨ Mit KI formulieren"; }
+    };
+    $("[data-uebernehmen]", k).onclick = async e => {
+      e.target.disabled = true;
+      try {
+        await speichern(k);
+        const r = await api("POST", `/api/audits/${a.id}/co/vorschlaege/${k.dataset.cov}/uebernehmen`, {});
+        toast("In die Feststellungen übernommen – Bericht und Dokumente werden aktualisiert.");
+        if (r && r.auswirkung) zeigeEintragAuswirkung("Feststellung übernommen", r.auswirkung);
+        if (S.audit.phase === "angelegt") ladeDokReiter();
+        tabEintraege("feststellung");
+      } catch (err) { toast(err.message, true, 8000); e.target.disabled = false; }
+    };
+  });
+  $$("[data-dochneu]", box).forEach(b => b.onclick = async () => {
+    await api("PUT", `/api/audits/${a.id}/co/vorschlaege/${b.closest("[data-cov]").dataset.cov}`, { status: "offen", gleich_ignorieren: true });
+    coFeststellungen(box);
+  });
+}
+
 /* ---------------------------------------------------------------- Einträge (Notizen, Feststellungen …) */
 function schema(kind) {
   const L = S.cfg.listen;
@@ -2730,7 +2883,9 @@ async function tabEintraege(kind, t = $("#tab")) {
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
     ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
-      : `<div class="leer">Noch keine Einträge.</div>`}</div>`;
+      : `<div class="leer">Noch keine Einträge.</div>`}</div>
+    ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
+  if (kind === "feststellung") coFeststellungen($("#co-fs-box", t));
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;

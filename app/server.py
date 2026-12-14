@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import audits, bericht, coauditoren, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -734,6 +734,58 @@ def post_eigene_analysieren(h, body, q, aid, iid):
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)")
 def put_eigener_vorschlag(h, body, q, aid, iid):
     return eigennotizen.vorschlag_aendern(aid, int(iid), body)
+
+
+# ------------------------------------------------------------------ Co-Auditoren-Notizen
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/co")
+def get_co(h, body, q, aid):
+    return coauditoren.uebersicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/co/dateien")
+def post_co_dateien(h, body, q, aid):
+    return coauditoren.ablegen(aid, str(body.get("auditor") or ""), body.get("dateien") or [])
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/co/dateien/(?P<iid>\d+)")
+def delete_co_datei(h, body, q, aid, iid):
+    return coauditoren.datei_loeschen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/co/dateien/(?P<iid>\d+)/auswerten")
+def post_co_auswerten(h, body, q, aid, iid):
+    return coauditoren.auswerten(aid, int(iid))
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/co/notizen/(?P<iid>\d+)")
+def put_co_notiz(h, body, q, aid, iid):
+    return coauditoren.notiz_aendern(aid, int(iid), body)
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/co/notizen/(?P<iid>\d+)")
+def delete_co_notiz(h, body, q, aid, iid):
+    return coauditoren.notiz_loeschen(aid, int(iid))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/co/vorschlaege")
+def get_co_vorschlaege(h, body, q, aid):
+    return coauditoren.vorschlaege(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/co/abgleich")
+def post_co_abgleich(h, body, q, aid):
+    return coauditoren.abgleich(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/co/vorschlaege/(?P<iid>\d+)")
+def put_co_vorschlag(h, body, q, aid, iid):
+    return coauditoren.vorschlag_aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/co/vorschlaege/(?P<iid>\d+)/uebernehmen")
+def post_co_uebernehmen(h, body, q, aid, iid):
+    return coauditoren.uebernehmen(h, aid, int(iid), post_item)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)/validieren")

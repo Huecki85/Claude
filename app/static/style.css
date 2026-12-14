@@ -450,3 +450,25 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 @keyframes jobs-dreh { to { transform: rotate(360deg); } }
 #jobs .jobs-balken { display: block; height: 4px; background: #e6eaef; border-radius: 2px; margin-top: 3px; width: 220px; }
 #jobs .jobs-balken > span { display: block; height: 100%; background: #0969da; border-radius: 2px; }
+
+/* Co-Auditoren-Notizen */
+.co-karte h4 { margin: 14px 0 6px; font-size: 14px; }
+.co-zone { margin: 10px 0; }
+.co-dateien { list-style: none; padding: 0; margin: 6px 0; }
+.co-dateien li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eef1f4; }
+.co-notiz { border-left: 3px solid #d0d7de; padding: 4px 10px; margin: 6px 0; }
+.co-text { white-space: pre-wrap; font-size: 13px; margin-top: 4px; }
+.co-dash-block { padding: 8px 0; border-top: 1px solid #eef1f4; }
+.co-dash-block:first-of-type { border-top: 0; }
+.co-ampel { list-style: none; padding: 0; margin: 6px 0 0; }
+.co-ampel li { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; font-size: 13px; }
+.ampel { flex: none; width: 12px; height: 12px; border-radius: 50%; margin-top: 3px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.ampel.gruen { background: #2da44e; }
+.ampel.rot { background: #d1242f; }
+.co-abschnitt { margin-top: 18px; padding-top: 10px; border-top: 2px solid #e6eaef; }
+.co-fs { margin: 8px 0; }
+.co-fs-felder { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0; }
+.co-fs-felder label { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+@media (max-width: 900px) { .co-fs-felder { grid-template-columns: 1fr; } }
+.co-dop { margin: 8px 0; }
+.co-dop-zeile { padding: 6px 0; border-bottom: 1px solid #eef1f4; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }

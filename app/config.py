@@ -64,8 +64,16 @@ def load() -> dict:
                 if k in EDITABLE_KEYS:
                     if k == "stammdaten_felder" and isinstance(v, list):
                         # neue Felder späterer Versionen ergänzen, eigene Anpassungen behalten
+                        # (neue Felder hinter ihrem Vorgänger aus den Voreinstellungen einsortieren)
                         eigene = {f.get("key") for f in v if isinstance(f, dict)}
-                        cfg[k] = list(v) + [f for f in cfg[k] if f["key"] not in eigene]
+                        liste = list(v)
+                        vorher = None
+                        for f in cfg[k]:
+                            if f["key"] not in eigene:
+                                pos = next((i for i, x in enumerate(liste) if isinstance(x, dict) and x.get("key") == vorher), None)
+                                liste.insert(pos + 1 if pos is not None else len(liste), f)
+                            vorher = f["key"]
+                        cfg[k] = liste
                     elif k == "planung_themen" and isinstance(v, list):
                         # neue Themen späterer Versionen ergänzen (Ablauf nach dem Vorgänger einsortieren)
                         out = list(v)
