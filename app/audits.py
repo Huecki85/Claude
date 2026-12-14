@@ -1411,8 +1411,10 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             if initial:
                 to_write[key] = appv
                 continue
-            if c_lw is None and fdef.get("herkunft") == "standorte" and not app_empty:
-                to_write[key] = appv  # Zeilen/Felder aus der Standortliste gehören der App
+            if fdef.get("herkunft") == "standorte" and not app_empty and (c_lw is None or c_doc in ("", False)):
+                # Zeilen/Felder aus der Standortliste gehören der App; leere Felder (z. B. neu eingefügte oder
+                # geleerte Zeilen) werden immer gefüllt – von Hand in Word eingetragene Werte bleiben Prüfpunkte
+                to_write[key] = appv
                 continue
             if c_lw is None:
                 if app_empty:
@@ -1446,6 +1448,16 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 if lv and str(db.pj(row["doc_value"])) in lv and row["field"] not in pend_fields:
                     con.execute("UPDATE pending SET resolved_at=?, resolution='automatisch (Auswahl-Platzhalter gilt als leer)' "
                                 "WHERE id=?", (db.now(), row["id"]))
+        # offene Prüfpunkte zu Standort-Feldern, die im Dokument inzwischen leer sind: Wert aus der Standortliste gilt
+        st_leer = {k for k in to_write if (fmap.get(k) or {}).get("herkunft") == "standorte"
+                   and wordsync.canonical(fmap.get(k) or {}, (docread.get(k) or {}).get("wert")) in ("", False)}
+        if st_leer:
+            with db.tx() as con:
+                for row in con.execute("SELECT id, field FROM pending WHERE document_id=? AND resolved_at IS NULL",
+                                       (doc_id,)).fetchall():
+                    if row["field"] in st_leer:
+                        con.execute("UPDATE pending SET resolved_at=?, resolution='automatisch (Feld im Dokument leer – "
+                                    "Wert aus der Standortliste)' WHERE id=?", (db.now(), row["id"]))
         for row in db.conn().execute("SELECT field FROM pending WHERE document_id=? AND resolved_at IS NULL", (doc_id,)):
             pend_fields.add(row["field"])
         for k in list(to_write):

@@ -1431,7 +1431,8 @@ async function tabUnterschriften(t) {
       <div><b>${u.vorhanden}</b><span>PDF-Dateien vorhanden</span></div><div><b>${u.fehlend}</b><span>noch zu erzeugen</span></div></div>
     <div class="row" style="gap:8px;margin:10px 0"><button id="ds-erzeugen">Ausgewählte PDFs erzeugen</button>
       <button class="ghost" id="ds-alle">Alle auswählen</button><button class="ghost" id="ds-keine">Auswahl aufheben</button>
-      <span class="spacer"></span><span class="muted klein">${D.dienst.verbunden ? `Signaturdienst: ${esc(D.dienst.name)}` : "Kein Signaturdienst angebunden – Unterschreiben z. B. in Adobe Acrobat."}</span></div>
+      <span class="spacer"></span><span class="muted klein">${D.dienst.verbunden ? `Adobe Acrobat Sign verbunden (${esc(D.dienst.konto)})` : "Adobe Acrobat Sign nicht verbunden"}</span></div>
+    <div id="ds-adobe"></div>
     <div id="ds-fortschritt"></div>
     <div class="card"><table class="ds-tab"><thead><tr><th></th><th>Dokument</th><th>Dateiname</th><th>Format</th><th>PDF-Status</th><th>Letzte Änderung</th><th>Aktionen</th></tr></thead><tbody>
       ${D.dokumente.map(d => `<tr data-ds="${esc(d.datei)}"><td><input type="checkbox" data-dsw ${d.ausgewaehlt ? "checked" : ""}></td>
@@ -1439,9 +1440,11 @@ async function tabUnterschriften(t) {
         <td class="klein">${esc(d.datei)}</td><td>${esc(d.format)}</td>
         <td><span class="badge ${DSIG_FARBE[d.status]}" title="${esc(d.hinweis || d.status_text)}">● ${esc(d.status_text)}</span>
           ${d.pdf_datei ? `<div class="muted klein">${esc(d.pdf_datei)} · ${zeit(d.pdf_geaendert)}${d.signatur ? ` · <span title="In der Datei steht ein Signaturfeld mit signierten Bytebereichen. Die Gültigkeit der Signatur wurde nicht geprüft.">Signatur enthalten (Gültigkeit nicht geprüft)</span>` : ""}</div>` : ""}
-          ${d.status === "rot" && d.hinweis ? `<div class="klein" style="color:var(--rot)">${esc(d.hinweis)}</div>` : ""}</td>
+          ${d.status === "rot" && d.hinweis ? `<div class="klein" style="color:var(--rot)">${esc(d.hinweis)}</div>` : ""}
+          ${d.adobe ? adobeZeile(d.adobe, zeit) : ""}</td>
         <td class="klein">${zeit(d.geaendert)}</td>
-        <td style="white-space:nowrap"><button class="klein ghost" data-dsoff="0">Dokument öffnen</button>${d.pdf_datei ? `<button class="klein ghost" data-dsoff="1">PDF öffnen</button>` : ""}</td></tr>`).join("")
+        <td style="white-space:nowrap"><button class="klein ghost" data-dsoff="0">Dokument öffnen</button>${d.pdf_datei ? `<button class="klein ghost" data-dsoff="1">PDF öffnen</button>` : ""}
+          ${d.adobe && !d.adobe.abgeschlossen ? `<br><button class="klein ghost" data-dsad="erinnern" title="Adobe Sign erinnert alle, die gerade unterschreiben müssen">🔔 Erinnern</button><button class="klein ghost" data-dsad="abbrechen">Abbrechen</button>` : ""}</td></tr>`).join("")
       || `<tr><td colspan="7" class="muted">Keine Dokumente im Auditordner.</td></tr>`}</tbody></table></div>`;
   const auswahl = () => $$("tr[data-ds]", t).filter(tr => $("[data-dsw]", tr).checked).map(tr => tr.dataset.ds);
   const merken = async () => { $("#ds-n-ausw", t).textContent = auswahl().length; await tryApi("PUT", `/api/audits/${aid}/unterschriften/auswahl`, { auswahl: auswahl() }); };
@@ -1501,6 +1504,116 @@ async function tabUnterschriften(t) {
     } catch (e) { toast(e.message, true, 9000); }
     if (S.audit && S.audit.id === aid && S.tab === "unterschriften") tabUnterschriften($("#tab"));
   };
+  adobeBereich(t, D, aid, auswahl, zeigeFortschritt);
+}
+
+function adobeZeile(x, zeit) {
+  const pers = (x.personen || []).map(p => `${esc(p.email)}: ${esc(ADOBE_PERSON[p.status] || (p.status || "").toLowerCase().replace(/_/g, " "))}`).join(" · ");
+  return `<div class="klein" style="margin-top:3px"><span class="badge ${x.unterschrieben ? "ok" : x.abgeschlossen ? "grau" : "info"}">Adobe Sign: ${esc(x.text || x.status)}</span>
+    <span class="muted">gesendet ${zeit(x.gesendet)}${x.geladen ? ` · unterschriebene PDF abgelegt ${zeit(x.geladen)}` : ""}${x.erinnert ? ` · erinnert ${zeit(x.erinnert)}` : ""}</span>
+    ${pers ? `<div class="muted">${pers}</div>` : ""}${x.fehler ? `<div style="color:var(--rot)">${esc(x.fehler)}</div>` : ""}</div>`;
+}
+const ADOBE_ABGEFRAGT = {};
+const ADOBE_PERSON = { WAITING_FOR_MY_SIGNATURE: "muss unterschreiben", WAITING_FOR_MY_APPROVAL: "muss genehmigen", COMPLETED: "unterschrieben",
+  NOT_YET_VISIBLE: "noch nicht an der Reihe", WAITING_FOR_OTHERS: "wartet auf andere", CANCELLED: "abgebrochen", EXPIRED: "abgelaufen" };
+
+async function adobeBereich(t, D, aid, auswahl, zeigeFortschritt) {
+  const box = $("#ds-adobe", t);
+  if (!box) return;
+  let A;
+  try { A = await api("GET", `/api/audits/${aid}/unterschriften/adobe`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const neuLaden = () => { if (S.audit && S.audit.id === aid && S.tab === "unterschriften") tabUnterschriften($("#tab")); };
+  if (!A.verbunden) {
+    box.innerHTML = `<details class="card klein"><summary><b>Adobe Acrobat Sign verbinden</b> <span class="muted">– Versand zur Unterschrift, Status, Erinnerungen und Ablage der unterschriebenen PDFs direkt aus der App</span></summary>
+      <p>Benötigt wird ein Acrobat-Sign-Konto <b>mit API-Zugang</b> (Acrobat Sign Solutions/Enterprise oder ein kostenloses Entwicklerkonto zum Testen).
+        Acrobat Pro allein enthält in der Regel keinen API-Zugang – die Verbindungsprüfung zeigt das sofort.</p>
+      <ol><li>In Acrobat Sign anmelden → <i>Konto</i> → <i>Acrobat Sign API</i> → <i>API-Informationen</i> → <i>Integrationsschlüssel</i>.</li>
+        <li>Neuen Schlüssel „Auditmanager“ mit den Berechtigungen <code>user_read</code>, <code>agreement_read</code>, <code>agreement_write</code>, <code>agreement_send</code> anlegen, kopieren.</li>
+        <li>Hier einfügen. Der Schlüssel bleibt nur auf diesem Mac (Datenordner, nur für dich lesbar).</li></ol>
+      <div class="row" style="gap:8px"><input type="password" id="ds-key" placeholder="Integrationsschlüssel" style="flex:1" autocomplete="off"><button id="ds-verbinden">Verbinden und prüfen</button></div></details>`;
+    $("#ds-verbinden", box).onclick = async () => {
+      const k = $("#ds-key", box).value.trim();
+      if (!k) return toast("Bitte den Integrationsschlüssel einfügen.", true);
+      const r = await tryApi("PUT", "/api/adobe-sign", { schluessel: k });
+      if (r && r.verbunden) { toast(`Adobe Acrobat Sign verbunden: ${r.konto}`); neuLaden(); }
+    };
+    return;
+  }
+  const empf = (A.empfaenger || []).map(e => ({ ...e }));
+  const zeichne = () => {
+    box.innerHTML = `<div class="card klein"><div class="row"><b>Adobe Acrobat Sign</b> <span class="muted">verbunden als ${esc(A.name || "")} ${esc(A.konto)}</span><span class="spacer"></span>
+        <button class="ghost klein" id="ds-status">↻ Status abrufen</button><button class="ghost klein" id="ds-trennen">Verbindung trennen</button></div>
+      <table style="margin-top:6px"><thead><tr><th>Reihenfolge</th><th>Name</th><th>E-Mail</th><th>Rolle</th><th></th></tr></thead><tbody>
+        ${empf.map((e, i) => `<tr data-em="${i}"><td>${i + 1}</td><td><input data-ef="name" value="${esc(e.name || "")}"></td><td><input data-ef="email" type="email" value="${esc(e.email || "")}"></td>
+          <td><input data-ef="rolle" value="${esc(e.rolle || "")}"></td><td style="white-space:nowrap">${i ? `<button class="ghost klein" data-eauf="${i}" title="nach oben">↑</button>` : ""}<button class="ghost klein" data-eweg="${i}">✕</button></td></tr>`).join("")
+          || `<tr><td colspan="5" class="muted">Keine Empfänger.</td></tr>`}</tbody></table>
+      <div class="row" style="gap:8px;margin-top:6px"><button class="ghost klein" id="ds-eplus">+ Empfänger</button><button class="ghost klein" id="ds-evorschlag" title="Ansprechpartner und Auditteam aus den Stammdaten">Aus Stammdaten übernehmen</button>
+        <label class="row" style="gap:4px"><input type="checkbox" id="ds-nacheinander" ${A.nacheinander !== false ? "checked" : ""}> nacheinander unterschreiben (Reihenfolge wie oben)</label></div>
+      <label style="display:block;margin-top:6px">Nachricht an die Empfänger (optional)<textarea id="ds-nachricht" rows="2">${esc(A.nachricht || "")}</textarea></label>
+      <div class="row" style="margin-top:6px"><button id="ds-senden">✍ Ausgewählte zur Unterschrift senden</button>
+        <span class="muted" style="margin-left:8px">Fehlende PDFs werden vorher erzeugt. Unterschriebene PDFs legt die App automatisch in „${esc(D.ordner)}“ ab (Abfrage alle 10 Minuten und beim Öffnen dieses Reiters).</span></div></div>`;
+    $$("[data-em]", box).forEach(tr => $$("[data-ef]", tr).forEach(inp => inp.oninput = () => { empf[+tr.dataset.em][inp.dataset.ef] = inp.value; }));
+    $$("[data-eweg]", box).forEach(b => b.onclick = () => { empf.splice(+b.dataset.eweg, 1); zeichne(); });
+    $$("[data-eauf]", box).forEach(b => b.onclick = () => { const i = +b.dataset.eauf; [empf[i - 1], empf[i]] = [empf[i], empf[i - 1]]; zeichne(); });
+    $("#ds-eplus", box).onclick = () => { empf.push({ name: "", email: "", rolle: "" }); zeichne(); };
+    $("#ds-evorschlag", box).onclick = () => { empf.splice(0, empf.length, ...(A.vorschlag || []).map(e => ({ ...e }))); zeichne(); };
+    $("#ds-trennen", box).onclick = async () => { if (await tryApi("PUT", "/api/adobe-sign", { trennen: true })) { toast("Verbindung zu Adobe Sign getrennt."); neuLaden(); } };
+    $("#ds-status", box).onclick = () => aktualisieren(true);
+    $("#ds-senden", box).onclick = senden;
+  };
+  const aktualisieren = async (laut) => {
+    if (jobLaeuft(`dsa-${aid}`)) return;
+    try {
+      const r = await apiJob("POST", `/api/audits/${aid}/unterschriften/aktualisieren`, {}, "Adobe Sign: Status abrufen", `dsa-${aid}`);
+      if (r.geladen.length) toast(`Unterschrieben und abgelegt: ${r.geladen.map(x => x.pdf).join(", ")}`, false, 9000);
+      else if (laut) toast(`Status abgerufen (${r.aktualisiert} Vorgang/Vorgänge)${r.fehler.length ? ` – ${r.fehler.length} Fehler` : ""}.`, !!r.fehler.length);
+      if (r.aktualisiert || laut) neuLaden();
+    } catch (e) { if (laut) toast(e.message, true, 8000); }
+  };
+  const senden = async () => {
+    const aw = auswahl();
+    if (!aw.length) return toast("Bitte zuerst Dokumente auswählen.", true);
+    const liste = empf.filter(e => (e.email || "").trim());
+    if (!liste.length) return toast("Bitte mindestens einen Empfänger mit E-Mail-Adresse eintragen.", true);
+    const nacheinander = $("#ds-nacheinander", box).checked, nachricht = $("#ds-nachricht", box).value;
+    const laufend = D.dokumente.filter(d => aw.includes(d.datei) && d.adobe && !d.adobe.abgeschlossen).map(d => d.bezeichnung);
+    const dlg = $("#modal"), form = $("#modal-form");
+    form.innerHTML = `<h2 style="margin-top:0">Zur Unterschrift an Adobe Acrobat Sign senden?</h2>
+      <p>${aw.length} Dokument(e) werden als PDF zu Adobe hochgeladen und an folgende Empfänger zur Unterschrift geschickt${nacheinander ? " (nacheinander)" : " (gleichzeitig)"}:</p>
+      <ul>${liste.map(e => `<li>${esc(e.name || "")} &lt;${esc(e.email)}&gt;${e.rolle ? ` – ${esc(e.rolle)}` : ""}</li>`).join("")}</ul>
+      <p class="klein muted">Dokumente: ${esc(aw.map(kurzName).join(", "))}</p>
+      ${laufend.length ? `<p class="hinweis warn klein">Bereits laufend und werden übersprungen: ${esc(laufend.join(", "))}</p>` : ""}
+      <div class="row" style="gap:8px"><span class="spacer"></span><button value="nein" class="ghost">Abbrechen</button><button value="ja">Senden</button></div>`;
+    dlg.returnValue = "";
+    dlg.onclose = async () => {
+      if (dlg.returnValue !== "ja") return;
+      const lauf = apiJob("POST", `/api/audits/${aid}/unterschriften/senden`, { auswahl: aw, empfaenger: liste, nachricht, nacheinander },
+        "Adobe Sign: zur Unterschrift senden", `dsig-${aid}`);
+      setTimeout(zeigeFortschritt, 300);
+      try {
+        const r = await lauf;
+        toast(`Adobe Sign: ${r.gesendet.length} gesendet${r.uebersprungen.length ? `, ${r.uebersprungen.length} übersprungen` : ""}${r.fehler.length ? `, ${r.fehler.length} Fehler: ${r.fehler.map(f => `${kurzName(f.datei)} (${f.fehler})`).join("; ")}` : ""}.`, !!r.fehler.length, 12000);
+      } catch (e) { toast(e.message, true, 9000); }
+      neuLaden();
+    };
+    dlg.showModal();
+  };
+  zeichne();
+  $$("[data-dsad]", t).forEach(b => b.onclick = async () => {
+    const datei = b.closest("tr").dataset.ds;
+    if (b.dataset.dsad === "erinnern") {
+      const r = await tryApi("POST", `/api/audits/${aid}/unterschriften/erinnern`, { datei });
+      if (r) { toast(`Erinnerung an ${r.erinnert} Person(en) gesendet.`); neuLaden(); }
+    } else {
+      const grund = prompt("Vorgang bei Adobe Sign abbrechen? Die Empfänger werden benachrichtigt. Grund (optional):", "");
+      if (grund === null) return;
+      if (await tryApi("POST", `/api/audits/${aid}/unterschriften/abbrechen`, { datei, grund })) { toast("Vorgang abgebrochen."); neuLaden(); }
+    }
+  });
+  if (D.dokumente.some(d => d.adobe && (!d.adobe.abgeschlossen || (d.adobe.unterschrieben && !d.adobe.geladen))) && Date.now() - (ADOBE_ABGEFRAGT[aid] || 0) > 60000) {
+    ADOBE_ABGEFRAGT[aid] = Date.now();
+    aktualisieren(false);
+  }
 }
 
 async function workflowStarten(aid, modus, knopf, box) {

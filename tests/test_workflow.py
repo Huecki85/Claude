@@ -2628,6 +2628,115 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         names = list(wd.formfields)
         self.assertIn("Standort_3", names)
         self.assertNotIn("Standort_4", names)
+        vals = {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in names}).items()}
+        self.assertEqual(vals["Standort_2"], "Muster GmbH, Elbweg 5, 20457 Hamburg")
+        self.assertEqual(vals["TextDate1_3"], sd["Von"])
+        # Zeile in Word geleert (bzw. neu eingefügt) und Liste geändert: leere Felder werden gefüllt, kein Prüfpunkt
+        wordsync.write_values(wd, {}, {"Standort_2": "", "StandortPersonen_2": "", "TextDate1_2": ""})
+        wd.save()
+        st = standorte.liste(audits.get_audit(aid)["stammdaten"])
+        st[1]["personen"] = "40"
+        audits.update_stammdaten(aid, {"Standorte": st})
+        audits.sync_all(aid)
+        self.assertEqual([x["field"] for x in audits.list_pending(aid) if "_2" in x["field"]], [])
+        wd = wordsync.WordDoc(docpath(aid, "Standorte.docx"))
+        vals = {k: v["wert"] for k, v in wordsync.read_values(wd, {}, {n: n for n in wd.formfields}).items()}
+        self.assertEqual((vals["Standort_2"], vals["StandortPersonen_2"]), ("Muster GmbH, Elbweg 5, 20457 Hamburg", "40"))
+
+
+    def test_68_adobe_sign_versand_status_ablage(self):
+        import json as _j, os, stat
+        from unittest import mock
+        from app import adobe_sign, pdfexport, unterschriften as us
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F211 - Notes 1a.docx"))
+        audits.create_audit_folder(aid)
+        folder = Path(audits.get_audit(aid)["folder"])
+        anfragen, zustand = [], {"status": "OUT_FOR_SIGNATURE"}
+        signiert = b"%PDF-1.7 SIGNIERT /ByteRange [0 1 2 3]"
+
+        def http(methode, url, schluessel, daten=None, typ="", roh=False):
+            anfragen.append((methode, url, daten, typ))
+            if schluessel != "geheim-123":
+                raise adobe_sign.Fehler("abgelehnt", 401)
+            if url == adobe_sign.START_URL:
+                return {"apiAccessPoint": "https://api.eu1.adobesign.com/", "webAccessPoint": "https://secure.eu1.adobesign.com/"}
+            pfad = url.split("/api/rest/v6", 1)[1]
+            if pfad == "/users/me":
+                return {"email": "pruefer@example.org", "firstName": "Test", "lastName": "Prüfer"}
+            if pfad == "/transientDocuments":
+                return {"transientDocumentId": "T1"}
+            if pfad == "/agreements" and methode == "POST":
+                return {"id": "AG1"}
+            if pfad == "/agreements/AG1":
+                return {"status": zustand["status"]}
+            if pfad == "/agreements/AG1/members":
+                st = "COMPLETED" if zustand["status"] == "SIGNED" else "WAITING_FOR_MY_SIGNATURE"
+                return {"participantSets": [{"status": st, "order": 1, "memberInfos": [{"id": "P1", "email": "kunde@example.org"}]}]}
+            if pfad == "/agreements/AG1/reminders":
+                return {"id": "R1"}
+            if pfad == "/agreements/AG1/combinedDocument":
+                return signiert
+            if pfad == "/agreements/AG1/auditTrail":
+                return b"%PDF-1.4 Protokoll"
+            if pfad == "/agreements/AG1/state":
+                return {}
+            raise AssertionError(pfad)
+
+        def konv(src, name, fmt, ext):
+            tmp = Path(tempfile.mkdtemp()) / name
+            tmp.write_bytes(b"%PDF-1.4 neu")
+            return tmp, "Test"
+        with mock.patch.object(adobe_sign, "_http", http), mock.patch.object(pdfexport, "_konvertieren", konv):
+            self.assertFalse(adobe_sign.info()["verbunden"])
+            with self.assertRaises(audits.Fehler):
+                adobe_sign.verbinden("falsch")
+            self.assertFalse(adobe_sign.info()["verbunden"])      # ungültiger Schlüssel wird nicht gespeichert
+            i = adobe_sign.verbinden("geheim-123")
+            self.assertEqual((i["verbunden"], i["konto"]), (True, "pruefer@example.org"))
+            self.assertNotIn("geheim-123", _j.dumps(i) + _j.dumps(us.adobe_info(aid)))
+            kd = config.data_dir() / "adobe_sign_key"
+            self.assertEqual(stat.S_IMODE(os.stat(kd).st_mode), 0o600)
+            docs = {Path(d["datei"]).name: d for d in us.status(aid)["dokumente"]}
+            stamm = docs["A00F200 - Stammdatenblatt.docx"]["datei"]
+            with self.assertRaises(audits.Fehler):
+                us.senden(aid, [stamm], [{"name": "X", "email": "kein-mail"}])
+            r = us.senden(aid, [stamm], [{"name": "Kunde", "email": "kunde@example.org"}, {"name": "", "email": ""}], "Bitte unterschreiben")
+            self.assertEqual(len(r["gesendet"]), 1)
+            self.assertEqual(len(r["erzeugt"]), 1)               # fehlende PDF wurde vorher erzeugt
+            body = _j.loads([a for a in anfragen if a[1].endswith("/agreements") and a[0] == "POST"][0][2])
+            self.assertEqual(body["participantSetsInfo"], [{"memberInfos": [{"email": "kunde@example.org"}], "order": 1, "role": "SIGNER"}])
+            self.assertEqual((body["state"], body["message"]), ("IN_PROCESS", "Bitte unterschreiben"))
+            up = [a for a in anfragen if a[1].endswith("/transientDocuments")][0]
+            self.assertIn(b'name="File"', up[2])
+            self.assertTrue(up[1].startswith("https://api.eu1.adobesign.com/api/rest/v6"))
+            # erneut senden: läuft bereits -> übersprungen
+            self.assertEqual(len(us.senden(aid, [stamm], [{"email": "kunde@example.org"}])["uebersprungen"]), 1)
+            # Erinnern an die Wartenden
+            self.assertEqual(us.erinnern(aid, stamm), {"erinnert": 1})
+            # Status: noch offen -> nichts geladen
+            self.assertEqual(us.aktualisieren(aid)["geladen"], [])
+            pdf = folder / us.ORDNER / "A00F200 - Stammdatenblatt.pdf"
+            vorher = pdf.read_bytes()
+            # unterschrieben -> signierte PDF ersetzt die gesendete (vorher gesichert), Prüfprotokoll abgelegt
+            zustand["status"] = "SIGNED"
+            self.assertEqual(us.offene_audits(), [aid])
+            r = us.aktualisieren(aid)
+            self.assertEqual([x["pdf"] for x in r["geladen"]], ["A00F200 - Stammdatenblatt.pdf"])
+            self.assertEqual(pdf.read_bytes(), signiert)
+            sich = list((folder / audits.MANAGED_DIR / "sicherungen").rglob("*Stammdatenblatt*.pdf"))
+            self.assertTrue(any(x.read_bytes() == vorher for x in sich))
+            self.assertTrue((folder / us.ORDNER / us.PROTOKOLL_ORDNER / "A00F200 - Stammdatenblatt - Prüfprotokoll.pdf").is_file())
+            z = {Path(d["datei"]).name: d for d in us.status(aid)["dokumente"]}["A00F200 - Stammdatenblatt.docx"]
+            self.assertEqual((z["status_text"], z["signatur"], z["adobe"]["unterschrieben"]), ("Unterschrieben (Adobe Sign)", True, True))
+            self.assertEqual(us.offene_audits(), [])
+            self.assertEqual(us.aktualisieren(aid)["aktualisiert"], 0)  # abgeschlossen: keine weiteren Abfragen
+            with self.assertRaises(audits.Fehler):
+                us.abbrechen(aid, stamm)
+            # Empfänger aus den Stammdaten
+            e = us.empfaenger({"Auditbeauftragter": "Frau A", "EMail": "a@example.org", "Auditleiter": "Herr L", "EMailAuditleiter": "l@example.org"})
+            self.assertEqual([x["email"] for x in e], ["a@example.org", "l@example.org"])
+            adobe_sign.trennen()
+            self.assertFalse(adobe_sign.info()["verbunden"])
 
 
     def test_65_feststellungen_validieren_und_zusammenfuehren(self):

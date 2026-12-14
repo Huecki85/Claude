@@ -155,7 +155,7 @@ def status(audit_id: str) -> dict:
         z = {**d, "bezeichnung": bezeichnung(d["datei"]), "name": Path(d["datei"]).name,
              "format": Path(d["datei"]).suffix.lstrip(".").upper(), "ausgewaehlt": d["datei"] in auswahl,
              "status": "grau", "status_text": "PDF noch nicht vorhanden", "pdf_datei": "", "pdf_geaendert": "",
-             "geaendert": "", "signatur": False, "hinweis": ""}
+             "geaendert": "", "signatur": False, "hinweis": "", "adobe": None}
         try:
             mt = src.stat().st_mtime
             z["geaendert"] = _zeit(mt)
@@ -169,6 +169,13 @@ def status(audit_id: str) -> dict:
                     z.update(status="orange", status_text="Original nach der PDF-Erstellung geändert")
                 else:
                     z.update(status="gruen", status_text="PDF vorhanden")
+            ad = (protokoll.get(d["datei"]) or {}).get("adobe")
+            if ad and ad.get("id"):
+                z["adobe"] = {k: ad.get(k) for k in ("status", "text", "abgeschlossen", "unterschrieben", "gesendet",
+                                                     "aktualisiert", "geladen", "pdf_signiert", "personen", "fehler",
+                                                     "erinnert", "pruefprotokoll", "empfaenger")}
+                if pdf is not None and ad.get("geladen") and ad.get("pdf_signiert") == pdf.name and z["status"] == "gruen":
+                    z.update(status="gruen", status_text="Unterschrieben (Adobe Sign)")
             fehler = (protokoll.get(d["datei"]) or {}).get("fehler")
             if fehler and pdf is None:
                 z.update(status="rot", status_text="Fehler bei der PDF-Erstellung", hinweis=fehler)
@@ -179,7 +186,7 @@ def status(audit_id: str) -> dict:
     return {"ordner": ORDNER, "ordner_vorhanden": (folder / ORDNER).is_dir(), "dokumente": zeilen,
             "uebersicht": {"gesamt": len(zeilen), "ausgewaehlt": sum(1 for z in zeilen if z["ausgewaehlt"]),
                            "vorhanden": vorhanden, "fehlend": len(zeilen) - vorhanden},
-            "dienst": dienst_info()}
+            "dienst": _sign().info()}
 
 
 def _eintrag(audit_id: str, datei: str) -> dict:
@@ -341,13 +348,233 @@ def dienst_info() -> dict:
 
 
 def empfaenger(sd: dict) -> list[dict]:
-    """Empfänger aus den Auditstammdaten (für den späteren Versand): Auditbeauftragter der Organisation, Auditteam."""
+    """Empfänger aus den Auditstammdaten: Ansprechpartner der Organisation, Auditteamleiter, Auditteam."""
     out = []
     if str(sd.get("Auditbeauftragter") or "").strip():
-        out.append({"rolle": "Auditbeauftragter", "name": sd["Auditbeauftragter"].strip(), "email": str(sd.get("EMailAuditbeauftragter") or "").strip()})
-    for k in ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]:
-        if str(sd.get(k) or "").strip():
-            i = k[-1] if k[-1].isdigit() else ""
-            out.append({"rolle": "Auditleiter" if k == "Auditleiter" else "Auditor", "name": sd[k].strip(),
-                        "email": str(sd.get(f"EMailAuditor{i}") or "").strip() if i else ""})
+        out.append({"rolle": "Ansprechpartner der Organisation", "name": sd["Auditbeauftragter"].strip(),
+                    "email": str(sd.get("EMail") or "").strip()})
+    if str(sd.get("Auditleiter") or "").strip():
+        out.append({"rolle": "Auditteamleiter", "name": sd["Auditleiter"].strip(),
+                    "email": str(sd.get("EMailAuditleiter") or "").strip()})
+    for i in range(1, 7):
+        n = str(sd.get(f"Auditor{i}") or "").strip()
+        if n and n not in [x["name"] for x in out]:
+            out.append({"rolle": "Auditteam", "name": n, "email": str(sd.get(f"EMailAuditor{i}") or "").strip()})
     return out
+
+
+# ------------------------------------------------------------------ Adobe Acrobat Sign (Ben, 14.12.2026)
+
+_MAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PROTOKOLL_ORDNER = "Adobe Sign Prüfprotokolle"
+
+
+def _sign():
+    from . import adobe_sign
+    return adobe_sign
+
+
+def adobe_info(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    _, d = _laden(audit_id)
+    return {**_sign().info(), "empfaenger": d.get("empfaenger") or empfaenger(a["stammdaten"]),
+            "vorschlag": empfaenger(a["stammdaten"]), "nachricht": d.get("nachricht", ""),
+            "nacheinander": d.get("nacheinander", True)}
+
+
+def _offen(v: dict | None) -> bool:
+    return bool(v and v.get("id") and not v.get("abgeschlossen"))
+
+
+def senden(audit_id: str, auswahl: list, empf: list, nachricht: str = "", nacheinander: bool = True) -> dict:
+    """Ausgewählte Dokumente über Adobe Sign zur Unterschrift senden. Fehlt die PDF, wird sie zuerst erzeugt
+    (vorhandene PDFs bleiben unverändert). Dokumente mit laufender Unterschrift werden nicht erneut gesendet."""
+    sign = _sign()
+    if not sign.info()["verbunden"]:
+        raise Fehler("Adobe Sign ist nicht verbunden.", 409)
+    a, folder = _ordner(audit_id)
+    auswahl = [str(x) for x in auswahl or []]
+    if not auswahl:
+        raise Fehler("Keine Dokumente ausgewählt.")
+    empf = [{"name": str(e.get("name") or "").strip(), "email": str(e.get("email") or "").strip(),
+             "rolle": str(e.get("rolle") or "").strip()} for e in empf or [] if isinstance(e, dict)]
+    empf = [e for e in empf if e["email"]]
+    if not empf:
+        raise Fehler("Bitte mindestens einen Empfänger mit E-Mail-Adresse angeben.")
+    falsch = [e["email"] for e in empf if not _MAIL.match(e["email"])]
+    if falsch:
+        raise Fehler(f"Ungültige E-Mail-Adresse: {', '.join(falsch)}")
+    _, gespeichert = _laden(audit_id)
+    gespeichert.update(empfaenger=empf, nachricht=nachricht, nacheinander=bool(nacheinander))
+    _speichern(audit_id, gespeichert)
+    fehlend = [x for x in auswahl if vorhandene_pdf(folder, x, _eintrag(audit_id, x)["pdf"]) is None]
+    erg = {"gesendet": [], "uebersprungen": [], "fehler": [], "erzeugt": []}
+    if fehlend:
+        fortschritt.melden("PDFs werden erzeugt …", 0, len(auswahl))
+        e = erzeugen(audit_id, fehlend)
+        erg["erzeugt"] = e["erzeugt"] + e["kopiert"]
+        erg["fehler"] += e["fehler"]
+    _, gespeichert = _laden(audit_id)
+    protokoll = gespeichert.setdefault("protokoll", {})
+    dienst = sign.AdobeSign()
+    for n, datei in enumerate(auswahl, 1):
+        fortschritt.melden(f"An Adobe Sign {n} von {len(auswahl)}: {Path(datei).name}", n - 1, len(auswahl))
+        eintrag = protokoll.setdefault(datei, {})
+        if _offen(eintrag.get("adobe")):
+            erg["uebersprungen"].append({"datei": datei, "grund": "läuft bereits bei Adobe Sign"})
+            continue
+        try:
+            d = _eintrag(audit_id, datei)
+            pdf = vorhandene_pdf(folder, d["datei"], d["pdf"])
+            if pdf is None:
+                if any(f["datei"] == datei for f in erg["fehler"]):
+                    continue
+                raise Fehler("Keine PDF vorhanden.")
+            titel = f"{a['stammdaten'].get('Organisation') or a.get('name') or ''} – {bezeichnung(datei)}".strip(" –")
+            r = dienst.versenden(audit_id, pdf, empf, titel, nachricht, bool(nacheinander))
+            eintrag["adobe"] = {"id": r["id"], "status": "OUT_FOR_SIGNATURE", "text": "wartet auf Unterschrift",
+                                "abgeschlossen": False, "gesendet": db.now(), "aktualisiert": db.now(),
+                                "pdf": pdf.name, "sha256_gesendet": sha256(pdf),
+                                "empfaenger": [e["email"] for e in empf], "personen": []}
+            erg["gesendet"].append({"datei": datei, "pdf": pdf.name})
+        except Exception as e:
+            erg["fehler"].append({"datei": datei, "fehler": str(e)})
+        _speichern(audit_id, gespeichert)
+    fortschritt.melden("fertig", len(auswahl), len(auswahl))
+    with db.tx() as con:
+        db.log(con, audit_id, "Adobe Sign: zur Unterschrift gesendet",
+               f"{len(erg['gesendet'])} gesendet an {', '.join(e['email'] for e in empf)}; {len(erg['fehler'])} Fehler")
+    return erg
+
+
+def aktualisieren(audit_id: str, nur: str = "") -> dict:
+    """Status aller offenen Adobe-Sign-Vorgänge abfragen; vollständig unterschriebene PDFs (und das Prüfprotokoll)
+    werden in „unterschriebene Dokumente“ abgelegt – die bisherige, unsignierte PDF wird vorher gesichert."""
+    sign = _sign()
+    if not sign.info()["verbunden"]:
+        return {"aktualisiert": 0, "geladen": [], "fehler": []}
+    a, folder = _ordner(audit_id)
+    _, gespeichert = _laden(audit_id)
+    protokoll = gespeichert.get("protokoll") or {}
+    dienst = sign.AdobeSign()
+    erg = {"aktualisiert": 0, "geladen": [], "fehler": []}
+    offen = [(k, v["adobe"]) for k, v in protokoll.items() if (v.get("adobe") or {}).get("id")
+             and (not v["adobe"].get("abgeschlossen") or (v["adobe"].get("unterschrieben") and not v["adobe"].get("geladen")))
+             and (not nur or k == nur)]
+    for n, (datei, v) in enumerate(offen, 1):
+        fortschritt.melden(f"Adobe Sign {n} von {len(offen)}: {Path(datei).name}", n - 1, len(offen))
+        try:
+            st = dienst.status(audit_id, v["id"])
+            v.update(status=st["status"], text=st["text"], abgeschlossen=st["abgeschlossen"],
+                     unterschrieben=st["unterschrieben"], personen=st["personen"], aktualisiert=db.now(), fehler="")
+            erg["aktualisiert"] += 1
+            if st["unterschrieben"] and not v.get("geladen"):
+                ziel_ordner = folder / ORDNER
+                ziel_ordner.mkdir(exist_ok=True)
+                ziel = ziel_ordner / (v.get("pdf") or Path(datei).with_suffix(".pdf").name)
+                tmp = ziel_ordner / f".{uuid.uuid4().hex}.pdf.tmp"
+                try:
+                    dienst.herunterladen(audit_id, v["id"], tmp)
+                    if ziel.exists():
+                        if v.get("sha256_gesendet") and sha256(ziel) != v["sha256_gesendet"]:
+                            # die PDF wurde nach dem Versand geändert: nicht überschreiben, daneben ablegen
+                            ziel = ziel_ordner / f"{ziel.stem} - signiert.pdf"
+                            if ziel.exists():
+                                wordsync.backup_file(ziel, folder / audits.MANAGED_DIR / "sicherungen", ziel.relative_to(folder).as_posix())
+                        else:
+                            wordsync.backup_file(ziel, folder / audits.MANAGED_DIR / "sicherungen", ziel.relative_to(folder).as_posix())
+                    os.replace(tmp, ziel)
+                finally:
+                    if tmp.exists():
+                        tmp.unlink()
+                v.update(geladen=db.now(), pdf_signiert=ziel.name, sha256_signiert=sha256(ziel))
+                try:
+                    po = ziel_ordner / PROTOKOLL_ORDNER
+                    po.mkdir(exist_ok=True)
+                    pz = po / f"{Path(ziel).stem} - Prüfprotokoll.pdf"
+                    tmp2 = po / f".{uuid.uuid4().hex}.tmp"
+                    try:
+                        dienst.protokoll(audit_id, v["id"], tmp2)
+                        os.replace(tmp2, pz)
+                    finally:
+                        if tmp2.exists():
+                            tmp2.unlink()
+                    v["pruefprotokoll"] = f"{PROTOKOLL_ORDNER}/{pz.name}"
+                except Exception as e:
+                    v["fehler"] = f"Prüfprotokoll nicht geladen: {e}"
+                erg["geladen"].append({"datei": datei, "pdf": ziel.name})
+        except Exception as e:
+            v.update(fehler=str(e), aktualisiert=db.now())
+            erg["fehler"].append({"datei": datei, "fehler": str(e)})
+        _speichern(audit_id, gespeichert)
+    if erg["geladen"]:
+        with db.tx() as con:
+            db.log(con, audit_id, "Adobe Sign: unterschriebene PDFs geladen", ", ".join(x["pdf"] for x in erg["geladen"]))
+        try:
+            audits.scan_audit_folder(audit_id)
+        except Exception:
+            pass
+    fortschritt.melden("fertig", len(offen), len(offen))
+    return erg
+
+
+def _vorgang(audit_id: str, datei: str) -> tuple[dict, dict]:
+    _, gespeichert = _laden(audit_id)
+    v = ((gespeichert.get("protokoll") or {}).get(datei) or {}).get("adobe")
+    if not v or not v.get("id"):
+        raise Fehler("Für dieses Dokument läuft kein Adobe-Sign-Vorgang.", 404)
+    return gespeichert, v
+
+
+def erinnern(audit_id: str, datei: str) -> dict:
+    audits.get_audit(audit_id)
+    gespeichert, v = _vorgang(audit_id, datei)
+    r = _sign().AdobeSign().erinnern(audit_id, v["id"])
+    v["erinnert"] = db.now()
+    _speichern(audit_id, gespeichert)
+    return r
+
+
+def abbrechen(audit_id: str, datei: str, grund: str = "") -> dict:
+    audits.get_audit(audit_id)
+    gespeichert, v = _vorgang(audit_id, datei)
+    if v.get("abgeschlossen"):
+        raise Fehler("Der Vorgang ist bereits abgeschlossen.")
+    _sign().AdobeSign().abbrechen(audit_id, v["id"], grund)
+    v.update(status="CANCELLED", text="abgebrochen", abgeschlossen=True, unterschrieben=False, aktualisiert=db.now())
+    _speichern(audit_id, gespeichert)
+    with db.tx() as con:
+        db.log(con, audit_id, "Adobe Sign: Vorgang abgebrochen", Path(datei).name)
+    return {"ok": True}
+
+
+def offene_audits() -> list[str]:
+    """Audits mit laufenden Adobe-Sign-Vorgängen (für die Abfrage im Hintergrund)."""
+    out = []
+    for r in db.conn().execute("SELECT audit_id, data FROM items WHERE kind=?", (KIND,)).fetchall():
+        d = db.pj(r["data"], {})
+        if any(_offen((v or {}).get("adobe")) or ((v or {}).get("adobe") or {}).get("unterschrieben") and not v["adobe"].get("geladen")
+               for v in (d.get("protokoll") or {}).values()):
+            out.append(r["audit_id"])
+    return out
+
+
+def hintergrund_starten(intervall: int = 600) -> None:
+    """Alle 10 Minuten den Status laufender Vorgänge abfragen und Unterschriebenes ablegen."""
+    import threading
+    import time
+
+    def lauf():
+        time.sleep(20)
+        while True:
+            try:
+                if _sign().info()["verbunden"]:
+                    for aid in offene_audits():
+                        try:
+                            aktualisieren(aid)
+                        except Exception as e:
+                            print(f"Adobe Sign Hintergrund ({aid}): {e}")
+            except Exception as e:
+                print(f"Adobe Sign Hintergrund: {e}")
+            time.sleep(intervall)
+    threading.Thread(target=lauf, daemon=True, name="adobe-sign").start()

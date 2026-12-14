@@ -496,6 +496,42 @@ def post_unterschriften_oeffnen(h, body, q, aid):
     return unterschriften.oeffnen(aid, str(body.get("datei") or ""), bool(body.get("pdf")))
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/unterschriften/adobe")
+def get_unterschriften_adobe(h, body, q, aid):
+    """Verbindung (ohne Schlüssel) und Empfänger aus den Stammdaten."""
+    return unterschriften.adobe_info(aid)
+
+
+@route("PUT", r"/api/adobe-sign")
+def put_adobe_sign(h, body, q):
+    """Integrationsschlüssel prüfen und speichern bzw. Verbindung trennen. Der Schlüssel wird nie zurückgegeben."""
+    from . import adobe_sign
+    if body.get("trennen"):
+        return adobe_sign.trennen()
+    return adobe_sign.verbinden(str(body.get("schluessel") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/senden")
+def post_unterschriften_senden(h, body, q, aid):
+    return unterschriften.senden(aid, body.get("auswahl") or [], body.get("empfaenger") or [],
+                                 str(body.get("nachricht") or ""), bool(body.get("nacheinander", True)))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/aktualisieren")
+def post_unterschriften_aktualisieren(h, body, q, aid):
+    return unterschriften.aktualisieren(aid, str(body.get("datei") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/erinnern")
+def post_unterschriften_erinnern(h, body, q, aid):
+    return unterschriften.erinnern(aid, str(body.get("datei") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/abbrechen")
+def post_unterschriften_abbrechen(h, body, q, aid):
+    return unterschriften.abbrechen(aid, str(body.get("datei") or ""), str(body.get("grund") or ""))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/unterschriften/ordner-oeffnen")
 def post_unterschriften_ordner(h, body, q, aid):
     return unterschriften.ordner_oeffnen(aid)
@@ -1095,6 +1131,7 @@ def main():
     url = f"http://127.0.0.1:{args.port}/"
     print(f"Auditmanager läuft: {url}  (Datenordner: {config.data_dir()})")
     screenshots.beobachter_starten()
+    unterschriften.hintergrund_starten()
     if not args.kein_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
