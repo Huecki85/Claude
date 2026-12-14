@@ -169,7 +169,7 @@ def liste(archiv: bool = False) -> list[dict]:
         _, f = _formular(a["id"])
         dash = dashboard(a["id"], f, _dateien(a["id"]))
         out.append({"id": a["id"], "organisation": sd.get("Organisation") or f.get("firma") or "",
-                    "standards": _standards(sd), "updated_at": a["updated_at"],
+                    "standards": _standards(sd), "updated_at": a["updated_at"], "folder": a.get("folder") or "",
                     "vollstaendig": sum(1 for x in dash if x["ok"] or x["entfaellt"]), "pflicht": len(dash)})
     return out
 
@@ -257,7 +257,8 @@ def uebersicht(audit_id: str) -> dict:
             "felder": [{"key": k, "label": l, "typ": t, "abschnitt": s} for k, l, t, s in FELDER],
             "werte": werte(a), "vorbelegung": vorbelegung(a), "dateien": dateien,
             "dashboard": dashboard(audit_id, f, dateien), "kategorien": KATEGORIEN,
-            "vorlage": str(vorlage_pfad() or ""), "ausgabe": f.get("ausgabe") or {}}
+            "vorlage": str(vorlage_pfad() or ""), "ausgabe": f.get("ausgabe") or {},
+            "begruendung_eingabe": f.get("begruendung_eingabe") or ""}
 
 
 def werte_speichern(audit_id: str, neu: dict) -> dict:
@@ -275,6 +276,72 @@ def werte_speichern(audit_id: str, neu: dict) -> dict:
                 con.execute("UPDATE audits SET stammdaten=? WHERE id=?", (db.j(sd), audit_id))
         _formular_speichern(audit_id, {**f, "werte": w})
     return uebersicht(audit_id)
+
+
+# ------------------------------------------------------------------ KI-Feld „Begründung des Antrages“ (Ben, 14.12.2026)
+
+BEGRUENDUNG_STANDARD = (
+    "Formuliere aus der Eingabe des Auditors die Begründung des Antrages auf Transfer des Zertifikates für die "
+    "Checkliste zum Zertifikatstransfer: neutral, sachlich, fachgerecht und normkonform (ISO/IEC 17021-1, IAF MD 2), "
+    "in der dritten Person, 1–4 Sätze. Nur Gründe, die in der Eingabe stehen; keine Wertung der bisherigen "
+    "Zertifizierungsstelle, keine Namen von Personen. Nichts erfinden.")
+
+
+def begruendung_formulieren(audit_id: str, text: str) -> dict:
+    """Eingabe des Auditors → neutraler, fachgerechter Text (Einsatzfall transfer_begruendung). Die Eingabe bleibt
+    gespeichert („Eingabe wiederherstellen“)."""
+    from . import ki
+    a = _transfer(audit_id)
+    text = str(text or "").strip()
+    if not text:
+        raise Fehler("Bitte zuerst Text zur Begründung eingeben.")
+    w = werte(a)
+    kontext = {"Organisation": w.get("firma"), "Standards": w.get("standards") or w.get("regelwerk"),
+               "Bisherige Zertifizierungsstelle": w.get("ausgestellt_von")}
+    ktext = "\n".join(f"{k}: {v}" for k, v in kontext.items() if str(v or "").strip())
+    anweisung = ki.prompt("transfer_begruendung") or BEGRUENDUNG_STANDARD
+    prompt = (f"{anweisung}\n\n" + (f"KONTEXT:\n{ktext}\n\n" if ktext else "") + f"EINGABE DES AUDITORS:\n{text}\n\n"
+              'Gib nur den fertigen Text zurück. JSON-Format: {"text": "..."}')
+    try:
+        r = ki.frage(ki.system(), prompt, "transfer_begruendung", ki.SCHEMA_TEXT)
+    except ki.KiFehler as e:
+        raise Fehler(str(e), 502)
+    out = str((r or {}).get("text") or "").strip()
+    if not out:
+        raise Fehler("Die KI hat keinen Text geliefert.", 502)
+    with audits.audit_lock(audit_id):
+        _, f = _formular(audit_id)
+        _formular_speichern(audit_id, {**f, "begruendung_eingabe": text})
+    return {**werte_speichern(audit_id, {"begruendung": out}), "text": out, "eingabe": text}
+
+
+# ------------------------------------------------------------------ Vorschau zum Bearbeiten im Dokument
+
+MARKE = "\u27e6{}\u27e7"                       # ⟦schlüssel⟧ an der Stelle eines Textwerts
+_MARKE_RE = re.compile("\u27e6([a-z0-9_]+)\u27e7")
+
+
+def vorschau(audit_id: str) -> dict:
+    """A00F500 wie bei „PDF erzeugen“ ausfüllen, aber an jeder Stelle eines Werts eine Marke setzen; die
+    Oberfläche macht daraus Eingabefelder (Arbeiten direkt in der Dokumentvorschau wie beim normalen Audit)."""
+    from . import vorschau as vs
+    from html import escape
+    a = _transfer(audit_id)
+    vorlage = vorlage_pfad()
+    if not vorlage:
+        raise Fehler(f"Die Vorlage {VORLAGE} wurde im Vorlagenordner nicht gefunden – bitte im Transferaudit ablegen.", 409)
+    w = werte(a)
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        ziel = td / "vorschau.docx"
+        ausfuellen(_als_docx(vorlage, td), ziel, w, markieren=True)
+        html = vs.html(ziel)
+    vs._cache.clear()   # temporäre Datei – nichts aufheben
+
+    def ersetzen(m):
+        k = m.group(1)
+        return f'<span class="ff tr-ff" data-trf="{escape(k)}"></span>' if k in TYP else m.group(0)
+    return {"html": _MARKE_RE.sub(ersetzen, html), "werte": w}
 
 
 # ------------------------------------------------------------------ Dateien
@@ -469,6 +536,16 @@ def _ankreuzen(sdt, an: bool) -> None:
             t.text = ""
 
 
+def _kennung(sdt, tag: str) -> None:
+    """Nur für die Vorschau: Kontrollkästchen mit dem Schlüssel des Felds kennzeichnen."""
+    pr = sdt.find(W + "sdtPr")
+    t = pr.find(W + "tag")
+    if t is None:
+        t = pr.makeelement(W + "tag", {})
+        pr.append(t)
+    t.set(W + "val", tag)
+
+
 def _jn(tr, wert: str, versatz: int = 0) -> None:
     h = _haken(tr)[versatz:versatz + 2]
     if len(h) == 2 and wert in ("ja", "nein"):
@@ -563,8 +640,10 @@ def _de(v: str) -> str:
         return str(v or "")
 
 
-def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
-    """Kopie der Vorlage füllen; gibt Hinweise zu nicht gefundenen Stellen zurück."""
+def ausfuellen(src: Path, ziel: Path, w: dict, markieren: bool = False) -> list[str]:
+    """Kopie der Vorlage füllen; gibt Hinweise zu nicht gefundenen Stellen zurück.
+    markieren: für die Vorschau statt der Textwerte Marken ⟦schlüssel⟧ setzen und die Kontrollkästchen mit
+    „TR:schlüssel[=ja|nein]“ kennzeichnen."""
     from docx import Document
     doc = Document(str(src))
     body = doc.element.body
@@ -577,8 +656,26 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
         return t
 
     def wert(k):
+        if markieren and TYP.get(k) in (T, A, D):
+            return MARKE.format(k)
+        return echt(k)
+
+    def echt(k):
         v = w.get(k)
         return _de(v) if TYP.get(k) == D else ("" if v is None or v is False else str(v))
+
+    def jn(tr, k, versatz=0):
+        _jn(tr, echt(k), versatz)
+        if markieren:
+            h = _haken(tr)[versatz:versatz + 2]
+            if len(h) == 2:
+                _kennung(h[0], f"TR:{k}=ja")
+                _kennung(h[1], f"TR:{k}=nein")
+
+    def haken(sdt, k):
+        _ankreuzen(sdt, bool(w.get(k)))
+        if markieren:
+            _kennung(sdt, f"TR:{k}")
 
     t = tab(r"^\s*Firmenname")
     if t is not None:
@@ -627,7 +724,7 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
             if tk and len(z) > 1:
                 _zelle_setzen(z[1], wert(tk))
             if jk:
-                _jn(tr, wert(jk))
+                jn(tr, jk)
         tr = _zeile(t, r"^Ist ein gültiges dokumentiertes")
         if tr is not None and (wert("qm_dok") or wert("qm_rev")):
             for p in _zellen(tr)[1].findall(W + "p"):
@@ -640,8 +737,8 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
             h = _haken(tr)
             for i, k in enumerate(("rz", "ue1", "ue2")):
                 if i < len(h) - 2:
-                    _ankreuzen(h[i], bool(w.get(k)))
-            _jn(tr, wert("berichte"), versatz=len(h) - 2)
+                    haken(h[i], k)
+            jn(tr, "berichte", versatz=len(h) - 2)
             berichte = [p for p in _zellen(tr)[1].findall(W + "p") if re.match(r"\s*Bericht", _txt(p))]
             for p, k in zip(berichte, ("rz", "ue1", "ue2")):
                 if wert(f"{k}_bericht") or wert(f"{k}_datum"):
@@ -651,7 +748,7 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
         for m, k in ((r"^Transfer empfohlen", "empfohlen"), (r"^Erteilung des Zertifikats", "erteilung")):
             tr = _zeile(t, m)
             if tr is not None:
-                _jn(tr, wert(k))
+                jn(tr, k)
     t = tab(r"^\s*Falls der Transfer nicht empfohlen")
     if t is not None:
         _zelle_setzen(_zellen(t.findall(W + "tr")[0])[1], wert("nicht_empfohlen_grund"))
@@ -662,7 +759,7 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
                              (None, None, "nvo_sonstiges_text", "vo_begruendung", None)):
             h = _haken(tr)
             if h:
-                _ankreuzen(h[0], bool(w.get(k)))
+                haken(h[0], k)
             if tk and wert(tk):
                 z = _zellen(tr)
                 p = z[-1].findall(W + "p")[0]
@@ -675,14 +772,14 @@ def ausfuellen(src: Path, ziel: Path, w: dict) -> list[str]:
             if len(z) >= 3:
                 _zelle_setzen(z[0], wert(od), "letzter")
                 _zelle_setzen(z[2], wert(nk), "letzter")
-                if wert(nk):
+                if echt(nk):
                     _unten(z[2])
     t = tab(r"Transfer akzeptiert")
     if t is not None:
         for m, k in ((r"^Transfer akzeptiert", "akzeptiert"), (r"^Erteilung des Zertifikats", "erteilung2")):
             tr = _zeile(t, m)
             if tr is not None:
-                _jn(tr, wert(k))
+                jn(tr, k)
     t = tab(r"^\s*Falls der Transfer nicht akzeptiert")
     if t is not None:
         _zelle_setzen(_zellen(t.findall(W + "tr")[0])[1], wert("nicht_akzeptiert_grund"))

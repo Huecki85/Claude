@@ -267,12 +267,107 @@ def set_archived(audit_id: str, archived: bool) -> dict:
 
 
 def delete_draft(audit_id: str) -> None:
-    a = get_audit(audit_id)
-    if a["phase"] == "angelegt":
-        raise Fehler("Angelegte Audits können nicht gelöscht werden – bitte archivieren. "
-                     "Der Auditordner bleibt immer erhalten.", 409)
-    with db.tx() as con:
-        con.execute("DELETE FROM audits WHERE id=?", (audit_id,))
+    """Früher nur Entwürfe; seit 14.12.2026 (Ben) löscht ✕ in der Übersicht jedes Audit samt seinem Ordner."""
+    loeschen(audit_id)
+
+
+PAPIERKORB = "papierkorb"
+DATEN_JE_AUDIT = ("eigene", "abrechnung", "bnetza")   # Datenordner/<art>/<audit_id>
+
+
+def _frei(ziel_dir: Path, name: str) -> Path:
+    ziel, i = ziel_dir / name, 2
+    while ziel.exists():
+        ziel = ziel_dir / f"{name} ({i})"
+        i += 1
+    return ziel
+
+
+def in_papierkorb(p: Path) -> str:
+    """Ordner wiederherstellbar entfernen: auf dem Mac in den Papierkorb (Finder, mit „Zurücklegen“),
+    sonst bzw. wenn das nicht geht in den Papierkorb des Datenordners. Gibt den Ort zurück."""
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["osascript", "-e",
+                                f'tell application "Finder" to delete (POSIX file {json.dumps(str(p))} as alias)'],
+                               capture_output=True, timeout=60)
+            if r.returncode == 0 and not p.exists():
+                return "Papierkorb"
+        except Exception:
+            pass
+        try:
+            ziel = _frei(Path.home() / ".Trash", p.name)
+            shutil.move(str(p), str(ziel))
+            return "Papierkorb"
+        except Exception:
+            pass
+    ziel_dir = config.data_dir() / PAPIERKORB
+    ziel_dir.mkdir(parents=True, exist_ok=True)
+    ziel = _frei(ziel_dir, p.name)
+    shutil.move(str(p), str(ziel))
+    return str(ziel)
+
+
+def _eigener_ordner(folder: Path, audit_id: str) -> bool:
+    """Nur einen Ordner entfernen, den die App für genau dieses Audit angelegt hat (Kennung im .auditmanager-Ordner)."""
+    marke = folder / MANAGED_DIR / "audit-id"
+    try:
+        return (folder.is_dir() and len(folder.resolve().parts) >= 4 and marke.is_file()
+                and marke.read_text(encoding="utf-8").strip() == audit_id)
+    except OSError:
+        return False
+
+
+def loeschen(audit_id: str) -> dict:
+    """Audit (bzw. Transferaudit) aus der Liste löschen und den dafür angelegten Ordner entfernen (Ben, 14.12.2026).
+    Nach Rückfrage in der Oberfläche. Der Ordner geht wiederherstellbar in den Papierkorb, die App-Daten des Audits
+    (eigene Ablagen im Datenordner) in den Papierkorb des Datenordners; ein fremder Ordner bleibt unberührt."""
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        sd = a["stammdaten"]
+        name = sd.get("Organisation") or "ohne Organisation"
+        folder = audit_folder(a)
+        ordner, behalten = "", ""
+        if folder and folder.exists():
+            if _eigener_ordner(folder, audit_id):
+                offen = [x.name[2:] for x in folder.rglob("~$*") if x.is_file()]
+                if offen:
+                    raise Fehler(f"{offen[0]} ist noch in Word geöffnet – bitte schließen und erneut löschen.", 409)
+                try:
+                    write_snapshot(audit_id)   # Stand der App-Daten liegt danach im Ordner (.auditmanager/audit.json)
+                except Exception:
+                    pass
+                eltern = folder.parent
+                ordner = in_papierkorb(folder)
+                try:
+                    root = config.expand(cfg()["audit_ablage"]).resolve()
+                    if eltern.resolve() != root and eltern.is_dir() and not any(eltern.iterdir()):
+                        eltern.rmdir()   # leerer Organisationsordner
+                except Exception:
+                    pass
+            else:
+                behalten = str(folder)
+        daten = []
+        for art in DATEN_JE_AUDIT:
+            p = config.data_dir() / art / audit_id
+            if p.exists():
+                ziel_dir = config.data_dir() / PAPIERKORB / f"{safe_name(name)} - {audit_id}"
+                ziel_dir.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(p), str(_frei(ziel_dir, art)))
+                daten.append(art)
+        with db.tx() as con:
+            for t in ("selections", "documents", "items", "pending", "changelog"):
+                con.execute(f"DELETE FROM {t} WHERE audit_id=?", (audit_id,))
+            con.execute("DELETE FROM audits WHERE id=?", (audit_id,))
+        try:
+            prot = config.data_dir() / PAPIERKORB / "geloescht.txt"
+            prot.parent.mkdir(parents=True, exist_ok=True)
+            with open(prot, "a", encoding="utf-8") as fh:
+                fh.write(f"{db.now()}\t{audit_id}\t{name}\t{sd.get('Auditname') or a.get('art') or ''}\t"
+                         f"Ordner: {ordner or behalten or '-'}\n")
+        except Exception:
+            pass
+    return {"ok": True, "ordner": ordner, "behalten": behalten, "daten": daten}
 
 
 # ============================================================ Stammdaten

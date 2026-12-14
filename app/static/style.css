@@ -592,3 +592,14 @@ dialog.ab-zuordnen,dialog.ab-reise{padding:18px 20px;border:0;border-radius:12px
 .ab-links .card{overflow-x:auto}
 .ab-tab select{min-width:120px}
 .ab-tab td{vertical-align:top}
+/* ✕ Löschen in den Übersichtslisten (Ben, 14.12.2026) */
+td.loesch-zelle { width: 28px; text-align: right; padding-left: 0; }
+button.loesch-x { padding: 1px 7px; color: var(--grau); opacity: .55; }
+tr:hover button.loesch-x { opacity: 1; }
+button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
+.mono { font-family: ui-monospace, Menlo, monospace; }
+/* Transferaudit: Arbeiten im Dokument, KI-Feld (Ben, 14.12.2026) */
+.tr-vorschau-rahmen { position: static; }
+.tr-vorschau-rahmen .vorschau { height: auto; max-height: none; overflow: visible; font-size: 9.5pt; }
+.tr-ki-status { margin-top: 3px; font-size: 11px; }
+#tr-begr { border-color: #b197fc; background: #f8f5ff; }

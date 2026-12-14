@@ -23,5 +23,8 @@
   Beschriftung ihrer Tabelle/Zeile gefunden. Das Dokument wird bei jeder Ausgabe aus einer Kopie der Vorlage neu erzeugt
   (vorhandene Fassung vorher gesichert; in Word geänderte Fassung nur nach Rückfrage ersetzt). Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
+- Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der
+  Oberfläche (`audits.loeschen`): der Ordner wird nur entfernt, wenn seine Kennung `.auditmanager/audit-id` zu genau diesem
+  Audit passt, und dann wiederherstellbar in den Papierkorb verschoben (nie `rmtree`); offene Word-Dateien blockieren.
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).
 - Echte Vorlagen und Auditdaten gehören nicht ins Repository.

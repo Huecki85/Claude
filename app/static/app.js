@@ -324,16 +324,22 @@ async function renderUebersicht(filter = {}) {
     const q = new URLSearchParams({ suche: $("#suche").value, status: $("#status").value, archiv: $("#archiv").checked ? "1" : "0" });
     const liste = await api("GET", "/api/audits?" + q);
     $("#liste").innerHTML = liste.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
-      <th>Standard</th><th>Auditnr. (ZA)</th><th>Status</th><th>Zuletzt bearbeitet</th></tr></thead><tbody>
+      <th>Standard</th><th>Auditnr. (ZA)</th><th>Status</th><th>Zuletzt bearbeitet</th><th></th></tr></thead><tbody>
       ${liste.map(a => `<tr class="klickbar" data-id="${a.id}">
         <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
         <td>${a.von ? deDatum(a.von) + " – " + deDatum(a.bis) : ""}</td><td>${esc(a.standard === "---" ? "" : a.standard)}</td>
         <td>${esc(a.za)}</td>
         <td><span class="badge ${a.phase === "angelegt" ? "ok" : "warn"}">${esc(a.status)}</span>
           ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
-        <td class="muted">${deZeit(a.updated_at)}</td></tr>`).join("")}</tbody></table>`
+        <td class="muted">${deZeit(a.updated_at)}</td>
+        <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-loeschen="${a.id}" title="Audit löschen (mit Rückfrage)">✕</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Keine Audits gefunden.</div>`;
     $$("#liste tr[data-id]").forEach(tr => (tr.onclick = () => (location.hash = `#/audit/${tr.dataset.id}`)));
+    $$("#liste [data-loeschen]").forEach(b => b.onclick = async ev => {
+      ev.stopPropagation();
+      const a = liste.find(x => x.id === b.dataset.loeschen);
+      if (await auditLoeschen(a.id, a.organisation, a.auditname, a.folder)) { await ladeAuditListe(); lade(); }
+    });
   };
   let t;
   $("#suche").oninput = () => { clearTimeout(t); t = setTimeout(lade, 200); };
@@ -363,6 +369,7 @@ const PROMPT_ORTE = {
   zusammenfassung_firmenprofil: ["zusammenfassung", "[data-ki]"],
   belege_auslesen: ["abrechnung", "#ab-zone"],
   reise_berechnen: ["abrechnung", "#ab-reise-neu"],
+  transfer_begruendung: ["@transfer", "#tr-begr"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
   planung_pruefgrundlage: ["planung", "#pg-zone"],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
@@ -371,6 +378,13 @@ const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT
 
 function zurVerwendung(k) {
   const o = promptOrt(k);
+  if (o && o[0] === "@transfer") {
+    const tid = localStorage.getItem("letzterTransfer");
+    if (!tid) return toast("Bitte zuerst ein Transferaudit öffnen – die Stelle liegt im Transferaudit.", true);
+    S.sprung = { sel: o[1], hinweis: o[2] || "", bis: Date.now() + 4000 };
+    location.hash = `#/transfer/${tid}`;
+    return;
+  }
   const aid = (S.audit && S.audit.id) || localStorage.getItem("letztesAudit");
   if (!o) return;
   if (!aid) return toast("Bitte zuerst ein Audit öffnen – die Stelle liegt in einem Audit.", true);
@@ -388,10 +402,11 @@ function promptMarkieren(k) {
 
 // Rückweg: an jeder KI-Stelle ein „⚙ Prompt“-Link; nach einem Sprung die Stelle hervorheben
 function promptStellenVerknuepfen() {
-  if (!S.audit) return;
+  const imTransfer = /^#\/transfer\/\w+/.test(location.hash);
+  if (!S.audit && !imTransfer) return;
   const erledigt = new Set();
   for (const [k, [tab, sel]] of Object.entries(PROMPT_ORTE)) {
-    if (tab !== S.tab || erledigt.has(sel)) continue;
+    if ((imTransfer ? !["@transfer", "abrechnung"].includes(tab) : tab !== S.tab) || erledigt.has(sel)) continue;
     erledigt.add(sel);
     const el = document.querySelector(sel);
     if (!el || (el.nextElementSibling && el.nextElementSibling.classList.contains("prompt-link"))) continue;
@@ -454,6 +469,7 @@ async function renderPrompts() {
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
     ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
       ["reise_berechnen", "Reise berechnen (Entfernung, Reisezeit, Verkehrslage, Aufschlag)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Start und Ziel gehen an die gewählte KI. Sie ermittelt die Autoentfernung und Fahrzeit, schätzt die übliche Verkehrslage und schlägt einen Aufschlag vor. Genau wird es nur mit Claude und erlaubter Internetrecherche (Routenplaner); die lokale KI schätzt aus ihrem Wissen.", true]]],
+    ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
@@ -4156,12 +4172,46 @@ async function renderTransferListe() {
     <div class="start-aktionen"><div class="card"><h2>Neues Transferaudit</h2>
       <p class="muted">Für Kunden, die von einer anderen Zertifizierungsstelle wechseln: Beauftragung ablegen, Transferunterlagen sammeln,
       Checkliste A00F500 ausfüllen und als PDF ausgeben.</p><button id="tr-neu">Neues Transferaudit anlegen</button></div></div>
-    <div class="card">${liste.length ? `<table><thead><tr><th>Organisation</th><th>Standards</th><th>Pflichtdokumente</th><th>Zuletzt bearbeitet</th></tr></thead><tbody>
+    <div class="card">${liste.length ? `<table><thead><tr><th>Organisation</th><th>Standards</th><th>Pflichtdokumente</th><th>Zuletzt bearbeitet</th><th></th></tr></thead><tbody>
       ${liste.map(x => `<tr class="klickbar" data-tr="${x.id}"><td><b>${esc(x.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(x.standards)}</td>
-        <td><span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}">${x.vollstaendig} von ${x.pflicht}</span></td><td class="muted">${deZeit(x.updated_at)}</td></tr>`).join("")}</tbody></table>`
+        <td><span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}">${x.vollstaendig} von ${x.pflicht}</span></td><td class="muted">${deZeit(x.updated_at)}</td>
+        <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-loeschen="${x.id}" title="Transferaudit löschen (mit Rückfrage)">✕</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Noch keine Transferaudits.</div>`}</div>`;
   $("#tr-neu").onclick = async () => { const a = await tryApi("POST", "/api/transfer"); location.hash = `#/transfer/${a.id}`; };
   $$("tr[data-tr]").forEach(tr => tr.onclick = () => (location.hash = `#/transfer/${tr.dataset.tr}`));
+  $$("[data-loeschen]").forEach(b => b.onclick = async ev => {
+    ev.stopPropagation();
+    const x = liste.find(y => y.id === b.dataset.loeschen);
+    if (await auditLoeschen(x.id, x.organisation, "Transferaudit", x.folder)) renderTransferListe();
+  });
+}
+
+/* ✕ in den Übersichtslisten: Audit samt dem dafür angelegten Ordner löschen – nur nach Rückfrage (Ben, 14.12.2026) */
+function auditLoeschen(id, organisation, art, ordner) {
+  return new Promise(res => {
+    const dlg = $("#modal"), form = $("#modal-form");
+    const was = art === "Transferaudit" ? "Transferaudit" : "Audit";
+    form.innerHTML = `<h2 style="margin-top:0">${was} wirklich löschen?</h2>
+      <p><b>${esc(organisation || "(ohne Organisation)")}</b>${art ? ` – ${esc(art)}` : ""}</p>
+      <p>Das ${was} wird aus der Liste gelöscht${ordner ? ", und der dafür angelegte Ordner wird entfernt:" : "."}</p>
+      ${ordner ? `<p class="klein mono" style="word-break:break-all">${esc(ordner)}</p>
+      <p class="muted klein">Der Ordner kommt mit allen Dateien in den Papierkorb und lässt sich dort wiederherstellen, solange du ihn nicht leerst.
+      Ein Ordner, den die App nicht selbst für dieses Audit angelegt hat, bleibt unberührt.</p>` : `<p class="muted klein">Für dieses ${was} wurde noch kein Ordner angelegt.</p>`}
+      <p class="muted klein">Die Eingaben in der App (Stammdaten, Notizen, Feststellungen …) lassen sich danach nicht wiederherstellen.</p>
+      <div class="row" style="gap:8px"><span class="spacer"></span><button value="nein" class="ghost" autofocus>Abbrechen</button>
+        <button value="ja" class="gefahr">Endgültig löschen</button></div>`;
+    dlg.returnValue = "";
+    dlg.onclose = async () => {
+      dlg.onclose = null;
+      if (dlg.returnValue !== "ja") return res(false);
+      const r = await tryApi("DELETE", `/api/audits/${id}`);
+      if (!r) return res(false);
+      if (localStorage.getItem("letztesAudit") === id) localStorage.setItem("letztesAudit", "");
+      toast(`Gelöscht.${r.ordner ? ` Ordner ${r.ordner === "Papierkorb" ? "liegt im Papierkorb" : "verschoben nach " + r.ordner}.` : ""}${r.behalten ? ` Der Ordner ${r.behalten} wurde nicht von der App für dieses Audit angelegt und bleibt erhalten.` : ""}`, false, 8000);
+      res(true);
+    };
+    dlg.showModal();
+  });
 }
 
 async function renderTransfer(aid) {
@@ -4170,12 +4220,15 @@ async function renderTransfer(aid) {
   const titel = () => D.werte.firma || D.audit.stammdaten.Organisation || "Neues Transferaudit";
   document.title = `${titel()} – Transferaudit`;
   const abschnitte = [...new Set(D.felder.map(f => f.abschnitt))];
+  localStorage.setItem("letzterTransfer", aid);
+  let ansicht = D.vorlage ? (localStorage.getItem("trAnsicht") || "dokument") : "felder";
   const feld = f => {
     const v = D.werte[f.key];
     const vb = D.vorbelegung[f.key] && D.vorbelegung[f.key] === v ? ` title="aus den Stammdaten übernommen"` : "";
     if (f.typ === "jn") return `<div class="tr-feld tr-jn"><span>${esc(f.label)}</span><span class="nowrap">
         ${["ja", "nein", ""].map(w => `<label><input type="radio" name="tr-${f.key}" data-tr="${f.key}" value="${w}" ${(v || "") === w ? "checked" : ""}> ${w ? (w === "ja" ? "Ja" : "Nein") : "offen"}</label>`).join(" ")}</span></div>`;
     if (f.typ === "haken") return `<label class="tr-feld tr-haken"><input type="checkbox" data-tr="${f.key}" ${v ? "checked" : ""}> ${esc(f.label)}</label>`;
+    if (f.key === "begruendung") return `<label class="tr-feld"><span>${esc(f.label)} <span class="badge info klein">✨ KI-Feld</span></span><textarea data-trbegr rows="4">${esc(v || "")}</textarea></label>`;
     if (f.typ === "textarea") return `<label class="tr-feld"><span>${esc(f.label)}</span><textarea data-tr="${f.key}" rows="3"${vb}>${esc(v || "")}</textarea></label>`;
     return `<label class="tr-feld"><span>${esc(f.label)}</span><input ${f.typ === "datum" ? 'type="date"' : ""} data-tr="${f.key}" value="${esc(v || "")}"${vb}></label>`;
   };
@@ -4205,9 +4258,12 @@ async function renderTransfer(aid) {
         <div class="dropzone" id="tr-unterlagen" tabindex="0"><input type="file" multiple hidden>
           <span class="dz-text">Zertifikate, Auditberichte, NC-Berichte, Kalkulation … hierher ziehen oder klicken. Die App ordnet sie den Pflichtdokumenten zu; die Zuordnung kannst du ändern.</span></div>
         <div id="tr-dateiliste">${dateiListe()}</div></div>
-      <div class="card"><h2 style="margin-top:0">3. Checkliste A00F500</h2>
-        ${abschnitte.map(a => `<fieldset class="tr-abschnitt"><legend>${esc(a)}</legend>${D.felder.filter(f => f.abschnitt === a).map(feld).join("")}</fieldset>`).join("")}
-        <p class="muted klein">Eingaben werden automatisch gespeichert. „📄 PDF erzeugen“ füllt eine Kopie der Vorlage und legt Word und PDF in den Transferordner.</p></div>
+      <div class="card"><div class="row"><h2 style="margin:0">3. Checkliste A00F500</h2><span class="spacer"></span>
+          <label class="row klein" style="gap:6px">Ansicht <select id="tr-ansicht" style="width:auto">
+            <option value="dokument" ${ansicht === "dokument" ? "selected" : ""} ${D.vorlage ? "" : "disabled"}>Im Dokument bearbeiten</option>
+            <option value="felder" ${ansicht === "felder" ? "selected" : ""}>Eingabefelder</option></select></label></div>
+        <div id="tr-checkliste" style="margin-top:10px"></div>
+        <p class="muted klein">Eingaben werden automatisch gespeichert. „Begründung des Antrages“ ist ein KI-Feld: beim Verlassen des Felds formuliert die KI deine Eingabe neutral und fachgerecht. „📄 PDF erzeugen“ füllt eine Kopie der Vorlage und legt Word und PDF in den Transferordner.</p></div>
       <div class="card"><h2 style="margin-top:0">4. Auditabrechnung</h2><div id="tr-abrechnung"></div></div>
     </div>
     <div class="card tr-rechts" id="tr-dash">${dashboard()}</div>
@@ -4233,15 +4289,124 @@ async function renderTransfer(aid) {
     const r = await tryApi("PUT", `/api/transfer/${aid}`, { werte: w });
     if (r) { D.werte = r.werte; D.dashboard = r.dashboard; $("#tr-dash").innerHTML = dashboard(); $("#tr-titel").textContent = titel(); }
   };
-  $$("[data-tr]").forEach(inp => {
-    const ev = () => {
-      const k = inp.dataset.tr;
-      if (inp.type === "radio" && !inp.checked) return;
-      offen[k] = inp.type === "checkbox" ? inp.checked : inp.value;
-      clearTimeout(timer); timer = setTimeout(speichern, 600);
+  const fm = Object.fromEntries(D.felder.map(f => [f.key, f]));
+  const kiStatus = el => {
+    let st = el.parentElement.querySelector(":scope > .tr-ki-status");
+    if (!st) { st = document.createElement("div"); st.className = "tr-ki-status klein muted"; el.insertAdjacentElement("afterend", st); }
+    st.innerHTML = `✨ KI-Feld – beim Verlassen des Felds formuliert die KI deine Eingabe neutral, fachgerecht und normkonform.
+      <a href="#" data-trneu>✨ neu formulieren</a>${D.begruendung_eingabe ? ` · <a href="#" data-trzurueck title="${esc(D.begruendung_eingabe)}">↶ meine Eingabe wiederherstellen</a>` : ""}`;
+    $("[data-trneu]", st).onclick = e => { e.preventDefault(); formulieren(el, true); };
+    if ($("[data-trzurueck]", st)) $("[data-trzurueck]", st).onclick = async e => {
+      e.preventDefault();
+      const r = await tryApi("PUT", `/api/transfer/${aid}`, { werte: { begruendung: D.begruendung_eingabe } }, "Deine Eingabe ist wiederhergestellt.");
+      if (r) { D.werte = r.werte; el.value = D.werte.begruendung || ""; if (ansicht === "dokument") ladeDok(); }
     };
-    inp.oninput = ev; inp.onchange = ev;
-  });
+  };
+  const formulieren = async (el, immer) => {
+    const text = el.value.trim();
+    if (!text || (!immer && text === String(D.werte.begruendung || "").trim())) return;
+    el.disabled = true;
+    const st = el.parentElement.querySelector(":scope > .tr-ki-status");
+    if (st) st.innerHTML = "⏳ ✨ Die KI formuliert die Begründung …";
+    try {
+      const r = await api("POST", `/api/transfer/${aid}/begruendung`, { text });
+      D.werte = r.werte; D.begruendung_eingabe = r.eingabe;
+      el.value = r.text;
+      toast("✨ Begründung neutral formuliert – deine Eingabe ist gespeichert und lässt sich wiederherstellen.", false, 6000);
+    } catch (e) {
+      toast(`${e.message} – deine Eingabe wurde unverändert gespeichert.`, true, 8000);
+      const r = await tryApi("PUT", `/api/transfer/${aid}`, { werte: { begruendung: el.value } });
+      if (r) D.werte = r.werte;
+    } finally { el.disabled = false; kiStatus(el); }
+  };
+  const kiFeld = el => {
+    el.id = "tr-begr";
+    el.placeholder = "Gründe in eigenen Worten oder Stichpunkten – die KI formuliert daraus den Text";
+    el.onchange = () => formulieren(el, false);
+    kiStatus(el);
+  };
+  const felderEreignisse = () => {
+    $$("[data-tr]").forEach(inp => {
+      const ev = () => {
+        const k = inp.dataset.tr;
+        if (inp.type === "radio" && !inp.checked) return;
+        offen[k] = inp.type === "checkbox" ? inp.checked : inp.value;
+        clearTimeout(timer); timer = setTimeout(speichern, 600);
+      };
+      inp.oninput = ev; inp.onchange = ev;
+    });
+    if ($("[data-trbegr]")) kiFeld($("[data-trbegr]"));
+  };
+  // Arbeiten direkt in der Dokumentvorschau (wie beim normalen Audit)
+  const trCtrl = (f, v) => {
+    v = v || "";
+    let el;
+    if (f.typ === "textarea" || v.length > 50 || v.includes("\n")) {
+      el = document.createElement("textarea"); el.value = v;
+      el.rows = Math.min(8, Math.max(2, v.split("\n").length + Math.floor(v.length / 70)));
+    } else if (f.typ === "datum") {
+      el = document.createElement("input"); el.type = "date"; el.value = v;
+    } else {
+      el = document.createElement("input"); el.value = v; el.size = Math.max(8, Math.min(60, v.length + 2));
+      el.oninput = () => (el.size = Math.max(8, Math.min(60, el.value.length + 2)));
+    }
+    el.className = "vs-in"; el.dataset.trv = f.key; el.title = f.label;
+    return el;
+  };
+  const sofort = async w => {
+    const r = await tryApi("PUT", `/api/transfer/${aid}`, { werte: w });
+    if (!r) return;
+    D.werte = r.werte; D.dashboard = r.dashboard;
+    $("#tr-dash").innerHTML = dashboard(); $("#tr-titel").textContent = titel();
+    await ladeDok();
+  };
+  const ladeDok = async () => {
+    const vs = $("#tr-vorschau");
+    if (!vs) return;
+    const fokus = document.activeElement && vs.contains(document.activeElement) ? (document.activeElement.dataset.trv || document.activeElement.dataset.trcb) : null;
+    let r;
+    try { r = await api("GET", `/api/transfer/${aid}/vorschau`); }
+    catch (e) { vs.innerHTML = `<div class="muted">${esc(e.message)}</div>`; return; }
+    const st = vs.scrollTop, wy = window.scrollY;
+    vs.innerHTML = r.html;
+    D.werte = r.werte;
+    $$("[data-trf]", vs).forEach(sp => {
+      const f = fm[sp.dataset.trf];
+      if (!f) return;
+      const el = trCtrl(f, D.werte[f.key]);
+      sp.textContent = ""; sp.appendChild(el); sp.classList.add("edit");
+      sp.classList.toggle("leer", !D.werte[f.key]);
+      if (f.key === "begruendung") { kiFeld(el); el.rows = Math.max(el.rows, 3); }
+      else el.onchange = () => sofort({ [f.key]: el.value });
+    });
+    $$('.ff[data-n^="TR:"]', vs).forEach(sp => {
+      const [k, w] = sp.dataset.n.slice(3).split("=");
+      const f = fm[k];
+      if (!f) return;
+      const cb = document.createElement("input");
+      cb.type = "checkbox"; cb.className = "vs-in"; cb.dataset.trcb = sp.dataset.n;
+      cb.checked = w ? D.werte[k] === w : !!D.werte[k];
+      cb.title = f.label + (w ? ` – ${w === "ja" ? "Ja" : "Nein"}` : "");
+      sp.textContent = ""; sp.appendChild(cb); sp.classList.add("edit");
+      cb.onchange = () => sofort({ [k]: w ? (cb.checked ? w : "") : cb.checked });
+    });
+    vs.scrollTop = st; window.scrollTo(0, wy);
+    if (fokus) { const el = $(`[data-trv="${CSS.escape(fokus)}"], [data-trcb="${CSS.escape(fokus)}"]`, vs); if (el) el.focus({ preventScroll: true }); }
+  };
+  const checkliste = async () => {
+    await speichern();
+    const box = $("#tr-checkliste");
+    if (ansicht === "dokument") {
+      box.innerHTML = `<div class="vorschau-rahmen tr-vorschau-rahmen"><div class="vorschau-titel">Dokument <span class="muted klein">– Felder und Kästchen direkt hier ausfüllen; gespeichert wird sofort, ins Word/PDF geht es mit „📄 PDF erzeugen“</span></div>
+        <div id="tr-vorschau" class="vorschau"><div class="muted">Dokument wird aufgebaut …</div></div></div>`;
+      await ladeDok();
+    } else {
+      box.innerHTML = abschnitte.map(a => `<fieldset class="tr-abschnitt"><legend>${esc(a)}</legend>${D.felder.filter(f => f.abschnitt === a).map(feld).join("")}</fieldset>`).join("");
+      felderEreignisse();
+    }
+  };
+  $("#tr-ansicht").onchange = e => { ansicht = e.target.value; localStorage.setItem("trAnsicht", ansicht); checkliste(); };
+  checkliste();
   ablageEinrichten($("#tr-beauf"), async files => {
     await speichern();
     const r = await tryApi("POST", `/api/transfer/${aid}/beauftragung`, { dateien: await dateienAlsBase64(files.slice(0, 1)) });

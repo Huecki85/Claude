@@ -75,6 +75,7 @@ class _Renderer:
 
     def table(self, tbl) -> str:
         open_cols: dict[int, dict] = {}
+        zell_kennung: dict[int, str] = {}
         rows = []
         for tr in tbl.findall(W("w:tr")):
             cells = []
@@ -84,7 +85,15 @@ class _Renderer:
                 elif c.tag == W("w:sdt"):
                     sc = c.find(W("w:sdtContent"))
                     if sc is not None:
-                        cells.extend(x for x in sc if x.tag == W("w:tc"))
+                        # Kontrollkästchen als Inhaltssteuerelement um eine ganze Zelle: Kennung an die Zelle hängen
+                        pr = c.find(W("w:sdtPr"))
+                        cb = pr is not None and any(x.tag.endswith("}checkbox") for x in pr)
+                        key = wordsync._sdt_key(c) if cb else None
+                        for x in sc:
+                            if x.tag == W("w:tc"):
+                                cells.append(x)
+                                if key:
+                                    zell_kennung[id(x)] = key
             col = 0
             row = []
             for tc in cells:
@@ -118,7 +127,11 @@ class _Renderer:
                     attrs += f' rowspan="{rec["rowspan"]}"'
                 if fill and fill.lower() not in ("auto", "ffffff"):
                     attrs += f' style="background:#{escape(fill)}"'
-                html.append(f"<td{attrs}>{self.blocks(rec['tc'])}</td>")
+                inner = self.blocks(rec["tc"])
+                key = zell_kennung.get(id(rec["tc"]))
+                if key:
+                    inner = f'<div class="ff" data-n="{escape(key)}">{inner}</div>'
+                html.append(f"<td{attrs}>{inner}</td>")
             html.append("</tr>")
         html.append("</table>")
         return "".join(html)

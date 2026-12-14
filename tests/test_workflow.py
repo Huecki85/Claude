@@ -3114,6 +3114,73 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(len(r["fehler"]), 1)
         self.assertFalse((folder.parent / "ausserhalb.pdf").exists())
 
+    def test_73_transfer_vorschau_ki_begruendung_und_loeschen(self):
+        import base64
+        from unittest import mock
+        from app import ki, transfer
+        tmp = TMP / "a00f500-syn73.docx"
+        fixtures.transfercheckliste(tmp)
+        transfer.vorlage_ablegen({"name": "A00F500.docx", "daten": base64.b64encode(tmp.read_bytes()).decode()})
+        aid = transfer.anlegen()["id"]
+        transfer.werte_speichern(aid, {"firma": "Vorschau AG", "akkr": "ja", "rz": True, "begruendung": "alt"})
+        # Vorschau: jede Textstelle wird zum Eingabefeld, Kästchen tragen ihren Schlüssel
+        v = transfer.vorschau(aid)
+        h = v["html"]
+        for k in ("firma", "auftragsnummer", "begruendung", "rz_bericht", "rz_datum", "qm_dok", "name_auditor", "nicht_akzeptiert_grund"):
+            self.assertIn(f'data-trf="{k}"', h)
+        for k in ("TR:akkr=ja", "TR:akkr=nein", "TR:rz", "TR:berichte=ja", "TR:vo", "TR:erteilung2=nein"):
+            self.assertIn(f'data-n="{k}"', h)
+        self.assertNotIn("⟦", h)
+        self.assertEqual(v["werte"]["firma"], "Vorschau AG")
+        # KI-Feld Begründung: Eingabe → neutraler Text, Eingabe bleibt gespeichert
+        gesehen = {}
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            gesehen["zweck"], gesehen["prompt"] = zweck, prompt
+            return {"text": "Die Organisation beantragt den Transfer aus organisatorischen Gründen."}
+        with mock.patch.object(ki, "frage", frage):
+            r = transfer.begruendung_formulieren(aid, "will wechseln, alter zertifizierer zu teuer")
+        self.assertEqual(gesehen["zweck"], "transfer_begruendung")
+        self.assertIn("zu teuer", gesehen["prompt"])
+        self.assertIn("Vorschau AG", gesehen["prompt"])
+        self.assertEqual(r["werte"]["begruendung"], "Die Organisation beantragt den Transfer aus organisatorischen Gründen.")
+        self.assertEqual(transfer.uebersicht(aid)["begruendung_eingabe"], "will wechseln, alter zertifizierer zu teuer")
+        self.assertIn("transfer_begruendung", ki.EINSATZFAELLE_FEST)
+        with self.assertRaises(audits.Fehler):
+            transfer.begruendung_formulieren(aid, "  ")
+        # Löschen: Transferaudit samt eigenem Ordner (wiederherstellbar im Papierkorb des Datenordners)
+        ordner = transfer.ordner(aid)
+        (ordner / "Notiz.txt").write_text("x", encoding="utf-8")
+        r = audits.loeschen(aid)
+        self.assertFalse(ordner.exists())
+        self.assertTrue(Path(r["ordner"]).is_dir() and (Path(r["ordner"]) / "Notiz.txt").is_file())
+        self.assertTrue((Path(r["ordner"]) / audits.MANAGED_DIR / "audit.json").is_file())
+        self.assertNotIn(aid, [x["id"] for x in transfer.liste()])
+        with self.assertRaises(audits.Fehler):
+            audits.get_audit(aid)
+        self.assertEqual(db.conn().execute("SELECT COUNT(*) FROM items WHERE audit_id=?", (aid,)).fetchone()[0], 0)
+        # Angelegtes Audit: Word-Datei offen → abgelehnt; danach gelöscht
+        aid2 = new_confirmed()
+        f2 = Path(audits.create_audit_folder(aid2)["ordner"])
+        sperre = f2 / "~$0F200 - Stammdatenblatt.docx"
+        sperre.write_bytes(b"x")
+        with self.assertRaises(audits.Fehler):
+            audits.loeschen(aid2)
+        self.assertTrue(f2.exists())
+        sperre.unlink()
+        self.assertTrue(audits.loeschen(aid2)["ordner"])
+        self.assertFalse(f2.exists())
+        self.assertNotIn(aid2, [x["id"] for x in audits.list_audits()])
+        # Fremder Ordner (Kennung passt nicht) bleibt unberührt
+        aid3 = new_confirmed()
+        f3 = Path(audits.create_audit_folder(aid3)["ordner"])
+        (f3 / audits.MANAGED_DIR / "audit-id").write_text("anderes", encoding="utf-8")
+        r = audits.loeschen(aid3)
+        self.assertEqual((r["ordner"], r["behalten"]), ("", str(f3)))
+        self.assertTrue(f3.is_dir())
+        # Entwurf ohne Ordner
+        aid4 = audits.create_draft()["id"]
+        self.assertEqual(audits.loeschen(aid4)["ordner"], "")
+
 
 if __name__ == "__main__":
     unittest.main()

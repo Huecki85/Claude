@@ -153,8 +153,7 @@ def get_audit(h, body, q, aid):
 
 @route("DELETE", r"/api/audits/(?P<aid>\w+)")
 def delete_audit(h, body, q, aid):
-    audits.delete_draft(aid)
-    return {"ok": True}
+    return audits.loeschen(aid)
 
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/stammdaten")
@@ -1171,6 +1170,16 @@ def post_transfer_vorlage(h, body, q):
     if not d:
         raise audits.Fehler("Keine Datei.")
     return transfer.vorlage_ablegen(d)
+
+
+@route("GET", r"/api/transfer/(?P<aid>\w+)/vorschau")
+def get_transfer_vorschau(h, body, q, aid):
+    return transfer.vorschau(aid)
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/begruendung")
+def post_transfer_begruendung(h, body, q, aid):
+    return transfer.begruendung_formulieren(aid, str(body.get("text") or ""))
 
 
 @route("POST", r"/api/transfer/(?P<aid>\w+)/pdf")
