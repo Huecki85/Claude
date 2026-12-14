@@ -16,7 +16,7 @@ import hashlib
 import re
 import threading
 
-from . import audits, db
+from . import audits, db, fortschritt
 
 RUHEZEIT = 90          # Sekunden nach der letzten Änderung, bevor neu erzeugt wird
 _timer: dict = {}
@@ -391,16 +391,24 @@ def _bausteine_schreiben(audit_id: str, a: dict, st: dict, pkt: list[dict], eige
                     texte[p["nr"]] = t
                     ok.add(p["nr"])
 
+        def stand(anteil: float, text: str) -> None:
+            fortschritt.melden(text, int(anteil * 1000), 1000)
+
         ok: set = set()
         for i in range(0, len(pkt), BLOCK):
+            stand(0.75 * i / len(pkt), f"Bausteine {i + 1}–{min(i + BLOCK, len(pkt))} von {len(pkt)} werden geschrieben …")
             anfrage(pkt[i:i + BLOCK])
         # was im Paket nicht sauber zuzuordnen war: einzeln nachfragen (eine Anfrage je Baustein)
-        for p in [p for p in pkt if p["nr"] not in ok]:
+        nach = [p for p in pkt if p["nr"] not in ok]
+        for j, p in enumerate(nach):
             if len(fehler) >= 3:
                 break
+            stand(0.75 + 0.1 * j / len(nach), f"Baustein {p['nr']} einzeln nachgefragt ({j + 1} von {len(nach)}) …")
             anfrage([p], nachdruck=bool(je.get(p["nr"])))
         # Material vorhanden, aber nur der Vorgabetext zurückgekommen: einmal mit Nachdruck einzeln nachfragen
-        for p in [p for p in pkt if p["nr"] in ok and je.get(p["nr"]) and nur_vorgabe(texte[p["nr"]], p["vorgabe"])]:
+        nach = [p for p in pkt if p["nr"] in ok and je.get(p["nr"]) and nur_vorgabe(texte[p["nr"]], p["vorgabe"])]
+        for j, p in enumerate(nach):
+            stand(0.85 + 0.15 * j / len(nach), f"Baustein {p['nr']} wird individualisiert ({j + 1} von {len(nach)}) …")
             if len(fehler) >= 3:
                 break
             alt = texte[p["nr"]]
@@ -455,8 +463,9 @@ def aktualisieren(audit_id: str, nur_wenn_geaendert: bool = True) -> list[dict]:
         h = material_hash(audit_id, st)
         if nur_wenn_geaendert and z.get("material") == h:
             continue
-        if not str(z.get("auto_text") or "").strip() and not st["text"].strip() and not _hat_material(audit_id):
-            continue   # noch nichts aufgeschrieben: nichts zu erzeugen
+        if not mit_bausteinen(st) and not str(z.get("auto_text") or "").strip() and not st["text"].strip() \
+                and not _hat_material(audit_id):
+            continue   # noch nichts aufgeschrieben: nichts zu erzeugen (Textbausteine dagegen sofort, Ben 14.12.2026)
         aktuell = st["text"].strip()
         unveraendert = not aktuell or aktuell == str(z.get("auto_text") or "").strip()
         umstellung = mit_bausteinen(st) and z.get("modus") != MODUS
@@ -465,6 +474,7 @@ def aktualisieren(audit_id: str, nur_wenn_geaendert: bool = True) -> list[dict]:
         try:
             r = schreiben_lassen(audit_id, st, "" if unveraendert else aktuell)
         except Exception as e:
+            print(f"Auditzusammenfassung ({st['titel']}) nicht erzeugt: {e}")
             z["fehler"], z["zeit_fehler"], z["fehler_material"] = str(e), db.now(), h
             _zustand_speichern(audit_id, z)
             erg.append({"stelle": st["titel"], "fehler": str(e)})
@@ -478,12 +488,41 @@ def aktualisieren(audit_id: str, nur_wenn_geaendert: bool = True) -> list[dict]:
                 z.update({"auto_text": r["text"], "abschnitte": r["abschnitte"], "vorschlag": "", "vorschlag_abschnitte": []})
                 erg.append({"stelle": st["titel"], "geschrieben": True})
             except Exception as e:   # z. B. Word offen: als Vorschlag behalten
+                print(f"Auditzusammenfassung ({st['titel']}) nur als Vorschlag gespeichert: {e}")
                 z.update({"vorschlag": r["text"], "vorschlag_abschnitte": r["abschnitte"], "fehler": str(e)})
                 erg.append({"stelle": st["titel"], "vorschlag": True})
         else:
             z.update({"vorschlag": r["text"], "vorschlag_abschnitte": r["abschnitte"]})
             erg.append({"stelle": st["titel"], "vorschlag": True})
         _zustand_speichern(audit_id, z)
+    return erg
+
+
+def profil_erstellen(audit_id: str) -> list[dict]:
+    """Unternehmensprofil einmalig automatisch erzeugen, sobald der Auditordner mit den Dokumenten steht
+    (Ben, 14.12.2026). Nur in eine leere Stelle; danach nie wieder automatisch."""
+    from . import fortschritt, ki, zusammenfassung as zf
+    erg = []
+    try:
+        stellen = [s for s in zf.stellen(audit_id) if s["art"] == "firmenprofil" and not s["komplex"]]
+    except Exception:
+        return erg
+    for st in stellen:
+        z = zustand(audit_id, st["dok"], st["nr"])
+        if z.get("profil_erstellt") or st["text"].strip() or ki.wahl(st["zweck"]) == "aus" or not ki.status(st["zweck"]).get("bereit"):
+            continue
+        fortschritt.melden("Unternehmensprofil wird erstellt …")
+        try:
+            r = zf.ki_entwurf(audit_id, st["dok"], st["nr"])
+            frisch = next((x for x in zf.stellen(audit_id) if x["dok"] == st["dok"] and x["nr"] == st["nr"]), st)
+            if not frisch["text"].strip():
+                zf.speichern(audit_id, st["dok"], st["nr"], r["text"], frisch["stand"])
+            z["profil_erstellt"] = db.now()
+            _zustand_speichern(audit_id, z)
+            erg.append({"stelle": st["titel"], "geschrieben": True})
+        except Exception as e:
+            print(f"Unternehmensprofil nicht erstellt: {e}")
+            erg.append({"stelle": st["titel"], "fehler": str(e)})
     return erg
 
 
@@ -522,7 +561,14 @@ def anstossen(audit_id: str, sofort: bool = False) -> None:
                 return
             _laeuft.add(audit_id)
         try:
-            aktualisieren(audit_id)
+            def arbeit():
+                erg = profil_erstellen(audit_id) + aktualisieren(audit_id)
+                f = [x for x in erg if x.get("fehler")]
+                if f:
+                    raise RuntimeError("; ".join(f"{x['stelle']}: {x['fehler']}" for x in f))
+            if _noetig(audit_id):
+                fortschritt.als_job("Auditzusammenfassung aktualisieren", audit_id, f"#/audit/{audit_id}/zusammenfassung",
+                                    f"zf-{audit_id}", arbeit)
         except Exception as e:
             print(f"Auditzusammenfassung nicht aktualisiert: {e}")
         finally:
@@ -536,6 +582,25 @@ def anstossen(audit_id: str, sofort: bool = False) -> None:
         t.daemon = True
         _timer[audit_id] = t
     t.start()
+
+
+def _noetig(audit_id: str) -> bool:
+    """Gibt es überhaupt etwas zu tun? (sonst keine Anzeige „läuft im Hintergrund“)"""
+    from . import ki, zusammenfassung as zf
+    try:
+        for st in zf.stellen(audit_id):
+            if st["komplex"]:
+                continue
+            z = zustand(audit_id, st["dok"], st["nr"])
+            if st["art"] == "firmenprofil":
+                if not z.get("profil_erstellt") and not st["text"].strip() and ki.wahl(st["zweck"]) != "aus":
+                    return True
+            elif st["art"] == "audit" and (ki.wahl(st["zweck"]) != "aus" or mit_bausteinen(st)):
+                if z.get("material") != material_hash(audit_id, st):
+                    return True
+    except Exception:
+        return False
+    return False
 
 
 def laeuft(audit_id: str) -> bool:

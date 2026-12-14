@@ -3370,6 +3370,63 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertFalse(zf_wachsen.passt_zu("Klima wurde betrachtet und bewertet.", bs_p := {"vorgabe": "Das Audit verlief planmäßig."},
                                              [bs_p, {"vorgabe": "Klima wurde betrachtet."}]))
 
+    def test_77_karteikarten_in_der_dokumentansicht_ausfuellbar(self):
+        from app import dokfelder, vorschau
+        aid = new_confirmed(("Standorte.docx",))
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "Standorte.docx")
+        audits.update_stammdaten(aid, {"Standorte": [{"name": "Werk Nord", "strasse": "Nordweg 2", "plz": "224768", "ort": "Rendsburg"}]})
+        audits.sync_all(aid)
+        did = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path LIKE '%Standorte%'", (aid,)).fetchone()["id"]
+        v = {f["name"]: f for f in dokfelder.ansicht(aid, did)["felder"] if f.get("karte")}
+        self.assertEqual(v["Karte1_plzort"]["wert"], "224768 Rendsburg")
+        self.assertFalse(v["Karte1_zertnr"]["nur_lesen"])
+        self.assertTrue(v["Karte2_zertnr"]["nur_lesen"])          # leere Karte: erst Anschrift
+        self.assertFalse(v["Karte2_name"]["nur_lesen"])
+        self.assertIn('data-n="Karte1_scope1"', vorschau.html(p))
+        dokfelder.speichern(aid, did, {"Karte1_plzort": "24768 Rendsburg", "Karte1_zertnr": "44 100 1", "Karte1_scope1": "Betrieb von Windparks",
+                                       "Karte1_pdf1": "Ja", "Karte2_name": "Lager Süd"})
+        st = standorte.liste(audits.get_audit(aid)["stammdaten"])
+        nord = next(x for x in st if x["name"] == "Werk Nord")
+        self.assertEqual((nord["plz"], nord["ort"], nord["zertnr"], nord["scope1"], nord["pdf1"]),
+                         ("24768", "Rendsburg", "44 100 1", "Betrieb von Windparks", "Ja"))
+        self.assertTrue(any(x["name"] == "Lager Süd" for x in st))
+        k = standorte.karten(wordsync.WordDoc(p))
+        self.assertEqual(standorte.karte_lesen(k[0])[2], "24768 Rendsburg")
+        x = dict(zip(standorte.KARTE_X, standorte.karte_x_lesen(k[0])))
+        self.assertEqual((x["zertnr"], x["scope1"], x["pdf1"]), ("44 100 1", "Betrieb von Windparks", "Ja"))
+        self.assertEqual(standorte.karte_lesen(k[1])[0], "Lager Süd")
+        with self.assertRaises(audits.Fehler):
+            dokfelder.speichern(aid, did, {"Karte4_zertnr": "1"})
+
+    def test_78_zusammenfassung_sofort_mit_standardtexten_und_fortschritt(self):
+        import time
+        from unittest import mock
+        from app import fortschritt, ki, zf_wachsen, zusammenfassung as zf
+        bs = [{"id": "x", "gruppe": "G", "ueberschrift": "Ü", "bedingung": "immer", "text": "Standardtext eins."},
+              {"id": "y", "gruppe": "G", "ueberschrift": "", "bedingung": "immer", "text": "Standardtext zwei."}]
+        config.save({"zf_bausteine": bs})
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F208 - Bericht Freitext.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F208 - Bericht Freitext.docx"))
+        audits.create_audit_folder(aid)
+        self.assertTrue(zf_wachsen._noetig(aid))
+        jobs = []
+        def starter(titel, audit_id, ziel, schluessel):
+            j = {"titel": titel, "status": "laeuft", "t0": time.time() - 10}
+            jobs.append(j)
+            return j
+        with mock.patch.object(fortschritt, "starter", starter), mock.patch.object(ki, "wahl", return_value="aus"):
+            fortschritt.als_job("Test", aid, "", "", lambda: (fortschritt.melden("halb", 1, 2), zf_wachsen.aktualisieren(aid)))
+        self.assertEqual(jobs[0]["status"], "fertig")
+        self.assertEqual(jobs[0]["anteil"], 0.5)
+        self.assertTrue(8 <= jobs[0]["rest_s"] <= 12)
+        st = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
+        self.assertEqual(st["text"].split("\n\n") if "\n\n" in st["text"] else [z for z in st["text"].split("\n") if z],
+                         ["Standardtext eins.", "Standardtext zwei."])   # ohne Notizen: Standardtexte, keine Überschriften
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            self.assertFalse(zf_wachsen._noetig(aid))
+
 
 if __name__ == "__main__":
     unittest.main()

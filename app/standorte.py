@@ -416,6 +416,57 @@ def karte_x_schreiben(tbl, werte: list[str]) -> None:
             _set_cell(z, v)
 
 
+KARTE_ADR = ("name", "strasse", "plzort", "land")
+KARTE_LABEL = {"name": "Firmierung", "strasse": "Straße", "plzort": "PLZ Ort", "land": "Land", "zertnr": "Zertifikat-Registr.-Nr.",
+               "sprache1": "Sprache 1", "pdf1": "Sprache 1 – PDF", "a3_1": "Sprache 1 – Papier A3", "a4_1": "Sprache 1 – Papier A4",
+               "scope1": "Geltungsbereich Sprache 1", "sprache2": "Sprache 2", "pdf2": "Sprache 2 – PDF", "a3_2": "Sprache 2 – Papier A3",
+               "a4_2": "Sprache 2 – Papier A4", "scope2": "Geltungsbereich Sprache 2", "sprache3": "Sprache 3", "pdf3": "Sprache 3 – PDF",
+               "a3_3": "Sprache 3 – Papier A3", "a4_3": "Sprache 3 – Papier A4", "scope3": "Geltungsbereich Sprache 3"}
+KARTE_FELD = re.compile(r"^Karte(\d+)_(\w+)$")
+
+
+def karten_zellen(wd) -> list[tuple[str, object]]:
+    """Alle ausfüllbaren Zellen der Karteikarten als (Name, Zelle); Name „Karte<k>_<Angabe>“ (Ben, 14.12.2026:
+    die Karten sollen in der Dokumentansicht vollständig ausfüllbar sein)."""
+    out = []
+    for k, tbl in enumerate(karten(wd), 1):
+        for r, attr in enumerate(KARTE_ADR, 1):
+            tc = _zelle(tbl, r)
+            if tc is not None:
+                out.append((f"Karte{k}_{attr}", tc))
+        for attr, tc in zip(KARTE_X, _x_zellen(tbl)):
+            if tc is not None:
+                out.append((f"Karte{k}_{attr}", tc))
+    return out
+
+
+def plz_ort(v: str) -> tuple[str, str]:
+    m = re.match(r"^\s*([A-Z]{0,3}-?\d{3,6})\s+(.*)$", str(v or ""))
+    return (m.group(1), m.group(2).strip()) if m else ("", str(v or "").strip())
+
+
+def karte_setzen(sd: dict, k: int, attr: str, wert: str) -> list[dict]:
+    """Eingabe in einer Karte k (1 = erster Standort außer der Zentrale) auf die Standortliste übertragen.
+    Rückgabe: neue Standortliste für das Stammdatenblatt."""
+    li = liste(sd)
+    idx = [j for j, s in enumerate(li) if not s.get("zentrale") and _hat_adresse(s)]
+    wert = str(wert if not isinstance(wert, bool) else ("x" if wert else "")).strip()
+    if k <= len(idx):
+        s = li[idx[k - 1]]
+    elif k == len(idx) + 1 and attr in KARTE_ADR:   # nächste leere Karte: neuer Standort
+        s = {a: (False if a in BOOL else "") for a in ATTRS}
+        li.append(s)
+    else:
+        raise ValueError("Bitte zuerst Firmierung und Anschrift dieses Standorts eintragen (bzw. die Karte davor ausfüllen).")
+    if attr == "plzort":
+        s["plz"], s["ort"] = plz_ort(wert)
+    elif attr in ATTRS and attr not in BOOL:
+        s[attr] = wert
+    else:
+        raise ValueError(f"Unbekannte Angabe: {attr}")
+    return li
+
+
 def karten_ergaenzen(wd, anzahl: int) -> int:
     """Hängt Karteikarten an, bis mindestens 'anzahl' vorhanden sind. Rückgabe: Zahl neuer Karten."""
     ks = karten(wd)

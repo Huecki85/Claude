@@ -411,6 +411,16 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
             ges += 1
             gef += 0 if leer else 1
         out.append(d)
+    n_weitere = len(standorte_mod.weitere(sd))
+    for n, tc in standorte_mod.karten_zellen(wd):   # Karteikarten der Zertifikatsbestellung (zählen nicht zum Füllstand)
+        k, attr = standorte_mod.KARTE_FELD.match(n).groups()
+        k = int(k)
+        frei = k <= n_weitere or (k == n_weitere + 1 and attr in standorte_mod.KARTE_ADR)
+        out.append({"name": n, "label": f"Standort-Karte {k} – {standorte_mod.KARTE_LABEL.get(attr, attr)}",
+                    "abschnitt": "Standorte (Karteikarten)", "typ": "text", "wert": standorte_mod._txt(tc), "quelle": "standorte",
+                    "relevant": True, "leer": None, "nur_lesen": not frei, "karte": True,
+                    "hilfe": "Wird in die Standortliste im Stammdatenblatt übernommen" if frei
+                    else "Bitte zuerst Firmierung und Anschrift auf der Karte davor eintragen"})
     return {"id": doc_id, "datei": r["rel_path"], "felder": out, "gefuellt": gef, "gesamt": ges,
             "status": r["sync_status"], "meldung": r["sync_message"]}
 
@@ -490,6 +500,14 @@ def speichern(audit_id: str, doc_id: int, neu: dict, na: dict | None = None) -> 
         if v not in ("", None, False) and n in doc_na:
             doc_na.discard(n)  # Wert eingetragen -> nicht mehr n.A.
     for n, v in neu.items():
+        mk = standorte_mod.KARTE_FELD.match(n)
+        if mk:   # Karteikarte der Zertifikatsbestellung → Standortliste (Ben, 14.12.2026)
+            basis = {**a["stammdaten"], **({"Standorte": sd_neu["Standorte"]} if "Standorte" in sd_neu else {})}
+            try:
+                sd_neu["Standorte"] = standorte_mod.karte_setzen(basis, int(mk.group(1)), mk.group(2), v)
+            except ValueError as e:
+                raise audits.Fehler(str(e))
+            continue
         q = quelle(n, werte, fmap, og, extra, derived)
         if q == "feststellungen":
             raise audits.Fehler("Dieses Feld wird aus den Feststellungen berechnet – bitte dort ändern.")

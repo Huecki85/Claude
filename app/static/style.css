@@ -450,7 +450,11 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
   display: inline-block; animation: jobs-dreh 0.9s linear infinite; }
 @keyframes jobs-dreh { to { transform: rotate(360deg); } }
 #jobs .jobs-balken { display: block; height: 4px; background: #e6eaef; border-radius: 2px; margin-top: 3px; width: 220px; }
-#jobs .jobs-balken > span { display: block; height: 100%; background: #0969da; border-radius: 2px; }
+#jobs .jobs-balken > span { display: block; height: 100%; background: #0969da; border-radius: 2px; transition: width .6s; }
+#jobs .jobs-balken { height: 6px; border-radius: 3px; overflow: hidden; }
+#jobs .jobs-balken.unbestimmt > span { width: 30%; animation: jobs-lauf 1.4s ease-in-out infinite; }
+@keyframes jobs-lauf { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+#jobs .jobs-prozent { display: block; font-size: 11px; color: #57606a; margin-top: 2px; font-variant-numeric: tabular-nums; }
 
 /* Co-Auditoren-Notizen */
 .co-karte h4 { margin: 14px 0 6px; font-size: 14px; }
@@ -648,3 +652,6 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .tb-zusatz label{display:inline-flex;align-items:center;gap:4px}
 .tb-zusatz select{width:auto}
 .zf-punkte li.zf-gruppe{font-weight:600;margin-top:8px;list-style:none}
+/* Karteikarten der Zertifikatsbestellung: Zelle ganz ausfüllbar */
+.vorschau .ff.karte { display: block; }
+.vorschau .ff.karte .vs-in { width: 100%; box-sizing: border-box; }

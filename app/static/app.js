@@ -193,6 +193,18 @@ async function jobsPruefen() {
   if (Object.values(JOBS.bekannt).some(j => j.status === "laeuft") || Object.keys(JOBS.warter).length) JOBS.tm = setTimeout(jobsPruefen, 1500);
   else if (Object.keys(JOBS.bekannt).length) JOBS.tm = setTimeout(jobsPruefen, 5000);
 }
+function restzeit(s) {
+  if (s == null) return "";
+  if (s < 60) return "noch < 1 Min.";
+  const m = Math.round(s / 60);
+  return m < 60 ? `noch ca. ${m} Min.` : `noch ca. ${Math.floor(m / 60)} Std. ${m % 60} Min.`;
+}
+// Prozentbalken mit Prozentzahl und Restzeit (Ben, 14.12.2026); ohne bekannten Anteil ein laufender Balken
+function jobBalken(j) {
+  if (j.anteil == null) return `<span class="jobs-balken unbestimmt"><span></span></span>`;
+  const p = Math.round(j.anteil * 100);
+  return `<span class="jobs-balken"><span style="width:${p}%"></span></span><span class="jobs-prozent">${p} %${j.rest_s != null ? " · " + restzeit(j.rest_s) : ""}</span>`;
+}
 function jobsZeigen() {
   let el = $("#jobs");
   if (!el) { el = document.createElement("div"); el.id = "jobs"; document.body.appendChild(el); }
@@ -201,7 +213,7 @@ function jobsZeigen() {
   const n = l.filter(j => j.status === "laeuft").length;
   el.innerHTML = `<div class="jobs-kopf">${n ? `<span class="jobs-spinner"></span> ${n} Aufgabe${n > 1 ? "n laufen" : " läuft"} im Hintergrund` : "Aufgaben erledigt"}</div>
     ${l.map(j => `<a href="${esc(j.ziel || "#")}" class="jobs-eintrag ${j.status}" title="${esc(j.fehler || "Zum Bereich wechseln")}">
-      <span class="jobs-sym">${j.status === "laeuft" ? "⏳" : j.status === "fertig" ? "✓" : "✗"}</span><span>${esc(j.titel)}${j.status === "laeuft" && j.fortschritt ? `<br><span class="muted klein">${esc(j.fortschritt)}</span>` : ""}${j.status === "laeuft" && j.anteil != null ? `<span class="jobs-balken"><span style="width:${Math.round(j.anteil * 100)}%"></span></span>` : ""}</span></a>`).join("")}`;
+      <span class="jobs-sym">${j.status === "laeuft" ? "⏳" : j.status === "fertig" ? "✓" : "✗"}</span><span>${esc(j.titel)}${j.status === "laeuft" && j.fortschritt ? `<br><span class="muted klein">${esc(j.fortschritt)}</span>` : ""}${j.status === "laeuft" ? jobBalken(j) : ""}</span></a>`).join("")}`;
 }
 setTimeout(jobsPruefen, 500);   // nach dem Laden: noch laufende Aufgaben (z. B. nach Neuladen) anzeigen
 
@@ -2466,7 +2478,8 @@ function vsControl(f) {
   if (f.na && el.tagName !== "SELECT" && el.type !== "checkbox") el.placeholder = "n.A.";
   el.dataset.n = f.name;
   el.title = f.label + (f.quelle === "stammdaten" ? " – Stammdatenblatt, gilt für alle Dokumente" : "");
-  if (f.nur_lesen) { el.disabled = true; el.title = f.label + " – wird aus den Feststellungen berechnet"; }
+  if (f.karte && f.hilfe) el.title = f.label + " – " + f.hilfe;
+  if (f.nur_lesen) { el.disabled = true; el.title = f.label + " – " + (f.hilfe || "wird aus den Feststellungen berechnet"); }
   return el;
 }
 

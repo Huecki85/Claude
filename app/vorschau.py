@@ -32,6 +32,15 @@ class _Renderer:
             for cf in lst:
                 self.ff[id(cf.begin_run)] = cf
         self.stack: list[str] = []      # 'instr' | 'result' je offenem Feld
+        self.zellnamen = {}             # Kartenzellen der Zertifikatsbestellung (A00F261), Name je Zelle
+        self._zellen = []               # Verweise halten, damit id() der Zellen stabil bleibt
+        try:
+            from . import standorte
+            for name, tc in standorte.karten_zellen(wd):
+                self._zellen.append(tc)
+                self.zellnamen[id(tc)] = name
+        except Exception:
+            pass
         self.skip_until = None          # Ende eines bereits ausgegebenen Formularfelds
 
     # ---------------------------------------------------------------- Blöcke
@@ -129,7 +138,10 @@ class _Renderer:
                     attrs += f' style="background:#{escape(fill)}"'
                 inner = self.blocks(rec["tc"])
                 key = zell_kennung.get(id(rec["tc"]))
-                if key:
+                kn = self.zellnamen.get(id(rec["tc"]))
+                if kn:
+                    inner = f'<div class="ff karte" data-n="{escape(kn)}">{inner}</div>'
+                elif key:
                     inner = f'<div class="ff" data-n="{escape(key)}">{inner}</div>'
                 html.append(f"<td{attrs}>{inner}</td>")
             html.append("</tr>")

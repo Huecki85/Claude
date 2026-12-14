@@ -8,6 +8,7 @@ import mimetypes
 import re
 import sys
 import threading
+import time
 import uuid
 import traceback
 import webbrowser
@@ -41,16 +42,32 @@ _jobs: dict = {}
 _jobs_lock = threading.Lock()
 
 
-def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
-    jid = uuid.uuid4().hex[:12]
-    job = {"id": jid, "titel": (q.get("job") or ["Aufgabe"])[0][:120], "ziel": (q.get("ziel") or [""])[0][:300],
-           "schluessel": (q.get("schluessel") or [""])[0][:120], "audit_id": gruppen.get("aid") or "",
-           "status": "laeuft", "start": db.now(), "ende": "", "ergebnis": None, "fehler": "", "details": None}
+def _job_eintragen(job: dict) -> None:
     with _jobs_lock:
         alt = [k for k, j in _jobs.items() if j["status"] != "laeuft"]
         for k in alt[:-40]:   # nur die letzten Ergebnisse behalten
             _jobs.pop(k, None)
-        _jobs[jid] = job
+        _jobs[job["id"]] = job
+
+
+def _job_intern(titel: str, audit_id: str, ziel: str, schluessel: str) -> dict:
+    """Aufgabe, die der Server selbst anstößt (z. B. Auditzusammenfassung nach Notiz-Änderung), sichtbar machen."""
+    job = {"id": uuid.uuid4().hex[:12], "titel": titel[:120], "ziel": ziel[:300], "schluessel": schluessel[:120],
+           "audit_id": audit_id, "status": "laeuft", "start": db.now(), "t0": time.time(), "ende": "", "ergebnis": None,
+           "fehler": "", "details": None, "intern": True}
+    _job_eintragen(job)
+    return job
+
+
+fortschritt.starter = _job_intern
+
+
+def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "titel": (q.get("job") or ["Aufgabe"])[0][:120], "ziel": (q.get("ziel") or [""])[0][:300],
+           "schluessel": (q.get("schluessel") or [""])[0][:120], "audit_id": gruppen.get("aid") or "",
+           "status": "laeuft", "start": db.now(), "t0": time.time(), "ende": "", "ergebnis": None, "fehler": "", "details": None}
+    _job_eintragen(job)
 
     def lauf():
         fortschritt.setzen(job)
@@ -248,7 +265,9 @@ def put_selection(h, body, q, aid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/anlegen")
 def post_create(h, body, q, aid):
-    return audits.create_audit_folder(aid)
+    r = audits.create_audit_folder(aid)
+    zf_wachsen.anstossen(aid, sofort=True)   # Unternehmensprofil und Zusammenfassung (Standardtexte) gleich erzeugen
+    return r
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/dokumente-hinzufuegen")
