@@ -656,8 +656,9 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
 
 SCHEMA_NAME = _obj({"name": _S})
 _UNERLAUBT = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
-SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions"],
-                     "properties": {"name": {"type": "string"}, "sessions": {"type": "array", "items": {"type": "string"}}}}
+SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions", "stichworte"],
+                     "properties": {"name": {"type": "string"}, "sessions": {"type": "array", "items": {"type": "string"}},
+                                    "stichworte": {"type": "array", "items": {"type": "string"}}}}
 
 
 def screenshot_name(pfad, kontext: str = "") -> str:
@@ -675,7 +676,9 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
          + (f"SESSIONS DES AUDITPLANS (Nummer: Thema):\n{liste}\n\nOrdne den Screenshot inhaltlich den Sessions zu, zu deren "
             "Thema er gehört (Nummern aus der Liste; mehrere möglich, wenn er zu mehreren Themen passt; leer, wenn keine passt). "
             "Maßgeblich ist, was zu sehen ist – nicht, wann er aufgenommen wurde.\n\n" if liste else "")
-         + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"]}')
+         + "stichworte: 5–15 Begriffe, die im Bild zu sehen sind (Überschriften, Dokument-, System- und Prozessnamen, "
+           "Fachbegriffe) – damit wird das Bild an die passende Stelle der Auditnotizen gesetzt.\n"
+         + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"], "stichworte": ["..."]}')
     r = frage(system(), p, "screenshot_benennen", SCHEMA_SCREENSHOT, [bild_vorbereiten(pfad)]) or {}
     name = _UNERLAUBT.sub(" ", ohne_transkript(str(r.get("name") or ""))).strip(" .-_")
     name = re.sub(r"\s+", " ", name)[:60].strip()
@@ -687,7 +690,8 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
         x = str(x).strip().split(" ")[0].rstrip(":.")
         if x in gueltig and x not in nrn:
             nrn.append(x)
-    return {"name": name, "sessions": nrn}
+    sw = [re.sub(r"\s+", " ", _UNERLAUBT.sub(" ", str(x))).strip()[:60] for x in (r.get("stichworte") or []) if str(x).strip()]
+    return {"name": name, "sessions": nrn, "stichworte": sw[:20]}
 
 
 SCHEMA_STANDORTE = _obj({

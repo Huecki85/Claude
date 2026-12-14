@@ -1795,8 +1795,16 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         audits.sync_all(aid)
         p = folder / "A00F213 - Notizen Sessions_BH.docx"
         zeilen = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(p)))
-        self.assertIn("Screenshot: ", zeilen[1][1])
-        self.assertEqual(zeilen[1][1].count("Screenshot: "), 2)
+        self.assertEqual(zeilen[1][1].count(planung.BILD_MARKE), 2)
+        with zipfile.ZipFile(p) as z:
+            xml = z.read("word/document.xml").decode()
+            self.assertNotIn(">Bild: ", xml)          # nur das Bild, keine Bildunterschrift (Ben, 14.12.2026)
+            self.assertNotIn(">Screenshot: ", xml)
+        # Stelle im Fließtext: hinter der Zeile mit den meisten gleichen Begriffen, sonst am Ende
+        t = planung.bilder_im_text("Lieferantenbewertung erläutert.\nFirewall-Regelwerk wurde eingesehen.\nSchulungen geplant.",
+                                   [("Bild: a.png", "Firewall Regelwerk Übersicht"), ("Bild: b.png", "Organigramm")])
+        self.assertEqual(t.split("\n"), ["Lieferantenbewertung erläutert.", "Firewall-Regelwerk wurde eingesehen.", "Bild: a.png",
+                                         "Schulungen geplant.", "Bild: b.png"])
         with zipfile.ZipFile(p) as z:
             self.assertEqual(len([x for x in z.namelist() if x.startswith("word/media/")]), 1)   # gleiches Bild nur einmal
             self.assertEqual(z.read("word/document.xml").decode().count("<w:drawing>"), 2)

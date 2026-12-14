@@ -113,6 +113,9 @@ def uebersicht(audit_id: str) -> dict:
     dateien = _items(audit_id, "eigendatei")
     vorschlaege = [v for v in _items(audit_id, "vorschlag") if v.get("status") != "zusammengefasst"]
     gueltig = {s["id"] for s in ss}
+    for d in dateien:   # Scrollleiste: neueste Screenshots oben (Ben, 14.12.2026)
+        z = aufnahmezeit(d)
+        d["zeit"] = z.isoformat(timespec="seconds") if z else ""
     for x in list(notizen.values()) + dateien + vorschlaege:
         if x.get("session") and x["session"] not in gueltig:
             x["session_verwaist"] = True
@@ -204,7 +207,8 @@ def _benennbar(d: dict) -> bool:
     if d.get("art") != "screenshot":
         return False
     ohne_name = not str(d.get("thema") or "").strip() and not d.get("thema_manuell")
-    return ohne_name or (not d.get("ki_geprueft") and not _session_von_hand(d))
+    # ältere Screenshots ohne Stichworte (für die Stelle im Notiztext) einmal nachträglich ansehen lassen
+    return ohne_name or (not d.get("ki_geprueft") and not _session_von_hand(d)) or "stichworte" not in d
 
 
 def _session_von_hand(d: dict) -> bool:
@@ -237,6 +241,7 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
     name_neu = not nur_wenn_leer or (not str(d.get("thema") or "").strip() and not d.get("thema_manuell"))
     if name_neu:
         d["thema"], d["thema_ki"], d["thema_manuell"] = r["name"], True, False
+    d["stichworte"] = r.get("stichworte") or []   # für die Stelle im Notiztext (planung.notiz_texte)
     if not _session_von_hand(d) and r["sessions"]:
         nr_id = {x.get("nr"): x["id"] for x in ss}
         ids = [nr_id[n] for n in r["sessions"] if n in nr_id]

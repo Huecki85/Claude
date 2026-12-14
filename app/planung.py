@@ -564,17 +564,30 @@ def finde_sessions(wd):
 
 
 W_DRAWING, W_BR, W_R, W_T = qn("w:drawing"), qn("w:br"), qn("w:r"), qn("w:t")
-BILD_MARKE = "Screenshot: "
+BILD_MARKE = "Bild: "   # Platzhalterzeile im Text; im Dokument steht nur das Bild (Kennung im Bild-Alternativtext)
+
+
+def _bildkennung(r) -> str:
+    """Kennung „Bild: <Datei>“ eines von der App eingesetzten Screenshots (steht im Alternativtext des Bildes)."""
+    for dp in r.iter(qn("wp:docPr")):
+        d = dp.get("descr") or ""
+        if d.startswith(BILD_MARKE):
+            return d
+    return ""
 
 
 def _session_zelltext(tc) -> str:
-    """Wie _cell_text, aber der Zeilenumbruch direkt hinter einem eingebetteten Screenshot zählt nicht mit
-    (so bleibt der Zellentext gleich dem geschriebenen Text, das Bild steht über seiner Bildunterschrift)."""
+    """Wie _cell_text; ein von der App eingesetzter Screenshot zählt als seine Zeile „Bild: <Datei>“ (so bleibt der
+    Zellentext gleich dem geschriebenen Text). Ältere Fassung: Bild über der Bildunterschrift – der Umbruch direkt
+    hinter dem Bild zählt nicht mit."""
     paras = []
     for p in tc.iter(W_P):
         s = ""
         for r in p.iter(W_R):
             bild = r.find(W_DRAWING) is not None
+            kennung = _bildkennung(r) if bild else ""
+            if kennung:
+                s += kennung
             for el in r:
                 if el.tag == W_T:
                     s += el.text or ""
@@ -587,7 +600,8 @@ def _session_zelltext(tc) -> str:
 
 
 def _bilder_einsetzen(tc, bilder: dict, part) -> None:
-    """Zeilen „Screenshot: <Name>“ bekommen das Bild darüber (eingebettet, max. 8 cm breit)."""
+    """Zeilen „Bild: <Datei>“ werden durch das Bild ersetzt (eingebettet, max. 8 cm breit, ohne Bildunterschrift –
+    Ben, 14.12.2026). Lässt sich das Bild nicht einbetten (z. B. HEIC), bleibt die Zeile als Text stehen."""
     from docx.oxml import OxmlElement
     from docx.shared import Cm
     p = next(tc.iter(W_P), None)
@@ -596,7 +610,7 @@ def _bilder_einsetzen(tc, bilder: dict, part) -> None:
         return
     r = runs[0]
     rpr = r.find(qn("w:rPr"))
-    zeilen, i = [], 0
+    zeilen = []
     for el in r:
         if el.tag == W_T:
             zeilen.append(el.text or "")
@@ -615,11 +629,14 @@ def _bilder_einsetzen(tc, bilder: dict, part) -> None:
         if z in bilder:
             try:
                 inline = part.new_pic_inline(str(bilder[z]), Cm(8), None)
+                for dp in inline.iter(qn("wp:docPr")):
+                    dp.set("descr", z)
                 x = lauf()
-                d = OxmlElement("w:drawing"); d.append(inline); x.append(d); x.append(OxmlElement("w:br"))
+                d = OxmlElement("w:drawing"); d.append(inline); x.append(d)
                 neu.append(x)
+                continue
             except Exception:
-                pass  # Format nicht einbettbar (z. B. HEIC): nur die Bildunterschrift
+                pass  # Format nicht einbettbar: Zeile als Text
         x = lauf()
         t = OxmlElement("w:t"); t.text = z; t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve"); x.append(t)
         neu.append(x)
@@ -736,15 +753,14 @@ def notiz_texte(audit_id: str) -> dict:
         text = "\n\n".join(t for t in teile if t)
         if text and n.get("session"):
             out[n["session"]] = text
-    # Screenshots an ihrer Session (Bild + Bildunterschrift im Notizen-Dokument, Ben 14.12.2026)
-    for sid, zeilen in screenshot_zeilen(audit_id).items():
-        block = "\n".join(zeilen)
-        out[sid] = (out[sid] + "\n\n" + block) if out.get(sid) else block
+    # Screenshots an der passenden Stelle im Notiztext ihrer Session, nur das Bild (Ben, 14.12.2026)
+    for sid, bilder in screenshot_zeilen(audit_id).items():
+        out[sid] = bilder_im_text(out.get(sid, ""), bilder)
     return out
 
 
-def _screenshots(audit_id: str) -> list[tuple[str, str, object]]:
-    """(Session, Bildunterschrift, Pfad) aller Screenshots mit Session, nach Aufnahmezeit sortiert."""
+def _screenshots(audit_id: str) -> list[tuple]:
+    """(Session, Platzhalterzeile, Pfad, Suchtext) aller Screenshots mit Session, nach Aufnahmezeit sortiert."""
     from . import eigennotizen
     out = []
     for d in _items(audit_id, "eigendatei"):
@@ -754,24 +770,58 @@ def _screenshots(audit_id: str) -> list[tuple[str, str, object]]:
         if not p.is_file():
             continue
         from pathlib import Path as _P
-        name = _P(d.get("auditkopie") or "").name or (d.get("thema") or d.get("name") or "")
+        name = _P(d.get("auditkopie") or "").name or d.get("datei") or (d.get("thema") or d.get("name") or "")
+        such = " ".join([str(d.get("thema") or "")] + [str(x) for x in d.get("stichworte") or []])
         zeit = eigennotizen.aufnahmezeit(d)
         for sid in eigennotizen.screenshot_sessions(d):   # auch mehreren Sessions zugeordnet (Ben, 14.12.2026)
             if sid != eigennotizen.ALLGEMEIN:
-                out.append((zeit.isoformat() if zeit else "", sid, BILD_MARKE + name, p))
+                out.append((zeit.isoformat() if zeit else "", sid, BILD_MARKE + name, p, such))
     out.sort(key=lambda x: x[0])
-    return [(s, z, p) for _, s, z, p in out]
+    return [(s, z, p, w) for _, s, z, p, w in out]
+
+
+_STOPP = set("aber alle als also auch auf aus bei bis das dass dem den der des die dies diese dieser durch eine einem einen "
+             "einer eines für hat haben ist mit nach nicht oder sich sie sind und unter vom von vor wird wurde wurden zum zur "
+             "über screenshot bild übersicht excel".split())
+
+
+def _woerter(t: str) -> set:
+    return {w[:6] for w in re.findall(r"[a-zäöüß0-9][a-zäöüß0-9\-]{3,}", str(t or "").lower()) if w not in _STOPP}
+
+
+def bilder_im_text(text: str, bilder: list[tuple[str, str]]) -> str:
+    """Screenshots in den Notiztext einer Session setzen – hinter die Zeile, die inhaltlich am besten passt (gleiche
+    Begriffe wie Name/Stichworte des Bildes); ohne Treffer ans Ende. bilder = [(Platzhalterzeile, Suchtext)]."""
+    zeilen = text.split("\n") if text else []
+    hinter: dict = {}
+    for zeile, such in bilder:
+        ws = _woerter(such)
+        best, wert = len(zeilen) - 1, 0
+        for i, z in enumerate(zeilen):
+            if not z.strip() or z.startswith(BILD_MARKE):
+                continue
+            v = len(ws & _woerter(z))
+            if v > wert:
+                best, wert = i, v
+        hinter.setdefault(best, []).append(zeile)
+    out = []
+    if -1 in hinter:
+        out += hinter[-1]
+    for i, z in enumerate(zeilen):
+        out.append(z)
+        out += hinter.get(i, [])
+    return "\n".join(out)
 
 
 def screenshot_zeilen(audit_id: str) -> dict:
     out: dict = {}
-    for sid, zeile, _ in _screenshots(audit_id):
-        out.setdefault(sid, []).append(zeile)
+    for sid, zeile, _, such in _screenshots(audit_id):
+        out.setdefault(sid, []).append((zeile, such))
     return out
 
 
 def screenshot_bilder(audit_id: str) -> dict:
-    return {zeile: p for _, zeile, p in _screenshots(audit_id)}
+    return {zeile: p for _, zeile, p, _ in _screenshots(audit_id)}
 
 
 def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor: str | None = None,

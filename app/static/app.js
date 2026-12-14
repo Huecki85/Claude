@@ -1576,8 +1576,12 @@ async function tabMeineNotizen(t) {
   const notizVon = sid => D.notizen.find(n => n.session === sid) || { notiz: "", dokumente: "" };
   // Screenshots können mehreren Sessions zugeordnet sein (Ben, 14.12.): erste = Haupt-Session
   const scSess = d => { const l = (d.sessionen || []).filter(Boolean); if (d.session && !l.includes(d.session)) l.unshift(d.session); return l.length ? l : ["allgemein"]; };
-  const dateienVon = (sid, art) => D.dateien.filter(d => d.art === art && (art === "screenshot" ? scSess(d).includes(sid) : (d.session || "allgemein") === sid));
-  const offenBenennen = D.dateien.filter(d => d.art === "screenshot" && ((!(d.thema || "").trim() && !d.thema_manuell) || (!d.ki_geprueft && d.session_quelle !== "hand"))).length;
+  // Screenshots: neueste oben (Ben, 14.12.2026)
+  const scZeit = d => d.zeit || d.abgelegt || "";
+  const dateienVon = (sid, art) => D.dateien.filter(d => d.art === art && (art === "screenshot" ? scSess(d).includes(sid) : (d.session || "allgemein") === sid))
+    .sort((x, y) => art === "screenshot" ? scZeit(y).localeCompare(scZeit(x)) : 0);
+  const neuesteIn = sid => dateienVon(sid, "screenshot").reduce((m, d) => scZeit(d) > m ? scZeit(d) : m, "");
+  const offenBenennen = D.dateien.filter(d => d.art === "screenshot" && ((!(d.thema || "").trim() && !d.thema_manuell) || (!d.ki_geprueft && d.session_quelle !== "hand") || !("stichworte" in d))).length;
   const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session || "allgemein") === sid);
   const sLabel = sid => (sessions.find(s => s.id === sid) || {}).label || "nicht zugeordnet";
   const zaehler = s => {
@@ -1642,7 +1646,7 @@ async function tabMeineNotizen(t) {
         <button type="button" id="mn-sc-aufnehmen" style="width:100%;margin-top:6px" title="Bereich auswählen wie mit ⌘⇧4 (Esc bricht ab). Das Bild landet direkt hier und im Auditordner unter „Screenshots“, nicht auf dem Schreibtisch.">📷 Screenshot aufnehmen</button>
         <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
           <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – die KI benennt und ordnet den passenden Sessions zu</span></div>
-        ${sessions.filter(s => dateienVon(s.id, "screenshot").length).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
+        ${sessions.filter(s => dateienVon(s.id, "screenshot").length).sort((x, y) => neuesteIn(y.id).localeCompare(neuesteIn(x.id))).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
           <a href="#" class="mn-bkopf" data-sess="${esc(s.id)}">${esc(s.id === "allgemein" ? "Nicht zugeordnet" : `${s.nr} ${s.thema || ""}`)}</a>
           ${dateienVon(s.id, "screenshot").map(d => `<figure data-datei="${d._id}">
             <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
