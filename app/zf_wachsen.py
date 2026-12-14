@@ -63,6 +63,107 @@ def punkte(hinweis: str, standards: list[str]) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ Textbausteine (Ben, 14.12.2026)
+# Für die Zusammenfassung des Audits gibt es feste Vorgabetexte (config zf_bausteine, änderbar unter Einstellungen).
+# Je Baustein entsteht ein Absatz: Vorgabetext, individualisiert mit Notizen/Transkripten. Bedingte Bausteine nur, wenn
+# sie zum Audit passen (Lesart Claude, Ben nicht bestätigt) – im Dashboard per „einbeziehen“ bzw. „n.A.“ änderbar.
+
+BEDINGUNGEN = {
+    "immer": "immer",
+    "ueber8h": "nur wenn ein Audittag mehr als 8 h Auditzeit hat",
+    "itsikat": "nur bei IT-Sicherheitskatalog (§ 11 EnWG)",
+    "isms": "nur bei ISO 27001 / IT-Sicherheitskatalog",
+    "remote": "nur wenn Teile remote auditiert wurden",
+    "multisite": "nur bei mehreren Standorten",
+    "schicht": "nur bei Schichtbetrieb bzw. wenn die Notizen einen Schichtwechsel erwähnen",
+}
+
+
+def bausteine() -> list[dict]:
+    from . import config
+    return [b for b in (config.load().get("zf_bausteine") or []) if isinstance(b, dict) and str(b.get("text") or "").strip()]
+
+
+def _tag_ueber_8h(audit_id: str) -> bool:
+    from . import planung
+    for t in planung.tage(audit_id):
+        summe = 0
+        for z in t.get("zeilen") or []:
+            if z.get("parallel") or re.search(r"\bpause\b|mittag", str(z.get("prozess") or ""), re.I):
+                continue
+            summe += planung.dauer(z) or 0
+        if summe > 480:
+            return True
+    return False
+
+
+def bedingungen(audit_id: str) -> dict:
+    from . import bericht, planung, zusammenfassung as zf
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    std = " ".join(planung.standards(sd))
+    sikat = bool(re.search(r"sikat|sicherheitskatalog|enwg", std, re.I))
+    try:
+        remote = (bericht.remote_anteil(audit_id, sd) or 0) > 0
+    except Exception:
+        remote = False
+    orte = [s for s in sd.get("Standorte") or [] if isinstance(s, dict) and (s.get("name") or s.get("anschrift") or s.get("ort"))]
+    schicht_sd = str(sd.get("Schichtbetrieb") or "").strip().lower()
+    schicht = schicht_sd not in ("", "nein", "---", "n.a.", "no") or bool(
+        re.search(r"schichtwechsel|schichtbuch|schichtübergabe", zf._kontext(audit_id, a, mit_transkripten=True), re.I))
+    return {"immer": True, "ueber8h": _tag_ueber_8h(audit_id), "itsikat": sikat,
+            "isms": sikat or "27001" in std, "remote": remote, "multisite": len(orte) > 1, "schicht": schicht}
+
+
+def _baustein_punkte(audit_id: str, z: dict) -> list[dict]:
+    bed = bedingungen(audit_id)
+    na, mit = set(z.get("na_ids") or []), set(z.get("erzwingen_ids") or [])
+    out = []
+    for i, b in enumerate(bausteine()):
+        bid = str(b.get("id") or f"b{i + 1}")
+        k = b.get("bedingung") or "immer"
+        gilt = bool(bed.get(k, True)) or bid in mit
+        vorgabe = str(b["text"]).strip()
+        if b.get("zusatz") and (bed.get(b.get("zusatz_bedingung") or "immer", True) or bid in mit):
+            vorgabe += " " + str(b["zusatz"]).strip()
+        titel = str(b.get("ueberschrift") or "").strip()
+        out.append({"nr": i + 1, "id": bid, "punkt": (titel + " – " if titel else "") + vorgabe[:70] + ("…" if len(vorgabe) > 70 else ""),
+                    "gruppe": str(b.get("gruppe") or ""), "ueberschrift": titel, "vorgabe": vorgabe,
+                    "gilt": gilt, "optional": False, "erzwungen": bid in mit and not bed.get(k, True),
+                    "grund": "" if gilt else BEDINGUNGEN.get(k, k), "na_id": bid in na})
+    return out
+
+
+def mit_bausteinen(st: dict) -> bool:
+    return st.get("art") == "audit" and bool(bausteine())
+
+
+def punkte_fuer(audit_id: str, st: dict, z: dict, standards: list[str]) -> list[dict]:
+    if mit_bausteinen(st):
+        return _baustein_punkte(audit_id, z)
+    return punkte(st.get("hinweis") or "", standards)
+
+
+def _na(z: dict, p: dict) -> bool:
+    return p.get("na_id") if "id" in p else p["nr"] in set(z.get("na") or [])
+
+
+def zusammensetzen(pkt: list[dict], texte: dict) -> str:
+    """Gruppenüberschrift, Überschrift des Bausteins, dann der Absatz – wie in Bens Vorlage."""
+    zeilen, gruppe = [], None
+    for p in pkt:
+        t = str(texte.get(p["nr"]) or "").strip()
+        if not t:
+            continue
+        if p.get("gruppe") and p["gruppe"] != gruppe:
+            zeilen.append(p["gruppe"])
+            gruppe = p["gruppe"]
+        if p.get("ueberschrift"):
+            zeilen.append(p["ueberschrift"])
+        zeilen.append(t)
+    return "\n\n".join(zeilen)
+
+
 # ------------------------------------------------------------------ Zustand je Stelle (items kind zf_wachsen)
 
 def _schluessel(dok: int, nr: int) -> str:
@@ -89,12 +190,28 @@ def _zustand_speichern(audit_id: str, z: dict) -> None:
             z["_id"] = cur.lastrowid
 
 
-def na_setzen(audit_id: str, dok: int, nr: int, punkt: int, na: bool) -> dict:
+def na_setzen(audit_id: str, dok: int, nr: int, punkt: int, na: bool, erzwingen: bool | None = None) -> dict:
+    """n.A. setzen bzw. zurücknehmen; bei Textbausteinen auch einen entfallenden Baustein „einbeziehen“ (erzwingen)."""
     audits.get_audit(audit_id)
     z = zustand(audit_id, dok, nr)
-    s = set(z.get("na") or [])
-    (s.add if na else s.discard)(int(punkt))
-    z["na"] = sorted(s)
+    from . import zusammenfassung as zf
+    st = next((s for s in zf.stellen(audit_id) if s["dok"] == dok and s["nr"] == nr), {"art": ""})
+    if mit_bausteinen(st):
+        b = next((p for p in _baustein_punkte(audit_id, z) if p["nr"] == int(punkt)), None)
+        if not b:
+            raise zf.Fehler("Baustein nicht gefunden.", 404)
+        if erzwingen is not None:
+            s = set(z.get("erzwingen_ids") or [])
+            (s.add if erzwingen else s.discard)(b["id"])
+            z["erzwingen_ids"] = sorted(s)
+        else:
+            s = set(z.get("na_ids") or [])
+            (s.add if na else s.discard)(b["id"])
+            z["na_ids"] = sorted(s)
+    else:
+        s = set(z.get("na") or [])
+        (s.add if na else s.discard)(int(punkt))
+        z["na"] = sorted(s)
     _zustand_speichern(audit_id, z)
     return {"ok": True}
 
@@ -109,21 +226,25 @@ def _worte(s: str) -> set:
     return {w for w in re.findall(r"[a-zäöüß]{5,}", s.lower())} - {"sowie", "werden", "wurde", "wurden", "durch", "einer", "eines"}
 
 
-def abdeckung(st: dict, z: dict, standards: list[str]) -> list[dict]:
-    """Je Punkt: ok (Absatz der KI noch im Text), erkannt (Stichworte im Text), fehlt, na, entfaellt."""
-    pkt = punkte(st.get("hinweis") or "", standards)
+def abdeckung(st: dict, z: dict, standards: list[str], audit_id: str = "") -> list[dict]:
+    """Je Punkt: ok (Absatz der KI noch im Text), vorgabe (Absatz steht, aber kaum individualisiert), erkannt
+    (Stichworte im Text), fehlt, na, entfaellt."""
+    pkt = punkte_fuer(audit_id, st, z, standards) if audit_id else punkte(st.get("hinweis") or "", standards)
     text = st.get("text") or ""
     abs_ = _absaetze(text)
     ki = {int(a.get("nr") or 0): _norm(a.get("text")) for a in z.get("abschnitte") or [] if isinstance(a, dict)}
-    na = set(z.get("na") or [])
     out = []
     for p in pkt:
         if not p["gilt"]:
             status = "entfaellt"
-        elif p["nr"] in na:
+        elif _na(z, p):
             status = "na"
         elif ki.get(p["nr"]) and any(difflib.SequenceMatcher(None, ki[p["nr"]], a).ratio() >= 0.5 or ki[p["nr"]] in a for a in abs_):
             status = "ok"
+            if p.get("vorgabe") and difflib.SequenceMatcher(None, _norm(p["vorgabe"]), ki[p["nr"]]).ratio() >= 0.9:
+                status = "vorgabe"
+        elif p.get("vorgabe") and any(difflib.SequenceMatcher(None, _norm(p["vorgabe"]), a).ratio() >= 0.8 for a in abs_):
+            status = "vorgabe"
         else:
             w = _worte(p["punkt"])
             status = "erkannt" if w and any(len(w & _worte(a)) >= max(1, min(2, len(w) // 2)) for a in abs_) else "fehlt"
@@ -141,9 +262,10 @@ def schreiben_lassen(audit_id: str, st: dict, eigener_text: str = "") -> dict:
     a = audits.get_audit(audit_id)
     stds = planung.standards(a["stammdaten"])
     z = zustand(audit_id, st["dok"], st["nr"])
-    na = set(z.get("na") or [])
-    pkt = [p for p in punkte(st.get("hinweis") or "", stds) if p["gilt"] and p["nr"] not in na]
+    pkt = [p for p in punkte_fuer(audit_id, st, z, stds) if p["gilt"] and not _na(z, p)]
     zweck = st["zweck"]
+    if mit_bausteinen(st):
+        return _bausteine_schreiben(audit_id, a, st, pkt, eigener_text)
     aufgabe = ki.prompt(zweck) or "Schreibe den Text für diese Stelle des Auditberichts."
     liste = "\n".join(f"{p['nr']}. {p['punkt']}" + (" (nur wenn das Material etwas dazu hergibt)" if p["optional"] else "") for p in pkt)
     prompt = (f"{aufgabe}\n\nSTELLE IM DOKUMENT: {st['titel']}\nAUDITIERTE STANDARDS: {', '.join(stds)}\n"
@@ -167,6 +289,33 @@ def schreiben_lassen(audit_id: str, st: dict, eigener_text: str = "") -> dict:
     return {"text": text, "abschnitte": abschnitte}
 
 
+def _bausteine_schreiben(audit_id: str, a: dict, st: dict, pkt: list[dict], eigener_text: str = "") -> dict:
+    """Je Baustein ein Absatz: Vorgabetext, individualisiert mit dem Material (Ben, 14.12.2026). Ohne KI oder wenn die
+    KI zu einem Baustein nichts liefert, steht der Vorgabetext."""
+    from . import ki, planung, zusammenfassung as zf
+    zweck = st["zweck"]
+    texte = {p["nr"]: p["vorgabe"] for p in pkt}
+    if not pkt:
+        raise zf.Fehler("Für dieses Audit trifft kein Textbaustein zu (Einstellungen → Textbausteine).")
+    if ki.wahl(zweck) != "aus" and ki.status(zweck).get("bereit"):
+        aufgabe = ki.prompt(zweck) or "Schreibe die Zusammenfassung des Audits aus den Textbausteinen."
+        liste = "\n\n".join(f"BAUSTEIN {p['nr']}" + (f" ({p['ueberschrift']})" if p["ueberschrift"] else "")
+                             + (f" – Abschnitt „{p['gruppe']}“" if p["gruppe"] else "") + f"\nVORGABETEXT: {p['vorgabe']}" for p in pkt)
+        prompt = (f"{aufgabe}\n\nAUDITIERTE STANDARDS: {', '.join(planung.standards(a['stammdaten']))}\n\n"
+                  f"TEXTBAUSTEINE (zu jedem genau ein Absatz, gleiche Nummer; ohne Überschrift, ohne Nummer im Text):\n{liste}\n"
+                  + (f"\nBISHERIGER TEXT (eigene Ergänzungen daraus beibehalten):\n{eigener_text.strip()}\n" if eigener_text.strip() else "")
+                  + f"\nMATERIAL AUS DEM AUDIT:\n{zf._kontext(audit_id, a, mit_transkripten=True)}\n\n"
+                  "Wenig Material zu einem Baustein: Vorgabetext weitgehend übernehmen. Viel Material: individualisieren und "
+                  "ergänzen. Nichts erfinden. "
+                  'JSON-Format: {"abschnitte": [{"nr": 1, "text": "..."}]}')
+        r = ki.frage(ki.system(), prompt, zweck, SCHEMA)
+        for x in r.get("abschnitte") or []:
+            if isinstance(x, dict) and int(x.get("nr") or 0) in texte and str(x.get("text") or "").strip():
+                texte[int(x["nr"])] = ki.ohne_transkript(str(x["text"]).strip())
+    abschnitte = [{"nr": p["nr"], "text": texte[p["nr"]]} for p in pkt]
+    return {"text": zusammensetzen(pkt, texte), "abschnitte": abschnitte}
+
+
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["abschnitte"],
           "properties": {"abschnitte": {"type": "array", "items": {
               "type": "object", "additionalProperties": False, "required": ["nr", "text"],
@@ -181,6 +330,10 @@ def material_hash(audit_id: str, st: dict) -> str:
     z = zustand(audit_id, st["dok"], st["nr"])
     roh = zf._kontext(audit_id, a, mit_transkripten=True) + "|" + st.get("hinweis", "") + "|" + ki.prompt(st["zweck"]) \
         + "|" + ",".join(map(str, z.get("na") or []))
+    if mit_bausteinen(st):
+        import json
+        roh += "|" + json.dumps(bausteine(), sort_keys=True, ensure_ascii=False) + "|" + json.dumps(bedingungen(audit_id), sort_keys=True) \
+            + "|" + ",".join(z.get("na_ids") or []) + "|" + ",".join(z.get("erzwingen_ids") or [])
     return hashlib.sha1(roh.encode("utf-8")).hexdigest()[:16]
 
 
@@ -197,8 +350,8 @@ def aktualisieren(audit_id: str, nur_wenn_geaendert: bool = True) -> list[dict]:
     from . import ki, zusammenfassung as zf
     erg = []
     for st in _wachsende_stellen(audit_id):
-        if ki.wahl(st["zweck"]) == "aus":
-            continue
+        if ki.wahl(st["zweck"]) == "aus" and not mit_bausteinen(st):
+            continue   # Textbausteine gehen auch ohne KI (dann stehen die Vorgabetexte)
         z = zustand(audit_id, st["dok"], st["nr"])
         h = material_hash(audit_id, st)
         if nur_wenn_geaendert and z.get("material") == h:
@@ -294,11 +447,11 @@ def dashboard(audit_id: str) -> list[dict]:
     out, anstoss = [], False
     for st in zf.stellen(audit_id):
         z = zustand(audit_id, st["dok"], st["nr"])
-        pk = abdeckung(st, z, stds)
+        pk = abdeckung(st, z, stds, audit_id)
         offen = [p for p in pk if p["status"] == "fehlt"]
         wachsend = st["art"] == "audit" and not st["komplex"]
         aktuell = True
-        if wachsend and material and ki.wahl(st["zweck"]) != "aus":
+        if wachsend and material and (ki.wahl(st["zweck"]) != "aus" or mit_bausteinen(st)):
             h = material_hash(audit_id, st)
             aktuell = z.get("material") == h
             if not aktuell and z.get("fehler_material") != h:

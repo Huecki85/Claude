@@ -372,6 +372,10 @@ function renderEinstellungen() {
       <ol class="reiter-ordnung" id="ro-liste"></ol>
       <div class="zeile" style="gap:10px;margin-top:10px"><button type="button" class="ghost klein" id="ro-standard">Standardreihenfolge</button><span class="muted klein" id="gespeichert"></span></div>
     </div>
+    <div class="card" id="tb-karte"><div class="row"><h2 style="margin:0">Textbausteine Auditzusammenfassung</h2><span class="spacer"></span>
+        <span class="muted klein" id="tb-gespeichert"></span><button type="button" class="ghost klein" id="tb-neu">＋ Baustein</button></div>
+      <p class="muted klein">Je Baustein entsteht ein Absatz in der Zusammenfassung: der Vorgabetext, von der KI mit deinen Notizen und Transkripten individualisiert. Gibt das Material wenig her, bleibt der Vorgabetext stehen. „Bedingung“ legt fest, wann ein Baustein verwendet wird (im Audit einzeln änderbar).</p>
+      <div id="tb-liste"></div></div>
     <div class="card"><h2 style="margin-top:0">Weitere Einstellungen</h2>
       <p class="muted klein" style="margin-top:0">Ordner, Vorlagen, KI und Abgleich.</p>
       <button type="button" class="klein" id="ro-mehr">Allgemeine Einstellungen öffnen</button></div>`;
@@ -401,6 +405,53 @@ function renderEinstellungen() {
   zeichnen();
   $("#ro-standard").onclick = () => { liste = [...TABS]; zeichnen(); speichern(); };
   $("#ro-mehr").onclick = () => einstellungen();
+  bausteineEditor();
+}
+
+const TB_BEDINGUNGEN = { immer: "immer", ueber8h: "Audittag über 8 h", itsikat: "IT-Sicherheitskatalog", isms: "ISO 27001 / IT-SiKat",
+  remote: "Remote-Anteil > 0 %", multisite: "mehrere Standorte", schicht: "Schichtbetrieb / Schichtwechsel" };
+function bausteineEditor() {
+  const el = $("#tb-liste");
+  let liste = JSON.parse(JSON.stringify((S.cfg && S.cfg.zf_bausteine) || []));
+  let tm = null;
+  const speichern = (sofort) => {
+    clearTimeout(tm);
+    tm = setTimeout(async () => {
+      try { await api("PUT", "/api/config", { zf_bausteine: liste }); S.cfg.zf_bausteine = JSON.parse(JSON.stringify(liste));
+        const g = $("#tb-gespeichert"); g.textContent = "gespeichert"; setTimeout(() => (g.textContent = ""), 1500); }
+      catch (e) { toast(e.message, true); }
+    }, sofort ? 0 : 600);
+  };
+  const bedSel = (wert, attr) => `<select ${attr}>${Object.entries(TB_BEDINGUNGEN).map(([k, l]) => `<option value="${k}" ${k === (wert || "immer") ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const zeichnen = () => {
+    let g = null;
+    el.innerHTML = liste.map((b, i) => {
+      const kopf = (b.gruppe || "") !== g ? `<h3 class="tb-gruppe">${esc((g = b.gruppe || "") || "(ohne Abschnitt)")}</h3>` : "";
+      return kopf + `<div class="tb-baustein" data-i="${i}">
+        <div class="tb-kopf"><input data-f="ueberschrift" placeholder="Überschrift (leer = keine)" value="${esc(b.ueberschrift || "")}">
+          <input data-f="gruppe" placeholder="Abschnitt" value="${esc(b.gruppe || "")}">
+          <label class="klein">Bedingung ${bedSel(b.bedingung, 'data-f="bedingung"')}</label>
+          <button type="button" class="klein ghost" data-hoch ${i ? "" : "disabled"}>↑</button><button type="button" class="klein ghost" data-runter ${i < liste.length - 1 ? "" : "disabled"}>↓</button>
+          <button type="button" class="klein ghost" data-weg title="Baustein löschen">✕</button></div>
+        <textarea data-f="text" rows="5">${esc(b.text || "")}</textarea>
+        ${b.zusatz != null ? `<div class="tb-zusatz"><label class="klein">Zusatz nur bei ${bedSel(b.zusatz_bedingung, 'data-f="zusatz_bedingung"')}</label><textarea data-f="zusatz" rows="2">${esc(b.zusatz || "")}</textarea></div>` : ""}
+      </div>`;
+    }).join("") || `<p class="muted">Keine Bausteine – die Zusammenfassung folgt dann den Ausfüllhinweisen der Vorlage.</p>`;
+    $$(".tb-baustein", el).forEach(box => {
+      const i = +box.dataset.i;
+      $$("[data-f]", box).forEach(f => {
+        f.oninput = () => { liste[i][f.dataset.f] = f.value; speichern(); };
+        f.onchange = () => { liste[i][f.dataset.f] = f.value; speichern(true); if (f.dataset.f === "gruppe") zeichnen(); };
+      });
+      $("[data-hoch]", box).onclick = () => { [liste[i - 1], liste[i]] = [liste[i], liste[i - 1]]; zeichnen(); speichern(true); };
+      $("[data-runter]", box).onclick = () => { [liste[i + 1], liste[i]] = [liste[i], liste[i + 1]]; zeichnen(); speichern(true); };
+      $("[data-weg]", box).onclick = () => { if (!confirm("Baustein löschen?")) return; liste.splice(i, 1); zeichnen(); speichern(true); };
+    });
+  };
+  $("#tb-neu").onclick = () => { const letzte = liste[liste.length - 1] || {};
+    liste.push({ id: "b" + Date.now().toString(36), gruppe: letzte.gruppe || "", ueberschrift: "", bedingung: "immer", text: "" }); zeichnen();
+    const t = $$(".tb-baustein textarea", el).pop(); if (t) t.focus(); };
+  zeichnen();
 }
 
 /* ---------------------------------------------------------------- Sprung Prompt <-> Verwendung (Ben, 14.12.2026) */
@@ -1529,7 +1580,15 @@ async function tabZusammenfassung(t) {
     let d;
     try { d = await api("GET", `/api/audits/${a.id}/zusammenfassung/dashboard`); } catch (e) { return; }
     const sym = { ok: ["✓", "ok", "im Text"], erkannt: ["≈", "ok", "im Text erkannt (Stichworte)"], fehlt: ["✗", "err", "fehlt noch"],
-      na: ["n.A.", "", "von dir auf n.A. gesetzt"], entfaellt: ["–", "", "entfällt"], optional: ["○", "", "nur bei Bedarf"] };
+      na: ["n.A.", "", "von dir auf n.A. gesetzt"], entfaellt: ["–", "", "entfällt"], optional: ["○", "", "nur bei Bedarf"],
+      vorgabe: ["◐", "ok", "Vorgabetext – im Material steht dazu (noch) wenig"] };
+    const pktKnopf = p => p.status === "entfaellt"
+      ? (p.id ? `<button type="button" class="klein ghost" data-zferzw="${p.nr}" data-an="1" title="Baustein trotzdem verwenden">einbeziehen</button>` : "")
+      : p.erzwungen ? `<button type="button" class="klein ghost" data-zferzw="${p.nr}" data-an="0" title="wieder automatisch entscheiden">↺</button>`
+      : `<button type="button" class="klein ghost" data-zfna="${p.nr}" data-na="${p.status === "na" ? 0 : 1}" title="${p.status === "na" ? "wieder berücksichtigen" : "trifft nicht zu (n.A.)"}">${p.status === "na" ? "↺" : "n.A."}</button>`;
+    const pktListe = pk => { let g = null; return pk.map(p => { const [z, c, t2] = sym[p.status] || ["?", "", ""];
+      const kopf = p.gruppe && p.gruppe !== g ? `<li class="zf-gruppe">${esc(g = p.gruppe)}</li>` : "";
+      return kopf + `<li class="st-${p.status}" title="${esc(t2 + (p.grund ? " – " + p.grund : ""))}"><span class="zf-sym ${c}">${z}</span><span class="zf-ptext">${esc(p.punkt)}</span>${pktKnopf(p)}</li>`; }).join(""); };
     box.innerHTML = `<div class="row"><h3 style="margin:0">Abdeckung der Punkte</h3><span class="spacer"></span>
         <button type="button" class="klein sekundaer" id="zf-akt" ${d.laeuft ? "disabled" : ""} title="Zusammenfassung jetzt aus Notizen, Transkripten und Feststellungen neu erzeugen">${d.laeuft ? "aktualisiert …" : "↻ Aktualisieren"}</button></div>
       ${d.stellen.filter(x => x.punkte.length).map(x => `<div class="zf-dash-stelle" data-dok="${x.dok}" data-nr="${x.nr}">
@@ -1537,10 +1596,14 @@ async function tabZusammenfassung(t) {
           <span class="badge ${x.offen ? "err" : "ok"}">${x.offen ? x.offen + " fehlt" : "vollständig"}</span></div>
         ${x.wachsend ? `<div class="muted klein">wächst mit deinen Notizen${x.zeit ? ` · zuletzt ${esc(deZeit(x.zeit))}` : ""}${x.aktuell ? "" : " · neue Notizen – wird aktualisiert"}</div>` : ""}
         ${x.fehler ? `<div class="hinweis warn klein">${esc(x.fehler)}</div>` : ""}
-        <ul class="zf-punkte">${x.punkte.map(p => { const [z, c, t2] = sym[p.status] || ["?", "", ""];
-          return `<li class="st-${p.status}" title="${esc(t2 + (p.grund ? " – " + p.grund : ""))}"><span class="zf-sym ${c}">${z}</span><span class="zf-ptext">${esc(p.punkt)}</span>
-            ${p.status === "entfaellt" ? "" : `<button type="button" class="klein ghost" data-zfna="${p.nr}" data-na="${p.status === "na" ? 0 : 1}" title="${p.status === "na" ? "wieder berücksichtigen" : "trifft nicht zu (n.A.)"}">${p.status === "na" ? "↺" : "n.A."}</button>`}</li>`; }).join("")}</ul></div>`).join("")
+        ${x.punkte.some(p => p.id) ? `<div class="muted klein">Je Textbaustein ein Absatz · ✓ individualisiert · ◐ Vorgabetext · <a href="#/einstellungen">Bausteine bearbeiten</a></div>` : ""}
+        <ul class="zf-punkte">${pktListe(x.punkte)}</ul></div>`).join("")
         || `<p class="muted klein">Die Textstellen haben keine Ausfüllhinweise mit Punkten.</p>`}`;
+    $$("[data-zferzw]", box).forEach(b => b.onclick = async () => {
+      const st = b.closest(".zf-dash-stelle");
+      await tryApi("PUT", `/api/audits/${a.id}/zusammenfassung/${st.dataset.dok}/${st.dataset.nr}/na`, { punkt: +b.dataset.zferzw, erzwingen: b.dataset.an === "1" });
+      ladeDash();
+    });
     $$("[data-zfna]", box).forEach(b => b.onclick = async () => {
       const st = b.closest(".zf-dash-stelle");
       await tryApi("PUT", `/api/audits/${a.id}/zusammenfassung/${st.dataset.dok}/${st.dataset.nr}/na`, { punkt: +b.dataset.zfna, na: b.dataset.na === "1" });

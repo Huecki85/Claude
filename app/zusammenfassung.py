@@ -347,7 +347,7 @@ def ki_entwurf(audit_id: str, doc_id: int, nr: int, eigener_text: str = "") -> d
               'Erfinde nichts; was im Material fehlt, lässt du weg. JSON-Format: {"text": "..."}')
     from . import zf_wachsen
     try:
-        if st["hinweis"]:   # Absatz je Punkt der Ausfüllhinweise (Dashboard)
+        if st["hinweis"] or zf_wachsen.mit_bausteinen(st):   # Absatz je Punkt bzw. je Textbaustein (Dashboard)
             erg = zf_wachsen.schreiben_lassen(audit_id, st, eigener_text)
             text, abschnitte = erg["text"], erg["abschnitte"]
         else:

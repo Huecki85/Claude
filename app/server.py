@@ -450,7 +450,8 @@ def post_zf_aktualisieren(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/na")
 def put_zf_na(h, body, q, aid, did, nr):
-    r = zf_wachsen.na_setzen(aid, int(did), int(nr), int(body.get("punkt") or 0), bool(body.get("na")))
+    r = zf_wachsen.na_setzen(aid, int(did), int(nr), int(body.get("punkt") or 0), bool(body.get("na")),
+                             None if body.get("erzwingen") is None else bool(body.get("erzwingen")))
     return r
 
 

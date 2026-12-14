@@ -1556,6 +1556,8 @@ Audit spätestens am: 19.08.2027
         from unittest import mock
         from docx import Document
         from app import ki, pdfexport, zusammenfassung as zf
+        config.save({"zf_bausteine": []})                       # ohne Textbausteine: Punkte aus den Ausfüllhinweisen
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
         fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F208 - Bericht Freitext.docx")
         aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F208 - Bericht Freitext.docx", "A00F251 - Freigabeprotokoll.docx"))
         audits.create_audit_folder(aid)
@@ -1970,6 +1972,8 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
     def test_55_auditzusammenfassung_waechst_mit_den_notizen(self):
         from unittest import mock
         from app import eigennotizen, ki, zf_wachsen, zusammenfassung as zf
+        config.save({"zf_bausteine": []})
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
         hinweis = ("Zusammenfassung:\nHervorzuhebende Aspekte, z.B. Nichtkonformitäten für die Geschäftsführung.\n"
                    "ISO 9001/ISO 14001 - Aussage zur Umsetzung der Normanforderungen\nRisikobasierter Ansatz\n"
                    "Erfüllung bindender Verpflichtungen\nMessung der Umweltleistung\nu. a.\nFür SCC/SCP-Verfahren\n"
@@ -3302,6 +3306,55 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertFalse(any(k.startswith("K") and k[1:].isdigit() and int(k[1:]) < 29 for k in w["werte"] if w["werte"][k]))
         u = abrechnung.ohne_kosten_setzen(aid, "Bernd Zwei", False)
         self.assertEqual((u["je_auditor"]["Bernd Zwei"]["strecke"], u["ohne_kosten_bemerkung"]), (95.0, ""))
+
+    def test_76_zusammenfassung_aus_textbausteinen(self):
+        from unittest import mock
+        from app import eigennotizen, ki, zf_wachsen, zusammenfassung as zf
+        bs = [{"id": "a", "gruppe": "Allgemeine Begründungen", "ueberschrift": "Überschreitung 8h", "bedingung": "ueber8h", "text": "Lange Tage."},
+              {"id": "b", "gruppe": "Bewertung", "ueberschrift": "Allgemeine Bemerkungen", "bedingung": "immer", "text": "Das Audit verlief planmäßig.",
+               "zusatz_bedingung": "remote", "zusatz": "Teile remote."},
+              {"id": "c", "gruppe": "Bewertung", "ueberschrift": "Klimawandel", "bedingung": "immer", "text": "Klima wurde betrachtet."},
+              {"id": "d", "gruppe": "Normen", "ueberschrift": "4.1", "bedingung": "isms", "text": "Kontext dokumentiert."}]
+        config.save({"zf_bausteine": bs})
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
+        self.assertTrue(len(config.load_defaults()["zf_bausteine"]) >= 30)    # Bens Vorgabetexte als Voreinstellung
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F208 - Bericht Freitext.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F208 - Bericht Freitext.docx"), {**VALS, "Standard1": "ISO 27001"})
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "08:00", "zeilen": [
+                            {"prozess": "Kontext", "dauer": 300}, {"prozess": "Pause", "dauer": 60}, {"prozess": "Risiko", "dauer": 120}]}), 1, db.now(), db.now()))
+        b = zf_wachsen.bedingungen(aid)
+        self.assertEqual((b["ueber8h"], b["isms"], b["remote"], b["itsikat"]), (False, True, False, False))   # 7 h ohne Pause
+        eigennotizen.notiz_speichern(aid, eigennotizen.ALLGEMEIN, {"notiz": "Kontextanalyse im Tool XY, jährlich überprüft."})
+        gesehen = []
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            gesehen.append(prompt)
+            return {"abschnitte": [{"nr": 4, "text": "Kontext im Tool XY dokumentiert und jährlich überprüft."}]}
+        with mock.patch.object(ki, "frage", frage), mock.patch.object(ki, "wahl", return_value="lokal"), \
+                mock.patch.object(ki, "status", return_value={"bereit": True}):
+            erg = zf_wachsen.aktualisieren(aid)
+        self.assertEqual(erg, [{"stelle": "Zusammenfassung", "geschrieben": True}])
+        self.assertIn("VORGABETEXT: Kontext dokumentiert.", gesehen[0])
+        self.assertNotIn("Lange Tage", gesehen[0])                          # Bedingung nicht erfüllt
+        self.assertNotIn("Teile remote", gesehen[0])                        # Zusatz nur bei Remote
+        self.assertIn("Kontextanalyse im Tool XY", gesehen[0])
+        st = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
+        self.assertEqual(st["text"].split("\n\n") if "\n\n" in st["text"] else [z for z in st["text"].split("\n") if z],
+                         ["Bewertung", "Allgemeine Bemerkungen", "Das Audit verlief planmäßig.", "Klimawandel", "Klima wurde betrachtet.",
+                          "Normen", "4.1", "Kontext im Tool XY dokumentiert und jährlich überprüft."])
+        d = [x for x in zf_wachsen.dashboard(aid) if x["titel"] == "Zusammenfassung"][0]
+        self.assertEqual([p["status"] for p in d["punkte"]], ["entfaellt", "vorgabe", "vorgabe", "ok"])
+        # entfallenden Baustein einbeziehen, anderen auf n.A.
+        zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 1, False, erzwingen=True)
+        zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 3, True)
+        d = [x for x in zf_wachsen.dashboard(aid) if x["titel"] == "Zusammenfassung"][0]
+        self.assertEqual([p["status"] for p in d["punkte"]][0::2], ["fehlt", "na"])
+        with mock.patch.object(ki, "wahl", return_value="aus"):              # ohne KI: Vorgabetexte
+            r = zf_wachsen.schreiben_lassen(aid, st)
+        self.assertEqual(r["text"].split("\n\n"), ["Allgemeine Begründungen", "Überschreitung 8h", "Lange Tage.", "Bewertung",
+                                                    "Allgemeine Bemerkungen", "Das Audit verlief planmäßig.", "Normen", "4.1", "Kontext dokumentiert."])
 
 
 if __name__ == "__main__":

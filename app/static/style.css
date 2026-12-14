@@ -635,3 +635,16 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .ab-zusatz{white-space:pre-wrap;margin:4px 0 8px;font:inherit;background:#f6f6f6;padding:6px 8px;border-radius:6px}
 .ab-team label{display:inline-flex;flex-direction:row;align-items:center;gap:6px}
 .ab-team input[type=checkbox]{width:auto;margin:0}
+
+/* Textbausteine Auditzusammenfassung */
+.tb-gruppe{margin:16px 0 6px;font-size:15px}
+.tb-baustein{border:1px solid var(--linie,#ddd);border-radius:8px;padding:8px;margin-bottom:8px;background:#fff}
+.tb-kopf{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}
+.tb-kopf input{width:auto;flex:1 1 180px}
+.tb-kopf label{display:inline-flex;align-items:center;gap:4px}
+.tb-kopf select{width:auto}
+.tb-baustein textarea{width:100%}
+.tb-zusatz{margin-top:6px}
+.tb-zusatz label{display:inline-flex;align-items:center;gap:4px}
+.tb-zusatz select{width:auto}
+.zf-punkte li.zf-gruppe{font-weight:600;margin-top:8px;list-style:none}
