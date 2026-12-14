@@ -65,50 +65,65 @@ def _osascript(skript: str, timeout: int = 180) -> str:
     return r.stdout.strip()
 
 
+def _word_suche(src: Path) -> str:
+    """AppleScript-Teil: Index des in Word geöffneten Dokuments src in „i“ (0 = nicht offen).
+    „POSIX file“ muss außerhalb von Word ausgewertet werden („tell me“), sonst ist hfs leer; ohne offenes Dokument
+    liefert Word „missing value“ (auf Bens Mac getestet, 14.12.2026).
+    Kein „repeat with d in documents“: Word lehnt das ab („every document versteht count nicht“, -1708, Ben 14.12.2026);
+    „full name of documents“ als Liste funktioniert."""
+    return f'''
+  set gesucht to {_as(str(src))}
+  tell me to set hfs to (POSIX file gesucht) as text
+  try
+    set namen to full name of documents
+  on error
+    set namen to {{}}
+  end try
+  if namen is missing value then set namen to {{}}
+  if class of namen is not list then set namen to {{namen}}
+  set i to 0
+  repeat with k from 1 to (length of namen)
+    set fn to item k of namen
+    if fn is gesucht or fn is hfs then
+      set i to k
+      exit repeat
+    end if
+  end repeat'''
+
+
 def _mit_word(src: Path, ziel_tmp: Path, fmt: str = "format PDF", frist: int = 120) -> None:
     """src mit Microsoft Word als PDF (bzw. fmt) nach ziel_tmp (im Word-Container) speichern.
     Höchstens „frist“ Sekunden – hängt Word (z. B. an einem Dialog), geht es mit dem nächsten Weg weiter."""
+    src = Path(os.path.realpath(src))  # /tmp → /private/tmp, so meldet Word den Pfad
     ende = time.time() + frist
     such = f'''
-tell application "Microsoft Word"
-  set gesucht to {_as(str(src))}
-  set hfs to (POSIX file gesucht) as text
-  repeat with d in documents
-    set fn to full name of d
-    if fn is gesucht or fn is hfs then return "offen"
-  end repeat
+tell application "Microsoft Word"{_word_suche(src)}
+  if i > 0 then return "offen"
   return "zu"
 end tell'''
-    war_offen = False
-    try:
-        war_offen = _osascript(such, 10) == "offen"
-    except Exception:
-        war_offen = False
+    war_offen = _osascript(such, 15) == "offen"  # Fehler hier (z. B. keine Berechtigung) sofort melden
     if not war_offen:  # über „open“ öffnen: damit hat Word (Sandbox) Zugriff auf die Datei
         subprocess.run(["open", "-g", "-a", "Microsoft Word", str(src)], capture_output=True, timeout=30)
+        letzter = ""
         while True:
             time.sleep(1)
             try:
                 if _osascript(such, 10) == "offen":
                     break
-            except Exception:
-                pass
+            except Fehler as e:
+                letzter = str(e)
+            except subprocess.TimeoutExpired:
+                letzter = "Word antwortet nicht"
             if time.time() > ende:
-                raise Fehler("Word hat das Dokument nicht rechtzeitig geöffnet (evtl. wartet Word auf eine Eingabe in einem Dialog).")
+                raise Fehler("Word hat das Dokument nicht rechtzeitig geöffnet (evtl. wartet Word auf eine Eingabe in einem Dialog)."
+                             + (f" Letzte Meldung: {letzter}" if letzter else ""))
     skript = f'''
-tell application "Microsoft Word"
-  set gesucht to {_as(str(src))}
-  set hfs to (POSIX file gesucht) as text
+tell application "Microsoft Word"{_word_suche(src)}
+  if i = 0 then return "nicht gefunden"
   set ziel to {_as(str(ziel_tmp))}
-  repeat with d in documents
-    set fn to full name of d
-    if fn is gesucht or fn is hfs then
-      save as d file name ziel file format {fmt}
-      {"" if war_offen else "close d saving no"}
-      return "ok"
-    end if
-  end repeat
-  return "nicht gefunden"
+  save as document i file name ziel file format {fmt}
+  {"" if war_offen else "close document i saving no"}
+  return "ok"
 end tell'''
     if _osascript(skript, int(max(30, ende - time.time()))) != "ok":
         raise Fehler("Word: Dokument nicht gefunden.")
