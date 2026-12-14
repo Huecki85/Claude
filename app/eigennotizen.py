@@ -111,7 +111,11 @@ def uebersicht(audit_id: str) -> dict:
     ss = sessions(audit_id, sd)
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
     dateien = _items(audit_id, "eigendatei")
-    vorschlaege = [v for v in _items(audit_id, "vorschlag") if v.get("status") != "zusammengefasst"]
+    alle_v = _items(audit_id, "vorschlag")
+    vorschlaege = [v for v in alle_v if v.get("status") != "zusammengefasst"]
+    # in eine andere Feststellung aufgegangen: nicht mehr offen, nur zur Kontrolle sichtbar (Ben, 14.12.2026)
+    zusammengefuehrt = [{"_id": v["_id"], "sachverhalt": v.get("sachverhalt", ""), "einstufung": v.get("einstufung", ""),
+                         "in": v.get("zusammengefasst_in")} for v in alle_v if v.get("status") == "zusammengefasst"]
     gueltig = {s["id"] for s in ss}
     for d in dateien:   # Scrollleiste: neueste Screenshots oben (Ben, 14.12.2026)
         z = aufnahmezeit(d)
@@ -121,6 +125,7 @@ def uebersicht(audit_id: str) -> dict:
             x["session_verwaist"] = True
     c = config.load()
     return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
+            "zusammengefuehrt": zusammengefuehrt,
             "einstufungen": bericht.einstufungen(sd), "ki": ki.status("notizen_transkript"),
             "ki_schluessel": ki.schluessel_vorhanden(), "benennung": benennung_status(audit_id),
             "ki_benennen": ki.wahl("screenshot_benennen"),

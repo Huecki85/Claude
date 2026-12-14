@@ -1875,7 +1875,8 @@ async function tabMeineNotizen(t) {
     .sort((x, y) => art === "screenshot" ? scZeit(y).localeCompare(scZeit(x)) : 0);
   const neuesteIn = sid => dateienVon(sid, "screenshot").reduce((m, d) => scZeit(d) > m ? scZeit(d) : m, "");
   const offenBenennen = D.dateien.filter(d => d.art === "screenshot" && ((!(d.thema || "").trim() && !d.thema_manuell) || (!d.ki_geprueft && d.session_quelle !== "hand") || !("stichworte" in d))).length;
-  const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session || "allgemein") === sid);
+  // Feststellungen ohne (gültige) Session erscheinen unter „Allgemein“
+  const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session && !v.session_verwaist ? v.session : "allgemein") === sid);
   const sLabel = sid => (sessions.find(s => s.id === sid) || {}).label || "nicht zugeordnet";
   const zaehler = s => {
     const n = notizVon(s.id), sc = dateienVon(s.id, "screenshot").length, tr = (n.aus_transkripten || []).length;
@@ -1890,6 +1891,7 @@ async function tabMeineNotizen(t) {
   const transkripte = D.dateien.filter(d => d.art === "transkript");
   if (S.mnOhneValidierte === undefined) S.mnOhneValidierte = localStorage.getItem("mnOhneValidierte") === "1";
   const fsListe = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => !(S.mnOhneValidierte && v.status === "validiert"));
+  const offenHier = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => v.status === "offen").length;
   const einstOpt = sel => D.einstufungen.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
 
   t.innerHTML = `
@@ -1954,23 +1956,31 @@ async function tabMeineNotizen(t) {
                   ${sessions.filter(z => z.id !== "allgemein" && !scSess(d).includes(z.id)).map(z => `<option value="${esc(z.id)}">${esc(z.label)}</option>`).join("")}</select></div></figcaption></figure>`).join("")}</div>`).join("")
           || `<p class="muted klein">Noch keine Screenshots.</p>`}
       </aside>
-      <aside class="card mn-fs">
-        <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span>
+      <aside class="card mn-fs ${S.mnFsMax ? "max" : ""}">
+        <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span>
+          <button type="button" class="ghost klein" id="mn-fs-max" title="${S.mnFsMax ? "Wieder verkleinern (Esc)" : "Fenster maximieren – besser lesbar"}">${S.mnFsMax ? "⤡ Verkleinern" : "⤢"}</button></div>
+        <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${offenHier ? "warn" : "ok"}" title="Noch nicht validierte, nicht zusammengeführte Feststellungen${S.mnAlleVorschlaege ? " aller Sessions" : " dieser Session"}">${offenHier} offen${S.mnAlleVorschlaege ? "" : " hier"}</span>
+          ${!S.mnAlleVorschlaege && offen.length !== offenHier ? `<span class="muted klein">${offen.length} offen insgesamt</span>` : ""}
+          <span class="spacer"></span>
           <button type="button" class="klein" id="mn-fs-zusammen" ${offen.length < 2 ? "disabled" : ""} title="Nicht validierte Feststellungen aller Sessions abgleichen und überlappende zusammenführen (Prompt „Mögliche Feststellungen zusammenführen“)">⇄ Zusammenführen</button></div>
         <div class="row klein" style="gap:14px;margin:6px 0"><label class="row" style="gap:6px"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
           <label class="row" style="gap:6px" title="Bereits als Feststellung übernommene ausblenden"><input type="checkbox" id="mn-ohne-val" ${S.mnOhneValidierte ? "checked" : ""}> validierte ausblenden</label></div>
         ${fsListe.length ? fsListe.map(v => `<div class="mn-vor ${v.status === "validiert" ? "validiert" : ""}" data-vor="${v._id}">
             <div class="row" style="gap:6px"><button type="button" class="klein ghost" data-vweg="${v._id}" title="Vorschlag löschen">✕</button>
               <select data-vk="einstufung" ${v.status === "validiert" ? "disabled" : ""}>${einstOpt(v.einstufung)}</select><span class="spacer"></span>
+              ${v.konsolidiert_aus && v.konsolidiert_aus.length > 1 ? `<span class="badge info" title="Aus mehreren möglichen Feststellungen zusammengeführt">⇄ zusammengeführt (${v.konsolidiert_aus.length})</span>` : ""}
               ${v.status === "validiert" ? `<span class="badge ok">✓ übernommen</span>` : `<button type="button" class="klein" data-validieren="${v._id}" title="Als Feststellung übernehmen – fließt in die Auditdokumente">✓ Validieren</button>`}</div>
             <textarea data-vk="sachverhalt" rows="3" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.sachverhalt || "")}</textarea>
             <input data-vk="normbezug" value="${esc(v.normbezug || "")}" placeholder="Normbezug, z. B. ISO 27001 A.5.15" ${v.status === "validiert" ? "disabled" : ""}>
             <textarea data-vk="nachweis" rows="2" placeholder="Objektiver Nachweis (neutral, ohne Zitate/Zeitstempel)" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.nachweis || "")}</textarea>
             <select data-vk="session" title="Session" class="mn-vor-sess" ${v.status === "validiert" ? "disabled" : ""}>${sessOptions(v.session)}</select>
-            <div class="muted klein">${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}${v.konsolidiert_aus ? " · konsolidiert" : ""}
+            <div class="muted klein">${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}
               ${v.beleg && v.beleg !== v.sachverhalt ? `<details><summary title="Nur zur Kontrolle in der App – geht nicht in die Dokumente">Textstelle (nur intern)</summary>${esc(v.beleg)}</details>` : ""}</div></div>`).join("")
+          : offen.length && !S.mnAlleVorschlaege ? `<p class="muted klein">In dieser Session keine – ${offen.length} offene in anderen Sessions. <a href="#" id="mn-fs-alle-zeigen">Alle Sessions anzeigen</a></p>`
           : `<p class="muted klein">Noch keine. Transkript ablegen und „Auswerten“ klicken – oder selbst eine mögliche Feststellung notieren.</p>`}
         <button type="button" class="sekundaer klein" id="mn-vor-neu" style="margin-top:8px">+ Mögliche Feststellung</button>
+        ${(D.zusammengefuehrt || []).length ? `<details class="klein" style="margin-top:10px"><summary>${D.zusammengefuehrt.length} zusammengeführte Einzel-Feststellung(en) – nicht mehr offen</summary>
+          ${D.zusammengefuehrt.map(z => `<div class="mn-vor zusammen"><span class="badge grau">⇄ zusammengeführt</span> <b>${esc(z.einstufung)}</b><p style="margin:4px 0">${esc(z.sachverhalt)}</p></div>`).join("")}</details>` : ""}
       </aside>
     </div>`;
 
@@ -2013,6 +2023,12 @@ async function tabMeineNotizen(t) {
   $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); aktivMelden(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
+  if ($("#mn-fs-alle-zeigen")) $("#mn-fs-alle-zeigen").onclick = e => { e.preventDefault(); S.mnAlleVorschlaege = true; neu(); };
+  $("#mn-fs-max").onclick = () => { S.mnFsMax = !S.mnFsMax; $(".mn-fs", t).classList.toggle("max", S.mnFsMax); document.body.classList.toggle("mn-fs-offen", S.mnFsMax);
+    $("#mn-fs-max").textContent = S.mnFsMax ? "⤡ Verkleinern" : "⤢"; };
+  document.body.classList.toggle("mn-fs-offen", !!S.mnFsMax);
+  if (!window._mnFsEsc) { window._mnFsEsc = true; document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && S.mnFsMax && !($("#modal") || {}).open) { const b = $("#mn-fs-max"); if (b) b.click(); } }); }
   $("#mn-ohne-val").onchange = e => { S.mnOhneValidierte = e.target.checked; localStorage.setItem("mnOhneValidierte", e.target.checked ? "1" : "0"); neu(); };
   $("#mn-ich").onchange = async e => { await tryApi("PUT", "/api/config", { ich: e.target.value }); neu(); };
   // Notiz speichern (verzögert)

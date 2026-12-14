@@ -2770,6 +2770,9 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         eigennotizen.konsolidierung_uebernehmen(aid, {"feststellungen": k["feststellungen"]})
         offen = [x for x in eigennotizen.uebersicht(aid)["vorschlaege"] if x["status"] == "offen"]
         self.assertEqual(sorted(x["sachverhalt"] for x in offen), ["Gute Schulungsplanung.", "Lieferanten werden nicht bewertet (A.5.19/A.5.22)."])
+        u = eigennotizen.uebersicht(aid)
+        self.assertEqual(len([x for x in u["vorschlaege"] if x["status"] == "offen"]), 2)   # Zahl „offen“ angepasst
+        self.assertEqual(sorted(z["_id"] for z in u["zusammengefuehrt"]), [ids[0], ids[1]])
         self.assertIn("vorschlaege_konsolidieren", ki.EINSATZFAELLE_FEST)
 
 

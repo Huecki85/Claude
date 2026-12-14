@@ -540,3 +540,9 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 /* Sprung Prompt <-> Verwendung */
 .prompt-link{margin-left:6px;white-space:nowrap;font-size:12px}
 .sprung-ziel{outline:3px solid #f0a020;outline-offset:3px;border-radius:6px;transition:outline-color .4s}
+/* Mögliche Feststellungen maximiert (Ben, 14.12.2026) */
+.mn-fs.max{position:fixed !important;inset:24px;z-index:60;max-height:none !important;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.35);padding:20px 28px}
+.mn-fs.max .mn-vor textarea{min-height:110px;font-size:15px}
+.mn-fs.max .mn-vor{max-width:1100px}
+body.mn-fs-offen::after{content:"";position:fixed;inset:0;background:rgba(20,30,50,.35);z-index:55}
+.mn-vor.zusammen{opacity:.7}
