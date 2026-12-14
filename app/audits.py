@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "10"
+SYNC_VERSION = "11"  # 14.12.2026: Standortzeilen neu bewerten (leere Felder füllen)
 
 
 def _standort_teile(v) -> list[str]:
