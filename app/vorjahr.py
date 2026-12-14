@@ -119,11 +119,21 @@ def _pdf_text(roh: bytes) -> str:
         return "\n".join((p.extract_text() or "") for p in pdf.pages)
 
 
-def ist_nc_dokument(text: str) -> bool:
+_NC_MARKE = r"Nichtkonformit\w*bericht\s*Nr|Abschnitt\s*1\s*:?\s*Festgestellte\s+Nichtkonformit|Management\s+einer\s+Nichtkonformit"
+_BERICHT_MARKE = r"Verbesserungspotenzial\)?\s*Bereich|Positive\s+Aspekte|Anmerkungen\s+zum\s+n.chsten\s+Audit|Ergebnis\s+des\s+Audits|Auditbericht"
+
+
+def ist_nc_dokument(text: str, name: str = "") -> bool:
+    """NC-Formular (A00F241) oder Auditbericht? Entscheidend ist, was zuerst kommt: ein NC-Formular nennt den
+    Auditbericht höchstens im Text, ein Auditbericht beginnt nie mit dem NC-Kopf."""
     t = text or ""
-    if re.search(r"Verbesserungspotenzial\)?\s*Bereich|Auditbericht", t[:3000], re.I) and not re.search(r"Management einer Nichtkonformit", t[:600], re.I):
-        return False
-    return bool(re.search(r"Nichtkonformit\w*bericht\s*Nr|Abschnitt\s*1\s*:?\s*Festgestellte\s+Nichtkonformit", t, re.I))
+    nc = re.search(_NC_MARKE, t[:6000], re.I)
+    be = re.search(_BERICHT_MARKE, t[:6000], re.I)
+    if nc and (not be or nc.start() < be.start()):
+        return True
+    if nc and be and re.search(r"(^|[^a-z])nc\s*\d", Path(name).stem, re.I) and not re.search(r"Verbesserungspotenzial\)?\s*Bereich", t, re.I):
+        return True
+    return False
 
 
 def _zwischen(text: str, start: str, ende: str) -> str:
@@ -247,7 +257,7 @@ def ablegen(audit_id: str, dateien: list[dict]) -> dict:
             text = _pdf_text(roh)
         except Exception as e:
             raise audits.Fehler(f"„{name}“ ist kein lesbares PDF ({e}).")
-        art = "nc" if ist_nc_dokument(text) else "bericht"
+        art = "nc" if ist_nc_dokument(text, name) else "bericht"
         d = {"art": art, "name": name, "abgelegt": db.now(), "text": text[:200000]}
         if not text.strip():
             d["fehler"] = "Kein Text im PDF (Scan?) – bitte ein PDF mit Text verwenden."
@@ -340,6 +350,38 @@ def datei_loeschen(audit_id: str, iid: int) -> dict:
         db.log(con, audit_id, "Vorjahresfeststellungen: Datei aus der Liste entfernt", d.get("name", ""))
     # Dateien bleiben liegen (NC-PDF im Auditordner, Bericht im Datenordner) – nichts still löschen
     return {"ok": True, "hinweis": f"Die Datei bleibt im Ordner „{ORDNER}“ erhalten." if d.get("ablage") else ""}
+
+
+def art_aendern(audit_id: str, iid: int, art: str) -> dict:
+    """Typ einer Datei von Hand umstellen (NC-Dokument ⇄ Auditbericht). Nichts wird gelöscht: die Datei wird an den
+    neuen Ort kopiert (NC → Auditordner/„Nichtkonformitäten …“), die bisherige Ablage bleibt liegen."""
+    if art not in ("nc", "bericht"):
+        raise audits.Fehler("Unbekannter Typ.")
+    d = eigennotizen._eintrag(audit_id, iid, "vj_datei")
+    if d.get("art") == art:
+        return {"ok": True, "art": art}
+    roh = _roh(audit_id, d)
+    if art == "nc":
+        ziel = _frei(_nc_ordner(audit_id) / d["name"])
+        with open(ziel, "xb") as fh:
+            fh.write(roh)
+        d["ablage"] = ziel.relative_to(_auditordner(audit_id)).as_posix()
+        d.pop("datei", None)
+    else:
+        ziel = _datenordner(audit_id) / f"{uuid.uuid4().hex}.pdf"
+        with open(ziel, "xb") as fh:
+            fh.write(roh)
+        d["datei"] = f"vorjahr/{ziel.name}"
+        d.pop("ablage", None)
+    d["art"], d["art_manuell"] = art, True
+    for k in ("ausgewertet", "anzahl", "fehler"):
+        d.pop(k, None)
+    with db.tx() as con:
+        for p in _items(audit_id, "vj_punkt"):
+            if str(p.get("quelle")) == str(iid):
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (p["_id"], audit_id))
+    eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+    return {"ok": True, "art": art}
 
 
 # ------------------------------------------------------------------ Übersicht, Haken, Abschnitt 3

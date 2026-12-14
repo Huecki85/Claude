@@ -753,6 +753,12 @@ def delete_vorjahr_datei(h, body, q, aid, iid):
     return vorjahr.datei_loeschen(aid, int(iid))
 
 
+@route("PUT", r"/api/audits/(?P<aid>\w+)/vorjahr/dateien/(?P<iid>\d+)")
+def put_vorjahr_datei(h, body, q, aid, iid):
+    with audits.audit_lock(aid):
+        return vorjahr.art_aendern(aid, int(iid), str(body.get("art") or ""))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/vorjahr/dateien/(?P<iid>\d+)/auswerten")
 def post_vorjahr_auswerten(h, body, q, aid, iid):
     return vorjahr.auswerten(aid, int(iid))

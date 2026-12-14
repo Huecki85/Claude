@@ -2294,6 +2294,18 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         vorjahr.punkt_aendern(aid, v["_id"], {"besprochen": True})
         vorjahr.auswerten(aid, r["neu"][0])
         self.assertTrue([p for p in vorjahr.uebersicht(aid)["punkte"] if p["text"] == v["text"]][0]["besprochen"])
+        # NC-Formular, das den Auditbericht erwähnt, bleibt NC; Bericht bleibt Bericht
+        self.assertTrue(vorjahr.ist_nc_dokument("Formblatt Management einer Nichtkonformität\nAuditbericht vom 12.05.2025\n"
+                                                "Abschnitt 1: Festgestellte Nichtkonformität", "NC2.pdf"))
+        self.assertFalse(vorjahr.ist_nc_dokument(vorjahr._pdf_text(bericht), "Auditbericht 2025.pdf"))
+        # Typ von Hand ändern: Bericht -> NC kopiert ins NC-Ordner, nichts wird gelöscht
+        vorjahr.art_aendern(aid, r["neu"][0], "nc")
+        self.assertTrue((folder / vorjahr.ORDNER / "Auditbericht 2025.pdf").is_file())
+        self.assertFalse(any(p.get("quelle") == r["neu"][0] for p in vorjahr.uebersicht(aid)["punkte"]))
+        vorjahr.art_aendern(aid, r["neu"][0], "bericht")
+        self.assertTrue((folder / vorjahr.ORDNER / "Auditbericht 2025.pdf").is_file())
+        vorjahr.auswerten(aid, r["neu"][0])
+        self.assertTrue(any(p["typ"] == "VP" for p in vorjahr.uebersicht(aid)["punkte"]))
         # Unterschrift: Weiß wird transparent
         im = Image.new("RGB", (300, 80), "white")
         for x in range(20, 280):

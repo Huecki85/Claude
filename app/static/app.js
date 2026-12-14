@@ -2762,8 +2762,10 @@ async function tabVorjahr(t) {
       <div class="dropzone vj-zone" tabindex="0" style="margin:10px 0"><input type="file" accept=".pdf,application/pdf" multiple hidden>
         <span class="dz-text">Auditbericht und NC-Dokumente des Vorjahres hierher ziehen oder klicken (PDF). NC-Dokumente werden im Auditordner unter „${esc(d.ordner)}“ abgelegt.</span></div>
       ${d.dateien.length ? `<ul class="co-dateien">${d.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>
-        <span class="badge">${f.art === "nc" ? "NC-Dokument" : "Auditbericht"}</span>
-        <span class="muted klein">${f.fehler ? esc(f.fehler) : f.ausgewertet ? `${f.anzahl || 0} Eintrag/Einträge` : "wird ausgewertet …"}</span><span class="spacer"></span>
+        <select class="klein vj-art" data-vjart="${f._id}" title="Typ von Hand ändern">
+          <option value="nc" ${f.art === "nc" ? "selected" : ""}>NC-Dokument</option>
+          <option value="bericht" ${f.art !== "nc" ? "selected" : ""}>Auditbericht</option></select>
+        <span class="muted klein">${f.fehler ? esc(f.fehler) : f.ausgewertet ? `${f.anzahl || 0} Eintrag/Einträge` : jobLaeuft("vj-" + f._id) ? "wird ausgewertet …" : "noch nicht ausgewertet"}</span><span class="spacer"></span>
         <button class="klein sekundaer" data-vjaus="${f._id}" ${jobLaeuft("vj-" + f._id) ? "disabled" : ""}>Neu auswerten</button>
         <button class="klein ghost" data-vjdel="${f._id}" title="Aus der Liste entfernen (Datei bleibt erhalten)">✕</button></li>`).join("")}</ul>` : ""}
       <h3 class="vj-titel">Nichtkonformitäten <span class="muted klein">${nc.filter(p => p.ausgabe).length}/${nc.length} mit Abschnitt 3</span></h3>
@@ -2796,6 +2798,12 @@ async function tabVorjahr(t) {
   const auswerten = id => apiJob("POST", `/api/audits/${a.id}/vorjahr/dateien/${id}/auswerten`, {}, "Vorjahresdokument auswerten", `vj-${id}`)
     .then(() => neu()).catch(e => { toast(e.message, true, 9000); neu(); });
   $$("[data-vjaus]", t).forEach(b => b.onclick = () => { auswerten(b.dataset.vjaus); setTimeout(neu, 300); });
+  $$("[data-vjart]", t).forEach(s => s.onchange = async () => {
+    try { await api("PUT", `/api/audits/${a.id}/vorjahr/dateien/${s.dataset.vjart}`, { art: s.value }); }
+    catch (e) { toast(e.message, true, 9000); return neu(); }
+    if (s.value === "nc") toast(`Als NC-Dokument eingeordnet – Kopie im Auditordner unter „${d.ordner}“.`, false, 7000);
+    auswerten(s.dataset.vjart); setTimeout(neu, 300);
+  });
   $$("[data-vjdel]", t).forEach(b => b.onclick = async () => {
     if (!confirm("Aus der Liste entfernen? Die abgeleiteten Einträge verschwinden; die PDF-Datei selbst bleibt erhalten.")) return;
     const r = await tryApi("DELETE", `/api/audits/${a.id}/vorjahr/dateien/${b.dataset.vjdel}`, undefined, "Entfernt.");
