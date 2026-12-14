@@ -1310,6 +1310,7 @@
  "ki": {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900},
  "_ki_hinweis": "Lokale KI: Ollama (nichts verlässt den Mac; Standard gemma4:26b). Welche KI je Einsatzfall genutzt wird, steht in ki_auswahl (lokal | claude | aus; Seite Prompts).",
  "ki_auswahl": {},
+ "ki_internet": {"zusammenfassung_firmenprofil": true},
  "_je_auditor_hinweis": "Vorlagen mit diesem Text im Dateinamen werden je Auditor (Auditteamleiter, Auditteam 1–6) einmal angelegt: „A00F212 - Notizen_el_BH.docx“; das Feld „Auditor“ erhält den Namen.",
  "auditplan_zuordnung": {"Auditplan-1": "stufe1", "Auditplan-2": "audit"},
  "_auditplan_hinweis": "Audittage mit Haken „Stufe 1“ gehen in Dokumente mit „Auditplan-1“ im Namen, alle anderen in „Auditplan-2“. Andere Dokumente mit Plan-Tabelle erhalten alle Audittage.",

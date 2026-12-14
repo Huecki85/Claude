@@ -46,11 +46,11 @@ EDITABLE_KEYS = {
     "vorlagen_ordner", "vorlagen_unterordner_durchsuchen", "audit_ablage",
     "nachweis_unterordner", "word_app", "sync_intervall_sekunden",
     "pflichtfelder", "listen", "stammdaten_felder", "abgeleitete_felder",
-    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki_prompts", "ki_auswahl", "ki", "ich", "planung_themen_entfernt", "pruefgrundlagen", "screenshots_uebernehmen", "screenshot_ordner", "auto_na_dokumente",
+    "dokumentvariablen", "kopfzeile_ergaenzen", "vorausfuellen", "bericht_tabellen", "ergebnis_kapitel", "standard_ausgaben", "nummern_zuordnung", "je_standard_vorlagen", "je_auditor_vorlagen", "auditplan_zuordnung", "normkatalog_ergaenzung", "planung_themen", "planung_pflicht_ueberwachung", "dokument_standardwerte", "ki_prompts", "ki_auswahl", "ki_internet", "ki", "ich", "planung_themen_entfernt", "pruefgrundlagen", "screenshots_uebernehmen", "screenshot_ordner", "auto_na_dokumente",
 }
 
 
-_ZUSAMMENFUEHREN = {"ki_prompts", "ki_auswahl", "dokument_standardwerte", "ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
+_ZUSAMMENFUEHREN = {"ki_prompts", "ki_auswahl", "ki_internet", "dokument_standardwerte", "ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
 
 
 def load() -> dict:

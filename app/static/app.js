@@ -217,6 +217,9 @@ async function renderPrompts() {
       <option value="claude" ${w === "claude" ? "selected" : ""}>Claude (Cloud)</option>
       <option value="aus" ${w === "aus" ? "selected" : ""}>Keine KI</option></select>`;
   };
+  const netz = c.ki_internet || {};
+  const optNetz = k => k === "screenshot_benennen" ? "" : `<label class="klein row" style="gap:4px;margin:0" title="Nur mit Claude: Die KI darf für diesen Einsatzfall im Internet recherchieren (Websuche, Webseiten abrufen). Die lokale KI hat kein Internet – sie schreibt dann nur aus dem Material der App.">
+      <input type="checkbox" data-netz="${esc(k)}" ${netz[k] ? "checked" : ""}> 🌐 Internetrecherche</label>`;
   const k = c.ki || {};
   app().innerHTML = `
   <h1>Auditübersicht</h1>
@@ -244,7 +247,7 @@ async function renderPrompts() {
     <p class="muted klein">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat und Inhalte ergänzt die App selbst. Je Prompt wählst du,
       welche KI ihn ausführt. Bei „Claude“ werden die Inhalte dieses Einsatzfalls an Anthropic übertragen. Ein leeres Textfeld setzt die Voreinstellung wieder ein.</p>
     ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe, mitWahl]) => `<div class="feld breit" style="margin-bottom:12px">
-      <div class="row" style="gap:8px"><label style="margin:0">${esc(label)}</label><span class="spacer"></span>${mitWahl ? optWahl(k) : `<span class="muted klein">gilt für alle</span>`}</div>
+      <div class="row" style="gap:8px"><label style="margin:0">${esc(label)}</label><span class="spacer"></span>${mitWahl ? optNetz(k) + optWahl(k) : `<span class="muted klein">gilt für alle</span>`}</div>
       <textarea data-prompt="${esc(k)}" rows="4">${esc(p[k] || "")}</textarea>
       <div class="muted klein">${esc(hilfe)}</div></div>`).join("")}`).join("")}
   </div>`;
@@ -256,6 +259,11 @@ async function renderPrompts() {
       try { await api("PUT", "/api/config", { ki_prompts: neu }); S.cfg.ki_prompts = neu; const g = $("#gespeichert"); if (g) g.textContent = "gespeichert"; }
       catch (e) { toast(e.message, true); }
     }, 600);
+  });
+  $$("input[data-netz]").forEach(cb => cb.onchange = async () => {
+    const neu = { ...(S.cfg.ki_internet || {}), [cb.dataset.netz]: cb.checked };
+    try { await api("PUT", "/api/config", { ki_internet: neu }); S.cfg.ki_internet = neu; const g = $("#gespeichert"); if (g) g.textContent = "gespeichert"; }
+    catch (e) { toast(e.message, true); cb.checked = !cb.checked; }
   });
   $$("select[data-wahl]").forEach(sel => sel.onchange = async () => {
     if (sel.value === "claude" && !confirm("Für diesen Einsatzfall Claude verwenden?\n\nDie Inhalte dieses Einsatzfalls (z. B. Transkripte, Notizen oder Vorjahresdokumente) werden dann an Anthropic übertragen.")) {
@@ -1116,7 +1124,8 @@ async function tabZusammenfassung(t) {
         </div>`).join("") : `<div class="card muted">In den Dokumenten dieses Audits wurden keine Stellen für Zusammenfassungen gefunden
           (gesucht werden freie Textbereiche mit Ausfüllhinweisen, z. B. „Firmenprofil“ und „Zusammenfassung“ im Auditbericht).</div>`}
       </div>
-      <aside class="card zf-offen"><b>Offene Stellen</b><div id="zf-offen" class="klein muted">wird ermittelt …</div></aside>
+      <aside class="card zf-offen"><div class="zf-offen-kopf"><h3>Offene Stellen</h3><span class="badge" id="zf-offen-zahl">…</span></div>
+        <div id="zf-offen" class="muted">wird ermittelt …</div></aside>
     </div>`;
   $$(".zf-stelle", t).forEach(card => {
     const s = D.stellen[+card.dataset.i], ta = $("[data-text]", card), info = $("[data-info]", card);
@@ -1149,13 +1158,26 @@ async function tabZusammenfassung(t) {
     let o;
     try { o = await api("GET", `/api/audits/${a.id}/zusammenfassung/offen`); } catch (e) { box.textContent = e.message; return; }
     const teile = [];
+    const summe = o.texte.length + o.dokumente.reduce((n, d) => n + (d.gesamt - d.gefuellt), 0) + (o.pruefungen || 0);
+    const zahl = $("#zf-offen-zahl", t);
+    if (zahl) { zahl.textContent = summe ? `${summe} offen` : "fertig"; zahl.className = "badge " + (summe ? "warn" : "ok"); }
     if (o.pruefungen) teile.push(`<div class="hinweis warn">${o.pruefungen} Abweichung(en) zwischen Word und App warten auf Entscheidung – <a href="#/audit/${a.id}/dokumente">prüfen</a></div>`);
-    if (o.texte.length) teile.push(`<div class="reihe-titel" style="margin-top:6px">Texte</div><ul>${o.texte.map(x => `<li>${esc(x.titel)} <span class="muted">(${esc(kurzName(x.datei))})</span></li>`).join("")}</ul>`);
-    if (o.dokumente.length) teile.push(`<div class="reihe-titel" style="margin-top:6px">Leere Felder je Dokument</div>` + o.dokumente.map(d => `
-      <details><summary><a href="#/audit/${a.id}/dok-${d.id}">${esc(reiterName(d.datei))}</a> <span class="muted">${d.gesamt - d.gefuellt} offen</span></summary>
-        <ul>${d.leer.slice(0, 40).map(f => `<li>${esc(f.label)}${f.abschnitt ? ` <span class="muted">– ${esc(f.abschnitt)}</span>` : ""}</li>`).join("")}${d.leer.length > 40 ? `<li class="muted">… und ${d.leer.length - 40} weitere</li>` : ""}</ul></details>`).join(""));
+    if (o.texte.length) teile.push(`<div class="zf-offen-titel">Texte</div>${o.texte.map(x => `<a href="#" class="zf-offen-text" data-zfziel="${esc(x.titel)}">
+        <span>✎ ${esc(x.titel)}</span><span class="muted klein">${esc(kurzName(x.datei))}</span></a>`).join("")}`);
+    if (o.dokumente.length) teile.push(`<div class="zf-offen-titel">Leere Felder je Dokument</div>` + o.dokumente.map(d => {
+      const proz = d.gesamt ? Math.round(100 * d.gefuellt / d.gesamt) : 100;
+      return `<details class="zf-offen-dok"><summary><a href="#/audit/${a.id}/dok-${d.id}">${esc(reiterName(d.datei))}</a>
+          <span class="badge warn">${d.gesamt - d.gefuellt}</span>
+          <span class="zf-balken" title="${d.gefuellt} von ${d.gesamt} Feldern ausgefüllt"><i style="width:${proz}%"></i></span></summary>
+        <ul>${d.leer.slice(0, 40).map(f => `<li>${esc(f.label)}${f.abschnitt ? ` <span class="muted">– ${esc(f.abschnitt)}</span>` : ""}</li>`).join("")}${d.leer.length > 40 ? `<li class="muted">… und ${d.leer.length - 40} weitere</li>` : ""}</ul></details>`;
+    }).join(""));
     box.classList.remove("muted");
     box.innerHTML = teile.length ? teile.join("") : `<span class="badge ok">Alles ausgefüllt</span>`;
+    $$("[data-zfziel]", box).forEach(l => l.onclick = e => {
+      e.preventDefault();
+      const ziel = [...$$(".zf-stelle", t)].find(el => ($(".row b", el) || {}).textContent === l.dataset.zfziel);
+      if (ziel) { ziel.scrollIntoView({ behavior: "smooth", block: "start" }); const ta = $("textarea", ziel); if (ta) ta.focus({ preventScroll: true }); }
+    });
   }
   ladeOffen();
   $("#wf-start", t).onclick = () => workflowStarten(a.id, "", $("#wf-start", t), $("#wf-status", t));

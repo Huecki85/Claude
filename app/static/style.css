@@ -377,7 +377,7 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .pg-liste li { display: flex; gap: 6px; align-items: center; }
 .pg-liste li span:first-child { flex: 1; }
 /* Auditzusammenfassung */
-.zf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.zf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 14px; align-items: start; }
 .zf-stelle textarea { width: 100%; margin-top: 6px; font: inherit; line-height: 1.45; }
 .zf-offen { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
 .zf-offen ul { margin: 2px 0 6px; padding-left: 18px; }
@@ -390,3 +390,18 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .nb-felder .nb-std-wahl{display:flex;gap:6px;align-items:center;font-weight:600;margin:0}
 .nb-felder.vorgeschlagen{background:#eef6ee;transition:background .3s}
 .mn-bgruppe figcaption button{padding:2px 6px}
+
+/* Offene Stellen: präsenter (Ben, 14.12.2026) */
+.zf-offen { border: 2px solid #e0a43a; border-left-width: 6px; background: #fffaf0; box-shadow: 0 2px 10px rgba(0,0,0,.06); font-size: 15px; }
+.zf-offen-kopf { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.zf-offen-kopf h3 { margin: 0; font-size: 19px; flex: 1; }
+.zf-offen-kopf .badge { font-size: 14px; padding: 3px 10px; }
+.zf-offen-titel { font-weight: 600; margin: 12px 0 4px; text-transform: uppercase; font-size: 12px; letter-spacing: .04em; color: #8a6116; }
+.zf-offen-text { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; margin: 3px 0; border-radius: 6px; background: #fff; border: 1px solid #f0d9a8; text-decoration: none; color: inherit; font-weight: 600; }
+.zf-offen-text:hover { background: #fff3da; }
+.zf-offen-dok { background: #fff; border: 1px solid #eee; border-radius: 6px; padding: 5px 8px; margin: 4px 0; }
+.zf-offen-dok summary { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.zf-offen-dok summary a { flex: 1; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zf-offen-dok ul { font-size: 13px; }
+.zf-balken { width: 60px; height: 6px; background: #eee; border-radius: 3px; overflow: hidden; flex: none; }
+.zf-balken i { display: block; height: 100%; background: #3a9a5b; }

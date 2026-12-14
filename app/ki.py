@@ -78,6 +78,20 @@ EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_trans
 WAHL = ("lokal", "claude", "aus")
 
 
+INTERNET_STANDARD = {"zusammenfassung_firmenprofil": True}
+OHNE_INTERNET = ("Du hast in dieser Anfrage keinen Internetzugriff. Verlangt die Anweisung eine Recherche im Internet, "
+                 "nutze stattdessen nur das mitgegebene Material (und allgemein bekanntes Wissen, nur wenn sicher). "
+                 "Schreibe trotzdem den vollständigen Text und erwähne die fehlende Recherche nicht im Text.")
+
+
+def internet(zweck: str) -> bool:
+    """Darf die KI für diesen Einsatzfall im Internet recherchieren? (nur Claude; Haken auf der Prompts-Seite)"""
+    w = config.load().get("ki_internet") or {}
+    if zweck in w:
+        return bool(w[zweck])
+    return bool(INTERNET_STANDARD.get(zweck))
+
+
 def wahl(zweck: str) -> str:
     """KI für einen Einsatzfall: Auswahl auf der Prompts-Seite (config ki_auswahl), sonst lokal."""
     w = (config.load().get("ki_auswahl") or {})
@@ -153,7 +167,7 @@ def _abo_status(cache_sek: float = 60) -> dict:
     return st
 
 
-def _claude_abo(system: str, prompt: str, schema: dict | None) -> str:
+def _claude_abo(system: str, prompt: str, schema: dict | None, web: bool = False) -> str:
     cli = claude_cli()
     if not cli:
         raise KiFehler("Claude Code ist nicht installiert. " + ANLEITUNG_CLI)
@@ -161,8 +175,11 @@ def _claude_abo(system: str, prompt: str, schema: dict | None) -> str:
     if schema:
         prompt = (prompt + "\n\nAntworte ausschließlich mit einem JSON-Objekt nach diesem JSON-Schema, ohne Text davor oder danach:\n"
                   + json.dumps(schema, ensure_ascii=False))
-    befehl = [cli, "-p", "--output-format", "json", "--tools", "", "--system-prompt", system,
-              "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "2"]
+    # Ohne Werkzeuge; bei erlaubter Internetrecherche nur WebSearch/WebFetch (keine Datei- oder Befehlswerkzeuge)
+    werkzeuge = ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"] if web else ["--tools", ""]
+    befehl = [cli, "-p", "--output-format", "json", *werkzeuge, "--system-prompt", system,
+              "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
+              "--max-turns", "25" if web else "2"]
     if str(e.get("claude_abo_modell") or "").strip():
         befehl += ["--model", str(e["claude_abo_modell"]).strip()]
     with tempfile.TemporaryDirectory(prefix="auditmanager-ki-") as leer:   # leerer Arbeitsordner: keine Projektdateien sichtbar
@@ -374,7 +391,7 @@ def _json(text: str) -> dict:
         raise KiFehler("Die KI-Antwort war kein gültiges JSON.")
 
 
-def _claude(system: str, prompt: str, schema: dict | None, bilder: list | None = None) -> str:
+def _claude(system: str, prompt: str, schema: dict | None, bilder: list | None = None, web: bool = False) -> str:
     anthropic = _sdk()
     if anthropic is None:
         raise KiFehler("Das Paket „anthropic“ ist nicht installiert.")
@@ -385,14 +402,21 @@ def _claude(system: str, prompt: str, schema: dict | None, bilder: list | None =
     output_config = {"effort": e["claude_effort"]}
     if schema:
         output_config["format"] = {"type": "json_schema", "schema": schema}
+    extra = {"tools": [{"type": "web_search_20260318", "name": "web_search", "max_uses": 8},
+                       {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 8}]} if web else {}
+    nachrichten = [{"role": "user", "content": _inhalt(prompt, bilder)}]
     try:
-        with client.beta.messages.stream(
-            model=e["claude_modell"], max_tokens=64000, system=system,
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            output_config=output_config,
-            messages=[{"role": "user", "content": _inhalt(prompt, bilder)}],
-        ) as stream:
-            r = stream.get_final_message()
+        for _ in range(6):   # Websuche: Server kann die Runde unterbrechen (pause_turn) – dann fortsetzen
+            with client.beta.messages.stream(
+                model=e["claude_modell"], max_tokens=64000, system=system, **extra,
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                output_config=output_config,
+                messages=nachrichten,
+            ) as stream:
+                r = stream.get_final_message()
+            if r.stop_reason != "pause_turn":
+                break
+            nachrichten = nachrichten + [{"role": "assistant", "content": r.content}]
     except anthropic.AuthenticationError:
         raise KiFehler("Claude: API-Schlüssel ungültig.")
     except anthropic.PermissionDeniedError:
@@ -421,13 +445,20 @@ def _inhalt(prompt: str, bilder: list | None):
 def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None, bilder: list | None = None) -> dict:
     """bilder: [(Bytes, Medientyp)] – z. B. ein Screenshot (bild_vorbereiten)."""
     w = wahl(zweck) if zweck else "lokal"
+    web = w == "claude" and bool(zweck) and internet(zweck) and not bilder
+    if not web:
+        system = system + " " + OHNE_INTERNET
+    else:
+        system = system + (" Für diese Anfrage darfst du im Internet recherchieren (Websuche, Webseiten abrufen). "
+                           "Nutze nur seriöse Quellen (Unternehmenswebseite, Register, Geschäftsberichte) und übernimm nur gesicherte Angaben. "
+                           "Keine Quellenangaben oder Links im Text, außer die Anweisung verlangt sie.")
     if w == "claude":
         if einstellungen().get("claude_weg") != "api":
             if bilder:
                 raise KiFehler("Bilder kann die App nicht über das Claude-Abo senden – für diesen Einsatzfall auf der Seite "
                                "„Prompts“ die lokale KI wählen (oder Claude mit API-Schlüssel).")
-            return _json(_claude_abo(system, prompt, schema))
-        return _json(_claude(system, prompt, schema, bilder))
+            return _json(_claude_abo(system, prompt, schema, web))
+        return _json(_claude(system, prompt, schema, bilder, web))
     if w == "lokal":
         return _json(_ollama(system, prompt, schema, bilder))
     raise KiFehler("Für diesen Einsatzfall ist keine KI gewählt (Seite „Prompts“).")
