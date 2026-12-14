@@ -81,6 +81,19 @@ async function start() {
   route();
 }
 
+// Offenes Audit melden: macOS-Screenshots (⌘⇧3/4/5) werden diesem Audit zugeordnet (app/screenshots.py)
+async function aktivMelden() {
+  if (!S.audit) return;
+  try {
+    const r = await api("POST", `/api/audits/${S.audit.id}/aktiv`, { session: S.tab === "meinenotizen" ? (S.mnSession || "") : "" });
+    if (r.uebernommen) {
+      toast(`${r.uebernommen} Screenshot(s) übernommen – in „Meine Notizen“ und im Auditordner unter „Screenshots“`, false, 6000);
+      if (S.tab === "meinenotizen") renderAudit();
+    }
+  } catch (e) { /* still: nächster Versuch in 10 s */ }
+}
+setInterval(aktivMelden, 10000);
+
 async function route() {
   stopSync();
   const h = location.hash.replace(/^#\/?/, "").split("/");
@@ -93,6 +106,7 @@ async function route() {
     S.tab = h[2] || "stammdaten";
     zeigeAktiv();
     renderAudit();
+    aktivMelden();
     if (S.audit.phase === "angelegt") startSync();
   } else {
     S.audit = null;
@@ -1360,7 +1374,7 @@ async function tabMeineNotizen(t) {
         <div class="card">
           <h3 style="margin-top:0">Screenshots</h3>
           <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0"><input type="file" accept="image/*" multiple hidden>
-            <span class="dz-text">Screenshots hierher ziehen, klicken oder mit ⌘V einfügen – sie werden dieser Session zugeordnet</span></div>
+            <span class="dz-text">Screenshots hierher ziehen, klicken oder mit ⌘V einfügen – sie werden dieser Session zugeordnet. Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema).</span></div>
           <div class="mn-bilder">${dateienVon(cur.id, "screenshot").map(d => `<figure data-datei="${d._id}">
               <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
               <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="Thema des Screenshots">
@@ -1387,7 +1401,7 @@ async function tabMeineNotizen(t) {
     </div>`;
 
   const neu = () => tabMeineNotizen(t);
-  $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); });
+  $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); aktivMelden(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
   $("#mn-ich").onchange = async e => { await tryApi("PUT", "/api/config", { ich: e.target.value }); neu(); };

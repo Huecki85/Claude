@@ -103,6 +103,7 @@ def _session_raten(text: str, ss: list[dict]) -> str:
 # ------------------------------------------------------------------ Übersicht
 
 def uebersicht(audit_id: str) -> dict:
+    _auditkopien(audit_id)
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     ss = sessions(audit_id, sd)
@@ -160,7 +161,18 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             except Exception as e:  # Datei bleibt erhalten, Text kann fehlen
                 d["text"], d["fehler"] = "", f"Text konnte nicht gelesen werden: {e}"
         neu.append(_neu(audit_id, "eigendatei", d))
+    if art == "screenshot" and neu:
+        _auditkopien(audit_id)
     return {"neu": neu, "abgelehnt": abgelehnt}
+
+
+def _auditkopien(audit_id: str) -> None:
+    """Screenshots zusätzlich im Auditordner unter „Screenshots/“ ablegen (app/screenshots.py)."""
+    from . import screenshots
+    try:
+        screenshots.abgleichen(audit_id)
+    except Exception as e:  # die Ablage in der App bleibt gültig
+        print(f"Screenshot-Kopie im Auditordner nicht möglich: {e}")
 
 
 def datei_pfad(audit_id: str, iid: int) -> tuple[Path, str]:
@@ -195,6 +207,9 @@ def loeschen(audit_id: str, iid: int) -> dict:
             shutil.move(str(quelle), str(verschoben))
     if d["_kind"] == "eigendatei" and d.get("art") == "transkript":
         _transkript_teile_entfernen(audit_id, iid)
+    if d["_kind"] == "eigendatei" and d.get("art") == "screenshot":
+        from . import screenshots
+        screenshots.kopie_entfernen(audit_id, d)
     with db.tx() as con:
         con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (iid, audit_id))
         db.log(con, audit_id, f"Eigene Notizen: {d['_kind']} gelöscht", (d.get("name") or d.get("sachverhalt") or "")[:300])
@@ -259,6 +274,8 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
         if k in daten:
             d[k] = str(daten[k] or "")
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+    if d.get("art") == "screenshot":
+        _auditkopien(audit_id)
     return {"ok": True}
 
 

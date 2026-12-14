@@ -290,6 +290,17 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
 KI: je Einsatzfall (Prompt) auf der Seite „Prompts“ wählbar (`ki_auswahl`: `lokal` = Ollama, Voreinstellung `gemma4:26b`; `claude` = Anthropic-API, Modell `claude-opus-5-5`; `aus`). Voreinstellung überall lokal; bei „Claude“ gehen nur die Inhalte dieses Einsatzfalls an Anthropic. Anmeldung: `ant auth login` oder API-Schlüssel (wird nur im Datenordner gespeichert, Datei `anthropic_api_key`, Rechte 600).
 
+
+### Screenshots im Auditordner
+
+- Jeder Screenshot in „Meine Notizen“ wird zusätzlich im Auditordner unter `Screenshots/` abgelegt (Ordner wird angelegt),
+  Name `JJJJ_MM_TT_<Thema>.png` (ohne Thema: Thema der Session, sonst `Screenshot HH.MM`). Thema ändern = Kopie umbenennen,
+  Löschen = Kopie nach `.auditmanager/entfernt/`.
+- Mit macOS (⌘⇧3/4/5) gespeicherte Screenshots übernimmt die App automatisch in das gerade geöffnete Audit
+  (Session: die in „Meine Notizen“ gewählte, sonst die laut Auditplan gerade laufende). Das Original bleibt liegen.
+  Ordner = macOS-Einstellung (`defaults read com.apple.screencapture location`, sonst Schreibtisch);
+  `screenshot_ordner` / `screenshots_uebernehmen` in der Konfiguration.
+
 ## Prompts für die KI (Startseite → „Prompts“)
 Gelten für alle Audits: Grundhaltung, je Einstufung ein Prompt für „✨ Mit KI formulieren“ bei Feststellungen
 („Mein Text“ → KI-angepasster Sachverhalt, der in die Dokumente geht), „✨ Neutral formulieren“ für eigene Auditnotizen,

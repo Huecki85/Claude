@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, vorschau, zusammenfassung
+from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -559,6 +559,11 @@ def post_eigene_dateien(h, body, q, aid):
     return eigennotizen.dateien_ablegen(aid, str(body.get("art") or ""), body.get("dateien") or [], str(body.get("session") or ""))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/aktiv")
+def post_aktiv(h, body, q, aid):
+    return screenshots.aktiv_melden(aid, str(body.get("session") or ""))
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/eigene/datei/(?P<iid>\d+)")
 def get_eigene_datei(h, body, q, aid, iid):
     p, name = eigennotizen.datei_pfad(aid, int(iid))
@@ -759,6 +764,7 @@ def main():
         return
     url = f"http://127.0.0.1:{args.port}/"
     print(f"Auditmanager läuft: {url}  (Datenordner: {config.data_dir()})")
+    screenshots.beobachter_starten()
     if not args.kein_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

@@ -1,0 +1,229 @@
+"""Screenshots im Auditordner (Ben, 14.12.2026).
+
+1. Jeder Screenshot, der in „Meine Notizen“ abgelegt wird (Ziehen, Klicken, ⌘V), bekommt eine Kopie im
+   Auditordner unter „Screenshots/“ (Ordner wird bei Bedarf angelegt). Dateiname: „JJJJ_MM_TT_<Name>.<ext>“,
+   Name = Thema des Screenshots, sonst Thema der Session, sonst „Screenshot HH.MM“. Ändert sich das Thema,
+   wird die Kopie umbenannt; beim Löschen wandert sie nach .auditmanager/entfernt/ (nichts wird still gelöscht).
+2. Screenshots, die mit macOS (⌘⇧3/4/5) als Datei gespeichert werden, übernimmt die App automatisch in das
+   gerade geöffnete Audit (Browser meldet das offene Audit alle 30 s). Das Original bleibt unverändert liegen.
+   Abschaltbar über config screenshots_uebernehmen; Ordner über screenshot_ordner (leer = macOS-Einstellung).
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import audits, config, db
+
+UNTERORDNER = "Screenshots"
+BILD = (".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp", ".tiff")
+MUSTER = re.compile(r"^(bildschirmfoto|screenshot|bildschirmaufnahme|screen shot|capture d.écran|schermafbeelding)", re.I)
+AKTIV_SEKUNDEN = 180
+
+_lock = threading.Lock()
+_aktiv: dict = {}          # {"audit": aid, "session": sid, "zeit": ts}
+_gesehen: dict = {}        # Pfad -> (mtime, size) bzw. "fertig"
+_start = time.time()
+_neu_gemeldet: dict = {}   # aid -> Anzahl übernommener Screenshots seit letzter Meldung
+
+
+# ------------------------------------------------------------------ Kopie im Auditordner
+
+def _name(d: dict, sessions: dict) -> str:
+    n = (d.get("thema") or "").strip()
+    if not n:
+        n = (sessions.get(d.get("session") or "") or "").strip()
+    if not n:
+        z = str(d.get("abgelegt") or "")[11:16].replace(":", ".")
+        n = f"Screenshot {z}".strip()
+    return audits.safe_name(n, 80)
+
+
+def dateiname(d: dict, sessions: dict) -> str:
+    try:
+        tag = datetime.fromisoformat(str(d.get("abgelegt"))[:19])
+    except ValueError:
+        tag = datetime.now()
+    return f"{tag:%Y_%m_%d}_{_name(d, sessions)}{Path(d.get('datei') or d.get('name') or '.png').suffix.lower()}"
+
+
+def _frei(ordner: Path, name: str, ausser: Path | None = None) -> Path:
+    p = ordner / name
+    i = 2
+    while p.exists() and (ausser is None or p != ausser):
+        p = ordner / f"{Path(name).stem} ({i}){Path(name).suffix}"
+        i += 1
+    return p
+
+
+def abgleichen(audit_id: str) -> dict:
+    """Kopien im Auditordner anlegen bzw. nach Themenänderung umbenennen. Gibt Anzahl neu/umbenannt zurück."""
+    from . import eigennotizen
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    if not folder or not folder.is_dir():
+        return {"neu": 0, "umbenannt": 0, "ordner": None}
+    ziel = folder / UNTERORDNER
+    try:
+        ss = {s["id"]: s.get("thema") or "" for s in eigennotizen.sessions(audit_id, a["stammdaten"])}
+    except Exception:
+        ss = {}
+    neu = umb = 0
+    for d in eigennotizen._items(audit_id, "eigendatei"):
+        if d.get("art") != "screenshot":
+            continue
+        quelle = eigennotizen.ordner(audit_id) / d["datei"]
+        soll = dateiname(d, ss)
+        if not d.get("auditkopie"):
+            if not quelle.is_file():
+                continue
+            ziel.mkdir(exist_ok=True)
+            p = _frei(ziel, soll)
+            with open(p, "xb") as fh:
+                fh.write(quelle.read_bytes())
+            d["auditkopie"] = p.relative_to(folder).as_posix()
+            neu += 1
+        else:
+            ist = folder / d["auditkopie"]
+            if not ist.is_file() or ist.name == soll or not audits.inside(folder, ist):
+                continue  # vom Benutzer verschoben/gelöscht oder schon richtig benannt: nicht anfassen
+            if re.fullmatch(re.escape(Path(soll).stem) + r" \(\d+\)", ist.stem):
+                continue
+            p = _frei(ist.parent, soll, ausser=ist)
+            ist.rename(p)
+            d["auditkopie"] = p.relative_to(folder).as_posix()
+            umb += 1
+        eigennotizen._speichern(audit_id, d["_id"], eigennotizen._ohne_id(d))
+    return {"neu": neu, "umbenannt": umb, "ordner": str(ziel)}
+
+
+def kopie_entfernen(audit_id: str, d: dict) -> str | None:
+    """Kopie im Auditordner nach .auditmanager/entfernt/<Zeitpunkt>/ verschieben (wiederherstellbar)."""
+    if not d.get("auditkopie"):
+        return None
+    folder = audits.audit_folder(audits.get_audit(audit_id))
+    if not folder:
+        return None
+    p = folder / d["auditkopie"]
+    if not p.is_file() or not audits.inside(folder, p):
+        return None
+    ziel = audits._entfernen_ziel(folder)
+    ziel.mkdir(parents=True, exist_ok=True)
+    nach = _frei(ziel, p.name)
+    shutil.move(str(p), str(nach))
+    return nach.relative_to(folder).as_posix()
+
+
+# ------------------------------------------------------------------ macOS-Screenshots übernehmen
+
+def aktiv_melden(audit_id: str, session: str = "") -> dict:
+    audits.get_audit(audit_id)
+    with _lock:
+        _aktiv.update({"audit": audit_id, "session": session or "", "zeit": time.time()})
+        n = _neu_gemeldet.pop(audit_id, 0)
+    c = config.load()
+    return {"uebernommen": n, "aktiv": bool(c.get("screenshots_uebernehmen", True)), "ordner": str(screenshot_ordner() or "")}
+
+
+def screenshot_ordner() -> Path | None:
+    c = config.load()
+    eigen = str(c.get("screenshot_ordner") or "").strip()
+    if eigen:
+        p = Path(os.path.expanduser(eigen))
+        return p if p.is_dir() else None
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["defaults", "read", "com.apple.screencapture", "location"],
+                               capture_output=True, text=True, timeout=5)
+            p = Path(os.path.expanduser(r.stdout.strip())) if r.returncode == 0 and r.stdout.strip() else None
+            if p and p.is_dir():
+                return p
+        except Exception:
+            pass
+        p = Path.home() / "Desktop"
+        return p if p.is_dir() else None
+    return None
+
+
+def _laufende_session(audit_id: str) -> str:
+    """Session, die laut Auditplan gerade läuft (heute, Uhrzeit innerhalb von–bis)."""
+    from . import eigennotizen, wordsync
+    try:
+        a = audits.get_audit(audit_id)
+        jetzt = datetime.now()
+        for s in eigennotizen.sessions(audit_id, a["stammdaten"])[1:]:
+            t = wordsync.parse_date(str(s.get("datum") or ""))
+            m = re.match(r"(\d{1,2})[:.](\d{2})\s*[–-]\s*(\d{1,2})[:.](\d{2})", s.get("zeit") or "")
+            if not t or not m or t.date() != jetzt.date():
+                continue
+            von = jetzt.replace(hour=int(m[1]), minute=int(m[2]), second=0)
+            bis = jetzt.replace(hour=int(m[3]), minute=int(m[4]), second=59)
+            if von <= jetzt <= bis:
+                return s["id"]
+    except Exception:
+        pass
+    return ""
+
+
+def pruefen(ordner: Path | None = None, jetzt: float | None = None) -> list[int]:
+    """Einmal nach neuen Screenshot-Dateien sehen und sie dem aktiven Audit hinzufügen."""
+    from . import eigennotizen
+    jetzt = jetzt or time.time()
+    with _lock:
+        akt = dict(_aktiv)
+    if not akt.get("audit") or jetzt - akt.get("zeit", 0) > AKTIV_SEKUNDEN:
+        return []
+    if not config.load().get("screenshots_uebernehmen", True):
+        return []
+    ordner = ordner or screenshot_ordner()
+    if not ordner:
+        return []
+    ids = []
+    for p in sorted(ordner.iterdir()):
+        try:
+            if not p.is_file() or p.suffix.lower() not in BILD or not MUSTER.match(p.name) or p.name.startswith("."):
+                continue
+            st = p.stat()
+        except OSError:
+            continue
+        key = str(p)
+        if st.st_mtime < _start or _gesehen.get(key) == "fertig":
+            continue
+        stand = (st.st_mtime, st.st_size)
+        if _gesehen.get(key) != stand or st.st_size == 0:
+            _gesehen[key] = stand   # erst übernehmen, wenn die Datei zwischen zwei Durchläufen unverändert ist
+            continue
+        _gesehen[key] = "fertig"
+        session = akt.get("session") or _laufende_session(akt["audit"])
+        try:
+            r = eigennotizen.dateien_ablegen(akt["audit"], "screenshot",
+                                             [{"name": p.name, "daten": base64.b64encode(p.read_bytes()).decode()}],
+                                             session=session if session != eigennotizen.ALLGEMEIN else "")
+            ids += r["neu"]
+            with db.tx() as con:
+                db.log(con, akt["audit"], "Screenshot übernommen", p.name)
+        except Exception as e:  # nie den Beobachter abbrechen
+            print(f"Screenshot {p.name} nicht übernommen: {e}")
+    if ids:
+        with _lock:
+            _neu_gemeldet[akt["audit"]] = _neu_gemeldet.get(akt["audit"], 0) + len(ids)
+    return ids
+
+
+def beobachter_starten(intervall: float = 2.0) -> None:
+    def lauf():
+        while True:
+            try:
+                pruefen()
+            except Exception as e:
+                print(f"Screenshot-Beobachter: {e}")
+            time.sleep(intervall)
+    threading.Thread(target=lauf, daemon=True, name="screenshots").start()

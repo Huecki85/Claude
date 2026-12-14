@@ -1612,6 +1612,59 @@ Audit spätestens am: 19.08.2027
             s = warten(zf.workflow_starten(aid, "ueberschreiben")["job"])
             self.assertFalse(s["fehler"])
 
+    def test_48_screenshots_im_auditordner(self):
+        import base64, os, time as _t
+        from app import eigennotizen, screenshots
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",))
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\nTEST").decode()
+        # vor dem Anlegen des Auditordners: nur in der App
+        r = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2026-12-14-08-00-00.png", "daten": png}])
+        audits.create_audit_folder(aid)
+        folder = audits.audit_folder(audits.get_audit(aid))
+        self.assertFalse((folder / "Screenshots").exists())
+        eigennotizen.uebersicht(aid)   # legt Ordner + Kopie nach
+        heute = _t.strftime("%Y_%m_%d")
+        dateien = sorted(x.name for x in (folder / "Screenshots").iterdir())
+        self.assertEqual(len(dateien), 1)
+        self.assertRegex(dateien[0], rf"^{heute}_Screenshot \d\d\.\d\d\.png$")
+        # Thema setzen -> Kopie wird umbenannt
+        eigennotizen.datei_aendern(aid, r["neu"][0], {"thema": "Firewallregeln"})
+        self.assertEqual(sorted(x.name for x in (folder / "Screenshots").iterdir()), [f"{heute}_Firewallregeln.png"])
+        # zweiter mit gleichem Thema -> (2)
+        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+        eigennotizen.datei_aendern(aid, r2["neu"][0], {"thema": "Firewallregeln"})
+        self.assertEqual(sorted(x.name for x in (folder / "Screenshots").iterdir()),
+                         [f"{heute}_Firewallregeln (2).png", f"{heute}_Firewallregeln.png"])
+        # Löschen -> Kopie nach .auditmanager/entfernt
+        eigennotizen.loeschen(aid, r2["neu"][0])
+        self.assertEqual(sorted(x.name for x in (folder / "Screenshots").iterdir()), [f"{heute}_Firewallregeln.png"])
+        self.assertTrue(list((folder / ".auditmanager" / "entfernt").rglob(f"{heute}_Firewallregeln (2).png")))
+        # macOS-Screenshot im Beobachtungsordner -> ins aktive Audit
+        quelle = TMP / "schreibtisch"
+        quelle.mkdir(exist_ok=True)
+        self.assertEqual(screenshots.pruefen(quelle), [])            # kein Audit aktiv
+        screenshots.aktiv_melden(aid)
+        bild = quelle / "Bildschirmfoto 2026-12-14 um 09.15.02.png"
+        bild.write_bytes(b"\x89PNG\r\n\x1a\nMAC")
+        (quelle / "Urlaub.png").write_bytes(b"\x89PNG")             # kein Screenshot-Name -> ignoriert
+        alt = quelle / "Bildschirmfoto alt.png"
+        alt.write_bytes(b"\x89PNG")
+        os.utime(alt, (screenshots._start - 100, screenshots._start - 100))  # vor App-Start -> ignoriert
+        self.assertEqual(screenshots.pruefen(quelle), [])            # erst beim zweiten Durchlauf (Datei fertig)
+        ids = screenshots.pruefen(quelle)
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(screenshots.pruefen(quelle), [])            # nicht doppelt
+        self.assertTrue(bild.exists())                               # Original bleibt
+        self.assertEqual(screenshots.aktiv_melden(aid)["uebernommen"], 1)
+        self.assertEqual(len(list((folder / "Screenshots").iterdir())), 2)
+        # abgeschaltet
+        config.save({"screenshots_uebernehmen": False})
+        (quelle / "Screenshot 2.png").write_bytes(b"\x89PNG2")
+        screenshots.pruefen(quelle); self.assertEqual(screenshots.pruefen(quelle), [])
+        config.save({"screenshots_uebernehmen": True})
+        # inaktiv nach Ablauf
+        self.assertEqual(screenshots.pruefen(quelle, jetzt=_t.time() + 10000), [])
+
 
 if __name__ == "__main__":
     unittest.main()

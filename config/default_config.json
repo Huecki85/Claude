@@ -1302,6 +1302,8 @@
  "je_standard_vorlagen": ["Freigabeprotokoll", "Zertifikatsbestellung"],
  "je_auditor_vorlagen": ["Notizen", "Notes"],
  "ich": "",
+ "screenshots_uebernehmen": true,
+ "screenshot_ordner": "",
  "_ich_hinweis": "Name aus dem Auditteam, dessen Sessions im Reiter „Meine Notizen“ hervorgehoben werden (leer = Auditleiter).",
  "ki": {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900},
  "_ki_hinweis": "Lokale KI: Ollama (nichts verlässt den Mac; Standard gemma4:26b). Welche KI je Einsatzfall genutzt wird, steht in ki_auswahl (lokal | claude | aus; Seite Prompts).",
