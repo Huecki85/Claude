@@ -3949,6 +3949,9 @@ function einstellungen() {
 start();
 
 /* ================================================================ Auditabrechnung (Ben, 14.12.2026) */
+// Ben (14.12.2026): km auf volle Kilometer, Reisezeit auf volle halbe Stunden aufrunden
+const kmAuf = x => Math.ceil(Number(x || 0) - 1e-6);
+const hAuf = x => Math.ceil(Number(x || 0) * 2 - 1e-6) / 2;
 const euro = v => (typeof v === "number" ? v.toLocaleString("de-DE", { style: "currency", currency: "EUR" }) : "–");
 const betragEin = v => (typeof v === "number" ? v.toFixed(2).replace(".", ",") : "");
 
@@ -3989,7 +3992,7 @@ async function abrechnungBereich(el, aid) {
           ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km inkl. Aufschlag</th><th class="zahl">Reisezeit inkl. Aufschlag</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
             ${D.reisen.map(r => { const f = r.hin_rueck === false ? 1 : 2; return `<tr class="klickbar" data-reise="${r.id}"><td>${r.datum ? deDatum(r.datum) : ""}</td><td>${esc(r.auditor || "")}</td>
               <td>${esc(r.start)} → ${esc(r.ziel)}${r.verkehr ? `<div class="klein muted">${esc(r.verkehr)}${r.aufschlag_km_prozent ? ` · Strecke +${r.aufschlag_km_prozent} %` : ""}${r.aufschlag_prozent ? ` · Zeit +${r.aufschlag_prozent} %` : ""}</div>` : ""}</td>
-              <td class="zahl">${h((r.strecke_km ?? r.km ?? 0) * f)}</td><td class="zahl">${h((r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
+              <td class="zahl">${h(kmAuf(r.strecke_km ?? r.km ?? 0) * f)}</td><td class="zahl">${h(hAuf(r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
               <td><button type="button" class="klein ghost" data-reiseweg="${r.id}" title="Reise löschen">✕</button></td></tr>`; }).join("")}</tbody>
             <tfoot><tr><th colspan="3">Summe</th><th class="zahl">${h(D.reise_km)} km</th><th class="zahl">${h(D.reise_h)} h</th><th colspan="2"></th></tr></tfoot></table>`
             : `<p class="muted">Noch keine Reise. „＋ Reise eingeben“: Start und Ziel – der Routenplaner ermittelt Entfernung und Fahrzeit, die KI schlägt die Aufschläge für die übliche Verkehrslage vor.</p>`}
@@ -4175,18 +4178,20 @@ async function abrechnungBereich(el, aid) {
     const zahl = s_ => parseFloat(String(s_ || "").replace(",", "."));
     const fmt = (x, st) => (isNaN(x) ? "–" : x.toLocaleString("de-DE", { maximumFractionDigits: st }));
     const summe = () => {
-      const k = zahl(f("strecke_km").value), h_ = zahl(f("reisezeit_h").value), x = f("hin_rueck").checked ? 2 : 1;
+      const k = kmAuf(zahl(f("strecke_km").value)), h_ = hAuf(zahl(f("reisezeit_h").value)), x = f("hin_rueck").checked ? 2 : 1;
       $("#rd-summe", dlg).innerHTML = `<b>${fmt(k * x, 1)} km</b> Reisestrecke · <b>${fmt(h_ * x, 2)} h</b> Reisezeit${x === 2 ? " <span class=\"muted\">(hin und zurück)</span>" : ""}`;
     };
     const neuRechnen = () => {
       const km = zahl(f("km").value), ak = zahl(f("aufschlag_km_prozent").value) || 0;
       const fz = zahl(f("fahrzeit_min").value), a_ = zahl(f("aufschlag_prozent").value) || 0;
-      if (!isNaN(km)) f("strecke_km").value = dez(Math.round(km * (1 + ak / 100) * 10) / 10);
-      if (!isNaN(fz)) f("reisezeit_h").value = dez(Math.round(fz * (1 + a_ / 100) / 60 * 4) / 4);
+      if (!isNaN(km)) f("strecke_km").value = dez(kmAuf(km * (1 + ak / 100)));
+      if (!isNaN(fz)) f("reisezeit_h").value = dez(hAuf(fz * (1 + a_ / 100) / 60));
       summe();
     };
     ["km", "aufschlag_km_prozent", "fahrzeit_min", "aufschlag_prozent"].forEach(n => (f(n).oninput = neuRechnen));
     $("#rd-tausch", dlg).onclick = () => { const a = f("start").value; f("start").value = f("ziel").value; f("ziel").value = a; };
+    f("strecke_km").onchange = () => { const v = zahl(f("strecke_km").value); if (!isNaN(v)) f("strecke_km").value = dez(kmAuf(v)); summe(); };
+    f("reisezeit_h").onchange = () => { const v = zahl(f("reisezeit_h").value); if (!isNaN(v)) f("reisezeit_h").value = dez(hAuf(v)); summe(); };
     f("strecke_km").oninput = summe; f("reisezeit_h").oninput = summe; f("hin_rueck").onchange = summe;
     const dienstZeigen = () => {
       $("#rd-dienst", dlg).innerHTML = D.routendienst ? `Routenplaner: ${esc(DIENSTE[D.routendienst])} · <a href="#" data-rdwechsel>ändern</a>` : "";

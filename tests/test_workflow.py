@@ -2904,7 +2904,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "status", return_value={"bereit": True}), \
                 mock.patch.object(ki, "frage", return_value={"km": 120, "fahrzeit_min": 80, "verkehr": "Berufsverkehr A1", "aufschlag_prozent": 20, "begruendung": "A1"}):
             v = abrechnung.reise_berechnen("Bremen", "Hamburg", dienst="ki")
-        self.assertEqual((v["km"], v["reisezeit_h"], v["strecke_km"]), (120.0, 1.5, 120.0))   # 80 min + 20 % = 96 min → 1,5 h
+        self.assertEqual((v["km"], v["reisezeit_h"], v["strecke_km"]), (120.0, 2.0, 120.0))   # 80 min + 20 % = 96 min → auf halbe Stunden aufgerundet 2,0 h
         # ohne gewählten Routendienst: erst fragen (nichts geht ohne Bens Wahl an einen Dienst)
         self.assertTrue(abrechnung.reise_berechnen("Bremen", "Hamburg").get("waehlen"))
         # Routendienst liefert Strecke/Zeit, die KI nur die Aufschläge; Ergebnis inkl. Aufschlag
@@ -2922,15 +2922,15 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertIn("284.3 km", gesehen["prompt"])
         self.assertIs(gesehen["schema"], abrechnung.SCHEMA_VERKEHR)
         self.assertEqual((w["km"], w["fahrzeit_min"], w["strecke_km"], w["reisezeit_h"], w["quelle"]),
-                         (284.3, 170, 312.7, 3.5, "OpenStreetMap"))                 # 170 min + 25 % = 212,5 min → 3,5 h
+                         (284.3, 170, 313.0, 4.0, "OpenStreetMap"))                 # 312,73 km → 313; 212,5 min → 4,0 h (aufgerundet)
         x = abrechnung.reise_speichern(aid, {**w, "datum": "2027-02-11"})
-        self.assertEqual((x["reise_km"], x["reise_h"]), (625.4, 7.0))               # hin/rück, jeweils inkl. Aufschlag
+        self.assertEqual((x["reise_km"], x["reise_h"]), (626.0, 8.0))               # hin/rück, jeweils inkl. Aufschlag
         abrechnung.entfernen(aid, next(r["id"] for r in x["reisen"] if r.get("datum") == "2027-02-11"), "reise")
         config.save({"routendienst": ""})
         abrechnung.reise_speichern(aid, {**v, "datum": "2027-02-10"})
         u = abrechnung.reise_speichern(aid, {"datum": "2027-02-10", "start": "Kiel", "ziel": "Hamburg", "km": "95", "reisezeit_h": "1,25",
                                              "auditor": "Bernd Zwei", "hin_rueck": False})
-        self.assertEqual((u["reise_km"], u["reise_h"]), (335.0, 4.25))
+        self.assertEqual((u["reise_km"], u["reise_h"]), (335.0, 5.5))   # 1,25 h → 1,5 h
         # Belege: eigene → Anna; Co-Belege per Name oder Nachfrage
         texte = {"Hotel.pdf": "Hotel Alster\n10.02.2027\n2 Nächte\nNetto 200,00\nGesamt 214,00",
                  "Taxi Zwei.pdf": "Taxi\n10.02.2027\nSumme 21,40 EUR\nMwSt 7%", "Parken.pdf": "Parkhaus\nNetto 10,00 Brutto 11,90"}
@@ -2958,7 +2958,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         r = abrechnung.excel_erzeugen(aid)
         x = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT]
         self.assertEqual((x["C10"].value, x["C11"].value, x["J7"].value, x["K7"].value, x["J11"].value, x["J17"].value, x["K18"].value, x["K25"].value),
-                         ("Anna Leit", "Bernd Zwei", 240, 95, 3, 200, 175, 12.5))
+                         ("Anna Leit", "Bernd Zwei", 240, 95, 4, 200, 175, 12.5))
         self.assertIn("Aufteilung der Auditzeit", x["I29"].value)
         self.assertEqual(x["E29"].value, "=SUM(J7:O10)")                              # Formeln bleiben
         km = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT_KM]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+import math
 import re
 import shutil
 from datetime import datetime
@@ -432,7 +433,7 @@ def _je_auditor(audit_id: str, sd: dict) -> dict:
         if n in out:
             f = 2 if r.get("hin_rueck", True) else 1
             out[n]["strecke"] += strecke(r) * f
-            out[n]["zeit"] += (r.get("reisezeit_h") or 0) * f
+            out[n]["zeit"] += zeit(r) * f
     co = {c.get("auditor"): c for c in _liste(audit_id, "coabrechnung") if c.get("auditor") in out}
     for b in _belege(audit_id):
         n = b.get("auditor")
@@ -518,7 +519,7 @@ def uebersicht(audit_id: str) -> dict:
             "gesamt_netto": round(sum(summen.values()), 2), "ohne_betrag": offen,
             "naechte": sum(int(b.get("naechte") or 1) for b in belege if b.get("kategorie") == "Hotel"),
             "reisen": reisen, "reise_km": round(sum(strecke(r) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 1),
-            "reise_h": round(sum((r.get("reisezeit_h") or 0) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 2),
+            "reise_h": round(sum(zeit(r) * (2 if r.get("hin_rueck", True) else 1) for r in reisen), 2),
             "auditoren": auditoren(sd), "ich": ich(sd), "je_auditor": je,
             "gesamt": {k: round(sum(v[k] for v in je.values()), 2) for k in ("strecke", "zeit", "uebernachtung", "naechte", "ticket", "sonstige", "netto")},
             "coabrechnungen": _liste(audit_id, "coabrechnung"),
@@ -749,18 +750,33 @@ def _q(x: float) -> float:
     return round(x * 4) / 4
 
 
+def km_auf(x) -> float:
+    """Ben (14.12.2026): Kilometer immer auf volle km aufrunden."""
+    return float(math.ceil(float(x or 0) - 1e-6))
+
+
+def h_auf(x) -> float:
+    """Ben (14.12.2026): Reisezeit immer auf volle halbe Stunden aufrunden (30-Minuten-Schritte)."""
+    return math.ceil(float(x or 0) * 2 - 1e-6) / 2
+
+
+def zeit(r: dict) -> float:
+    """Reisezeit einfach inkl. Aufschlag, auf halbe Stunden aufgerundet."""
+    return h_auf(r.get("reisezeit_h"))
+
+
 def reise_ergebnis(km, fahrzeit_min, aufschlag_km=0.0, aufschlag_zeit=0.0) -> dict:
     """Strecke und Reisezeit einfach, jeweils inkl. Aufschlag (Ben, 14.12.2026: in die Abrechnung immer inkl. Aufschlag)."""
     km, fz = float(km or 0), float(fahrzeit_min or 0)
-    return {"strecke_km": round(km * (1 + float(aufschlag_km or 0) / 100), 1),
-            "reisezeit_h": _q(fz * (1 + float(aufschlag_zeit or 0) / 100) / 60)}
+    return {"strecke_km": km_auf(km * (1 + float(aufschlag_km or 0) / 100)),
+            "reisezeit_h": h_auf(fz * (1 + float(aufschlag_zeit or 0) / 100) / 60)}
 
 
 def strecke(r: dict) -> float:
     """Reisestrecke einfach inkl. Aufschlag (ältere Einträge ohne Aufschlag auf die Strecke: km)."""
     if r.get("strecke_km") is not None:
-        return float(r.get("strecke_km") or 0)
-    return float(r.get("km") or 0) * (1 + float(r.get("aufschlag_km_prozent") or 0) / 100)
+        return km_auf(r.get("strecke_km"))
+    return km_auf(float(r.get("km") or 0) * (1 + float(r.get("aufschlag_km_prozent") or 0) / 100))
 
 
 def _routendienst() -> str:
@@ -855,7 +871,11 @@ def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
         if k in d:
             r[k] = zahl(d[k])
     if "strecke_km" not in d and ("km" in d or "aufschlag_km_prozent" in d):
-        r["strecke_km"] = round((r.get("km") or 0) * (1 + (r.get("aufschlag_km_prozent") or 0) / 100), 1)
+        r["strecke_km"] = (r.get("km") or 0) * (1 + (r.get("aufschlag_km_prozent") or 0) / 100)
+    if r.get("strecke_km") is not None:
+        r["strecke_km"] = km_auf(r["strecke_km"])
+    if r.get("reisezeit_h") is not None:
+        r["reisezeit_h"] = h_auf(r["reisezeit_h"])
     if "hin_rueck" in d:
         r["hin_rueck"] = bool(d["hin_rueck"])
     r.setdefault("hin_rueck", True)
@@ -1171,7 +1191,7 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     for r in reisen:
         if r.get("auditor") in col:
             eintr["strecke"].append((r.get("datum") or "", r["auditor"], strecke(r) * f(r)))
-            eintr["zeit"].append((r.get("datum") or "", r["auditor"], (r.get("reisezeit_h") or 0) * f(r)))
+            eintr["zeit"].append((r.get("datum") or "", r["auditor"], zeit(r) * f(r)))
     mit_co = {c.get("auditor") for c in _liste(audit_id, "coabrechnung") if c.get("auditor")}
     for b in _belege(audit_id):
         z = ZEILE.get(b.get("kategorie"))
@@ -1220,7 +1240,7 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
         km.append((f"C{18 + i}", _serial(r.get("datum") or "")))
         km.append((f"D{18 + i}", r.get("start")))
         km.append((f"E{18 + i}", r.get("ziel")))
-        km.append((f"{spalte_km}{18 + i}", round((r.get("reisezeit_h") or 0) * f(r), 2)))
+        km.append((f"{spalte_km}{18 + i}", round(zeit(r) * f(r), 2)))
     return {"werte": werte, "kopf": {k: v for k, v in kopf.items() if v}, "km": km}
 
 
