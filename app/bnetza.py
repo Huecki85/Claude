@@ -230,10 +230,30 @@ def _zu_docx(src: Path, ziel_ordner: Path) -> tuple[Path, str]:
                  "Bitte in Word öffnen, als .docx speichern und erneut ablegen.")
 
 
+def _automatisch_umwandeln(audit_id: str, doc: dict) -> None:
+    """Neues Dokument im alten Word-Format (.doc mit Endung .docx) automatisch in ein echtes .docx umwandeln
+    (Wunsch Ben, 14.12.2026; das Original wird vorher unter .auditmanager/sicherungen gesichert)."""
+    from . import pdfexport
+    try:
+        pdfexport.in_docx_umwandeln(audit_id, doc["id"])
+    except audits.Fehler as e:
+        raise Fehler(f"Das neue Dokument ist im alten Word-Format (.doc) und konnte nicht automatisch in .docx "
+                     f"umgewandelt werden: {e}", 409, {"umwandeln": True})
+    doc["altes_format"] = False
+
+
 def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
     import base64
-    if not any(d["id"] == doc_id for d in dokumente(audit_id)):
+    ziel_doc = next((d for d in dokumente(audit_id) if d["id"] == doc_id), None)
+    if not ziel_doc:
         raise Fehler("BNetzA-Dokument nicht gefunden.", 404)
+    umgewandelt = ""
+    if ziel_doc.get("altes_format"):
+        try:
+            _automatisch_umwandeln(audit_id, ziel_doc)
+            umgewandelt = f"„{ziel_doc['datei']}“ war im alten Word-Format und wurde in .docx umgewandelt (Original gesichert)."
+        except Fehler as e:
+            umgewandelt = str(e)
     neu, abgelehnt = [], []
     for f in dateien:
         name = Path(str(f.get("name") or "dokument")).name
@@ -256,7 +276,7 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
                               "VALUES (?,?,?,?,?,?)", (audit_id, KIND, db.j(d), pos, db.now(), db.now()))
             db.log(con, audit_id, "BNetzA: altes Dokument abgelegt", name)
         neu.append(cur.lastrowid)
-    return {"neu": neu, "abgelehnt": abgelehnt}
+    return {"neu": neu, "abgelehnt": abgelehnt, "umgewandelt": umgewandelt}
 
 
 def _lesefassung(audit_id: str, d: dict) -> dict:
@@ -1578,8 +1598,7 @@ def _pfade(audit_id: str, doc_id: int, iid: int, trotzdem: bool = False):
         if alt.get("fehler"):
             raise Fehler(alt["fehler"])
     if doc.get("altes_format"):
-        raise Fehler("Das neue Dokument ist im alten Word-Format (.doc), obwohl es auf .docx endet. Bitte zuerst "
-                     "„In .docx umwandeln“ klicken (das Original wird vorher gesichert).", 409, {"umwandeln": True})
+        _automatisch_umwandeln(audit_id, doc)
     if not doc["bearbeitbar"]:
         raise Fehler("Das neue Dokument ist kein .docx. Bitte in Word öffnen und als .docx speichern.")
     if "typ_vermutet" not in alt:

@@ -961,6 +961,7 @@ async function tabBnetza(t) {
       toast(`${files.length} Datei(en) werden abgelegt …`);
       const r = await tryApi("POST", `/api/audits/${a.id}/bnetza/${did}/alt`, { dateien: await dateienAlsBase64(files) });
       if (r && r.abgelehnt.length) toast(`Ignoriert: ${r.abgelehnt.map(x => x.name).join(", ")} (nur Word- oder PDF-Dokumente)`, true, 6000);
+      if (r && r.umgewandelt) { toast(r.umgewandelt, false, 8000); ladeDokReiter(); }
       if (r && r.neu.length) S.bnWahl[did] = r.neu[r.neu.length - 1];
       neu();
     });

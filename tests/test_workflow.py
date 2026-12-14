@@ -1373,10 +1373,13 @@ Audit spätestens am: 19.08.2027
         self.assertTrue(d["altes_format"])
         with self.assertRaises(wordsync.AltesFormat):
             wordsync.WordDoc(ziel)
-        with mock.patch.object(pdfexport, "_word_tmp", lambda: None):
-            r = pdfexport.in_docx_umwandeln(aid, d["id"])
+        import base64
+        from app import bnetza
+        with mock.patch.object(pdfexport, "_word_tmp", lambda: None):  # Ablegen eines Altdokuments wandelt automatisch um
+            r = bnetza.ablegen(aid, d["id"], [{"name": "alt.docx", "daten": base64.b64encode((tmp / "x.docx").read_bytes()).decode()}])
+        self.assertIn("umgewandelt", r["umgewandelt"])
         self.assertFalse(wordsync.ist_altes_word(ziel))
-        self.assertTrue(wordsync.ist_altes_word(folder / r["sicherung"]))
+        self.assertTrue(any(wordsync.ist_altes_word(p) for p in (folder / ".auditmanager" / "sicherungen").rglob("*.docx")))
         wordsync.WordDoc(ziel)
 
     def test_43_pdf_erzeugen(self):
