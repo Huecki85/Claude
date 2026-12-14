@@ -1106,7 +1106,7 @@ def scan_audit_folder(audit_id: str) -> list[dict]:
             is_evidence = bool(nachweis) and rel.split("/")[0] == nachweis
             sfx = Path(rel).suffix.lower()
             status = "nicht verwaltet" if sfx in wordsync.EDITABLE_SUFFIXES else "nicht unterstützt"
-            con.execute("INSERT INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
+            con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
                         (audit_id, rel, "nachweis" if is_evidence else "extern", 0, status,
                          "Neu im Auditordner erkannt"))
             db.log(con, audit_id, "Neue Datei im Auditordner erkannt", rel)

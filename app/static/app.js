@@ -1214,7 +1214,7 @@ async function tabZusammenfassung(t) {
             <span class="badge" title="KI für diesen Einsatzfall – auf der Seite „Prompts“ änderbar">${esc(kiName(s.zweck))}</span>
             <a href="#/prompts" class="klein">Prompt/KI ändern</a><span class="spacer"></span>
             <span class="muted klein" data-info></span>
-            <button type="button" data-speichern ${s.komplex ? "disabled" : ""}>Ins Dokument übernehmen</button></div>
+            <button type="button" class="sekundaer" data-speichern ${s.komplex ? "disabled" : ""} title="Wird auch automatisch übernommen">Jetzt übernehmen</button></div>
         </div>`).join("") : `<div class="card muted">In den Dokumenten dieses Audits wurden keine Stellen für Zusammenfassungen gefunden
           (gesucht werden freie Textbereiche mit Ausfüllhinweisen, z. B. „Firmenprofil“ und „Zusammenfassung“ im Auditbericht).</div>`}
       </div>
@@ -1223,27 +1223,43 @@ async function tabZusammenfassung(t) {
     </div>`;
   $$(".zf-stelle", t).forEach(card => {
     const s = D.stellen[+card.dataset.i], ta = $("[data-text]", card), info = $("[data-info]", card);
-    ta.oninput = () => { info.textContent = ta.value.trim() !== s.text.trim() ? "nicht übernommen" : ""; };
+    // Ben (14.12.2026): Text fließt automatisch ins Dokument (kurz nach dem Tippen bzw. sofort nach dem KI-Entwurf).
+    // Die erste Speicherung je Seitenaufruf legt eine Sicherung an; geändert wird nur, wenn der Stand im Dokument noch passt.
+    let tm = null, kette = Promise.resolve(), gesichert = false;
+    const uebernehmen = () => (kette = kette.then(async () => {
+      clearTimeout(tm); tm = null;
+      if (s.komplex || ta.value.trim() === s.text.trim()) return;
+      info.textContent = "wird ins Dokument übernommen …";
+      try {
+        const r = await api("PUT", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}`, { text: ta.value, stand: s.stand, sicherung: !gesichert });
+        gesichert = gesichert || !!r.sicherung;
+        s.text = ta.value.trim(); s.stand = r.stand; s.leer = !s.text;
+        $("[data-badge]", card).innerHTML = s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">im Dokument</span>`;
+        info.textContent = ta.value.trim() === s.text ? `im Dokument gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "nicht übernommen";
+        ladeOffen();
+      } catch (err) { info.textContent = "nicht übernommen"; toast(err.message, true, 10000); }
+    }));
+    card._uebernehmen = () => (tm || ta.value.trim() !== s.text.trim()) ? uebernehmen() : Promise.resolve();
+    ta.oninput = () => {
+      info.textContent = ta.value.trim() !== s.text.trim() ? "wird gleich übernommen …" : "";
+      clearTimeout(tm); tm = setTimeout(uebernehmen, 1500);
+    };
+    ta.onblur = () => { if (tm) uebernehmen(); };
     $("[data-ki]", card).onclick = async e => {
       const b = e.target, alt = b.textContent;
       b.disabled = true; b.textContent = "KI schreibt … (kann etwas dauern)";
       try {
         const r = await api("POST", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}/ki`, { text: ta.value });
-        ta.value = r.text; info.textContent = "KI-Entwurf – bitte prüfen, dann übernehmen";
+        ta.value = r.text;
+        await uebernehmen();
+        if (ta.value.trim() === s.text) info.textContent = "KI-Entwurf im Dokument – bitte prüfen, Änderungen werden übernommen";
       } catch (err) { toast(err.message, true, 9000); }
       finally { b.disabled = false; b.textContent = alt; }
     };
     $("[data-speichern]", card).onclick = async e => {
       const b = e.target;
       b.disabled = true;
-      try {
-        const r = await api("PUT", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}`, { text: ta.value, stand: s.stand });
-        s.text = ta.value.trim(); s.stand = r.stand; s.leer = !s.text;
-        $("[data-badge]", card).innerHTML = s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">ausgefüllt</span>`;
-        info.textContent = r.unveraendert ? "unverändert" : "ins Dokument übernommen (Sicherung angelegt)";
-        ladeOffen();
-      } catch (err) { toast(err.message, true, 10000); }
-      finally { b.disabled = false; }
+      try { await uebernehmen(); } finally { b.disabled = false; }
     };
   });
   async function ladeOffen() {

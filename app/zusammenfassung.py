@@ -209,7 +209,8 @@ def stellen(audit_id: str) -> list[dict]:
     return out
 
 
-def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str) -> dict:
+def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicherung: bool = True) -> dict:
+    """sicherung=False: automatisches Weiterspeichern derselben Bearbeitung (die erste Speicherung hat schon gesichert)."""
     with audits.audit_lock(audit_id):
         a, folder, docs = _dokumente(audit_id)
         d = next((x for x in docs if x["id"] == doc_id), None)
@@ -229,17 +230,17 @@ def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str) -> dic
         if text.strip() == b["text"].strip():
             return {"ok": True, "unveraendert": True, "stand": _stand(b["text"])}
         schreiben_in(wd.doc, nr, text.strip())
-        bk = wordsync.backup_file(p, folder / audits.MANAGED_DIR / "sicherungen", d["rel_path"])
+        bk = wordsync.backup_file(p, folder / audits.MANAGED_DIR / "sicherungen", d["rel_path"]) if sicherung else None
         wd.save(expected_mtime=mtime)
         with db.tx() as con:
             db.log(con, audit_id, "Auditzusammenfassung gespeichert",
-                   f"{d['rel_path']} – {b['titel']} (Sicherung: {bk.relative_to(folder).as_posix()})")
+                   f"{d['rel_path']} – {b['titel']}" + (f" (Sicherung: {bk.relative_to(folder).as_posix()})" if bk else ""))
         if d.get("managed"):
             try:
                 audits.sync_document(audit_id, doc_id, force=True)
             except Exception:
                 pass
-        return {"ok": True, "stand": _stand(text.strip()), "sicherung": bk.relative_to(folder).as_posix()}
+        return {"ok": True, "stand": _stand(text.strip()), "sicherung": bk.relative_to(folder).as_posix() if bk else ""}
 
 
 # ------------------------------------------------------------------ KI-Entwurf

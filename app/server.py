@@ -369,7 +369,8 @@ def get_zf_offen(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)")
 def put_zusammenfassung(h, body, q, aid, did, nr):
-    return zusammenfassung.speichern(aid, int(did), int(nr), str(body.get("text") or ""), str(body.get("stand") or ""))
+    return zusammenfassung.speichern(aid, int(did), int(nr), str(body.get("text") or ""), str(body.get("stand") or ""),
+                                     body.get("sicherung", True) is not False)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/ki")
