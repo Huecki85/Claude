@@ -1121,7 +1121,10 @@ Audit spätestens am: 19.08.2027
                 self._ok({"models": [{"name": "nomic-embed-text:latest"}, {"name": "gemma4:26b"}]})
 
             def do_POST(self):
-                gesendet.append(_json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    return self._ok({"capabilities": ["completion"]})
+                gesendet.append(body)
                 self._ok({"message": {"content": _json.dumps({"sessions": [], "feststellungen": []})}})
 
         srv = HTTPServer(("127.0.0.1", 0), H)
@@ -1134,6 +1137,7 @@ Audit spätestens am: 19.08.2027
             ki.transkript_auswerten("Text", [], [], [])
             self.assertEqual(gesendet[0]["model"], "gemma4:26b")
             self.assertEqual(gesendet[0]["format"]["type"], "object")  # JSON-Schema
+            self.assertNotIn("think", gesendet[0])                     # Modell ohne Denkmodus: Feld weglassen
         finally:
             srv.shutdown()
             config.save({"ki": {"stand": 2, "anbieter": "aus"}})
@@ -2322,6 +2326,60 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         roh, weg = vorjahr.abschnitt3_schreiben(pdf([(50, 800, "Irgendein Dokument")]), {"art": "Nachaudit vor Ort", "kommentar": "ok"}, None)
         self.assertEqual(weg, "Nachtragsseite")
         self.assertIn("Abschnitt 3: Verifizierung der Umsetzung", PdfReader(io.BytesIO(roh)).pages[1].extract_text())
+
+    def test_60_lokale_ki_nacheinander_mit_vorrang(self):
+        import json as _json, threading, time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from app import fortschritt, ki
+        stand = {"gleichzeitig": 0, "max": 0, "reihe": [], "bodies": []}
+        sperre = threading.Lock()
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def do_POST(self):
+                body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    out = _json.dumps({"capabilities": ["completion", "thinking"]}).encode()
+                    self.send_response(200); self.send_header("Content-Length", str(len(out))); self.end_headers()
+                    self.wfile.write(out); return
+                with sperre:
+                    stand["gleichzeitig"] += 1; stand["max"] = max(stand["max"], stand["gleichzeitig"])
+                    stand["bodies"].append(body); stand["reihe"].append(body["messages"][1]["content"])
+                self.send_response(200); self.end_headers()
+                self.wfile.write(b'{"message": {"thinking": "hm"}, "done": false}\n'); self.wfile.flush()
+                time.sleep(0.4)
+                self.wfile.write(b'{"message": {"content": "{\\"a\\": 1}"}, "done": true}\n')
+                with sperre:
+                    stand["gleichzeitig"] -= 1
+        srv = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        c = config.load()
+        try:
+            config.save({"ki": {**(c.get("ki") or {}), "stand": 2, "zeitlimit": 5, "ollama_url": f"http://127.0.0.1:{srv.server_port}"}})
+            job = {}
+            def hoch(name):
+                fortschritt.setzen(job); fortschritt.melden("Abschnitt 1 von 2 wird ausgewertet …")
+                ki._ollama("s", name)
+            def niedrig(name):
+                with ki.nachrangig():
+                    ki._ollama("s", name)
+            t0 = threading.Thread(target=hoch, args=("erst",)); t0.start(); time.sleep(0.1)
+            tn = threading.Thread(target=niedrig, args=("bild",)); tn.start(); time.sleep(0.1)
+            th = threading.Thread(target=hoch, args=("transkript",)); th.start()
+            time.sleep(0.2)
+            self.assertIn("wartet auf die lokale KI", job.get("fortschritt", ""))
+            for t in (t0, tn, th):
+                t.join(10)
+            self.assertEqual(stand["max"], 1)                           # nie zwei Anfragen gleichzeitig
+            self.assertEqual(stand["reihe"], ["erst", "transkript", "bild"])  # Hintergrund-Bild wartet
+            b = stand["bodies"][0]
+            self.assertIs(b["think"], False)
+            self.assertEqual(b["keep_alive"], "30m")
+            self.assertEqual(b["options"]["num_ctx"], 32768)
+            self.assertTrue(job["fortschritt"].startswith("Abschnitt 1 von 2 wird ausgewertet – "))
+        finally:
+            config.save({"ki": c.get("ki") or {}})
+            srv.shutdown()
 
 if __name__ == "__main__":
     unittest.main()

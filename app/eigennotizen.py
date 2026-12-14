@@ -231,7 +231,8 @@ def benennen_im_hintergrund(audit_id: str, ids: list | None = None) -> int:
     def lauf():
         for iid in ids:
             try:
-                screenshot_benennen(audit_id, iid, nur_wenn_leer=True)
+                with ki.nachrangig():   # Transkripte/Konsolidieren haben bei der lokalen KI Vorrang
+                    screenshot_benennen(audit_id, iid, nur_wenn_leer=True)
             except Exception as e:  # z. B. Ollama aus: Screenshot bleibt ohne Namen, Ben kann es per ✨ erneut versuchen
                 print(f"Screenshot {iid} nicht benannt: {e}")
                 with _benennung_lock:

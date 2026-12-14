@@ -24,14 +24,15 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
-from . import config, db
+from . import config, db, fortschritt
 
 STANDARD = {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900,
             "claude_modell": "claude-opus-5-5", "claude_effort": "high", "claude_weg": "abo", "claude_abo_modell": "",
-            "claude_cli": "", "ollama_bildmodell": ""}
+            "claude_cli": "", "ollama_bildmodell": "", "ollama_denken": False, "ollama_kontext": 32768}
 
 
 def einstellungen() -> dict:
@@ -360,22 +361,100 @@ def bild_vorbereiten(pfad) -> tuple[bytes, str]:
     raise KiFehler(f"Bildformat {ext} kann ohne Umwandlung nicht an die KI gegeben werden.")
 
 
+# Ollama bearbeitet Anfragen ohnehin nacheinander; laufen mehrere Aufgaben gleichzeitig (Transkript, Konsolidieren,
+# Screenshot-Namen), warten sie im Hintergrund auf Ollama, jede mit eigenem Zeitlimit, und Modellwechsel (Bildmodell,
+# andere Kontextlänge) laden das Modell neu. Deshalb: immer nur eine Anfrage an Ollama; Aufgaben, die Ben angestoßen
+# hat, vor Hintergrund-Benennungen von Screenshots.
+_kanal = threading.Condition()
+_kanal_belegt = False
+_kanal_wartend_vorrang = 0
+_niedrig = threading.local()
+
+
+class nachrangig:
+    """Kontext: Anfragen in diesem Thread lassen anderen den Vortritt (z. B. Screenshot-Namen im Hintergrund)."""
+    def __enter__(self):
+        self._alt = getattr(_niedrig, "an", False)
+        _niedrig.an = True
+        return self
+
+    def __exit__(self, *a):
+        _niedrig.an = self._alt
+
+
+def _kanal_holen() -> None:
+    global _kanal_belegt, _kanal_wartend_vorrang
+    vorrang = not getattr(_niedrig, "an", False)
+    with _kanal:
+        if _kanal_belegt or (not vorrang and _kanal_wartend_vorrang):
+            fortschritt.detail("wartet auf die lokale KI (eine andere Aufgabe nutzt sie gerade) …")
+        if vorrang:
+            _kanal_wartend_vorrang += 1
+        try:
+            while _kanal_belegt or (not vorrang and _kanal_wartend_vorrang):
+                _kanal.wait(1.0)
+        finally:
+            if vorrang:
+                _kanal_wartend_vorrang -= 1
+        _kanal_belegt = True
+
+
+def _kanal_freigeben() -> None:
+    global _kanal_belegt
+    with _kanal:
+        _kanal_belegt = False
+        _kanal.notify_all()
+
+
+_faehig_cache: dict = {}
+
+
+def _kann(e: dict, modell: str, faehigkeit: str) -> bool:
+    k = (e["ollama_url"], modell)
+    if k not in _faehig_cache:
+        try:
+            _faehig_cache[k] = _faehigkeiten(e, modell)
+        except Exception:
+            return False
+    return faehigkeit in _faehig_cache[k]
+
+
 def _ollama(system: str, prompt: str, schema: dict | None = None, bilder: list | None = None) -> str:
+    _kanal_holen()
+    try:
+        return _ollama_anfrage(system, prompt, schema, bilder)
+    finally:
+        _kanal_freigeben()
+
+
+def _ollama_anfrage(system: str, prompt: str, schema: dict | None = None, bilder: list | None = None) -> str:
     import base64
     e = einstellungen()
-    # Kontextlänge nach Umfang (ca. 3 Zeichen je Token), mindestens 32k
-    ctx = 32768 if len(prompt) < 80000 else 65536 if len(prompt) < 180000 else 131072
+    # Feste Kontextlänge (Wechsel erzwingt Neuladen des Modells); nur bei sehr langen Eingaben größer (ca. 3 Zeichen je Token)
+    try:
+        basis = max(8192, int(e.get("ollama_kontext") or 32768))
+    except (TypeError, ValueError):
+        basis = 32768
+    noetig = (len(prompt) + len(system)) // 3 + 8192
+    ctx = basis
+    while ctx < noetig and ctx < 131072:
+        ctx *= 2
     user = {"role": "user", "content": prompt}
     if bilder:
         user["images"] = [base64.b64encode(b).decode() for b, _ in bilder]
-    body = json.dumps({"model": _ollama_bildmodell(e) if bilder else _ollama_modell(e), "stream": True, "format": schema or "json",
-                       "options": {"temperature": 0.2 if not schema else 0, "num_ctx": ctx},
-                       "messages": [{"role": "system", "content": system}, user]}).encode()
-    req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,
+    modell = _ollama_bildmodell(e) if bilder else _ollama_modell(e)
+    anfrage = {"model": modell, "stream": True, "format": schema or "json", "keep_alive": "30m",
+               "options": {"temperature": 0.2 if not schema else 0, "num_ctx": ctx},
+               "messages": [{"role": "system", "content": system}, user]}
+    # Denkmodus (z. B. gemma4) kostet bei Auswertungen viel Zeit ohne erkennbaren Nutzen → aus, außer eingestellt
+    if not e.get("ollama_denken") and _kann(e, modell, "thinking"):
+        anfrage["think"] = False
+    req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=json.dumps(anfrage).encode(),
                                  headers={"Content-Type": "application/json"})
     # Gestreamt lesen: das Zeitlimit gilt dann je Lesevorgang (Stillstand), nicht für die ganze Antwort –
     # lange Auswertungen laufen so durch, solange Ollama arbeitet.
-    teile = []
+    teile, gedacht, zuletzt = [], 0, 0.0
+    fortschritt.detail("KI liest den Text …")
     try:
         with urllib.request.urlopen(req, timeout=int(e["zeitlimit"])) as r:
             for zeile in r:
@@ -388,7 +467,14 @@ def _ollama(system: str, prompt: str, schema: dict | None = None, bilder: list |
                     continue
                 if stueck.get("error"):
                     raise KiFehler(f"Ollama: {str(stueck['error'])[:300]}")
-                teile.append(str((stueck.get("message") or {}).get("content") or ""))
+                msg = stueck.get("message") or {}
+                teile.append(str(msg.get("content") or ""))
+                gedacht += len(str(msg.get("thinking") or ""))
+                if time.time() - zuletzt > 1.5:
+                    zuletzt = time.time()
+                    n = sum(len(t) for t in teile)
+                    fortschritt.detail(f"KI schreibt … {n:,} Zeichen".replace(",", ".") if n
+                                       else f"KI denkt nach … {gedacht:,} Zeichen".replace(",", "."))
                 if stueck.get("done"):
                     break
         return "".join(teile)
