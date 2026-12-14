@@ -262,7 +262,9 @@ async function route() {
   } else {
     S.audit = null;
     zeigeAktiv();
-    if (h[0] === "prompts") {
+    if (h[0] === "transfer") {
+      if (h[1]) await renderTransfer(h[1]); else await renderTransferListe();
+    } else if (h[0] === "prompts") {
       await renderPrompts();
       if (h[1]) promptMarkieren(decodeURIComponent(h[1]));
     } else renderUebersicht();
@@ -341,6 +343,7 @@ async function renderUebersicht(filter = {}) {
 
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
+  <a href="#/transfer" class="${aktiv === "transfer" ? "aktiv" : ""}">Transferaudits</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a></nav>`;
 
 /* ---------------------------------------------------------------- Sprung Prompt <-> Verwendung (Ben, 14.12.2026) */
@@ -358,6 +361,7 @@ const PROMPT_ORTE = {
   bnetza_zuordnung: ["bnetza", "[data-pruefen]"],
   bnetza_27019: ["bnetza", "[data-pruefen]"],
   zusammenfassung_firmenprofil: ["zusammenfassung", "[data-ki]"],
+  belege_auslesen: ["abrechnung", "#ab-zone"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
   planung_pruefgrundlage: ["planung", "#pg-zone"],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
@@ -447,6 +451,7 @@ async function renderPrompts() {
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
     ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
+    ["Auditabrechnung", [["belege_auslesen", "Belege auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Alle Werte sind danach von Hand änderbar.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
@@ -531,7 +536,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -562,7 +567,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -3923,3 +3928,197 @@ function einstellungen() {
 }
 
 start();
+
+/* ================================================================ Auditabrechnung (Ben, 14.12.2026) */
+const euro = v => (typeof v === "number" ? v.toLocaleString("de-DE", { style: "currency", currency: "EUR" }) : "–");
+const betragEin = v => (typeof v === "number" ? v.toFixed(2).replace(".", ",") : "");
+
+async function tabAbrechnung(t) { await abrechnungBereich(t, S.audit.id); }
+
+async function abrechnungBereich(el, aid) {
+  let D;
+  try { D = await api("GET", `/api/audits/${aid}/abrechnung`); } catch (e) { el.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const neu = r => { if (r && r.belege) D = r; zeichnen(); };
+  const zeichnen = () => {
+    el.innerHTML = `<div class="ab-grid">
+      <div class="card ab-links">
+        <h2 style="margin-top:0">Eigene Belege</h2>
+        <div class="dropzone" id="ab-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
+          <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI (⚙ Prompt „Belege auslesen“)" : ""}.</span></div>
+        ${D.belege.length ? `<table class="ab-tab"><thead><tr><th>Beleg</th><th>Datum</th><th>Kategorie</th><th class="zahl">Netto</th><th class="zahl">MwSt</th><th class="zahl">Brutto</th><th>Beschreibung</th><th title="Beleg angesehen">✓</th><th></th></tr></thead><tbody>
+          ${D.belege.map(b => `<tr data-beleg="${b.id}" class="${b.netto == null ? "ab-offen" : ""}">
+            <td><a href="#" data-aboeffnen="${b.id}" title="Beleg öffnen">${esc(b.name)}</a>${b.fehler ? `<div class="klein fehlertext">${esc(b.fehler)}</div>` : ""}
+              <div class="klein muted">${b.quelle === "ki" ? "von der KI gelesen" : b.quelle === "hand" ? "von Hand" : "lokal gelesen"}</div></td>
+            <td><input type="date" data-f="datum" value="${esc(b.datum || "")}"></td>
+            <td><select data-f="kategorie">${D.kategorien.map(k => `<option ${k === b.kategorie ? "selected" : ""}>${esc(k)}</option>`).join("")}</select></td>
+            <td class="zahl"><input data-f="netto" inputmode="decimal" placeholder="fehlt" value="${betragEin(b.netto)}"></td>
+            <td class="zahl"><input data-f="mwst" inputmode="decimal" value="${betragEin(b.mwst)}"></td>
+            <td class="zahl"><input data-f="brutto" inputmode="decimal" value="${betragEin(b.brutto)}"></td>
+            <td><input data-f="beschreibung" value="${esc(b.beschreibung || "")}"></td>
+            <td><input type="checkbox" data-f="geprueft" ${b.geprueft ? "checked" : ""}></td>
+            <td class="nowrap"><button type="button" class="klein ghost" data-abneu="${b.id}" title="Neu auslesen">↻</button>
+              <button type="button" class="klein ghost" data-abweg="${b.id}" title="Aus der Abrechnung nehmen (Datei wird nach „entfernt“ verschoben)">✕</button></td></tr>`).join("")}
+          </tbody></table>` : `<div class="leer">Noch keine Belege.</div>`}
+        <p class="muted klein">Ablage: ${esc(D.ablage)}</p>
+      </div>
+      <div class="card ab-dash">
+        <h2 style="margin-top:0">Übersicht netto</h2>
+        ${D.dashboard.length ? `<table><tbody>${D.dashboard.map(x => `<tr><td>${esc(x.kategorie)} <span class="muted klein">(${x.anzahl})</span></td><td class="zahl">${euro(x.netto)}</td></tr>`).join("")}</tbody>
+          <tfoot><tr><th>Gesamt netto</th><th class="zahl">${euro(D.gesamt_netto)}</th></tr></tfoot></table>` : `<p class="muted">Noch keine Beträge.</p>`}
+        ${D.ohne_betrag ? `<div class="hinweis warn klein">${D.ohne_betrag} Beleg(e) ohne Nettobetrag – bitte in der Liste ergänzen.</div>` : ""}
+      </div></div>`;
+    ablageEinrichten($("#ab-zone", el), async files => {
+      toast(`${files.length} Beleg(e) werden ausgelesen …`);
+      neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege`, { dateien: await dateienAlsBase64(files) }));
+    });
+    $$("tr[data-beleg] [data-f]", el).forEach(inp => inp.onchange = async () => {
+      const iid = inp.closest("tr").dataset.beleg, f = inp.dataset.f;
+      const wert = inp.type === "checkbox" ? inp.checked : inp.value;
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${iid}`, { [f]: wert }));
+    });
+    $$("[data-aboeffnen]", el).forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.aboeffnen}/oeffnen`); });
+    $$("[data-abneu]", el).forEach(x => x.onclick = async () => neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.abneu}/auslesen`)));
+    $$("[data-abweg]", el).forEach(x => x.onclick = async () => {
+      if (!confirm("Beleg aus der Abrechnung nehmen? Die Datei wird in den Ordner „entfernt“ verschoben.")) return;
+      neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.abweg}/entfernen`));
+    });
+  };
+  zeichnen();
+}
+
+/* ================================================================ Transferaudit (Ben, 14.12.2026) */
+async function renderTransferListe() {
+  document.title = "Transferaudits – Auditmanager";
+  const liste = await api("GET", "/api/transfer");
+  app().innerHTML = `<h1>Transferaudits</h1>${startReiter("transfer")}
+    <div class="start-aktionen"><div class="card"><h2>Neues Transferaudit</h2>
+      <p class="muted">Für Kunden, die von einer anderen Zertifizierungsstelle wechseln: Beauftragung ablegen, Transferunterlagen sammeln,
+      Checkliste A00F500 ausfüllen und als PDF ausgeben.</p><button id="tr-neu">Neues Transferaudit anlegen</button></div></div>
+    <div class="card">${liste.length ? `<table><thead><tr><th>Organisation</th><th>Standards</th><th>Pflichtdokumente</th><th>Zuletzt bearbeitet</th></tr></thead><tbody>
+      ${liste.map(x => `<tr class="klickbar" data-tr="${x.id}"><td><b>${esc(x.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(x.standards)}</td>
+        <td><span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}">${x.vollstaendig} von ${x.pflicht}</span></td><td class="muted">${deZeit(x.updated_at)}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="leer">Noch keine Transferaudits.</div>`}</div>`;
+  $("#tr-neu").onclick = async () => { const a = await tryApi("POST", "/api/transfer"); location.hash = `#/transfer/${a.id}`; };
+  $$("tr[data-tr]").forEach(tr => tr.onclick = () => (location.hash = `#/transfer/${tr.dataset.tr}`));
+}
+
+async function renderTransfer(aid) {
+  let D;
+  try { D = await api("GET", `/api/transfer/${aid}`); } catch (e) { toast(e.message, true); location.hash = "#/transfer"; return; }
+  const titel = () => D.werte.firma || D.audit.stammdaten.Organisation || "Neues Transferaudit";
+  document.title = `${titel()} – Transferaudit`;
+  const abschnitte = [...new Set(D.felder.map(f => f.abschnitt))];
+  const feld = f => {
+    const v = D.werte[f.key];
+    const vb = D.vorbelegung[f.key] && D.vorbelegung[f.key] === v ? ` title="aus den Stammdaten übernommen"` : "";
+    if (f.typ === "jn") return `<div class="tr-feld tr-jn"><span>${esc(f.label)}</span><span class="nowrap">
+        ${["ja", "nein", ""].map(w => `<label><input type="radio" name="tr-${f.key}" data-tr="${f.key}" value="${w}" ${(v || "") === w ? "checked" : ""}> ${w ? (w === "ja" ? "Ja" : "Nein") : "offen"}</label>`).join(" ")}</span></div>`;
+    if (f.typ === "haken") return `<label class="tr-feld tr-haken"><input type="checkbox" data-tr="${f.key}" ${v ? "checked" : ""}> ${esc(f.label)}</label>`;
+    if (f.typ === "textarea") return `<label class="tr-feld"><span>${esc(f.label)}</span><textarea data-tr="${f.key}" rows="3"${vb}>${esc(v || "")}</textarea></label>`;
+    return `<label class="tr-feld"><span>${esc(f.label)}</span><input ${f.typ === "datum" ? 'type="date"' : ""} data-tr="${f.key}" value="${esc(v || "")}"${vb}></label>`;
+  };
+  const dashboard = () => `<h2 style="margin-top:0">Pflichtdokumente</h2><ul class="tr-dash">${D.dashboard.map(x => `<li class="${x.ok ? "ok" : x.entfaellt ? "entfaellt" : "fehlt"}">
+      <span class="tr-symbol">${x.ok ? "✓" : x.entfaellt ? "–" : "○"}</span><div><b>${esc(x.label)}</b>
+      ${x.dateien.length ? `<div class="klein muted">${x.dateien.map(esc).join("<br>")}</div>` : x.entfaellt ? `<div class="klein muted">entfällt (kein Besuch beim Kunden)</div>` : `<div class="klein muted">fehlt noch</div>`}</div></li>`).join("")}</ul>
+      <p class="klein muted">${D.dashboard.filter(x => x.ok || x.entfaellt).length} von ${D.dashboard.length} erledigt</p>`;
+  const dateiListe = () => D.dateien.length ? `<table class="tr-dateien"><tbody>${D.dateien.map(d => `<tr>
+      <td><a href="#" data-troeffnen="${d.id}">${esc(d.name)}</a>${d.erzeugt ? ` <span class="badge ok klein">erzeugt</span>` : ""}</td>
+      <td><select data-trkat="${d.id}">${Object.entries(D.kategorien).map(([k, l]) => `<option value="${k}" ${k === d.kategorie ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></td>
+      <td><button type="button" class="klein ghost" data-trweg="${d.id}" title="Aus der Liste nehmen (Datei wird nach .auditmanager/entfernt verschoben)">✕</button></td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted klein">Noch keine Unterlagen abgelegt.</p>`;
+  app().innerHTML = `
+  <div class="tr-kopf"><div><a href="#/transfer" class="klein">← Transferaudits</a><h1 style="margin:4px 0 0">Transferaudit: <span id="tr-titel">${esc(titel())}</span></h1></div>
+    <span class="spacer"></span>
+    ${D.audit.folder ? `<button type="button" class="sekundaer" id="tr-ordner">📂 Ordner öffnen</button>` : ""}
+    <button type="button" id="tr-pdf" title="A00F500 aus den Eingaben ausfüllen und als PDF in den Transferordner legen">📄 PDF erzeugen</button></div>
+  ${D.vorlage ? "" : `<div class="hinweis warn">Die Vorlage A00F500 wurde im Vorlagenordner nicht gefunden.
+      <div class="dropzone" id="tr-vorlage" tabindex="0"><input type="file" accept=".docx,.dotx" hidden><span class="dz-text">Vorlage A00F500 (.docx) hierher ziehen oder klicken – sie wird nur gelesen, nie verändert.</span></div></div>`}
+  <div class="tr-grid">
+    <div class="tr-links">
+      <div class="card"><h2 style="margin-top:0">1. Beauftragung</h2>
+        <div class="dropzone" id="tr-beauf" tabindex="0"><input type="file" accept=".pdf,.docx,.xlsx,.txt" hidden>
+          <span class="dz-text">Beauftragung hierher ziehen oder klicken – die Stammdaten werden ausgelesen und in die Checkliste übernommen.</span></div>
+        <div id="tr-beauf-info"></div></div>
+      <div class="card"><h2 style="margin-top:0">2. Transferunterlagen</h2>
+        <div class="dropzone" id="tr-unterlagen" tabindex="0"><input type="file" multiple hidden>
+          <span class="dz-text">Zertifikate, Auditberichte, NC-Berichte, Kalkulation … hierher ziehen oder klicken. Die App ordnet sie den Pflichtdokumenten zu; die Zuordnung kannst du ändern.</span></div>
+        <div id="tr-dateiliste">${dateiListe()}</div></div>
+      <div class="card"><h2 style="margin-top:0">3. Checkliste A00F500</h2>
+        ${abschnitte.map(a => `<fieldset class="tr-abschnitt"><legend>${esc(a)}</legend>${D.felder.filter(f => f.abschnitt === a).map(feld).join("")}</fieldset>`).join("")}
+        <p class="muted klein">Eingaben werden automatisch gespeichert. „📄 PDF erzeugen“ füllt eine Kopie der Vorlage und legt Word und PDF in den Transferordner.</p></div>
+      <div class="card"><h2 style="margin-top:0">4. Auditabrechnung</h2><div id="tr-abrechnung"></div></div>
+    </div>
+    <div class="card tr-rechts" id="tr-dash">${dashboard()}</div>
+  </div>`;
+  const auffrischen = r => {
+    if (r && r.dashboard) D = { ...D, ...r };
+    $("#tr-dash").innerHTML = dashboard();
+    $("#tr-dateiliste").innerHTML = dateiListe();
+    $("#tr-titel").textContent = titel();
+    dateiEreignisse();
+  };
+  const dateiEreignisse = () => {
+    $$("[data-trkat]").forEach(s => s.onchange = async () => auffrischen(await tryApi("PUT", `/api/transfer/${aid}/dateien/${s.dataset.trkat}`, { kategorie: s.value })));
+    $$("[data-trweg]").forEach(b => b.onclick = async () => auffrischen(await tryApi("POST", `/api/transfer/${aid}/dateien/${b.dataset.trweg}/entfernen`)));
+    $$("[data-troeffnen]").forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/transfer/${aid}/dateien/${x.dataset.troeffnen}/oeffnen`); });
+  };
+  dateiEreignisse();
+  let offen = {}, timer = null;
+  const speichern = async () => {
+    clearTimeout(timer); timer = null;
+    if (!Object.keys(offen).length) return;
+    const w = offen; offen = {};
+    const r = await tryApi("PUT", `/api/transfer/${aid}`, { werte: w });
+    if (r) { D.werte = r.werte; D.dashboard = r.dashboard; $("#tr-dash").innerHTML = dashboard(); $("#tr-titel").textContent = titel(); }
+  };
+  $$("[data-tr]").forEach(inp => {
+    const ev = () => {
+      const k = inp.dataset.tr;
+      if (inp.type === "radio" && !inp.checked) return;
+      offen[k] = inp.type === "checkbox" ? inp.checked : inp.value;
+      clearTimeout(timer); timer = setTimeout(speichern, 600);
+    };
+    inp.oninput = ev; inp.onchange = ev;
+  });
+  ablageEinrichten($("#tr-beauf"), async files => {
+    await speichern();
+    const r = await tryApi("POST", `/api/transfer/${aid}/beauftragung`, { dateien: await dateienAlsBase64(files.slice(0, 1)) });
+    if (!r) return;
+    toast(`Beauftragung abgelegt – ${r.uebernommen.length} Stammdaten übernommen.`, false, 6000);
+    await renderTransfer(aid);
+    if (r.hinweise && r.hinweise.length) $("#tr-beauf-info").innerHTML = `<div class="hinweis klein">${r.hinweise.map(esc).join("<br>")}</div>`;
+  });
+  ablageEinrichten($("#tr-unterlagen"), async files => {
+    const r = await tryApi("POST", `/api/transfer/${aid}/dateien`, { dateien: await dateienAlsBase64(files) });
+    if (r) { auffrischen(r); if (!$("#tr-ordner")) renderTransfer(aid); }
+  });
+  if ($("#tr-vorlage")) ablageEinrichten($("#tr-vorlage"), async files => {
+    if (await tryApi("POST", "/api/transfer/vorlage", { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage übernommen.")) renderTransfer(aid);
+  });
+  if ($("#tr-ordner")) $("#tr-ordner").onclick = () => tryApi("POST", `/api/audits/${aid}/ordner-oeffnen`);
+  const pdf = async modus => {
+    await speichern();
+    const b = $("#tr-pdf"); b.disabled = true; b.textContent = "⏳ PDF wird erzeugt …";
+    try {
+      const r = await api("POST", `/api/transfer/${aid}/pdf`, { modus });
+      if (r.geaendert) {
+        if (confirm(`${r.name} wurde seit dem letzten Erzeugen in Word geändert. Trotzdem neu aus den Eingaben erzeugen? Die geänderte Fassung wird vorher gesichert.`)) return pdf("ersetzen");
+        return;
+      }
+      if (r.hinweis) toast(r.hinweis, true, 9000);
+      else toast(`✓ ${r.pdf} erzeugt (Word: ${r.docx})`, false, 7000);
+      if (r.nicht_gefunden && r.nicht_gefunden.length) toast(`Nicht gefunden in der Vorlage: ${r.nicht_gefunden.join(", ")}`, true, 9000);
+      await renderTransfer(aid);
+      if (r.pdf) tryApi("POST", `/api/audits/${aid}/ordner-oeffnen`);
+    } catch (e) { toast(e.message, true, 9000); }
+    finally { if ($("#tr-pdf")) { $("#tr-pdf").disabled = false; $("#tr-pdf").textContent = "📄 PDF erzeugen"; } }
+  };
+  $("#tr-pdf").onclick = () => pdf("");
+  abrechnungBereich($("#tr-abrechnung"), aid).then(() => {
+    // Belege zählen als Auditabrechnung im Dashboard
+    const z = $("#tr-abrechnung");
+    new MutationObserver(async () => { const r = await api("GET", `/api/transfer/${aid}`); D.dashboard = r.dashboard; $("#tr-dash").innerHTML = dashboard(); })
+      .observe(z, { childList: true });
+  });
+  window.addEventListener("hashchange", speichern, { once: true });
+}

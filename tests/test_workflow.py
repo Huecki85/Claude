@@ -2802,6 +2802,82 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         audits.sync_all(aid)   # das umgerechnete Dokument löst keine Prüfpunkte aus
         self.assertEqual(db.conn().execute("SELECT COUNT(*) FROM pending WHERE audit_id=? AND resolved_at IS NULL", (aid,)).fetchone()[0], 0)
 
+    def test_71_transferaudit_und_auditabrechnung(self):
+        import base64, io, zipfile
+        from unittest import mock
+        from app import abrechnung, ki, pdfexport, transfer
+        # Vorlage: nicht im Vorlagenordner → in der App ablegen (wird geprüft, nie verändert)
+        tmp = TMP / "a00f500-syn.docx"
+        fixtures.transfercheckliste(tmp)
+        roh = tmp.read_bytes()
+        with self.assertRaises(audits.Fehler):
+            transfer.vorlage_ablegen({"name": "irgendwas.docx", "daten": base64.b64encode(roh).decode()})
+        transfer.vorlage_ablegen({"name": "A00F500 (1).docx", "daten": base64.b64encode(roh).decode()})
+        self.assertTrue(transfer.vorlage_pfad())
+        a = transfer.anlegen()
+        aid = a["id"]
+        self.assertNotIn(aid, [x["id"] for x in audits.list_audits()])            # eigene Kategorie
+        self.assertEqual([x["id"] for x in transfer.liste()], [aid])
+        # Beauftragung (hier als Text) → Stammdaten → Vorbelegung der Checkliste
+        beauf = "Name der Organisation: Wechsel AG\nAuftragsnummer: 4711\nAnsprechpartner: Frau Muster\n"
+        r = transfer.beauftragung(aid, {"name": "Beauftragung.txt", "daten": base64.b64encode(beauf.encode()).decode()})
+        self.assertEqual((r["werte"]["firma"], r["werte"]["auftragsnummer"], r["werte"]["auditbeauftragter"]), ("Wechsel AG", "4711", "Frau Muster"))
+        ordner = Path(r["audit"]["folder"])
+        self.assertTrue((ordner / transfer.UNTERORDNER / "Beauftragung.txt").is_file())
+        # Unterlagen → Zuordnung zu den Pflichtdokumenten
+        r = transfer.dateien_ablegen(aid, [{"name": n, "daten": base64.b64encode(b"x").decode()} for n in
+                                           ("Zertifikat ISO 9001 alt.pdf", "Auditbericht RZ 2024.pdf", "NC-Bericht 2025.pdf", "A00F030 Kalkulation.xlsx")])
+        dash = {x["kategorie"]: x for x in r["dashboard"]}
+        self.assertTrue(all(dash[k]["ok"] for k in ("zertifikat", "auditbericht", "nc", "kalkulation", "beauftragung")))
+        self.assertFalse(dash["a00f500"]["ok"])
+        self.assertTrue(dash["abrechnung"]["entfaellt"])                          # ohne Besuch beim Kunden
+        r = transfer.werte_speichern(aid, {"akkr": "ja", "rz": True, "rz_bericht": "RZ-Bericht", "rz_datum": "2024-03-01",
+                                            "berichte": "ja", "empfohlen": "nein", "vo": True, "begruendung": "Ein Zertifizierer"})
+        self.assertFalse({x["kategorie"]: x for x in r["dashboard"]}["abrechnung"]["entfaellt"])
+        # PDF erzeugen (Umwandlung simuliert)
+        def konv(src, name, fmt, ext):
+            p = TMP / name
+            p.write_bytes(b"%PDF-1.4 test")
+            return p, "Test"
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            e = transfer.erzeugen(aid)
+        self.assertEqual((e["ok"], e["nicht_gefunden"]), (True, []))
+        docx = ordner / e["docx"]
+        self.assertTrue((ordner / e["pdf"]).is_file())
+        with zipfile.ZipFile(docx) as z:
+            xml = z.read("word/document.xml").decode()
+        for t in ("Wechsel AG", "4711", "Ein Zertifizierer", "Bericht: RZ-Bericht", "01.03.2024"):
+            self.assertIn(t, xml)
+        self.assertEqual(xml.count('w14:val="1"'), 5)   # akkr ja, rz, berichte ja, empfohlen nein, vor Ort
+        self.assertEqual(tmp.read_bytes(), roh)
+        self.assertTrue({x["kategorie"]: x for x in e["dashboard"]}["a00f500"]["ok"])
+        # in Word geändert → Rückfrage, danach mit Sicherung ersetzt
+        with open(docx, "ab") as fh:
+            fh.write(b"\0")
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            self.assertTrue(transfer.erzeugen(aid).get("geaendert"))
+            self.assertTrue(transfer.erzeugen(aid, "ersetzen")["ok"])
+        self.assertTrue(any(p.name == docx.name for p in (ordner / audits.MANAGED_DIR / "sicherungen").rglob("*")))
+        # Auditabrechnung: Belege auslesen, Summen je Kategorie
+        d = abrechnung.auslesen_text("Hotel Seeblick\nRechnung 12.02.2027\nÜbernachtung 2 Nächte\nNetto 186,92 EUR\nMwSt 7 % 13,08\nGesamt 200,00 EUR")
+        self.assertEqual((d["kategorie"], d["datum"], d["netto"], d["mwst"], d["brutto"]), ("Hotel", "2027-02-12", 186.92, 13.08, 200.0))
+        d = abrechnung.auslesen_text("Taxi Müller\n14.02.2027\nFahrpreis 23,54\nMwSt 7%\nGesamtbetrag 23,54 EUR")
+        self.assertEqual((d["kategorie"], d["netto"]), ("Taxi", 22.0))
+        texte = {"hotel.pdf": "Hotel Seeblick\nNetto 100,00\nGesamt 107,00", "taxi.pdf": "TAXI\nSumme 21,40 EUR\nMwSt 7%",
+                 "beleg.pdf": "Kassenbon unleserlich"}
+        with mock.patch.object(abrechnung, "text_von", lambda p: texte[p.name]), \
+                mock.patch.object(ki, "wahl", return_value="aus"):
+            u = abrechnung.ablegen(aid, [{"name": n, "daten": base64.b64encode(b"%PDF").decode()} for n in texte])
+        self.assertEqual({x["kategorie"]: x["netto"] for x in u["dashboard"]}, {"Hotel": 100.0, "Taxi": 20.0, "Sonstiges": 0.0})
+        self.assertEqual((u["gesamt_netto"], u["ohne_betrag"]), (120.0, 1))
+        offen = next(b for b in u["belege"] if b["name"] == "beleg.pdf")
+        u = abrechnung.aendern(aid, offen["id"], {"netto": "12,50", "kategorie": "Parken"})
+        self.assertEqual((u["gesamt_netto"], u["ohne_betrag"]), (132.5, 0))
+        self.assertTrue({x["kategorie"]: x for x in transfer.dashboard(aid)}["abrechnung"]["ok"])
+        u = abrechnung.entfernen(aid, offen["id"])
+        self.assertEqual(u["gesamt_netto"], 120.0)
+        self.assertTrue(list((ordner / audits.MANAGED_DIR / "entfernt").rglob("beleg.pdf")))
+
     def test_69_moegliche_feststellungen_zusammenfuehren_eigener_prompt(self):
         from unittest import mock
         from app import eigennotizen, ki

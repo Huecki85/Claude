@@ -18,7 +18,10 @@
   („Prüfen“), mit Sicherung vorher; Texte der neuen Vorlage werden nie überschrieben (nur leere Zellen/Platzhalter). Außerdem die Freitextstellen im Reiter „Auditzusammenfassung“ (`app/zusammenfassung.py`): nur nicht
   geschützte Formularabschnitte (`w:formProt` = 0) mit ausgeblendeten Ausfüllhinweisen oder Platzhalter
   „<Beliebig bearbeitbarer Text>“, automatisch nach Eingabe bzw. aus den Notizen (`app/zf_wachsen.py`, Wunsch Ben 14.12.2026; Bens eigene Änderungen werden nie automatisch überschrieben, sondern nur als Vorschlag angeboten), mit Sicherung, nur wenn der Text seit dem Laden unverändert ist
-  (sonst Meldung mit aktuellem Stand), nie bei Tabellen/Bildern im Bereich. Die übrigen Ausnahmen nur schreiben, wenn
+  (sonst Meldung mit aktuellem Stand), nie bei Tabellen/Bildern im Bereich. Außerdem die Transfer-Checkliste A00F500 im
+  Transferaudit (`app/transfer.py`): sie hat keine Formularfelder; Zellen und Kontrollkästchen werden über die
+  Beschriftung ihrer Tabelle/Zeile gefunden. Das Dokument wird bei jeder Ausgabe aus einer Kopie der Vorlage neu erzeugt
+  (vorhandene Fassung vorher gesichert; in Word geänderte Fassung nur nach Rückfrage ersetzt). Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).
 - Echte Vorlagen und Auditdaten gehören nicht ins Repository.

@@ -209,8 +209,8 @@ def write_snapshot(audit_id: str) -> None:
 # ============================================================ Audits
 
 def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list[dict]:
-    rows = db.conn().execute("SELECT * FROM audits WHERE archived=? ORDER BY updated_at DESC",
-                             (1 if archiv else 0,)).fetchall()
+    rows = db.conn().execute("SELECT * FROM audits WHERE archived=? AND COALESCE(art,'audit')!='transfer' "
+                             "ORDER BY updated_at DESC", (1 if archiv else 0,)).fetchall()
     out = []
     s = suche.lower().strip()
     for r in rows:

@@ -131,6 +131,8 @@ def init() -> None:
     acols = {r[1] for r in c.execute("PRAGMA table_info(audits)")}
     if "na" not in acols:  # Stammdatenfelder, die als „n.A.“ markiert sind
         c.execute("ALTER TABLE audits ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")
+    if "art" not in acols:  # audit | transfer (Transferaudit, eigene Kategorie auf der Startseite)
+        c.execute("ALTER TABLE audits ADD COLUMN art TEXT NOT NULL DEFAULT 'audit'")
     c.commit()
     backup_db()
 

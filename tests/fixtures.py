@@ -360,3 +360,85 @@ def bericht_mit_freitext(path: Path):
     _abschnittswechsel(doc, True)
     doc.add_paragraph("Schluss")
     doc.save(str(path))
+
+
+def _cb_sdt():
+    """Inhaltssteuerelement-Kontrollkästchen (w14:checkbox) wie in A00F500."""
+    return parse_xml(
+        '<w:sdt xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:sdtPr>'
+        '<w14:checkbox><w14:checked w14:val="0"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/>'
+        '<w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr>'
+        '<w:sdtContent><w:r><w:t>☐</w:t></w:r></w:sdtContent></w:sdt>')
+
+
+def _cbzelle(cell, text_davor=""):
+    p = cell.paragraphs[0]
+    if text_davor:
+        p.add_run(text_davor)
+    p._p.append(_cb_sdt())
+
+
+def transfercheckliste(path: Path):
+    """Synthetischer Nachbau des Aufbaus der Transfer-Checkliste (nur Beschriftungen, keine echten Inhalte)."""
+    doc = Document()
+    t = doc.add_table(rows=3, cols=4)
+    t.cell(0, 0).text = "Firmenname:"; t.cell(1, 0).text = "Auftragsnummer:"; t.cell(1, 2).text = "ZA-Nummer"
+    t.cell(2, 0).text = "Auditbeauftragter:"
+    t = doc.add_table(rows=3, cols=4)
+    t.cell(0, 0).text = "Pre-Transfer-Auditor:"; t.cell(0, 2).text = "Regelwerk:"
+    t.cell(1, 0).text = "Datum des Pre-Transfer-Reviews:"; t.cell(1, 2).text = "Auditsprache:"
+    t.cell(2, 0).text = "Bestätigung der Unabhängigkeit des Pre-Transfer-Auditors:"
+    zeilen = ["Von der Organisation einzureichende Informationen", "Begründung des Antrages auf Transfer des Zertifikates:",
+              "Auf welche Zertifizierungsstandards bezieht sich der angestrebte Transfer?",
+              "Bestätigung, dass die Zertifizierung des Kunden in den akkreditierten Bereich fällt.",
+              "Bestätigung, dass der akkreditierte Umfang in den MLA-Bereich fällt.", "Derzeitiger Geltungsbereich:",
+              "IAF-/EA-Scope/Technischer Bereich", "Gibt es Ausschlüsse? Falls ja, welche?", "Ist das derzeitige Zertifikat gültig?",
+              "ausgestellt von (Name der Zertifizierungsstelle):", "gültig bis:", "Für welche Standorte wird der Transfer durchgeführt?",
+              "Liegen die Auditberichte aus der letzten Zertifizierungsperiode vor?", "Wurden alle wesentlichen Nichtkonformitäten geschlossen?",
+              "Wurden die letzten Überwachungsaudits fristgerecht durchgeführt?", "Ist ein gültiges dokumentiertes (Q)M-System vorhanden?",
+              "Gibt es ein eingeführtes System zum Umgang mit Beschwerden?", "Liegt das bisherige Auditprogramm vor?",
+              "Liegen aktuelle Vereinbarungen der Organisation mit Behörden vor?"]
+    t = doc.add_table(rows=len(zeilen), cols=4)
+    mit_jn = {3, 4, 7, 8, 12, 13, 14, 15, 16, 17, 18}
+    for i, z in enumerate(zeilen):
+        t.cell(i, 0).text = z
+        if i in (5, 8):
+            t.cell(i, 1).text = "Hinweis: ggf. auf beiliegendes Zertifikat verweisen."
+        if i == 12:
+            c = t.cell(i, 1)
+            c.text = "Hinweis: Falls nein, Neuzertifizierung."
+            for art in ("(Re)-Zertifizierungsaudit", "Überwachungsaudit 1", "Überwachungsaudit 2"):
+                p = c.add_paragraph()
+                p._p.append(_cb_sdt())
+                p.add_run(" " + art)
+                c.add_paragraph("Bericht                     Datum: ")
+        if i == 15:
+            t.cell(i, 1).text = "Hinweis: Masterliste"
+            t.cell(i, 1).add_paragraph("Dokument                 Rev.:")
+        if i in mit_jn:
+            _cbzelle(t.cell(i, 2)); _cbzelle(t.cell(i, 3))
+    t = doc.add_table(rows=4, cols=3)
+    t.cell(0, 1).text = "Die Auswertung der vorgelegten Nachweise lässt den Schluss zu, dass die Voraussetzungen gegeben sind."
+    t.cell(1, 1).text = "Ja"; t.cell(1, 2).text = "Nein"
+    t.cell(2, 0).text = "Transfer empfohlen"; _cbzelle(t.cell(2, 1)); _cbzelle(t.cell(2, 2))
+    t.cell(3, 0).text = "Erteilung des Zertifikats"; _cbzelle(t.cell(3, 1)); _cbzelle(t.cell(3, 2))
+    t = doc.add_table(rows=1, cols=2)
+    t.cell(0, 0).text = "Falls der Transfer nicht empfohlen wird, bitte kurz begründen."
+    t = doc.add_table(rows=5, cols=3)
+    t.cell(0, 0).text = "Das Pre-Transfer-Review wurde nicht vor Ort durchgeführt, weil:"
+    t.cell(3, 0).text = "Das Pre-Transfer-Review wurde vor Ort durchgeführt, weil:"
+    for i, z in enumerate(["Die Organisation ist bekannt.", "Es besteht Kontakt.", "Sonstiges:", "Begründung:",
+                           "Auditabrechnung beim Vor-Ort-Besuch erforderlich"]):
+        _cbzelle(t.cell(i, 1)); t.cell(i, 2).text = z
+    t = doc.add_table(rows=2, cols=3)
+    t.cell(1, 0).text = "Ort / Datum"; t.cell(1, 2).text = "Name Pre-Transfer-Auditor"
+    t = doc.add_table(rows=3, cols=3)
+    t.cell(0, 1).text = "Ja"; t.cell(0, 2).text = "Nein"
+    t.cell(1, 0).text = "Transfer akzeptiert"; _cbzelle(t.cell(1, 1)); _cbzelle(t.cell(1, 2))
+    t.cell(2, 0).text = "Erteilung des Zertifikats"; _cbzelle(t.cell(2, 1)); _cbzelle(t.cell(2, 2))
+    t = doc.add_table(rows=1, cols=2)
+    t.cell(0, 0).text = "Falls der Transfer nicht akzeptiert wird, bitte kurz begründen."
+    t = doc.add_table(rows=2, cols=3)
+    t.cell(1, 0).text = "Ort / Datum"; t.cell(1, 2).text = "Name Freigeber"
+    doc.save(str(path))

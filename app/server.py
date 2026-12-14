@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bild96, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1112,6 +1112,109 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._handle("DELETE")
+
+
+
+# ------------------------------------------------------------------ Transferaudit (Ben, 14.12.2026)
+
+@route("GET", r"/api/transfer")
+def get_transfer_liste(h, body, q):
+    return transfer.liste(q.get("archiv") == "1")
+
+
+@route("POST", r"/api/transfer")
+def post_transfer_neu(h, body, q):
+    return transfer.anlegen()
+
+
+@route("GET", r"/api/transfer/(?P<aid>\w+)")
+def get_transfer(h, body, q, aid):
+    return transfer.uebersicht(aid)
+
+
+@route("PUT", r"/api/transfer/(?P<aid>\w+)")
+def put_transfer(h, body, q, aid):
+    return transfer.werte_speichern(aid, body.get("werte") or {})
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/beauftragung")
+def post_transfer_beauftragung(h, body, q, aid):
+    d = (body.get("dateien") or [None])[0]
+    if not d:
+        raise audits.Fehler("Keine Datei.")
+    return transfer.beauftragung(aid, d)
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/dateien")
+def post_transfer_dateien(h, body, q, aid):
+    return transfer.dateien_ablegen(aid, body.get("dateien") or [])
+
+
+@route("PUT", r"/api/transfer/(?P<aid>\w+)/dateien/(?P<iid>\d+)")
+def put_transfer_datei(h, body, q, aid, iid):
+    return transfer.datei_aendern(aid, int(iid), str(body.get("kategorie") or ""))
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/dateien/(?P<iid>\d+)/entfernen")
+def post_transfer_datei_entfernen(h, body, q, aid, iid):
+    return transfer.datei_entfernen(aid, int(iid))
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/dateien/(?P<iid>\d+)/oeffnen")
+def post_transfer_datei_oeffnen(h, body, q, aid, iid):
+    return {"ergebnis": audits.open_path(transfer.datei_pfad(aid, int(iid)))}
+
+
+@route("POST", r"/api/transfer/vorlage")
+def post_transfer_vorlage(h, body, q):
+    d = (body.get("dateien") or [None])[0]
+    if not d:
+        raise audits.Fehler("Keine Datei.")
+    return transfer.vorlage_ablegen(d)
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/pdf")
+def post_transfer_pdf(h, body, q, aid):
+    return transfer.erzeugen(aid, str(body.get("modus") or ""))
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/archiv")
+def post_transfer_archiv(h, body, q, aid):
+    transfer._transfer(aid)
+    audits.set_archived(aid, bool(body.get("archiviert", True)))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Auditabrechnung (Ben, 14.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/abrechnung")
+def get_abrechnung(h, body, q, aid):
+    return abrechnung.uebersicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege")
+def post_abrechnung_belege(h, body, q, aid):
+    return abrechnung.ablegen(aid, body.get("dateien") or [])
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)")
+def put_abrechnung_beleg(h, body, q, aid, iid):
+    return abrechnung.aendern(aid, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)/auslesen")
+def post_abrechnung_auslesen(h, body, q, aid, iid):
+    return abrechnung.neu_auslesen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)/entfernen")
+def post_abrechnung_entfernen(h, body, q, aid, iid):
+    return abrechnung.entfernen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/belege/(?P<iid>\d+)/oeffnen")
+def post_abrechnung_oeffnen(h, body, q, aid, iid):
+    return {"ergebnis": audits.open_path(abrechnung.datei(aid, int(iid)))}
 
 
 def main():

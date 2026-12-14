@@ -546,3 +546,34 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .mn-fs.max .mn-vor{max-width:1100px}
 body.mn-fs-offen::after{content:"";position:fixed;inset:0;background:rgba(20,30,50,.35);z-index:55}
 .mn-vor.zusammen{opacity:.7}
+
+/* Transferaudit + Auditabrechnung (Ben, 14.12.2026) */
+.tr-kopf{display:flex;align-items:flex-end;gap:10px;margin-bottom:12px}
+.tr-kopf .spacer{flex:1}
+.tr-grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.tr-rechts{position:sticky;top:12px}
+.tr-dash{list-style:none;padding:0;margin:0}
+.tr-dash li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid #e6ebf2}
+.tr-dash .tr-symbol{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:0 0 22px;font-weight:bold}
+.tr-dash li.ok .tr-symbol{background:#dff3e4;color:#1d7a36}
+.tr-dash li.fehlt .tr-symbol{background:#fdecea;color:#b3261e}
+.tr-dash li.entfaellt .tr-symbol{background:#eef1f5;color:#6b7785}
+.tr-abschnitt{border:1px solid #e1e7ef;border-radius:8px;margin:0 0 12px;padding:8px 12px}
+.tr-abschnitt legend{font-weight:bold;padding:0 4px}
+.tr-feld{display:grid;grid-template-columns:minmax(180px,38%) 1fr;gap:10px;align-items:center;margin:6px 0}
+.tr-feld textarea{width:100%}
+.tr-jn label{margin-right:10px;font-weight:normal}
+.tr-haken{display:flex;gap:8px;grid-template-columns:none}
+.tr-dateien td{padding:4px 6px;vertical-align:middle}
+.tr-dateien select{max-width:320px}
+.ab-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.ab-dash{position:sticky;top:12px}
+.ab-dash table{width:100%}
+.ab-dash tfoot th{border-top:2px solid #333;padding-top:6px}
+.ab-tab{width:100%;margin-top:10px}
+.ab-tab input{width:100%;min-width:70px}
+.ab-tab td.zahl input{text-align:right;width:90px}
+.zahl{text-align:right;white-space:nowrap}
+.ab-offen td{background:#fff7e6}
+.fehlertext{color:#b3261e}
+@media (max-width:1000px){.tr-grid,.ab-grid{grid-template-columns:1fr}.tr-rechts,.ab-dash{position:static}}
