@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import wordsync
+from . import config, wordsync
 
 W = wordsync.W
 _cache: dict = {}
@@ -340,6 +340,9 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
     pend = {p["field"]: p for p in audits.list_pending(audit_id) if p["document_id"] == doc_id}
     doc_na = set(db.pj(r["na"], [])) if "na" in r.keys() else set()
     sd_na = set(a.get("na") or [])
+    c = config.load()
+    pflicht = set(c.get("pflichtfelder") or [])
+    auto_alle = any(re.search(m, r["rel_path"], re.I) for m in (c.get("auto_na_dokumente") or []))
     out = []
     gef = ges = 0
     for f in fl:
@@ -395,6 +398,9 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         if not na and leer and m_team and derived.get(f"Auditteam{m_team.group(1)}") == audits.TEAM_FREI:
             na = True  # Unabhängigkeitsbestätigung: nicht besetzte Unterschriftsplätze gelten als n.A. (Ben, 14.12.)
             d["auto_na"] = True
+        if not na and leer and auto_alle and not (d.get("stammfeld") in pflicht and q in ("stammdaten", "abgeleitet")):
+            na = True  # Auditplan: alles, was das Stammdatenblatt nicht gefüllt hat, gilt als n.A. (Ben, 14.12.);
+            d["auto_na"] = True  # Pflichtfelder bleiben offen, Eingaben haben Vorrang (Feld ist dann nicht leer)
         if na and leer is not None:
             d["na"] = True
             leer = False  # n.A.: leer, gilt aber als bearbeitet

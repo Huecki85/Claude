@@ -1771,6 +1771,23 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with zipfile.ZipFile(p) as z:
             self.assertEqual(z.read("word/document.xml").decode().count("<w:drawing>"), 2)
 
+    def test_51_auditplan_leere_felder_automatisch_na(self):
+        shutil.copy(TMP / "vorlagen" / "A00F200 - Stammdatenblatt.docx", TMP / "vorlagen" / "A00F299 - Auditplan Felder.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F299 - Auditplan Felder.docx"), {**VALS, "Land": "", "Mitarbeiter": ""})
+        audits.create_audit_folder(aid)
+        docs = {d["rel_path"]: d["id"] for d in audits.list_documents(aid)}
+        plan = dokfelder.ansicht(aid, docs["A00F299 - Auditplan Felder.docx"])
+        stamm = dokfelder.ansicht(aid, docs["A00F200 - Stammdatenblatt.docx"])
+        pf = set(config.load()["pflichtfelder"])
+        leer_plan = [f for f in plan["felder"] if f.get("auto_na")]
+        self.assertTrue(leer_plan)
+        self.assertFalse([f for f in plan["felder"] if f["leer"] and f.get("relevant") and f.get("stammfeld") not in pf])
+        self.assertFalse([f for f in stamm["felder"] if f.get("auto_na") and not f["name"].startswith(("clause_", "result_"))])
+        # Eingabe hat Vorrang: gefülltes Feld ist nicht n.A.
+        self.assertEqual({f["name"] for f in leer_plan}, {"Mitarbeiter"})
+        self.assertEqual(plan["gefuellt"], plan["gesamt"])
+        self.assertLess(stamm["gefuellt"], stamm["gesamt"])   # im Stammdatenblatt bleiben sie offen
+
 
 if __name__ == "__main__":
     unittest.main()
