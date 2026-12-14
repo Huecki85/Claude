@@ -8,6 +8,7 @@ KI-Auswertung nur über app/ki.py (KI je Einsatzfall auf der Seite „Prompts“
 from __future__ import annotations
 
 import difflib
+import json
 import io
 import re
 import shutil
@@ -16,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import audits, bericht, config, db, ki, normkatalog, planung, wordsync
+from . import audits, bericht, config, db, fortschritt, ki, normkatalog, planung, wordsync
 
 ARTEN = {"screenshot": (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"),
          "transkript": (".txt", ".md", ".vtt", ".srt", ".docx", ".pdf", ".json")}
@@ -487,6 +488,44 @@ def _session_finden(x: dict, ss: list[dict]) -> str:
     return ALLGEMEIN
 
 
+def _abschnittsweise(audit_id: str, iid: int, d: dict, text: str, liste: list, standards: list, einst: list) -> dict:
+    """Langes Transkript in Abschnitten auswerten. Jeder fertige Abschnitt wird sofort gespeichert; nach einem
+    Fehler setzt eine erneute Auswertung beim ersten fehlenden Abschnitt fort (gleicher Text, gleiche KI-Wahl)."""
+    import hashlib
+    teile = ki.abschnitte(text, ki.abschnitt_groesse("notizen_transkript"))
+    kenn = hashlib.sha1(json.dumps([ki.wahl("notizen_transkript"), ki.prompt("notizen_transkript"), liste, standards, einst],
+                                   ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
+    cache = d.get("teilergebnisse") if isinstance(d.get("teilergebnisse"), dict) else {}
+    if cache.get("kenn") != kenn:
+        cache = {"kenn": kenn, "teile": {}}
+    sessions_, feststellungen = [], []
+    n = len(teile)
+    for i, teil in enumerate(teile, 1):
+        h = hashlib.sha1(teil.encode()).hexdigest()[:16]
+        r = cache["teile"].get(h)
+        if r is None:
+            fortschritt.melden(f"Abschnitt {i} von {n} wird ausgewertet …" if n > 1 else "Transkript wird ausgewertet …", i - 1, n)
+            fehler = None
+            for versuch in range(2):   # ein automatischer zweiter Versuch je Abschnitt
+                try:
+                    r = ki.transkript_auswerten(teil, liste, standards, einst, audit_id, f"Abschnitt {i} von {n}" if n > 1 else "")
+                    break
+                except ki.KiFehler as e:
+                    fehler = e
+            if r is None:
+                fertig = len(cache["teile"])
+                raise audits.Fehler(f"{fehler}" + (f" – Abschnitt {i} von {n} ist fehlgeschlagen; {fertig} Abschnitt(e) sind "
+                                                    "gespeichert. „Auswerten“ erneut starten setzt hier fort." if n > 1 else ""))
+            cache["teile"][h] = r
+            aktuell = _eintrag(audit_id, iid, "eigendatei")
+            aktuell["teilergebnisse"] = cache
+            _speichern(audit_id, iid, {k: v for k, v in aktuell.items() if not k.startswith("_")})
+        sessions_ += [x for x in (r.get("sessions") or []) if isinstance(x, dict)]
+        feststellungen += [x for x in (r.get("feststellungen") or []) if isinstance(x, dict)]
+    fortschritt.melden(f"{n} Abschnitt(e) ausgewertet – Ergebnisse werden eingetragen …", n, n)
+    return {"sessions": sessions_, "feststellungen": feststellungen}
+
+
 def analysieren(audit_id: str, iid: int) -> dict:
     """Transkript (allgemeine Ablage) auswerten: Inhalte thematisch den Sessions des Auditplans zuordnen,
     je Session eine neutrale Notiz, eingesehene Dokumente und mögliche Feststellungen."""
@@ -506,10 +545,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
     if st["bereit"]:
         liste = [{"id": s["id"], "session": s.get("nr") or "", "thema": s["thema"] or s["label"], "datum": s.get("datum", ""),
                   "zeit": s.get("zeit", ""), "auditoren": s["kuerzel"], "gespraechspartner": s.get("partner", "")} for s in ss]
-        try:
-            r = ki.transkript_auswerten(text, liste, planung.standards(sd), einst, audit_id)
-        except ki.KiFehler as e:
-            raise audits.Fehler(str(e))
+        r = _abschnittsweise(audit_id, iid, d, text, liste, planung.standards(sd), einst)
         fs = r.get("feststellungen") or []
         neue = {}
         for x in r.get("sessions") or []:
@@ -556,6 +592,8 @@ def analysieren(audit_id: str, iid: int) -> dict:
                                      "beleg": str(f.get("beleg") or "").strip(), "session": sid, "quelle": iid,
                                      "quelle_name": d["name"], "status": "offen", "modus": modus})
         n += 1
+    d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen (Zwischenstände der Abschnitte)
+    d.pop("teilergebnisse", None)
     d["analysiert_am"] = db.now()
     d["modus"] = modus
     d["sessions"] = sorted(set(zugeordnet))

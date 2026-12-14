@@ -21,6 +21,7 @@ import urllib.request
 
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -367,14 +368,32 @@ def _ollama(system: str, prompt: str, schema: dict | None = None, bilder: list |
     user = {"role": "user", "content": prompt}
     if bilder:
         user["images"] = [base64.b64encode(b).decode() for b, _ in bilder]
-    body = json.dumps({"model": _ollama_bildmodell(e) if bilder else _ollama_modell(e), "stream": False, "format": schema or "json",
+    body = json.dumps({"model": _ollama_bildmodell(e) if bilder else _ollama_modell(e), "stream": True, "format": schema or "json",
                        "options": {"temperature": 0.2 if not schema else 0, "num_ctx": ctx},
                        "messages": [{"role": "system", "content": system}, user]}).encode()
     req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
+    # Gestreamt lesen: das Zeitlimit gilt dann je Lesevorgang (Stillstand), nicht für die ganze Antwort –
+    # lange Auswertungen laufen so durch, solange Ollama arbeitet.
+    teile = []
     try:
         with urllib.request.urlopen(req, timeout=int(e["zeitlimit"])) as r:
-            return json.loads(r.read())["message"]["content"]
+            for zeile in r:
+                zeile = zeile.strip()
+                if not zeile:
+                    continue
+                try:
+                    stueck = json.loads(zeile)
+                except json.JSONDecodeError:
+                    continue
+                if stueck.get("error"):
+                    raise KiFehler(f"Ollama: {str(stueck['error'])[:300]}")
+                teile.append(str((stueck.get("message") or {}).get("content") or ""))
+                if stueck.get("done"):
+                    break
+        return "".join(teile)
+    except (TimeoutError, socket.timeout):
+        raise KiFehler(f"Ollama hat {int(e['zeitlimit'])} s lang nichts geliefert (Zeitlimit in den KI-Einstellungen).")
     except urllib.error.HTTPError as ex:
         raise KiFehler(f"Ollama: {ex.read().decode(errors='replace')[:300] or ex}")
     except urllib.error.URLError as ex:
@@ -567,7 +586,39 @@ def screenshot_name(pfad, kontext: str = "") -> str:
     return name
 
 
-def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], einstufungen: list[str], audit_id: str = "") -> dict:
+def abschnitt_groesse(zweck: str = "notizen_transkript") -> int:
+    """Zeichen je Abschnitt bei langen Transkripten: lokal klein (Kontext + Dauer), Claude groß."""
+    e = einstellungen()
+    try:
+        n = int(e.get("abschnitt_zeichen") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return n if n >= 2000 else (50000 if wahl(zweck) == "claude" else 12000)
+
+
+def abschnitte(text: str, groesse: int) -> list[str]:
+    """Text an Zeilen- bzw. Satzgrenzen in Abschnitte von höchstens etwa `groesse` Zeichen teilen."""
+    text = (text or "").strip()
+    if len(text) <= groesse:
+        return [text] if text else []
+    out, akt = [], ""
+    for zeile in text.splitlines(keepends=True):
+        while len(zeile) > groesse:   # sehr lange Zeile (Transkript ohne Umbrüche): an Satzende teilen
+            cut = max(zeile.rfind(". ", 0, groesse), zeile.rfind("? ", 0, groesse), zeile.rfind("! ", 0, groesse))
+            cut = cut + 2 if cut > groesse // 2 else groesse
+            if akt:
+                out.append(akt); akt = ""
+            out.append(zeile[:cut]); zeile = zeile[cut:]
+        if len(akt) + len(zeile) > groesse and akt:
+            out.append(akt); akt = ""
+        akt += zeile
+    if akt.strip():
+        out.append(akt)
+    return [x.strip() for x in out if x.strip()]
+
+
+def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], einstufungen: list[str], audit_id: str = "",
+                         abschnitt: str = "") -> dict:
     prompt_ = (f"Auditierte Standards: {', '.join(standards) or '–'}\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
               "Sessions des Auditplans (id, Session-Nr., Thema, Datum, Zeit, Auditoren, Gesprächspartner):\n"
               f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
@@ -581,7 +632,9 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Standard Standard und Kapitel/Control, getrennt durch „; “ (z. B. „ISO 27001 A.5.15; ITSiKat 1b ENR 5.15“).\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "nachweis": "...", "beleg": "...", "session": "..."}]}\n\n'
-              f"TRANSKRIPT:\n{text if wahl('notizen_transkript') == 'claude' else text[:60000]}")
+              + (f"Dies ist {abschnitt} eines längeren Transkripts. Werte nur diesen Abschnitt aus; Notizen kurz und "
+                 "eigenständig, sie werden mit den anderen Abschnitten zusammengeführt.\n" if abschnitt else "")
+              + f"\nTRANSKRIPT:\n{text if wahl('notizen_transkript') == 'claude' else text[:60000]}")
     return frage(system(), prompt_, "notizen_transkript", SCHEMA_TRANSKRIPT)
 
 

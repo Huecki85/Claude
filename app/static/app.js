@@ -148,6 +148,63 @@ async function api(method, url, body) {
   }
   return data;
 }
+
+/* Hintergrundaufgaben (Ben, 14.12.2026): lange Aktionen laufen auf dem Server weiter, auch wenn du den Reiter
+   wechselst oder die Seite neu lädst. Unten links zeigt eine Leiste, was läuft, und meldet, wenn etwas fertig ist. */
+const JOBS = { warter: {}, tm: null, bekannt: {} };
+async function apiJob(method, url, body, titel, schluessel = "") {
+  const sep = url.includes("?") ? "&" : "?";
+  const r = await api(method, `${url}${sep}job=${encodeURIComponent(titel)}&ziel=${encodeURIComponent(location.hash)}&schluessel=${encodeURIComponent(schluessel)}`, body);
+  const p = new Promise((res, rej) => { JOBS.warter[r.job] = { res, rej }; });
+  jobsPruefen();
+  return p;
+}
+function jobLaeuft(schluessel) {
+  return Object.values(JOBS.bekannt).some(j => j.status === "laeuft" && j.schluessel === schluessel);
+}
+async function jobsPruefen() {
+  clearTimeout(JOBS.tm);
+  let liste;
+  try { liste = await api("GET", "/api/jobs"); } catch (e) { JOBS.tm = setTimeout(jobsPruefen, 4000); return; }
+  for (const j of liste) {
+    const vorher = JOBS.bekannt[j.id];
+    JOBS.bekannt[j.id] = j;
+    if (j.status === "laeuft") continue;
+    if (vorher && vorher.status !== "laeuft" && vorher.gemeldet) { j.gemeldet = true; continue; }
+    // fertig: Ergebnis an den Wartenden geben und melden
+    const w = JOBS.warter[j.id];
+    let voll = null;
+    try { voll = await api("GET", `/api/jobs/${j.id}`); } catch (e) { voll = j; }
+    if (w) {
+      delete JOBS.warter[j.id];
+      if (voll.status === "fertig") w.res(voll.ergebnis);
+      else { const e = new Error(voll.fehler || "Fehler"); e.details = voll.details; e.status = voll.code; w.rej(e); }
+    }
+    j.gemeldet = true; j.fertigSeit = Date.now();
+    if (location.hash !== j.ziel || !w) toast(`${voll.status === "fertig" ? "✓ Fertig" : "✗ Fehler"}: ${j.titel}${voll.status !== "fertig" ? " – " + voll.fehler : ""}`, voll.status !== "fertig", 8000);
+    api("POST", `/api/jobs/${j.id}/gesehen`, {}).catch(() => {});
+  }
+  for (const id of Object.keys(JOBS.bekannt)) {   // vom Server entfernte und lange fertige ausblenden
+    const j = JOBS.bekannt[id];
+    if (j.status !== "laeuft" && Date.now() - (j.fertigSeit || 0) > 20000) delete JOBS.bekannt[id];
+    else if (j.status === "laeuft" && !liste.some(x => x.id === id)) delete JOBS.bekannt[id];
+  }
+  jobsZeigen();
+  if (Object.values(JOBS.bekannt).some(j => j.status === "laeuft") || Object.keys(JOBS.warter).length) JOBS.tm = setTimeout(jobsPruefen, 1500);
+  else if (Object.keys(JOBS.bekannt).length) JOBS.tm = setTimeout(jobsPruefen, 5000);
+}
+function jobsZeigen() {
+  let el = $("#jobs");
+  if (!el) { el = document.createElement("div"); el.id = "jobs"; document.body.appendChild(el); }
+  const l = Object.values(JOBS.bekannt).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  el.hidden = !l.length;
+  const n = l.filter(j => j.status === "laeuft").length;
+  el.innerHTML = `<div class="jobs-kopf">${n ? `<span class="jobs-spinner"></span> ${n} Aufgabe${n > 1 ? "n laufen" : " läuft"} im Hintergrund` : "Aufgaben erledigt"}</div>
+    ${l.map(j => `<a href="${esc(j.ziel || "#")}" class="jobs-eintrag ${j.status}" title="${esc(j.fehler || "Zum Bereich wechseln")}">
+      <span class="jobs-sym">${j.status === "laeuft" ? "⏳" : j.status === "fertig" ? "✓" : "✗"}</span><span>${esc(j.titel)}${j.status === "laeuft" && j.fortschritt ? `<br><span class="muted klein">${esc(j.fortschritt)}</span>` : ""}${j.status === "laeuft" && j.anteil != null ? `<span class="jobs-balken"><span style="width:${Math.round(j.anteil * 100)}%"></span></span>` : ""}</span></a>`).join("")}`;
+}
+setTimeout(jobsPruefen, 500);   // nach dem Laden: noch laufende Aufgaben (z. B. nach Neuladen) anzeigen
+
 async function tryApi(method, url, body, okMsg) {
   try {
     const r = await api(method, url, body);
@@ -1161,7 +1218,7 @@ async function tabBnetza(t) {
     if (p) p.onclick = async () => {
       if (!trotzdem()) return;
       p.disabled = true; ziel.innerHTML = kiHinweis();
-      try { zeige(await api("POST", `/api/audits/${a.id}/bnetza/${did}/pruefen`, { alt: altId(), bewertungen: bew(), trotzdem: true })); }
+      try { zeige(await apiJob("POST", `/api/audits/${a.id}/bnetza/${did}/pruefen`, { alt: altId(), bewertungen: bew(), trotzdem: true }, `BNetzA prüfen: ${reiterName(d.datei)}`, `bnetza-${did}`)); }
       catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
       finally { p.disabled = false; }
     };
@@ -1170,7 +1227,7 @@ async function tabBnetza(t) {
       if (!confirm(`Inhalte aus dem alten Dokument in „${d.datei}“ übertragen?\n\nDas neue Dokument wird vorher gesichert. Bitte das Dokument in Word schließen.`)) return;
       u.disabled = true; ziel.innerHTML = kiHinweis().replace("Prüfe", "Übertrage");
       try {
-        const b = await api("POST", `/api/audits/${a.id}/bnetza/${did}/uebernehmen`, { alt: altId(), bewertungen: bew(), trotzdem: true });
+        const b = await apiJob("POST", `/api/audits/${a.id}/bnetza/${did}/uebernehmen`, { alt: altId(), bewertungen: bew(), trotzdem: true }, `BNetzA übertragen: ${reiterName(d.datei)}`, `bnetza-${did}`);
         zeige(b); toast("Übertragen – bitte das Dokument in Word prüfen."); ladeDokReiter();
       } catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
       finally { u.disabled = false; }
@@ -1260,7 +1317,7 @@ async function tabZusammenfassung(t) {
       const b = e.target, alt = b.textContent;
       b.disabled = true; b.textContent = "KI schreibt … (kann etwas dauern)";
       try {
-        const r = await api("POST", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}/ki`, { text: ta.value });
+        const r = await apiJob("POST", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}/ki`, { text: ta.value }, `${s.titel} mit KI formulieren`, `zf-ki-${s.dok}-${s.nr}`);
         ta.value = r.text;
         await uebernehmen();
         if (ta.value.trim() === s.text) info.textContent = "KI-Entwurf im Dokument – bitte prüfen, Änderungen werden übernommen";
@@ -1435,7 +1492,7 @@ async function pruefgrundlageAnalysieren(files, info, zone, fertig) {
   zone.querySelector(".dz-text").textContent = "Die KI liest die Prüfgrundlage und ordnet sie den ISO-27001-Controls zu … (kann einige Minuten dauern)";
   zone.classList.add("laeuft");
   let r;
-  try { r = await api("POST", "/api/planung/pruefgrundlagen/analysieren", { dateien: await dateienAlsBase64(files) }); }
+  try { r = await apiJob("POST", "/api/planung/pruefgrundlagen/analysieren", { dateien: await dateienAlsBase64(files) }, `Prüfgrundlage analysieren: ${files[0] ? files[0].name : ""}`); }
   catch (e) { toast(e.message, true, 10000); return; }
   finally { zone.querySelector(".dz-text").innerHTML = alt; zone.classList.remove("laeuft"); }
   pruefgrundlageVorschau(r, info, fertig);
@@ -1607,7 +1664,7 @@ async function tabMeineNotizen(t) {
       </aside>
     </div>`;
 
-  const neu = () => tabMeineNotizen(t);
+  const neu = () => (S.tab === "meinenotizen" && S.audit && S.audit.id === a.id) ? tabMeineNotizen(t) : Promise.resolve();
   if (D.benennung && D.benennung.fehler) toast("Screenshot nicht benannt: " + D.benennung.fehler, true, 8000);
   clearTimeout(_mnBenennTimer);
   if (laeuft) {   // Hintergrund-Benennung: Namen nachladen, sobald fertig (laufende Eingaben werden nicht unterbrochen)
@@ -1643,10 +1700,15 @@ async function tabMeineNotizen(t) {
     if (!ta.value.trim()) return toast("Bitte zuerst Stichpunkte notieren.", true);
     btn.disabled = true; info.textContent = "KI formuliert …";
     try {
-      const r = await api("POST", `/api/audits/${a.id}/ki/formulieren`, { art: "notiz", text: ta.value,
-        kontext: { session: cur.id === "allgemein" ? "allgemein" : `Session ${cur.nr}: ${cur.thema || ""}` } });
-      if (!confirm("Notiz durch die neutrale Fassung ersetzen?\n\n" + r.text.slice(0, 900))) { info.textContent = ""; return; }
-      ta.value = r.text; notizSpeichern(); info.textContent = `ersetzt (${r.anbieter || "KI"}) – bitte prüfen`;
+      const r = await apiJob("POST", `/api/audits/${a.id}/ki/formulieren`, { art: "notiz", text: ta.value,
+        kontext: { session: cur.id === "allgemein" ? "allgemein" : `Session ${cur.nr}: ${cur.thema || ""}` } },
+        `Notiz neutral formulieren${cur.id === "allgemein" ? "" : " – Session " + cur.nr}`, `formulieren-${cur.id}`);
+      if (!confirm(`Notiz${cur.id === "allgemein" ? "" : " (Session " + cur.nr + ")"} durch die neutrale Fassung ersetzen?\n\n` + r.text.slice(0, 900))) { info.textContent = ""; return; }
+      if (document.body.contains(ta)) { ta.value = r.text; notizSpeichern(); info.textContent = `ersetzt (${r.anbieter || "KI"}) – bitte prüfen`; }
+      else {   // inzwischen anderer Reiter/andere Session: direkt speichern
+        await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: r.text });
+        toast("Neutrale Fassung gespeichert – bitte in „Meine Notizen“ prüfen."); planSync();
+      }
     } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
     finally { btn.disabled = false; }
   };
@@ -1698,24 +1760,29 @@ async function tabMeineNotizen(t) {
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/${b.dataset.dweg}/loeschen`);
     if (r) toast("Gelöscht. Die Datei liegt im Papierkorb der App (Datenordner/eigene/…/entfernt)."); neu(); planSync();
   });
-  if ($("#mn-alle-auswerten")) $("#mn-alle-auswerten").onclick = async () => {
-    const b = $("#mn-alle-auswerten"); b.disabled = true;
-    $$("[data-analyse]", t).forEach(x => x.disabled = true);
-    let ok = 0, fs = 0, mod = "", sc = 0;
-    const hinw = [];
-    const fehler = [];
-    for (const [i, d] of transkripte.entries()) {
-      b.textContent = `Wird ausgewertet … ${i + 1} von ${transkripte.length}`;
-      try { const r = await api("POST", `/api/audits/${a.id}/eigene/transkripte/${d._id}/analysieren`); ok++; fs += r.vorschlaege; mod = r.modus; sc += r.screenshots || 0; hinw.push(...(r.hinweise || []).filter(h => h.startsWith("Session"))); }
-      catch (e) { fehler.push(`${d.name}: ${e.message}`); }
-    }
-    toast(`${ok} von ${transkripte.length} Transkript(en) ausgewertet und in die Auditnotizen geschrieben, ${fs} mögliche Feststellung(en)${mod === "stichwort" ? " (Stichwortsuche, ohne KI)" : ""}, ${sc} Screenshot(s) Sessions zugeordnet.`
-      + (hinw.length ? " " + hinw.join(" ") : "") + (fehler.length ? " Fehler: " + fehler.join("; ") : ""), !!fehler.length, 12000);
-    neu(); planSync();
-  };
+  if ($("#mn-alle-auswerten")) {
+    const b = $("#mn-alle-auswerten");
+    if (jobLaeuft(`alle-auswerten-${a.id}`)) { b.disabled = true; b.textContent = "Wird im Hintergrund ausgewertet …"; }
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "Wird im Hintergrund ausgewertet …";
+      $$("[data-analyse]", t).forEach(x => x.disabled = true);
+      let r;
+      try { r = await apiJob("POST", `/api/audits/${a.id}/eigene/transkripte/alle-auswerten`, {}, `Alle Transkripte auswerten (${transkripte.length})`, `alle-auswerten-${a.id}`); }
+      catch (e) { toast(e.message, true, 10000); neu(); return; }
+      toast(`${r.ok} von ${r.gesamt} Transkript(en) ausgewertet und in die Auditnotizen geschrieben, ${r.vorschlaege} mögliche Feststellung(en)${r.modus === "stichwort" ? " (Stichwortsuche, ohne KI)" : ""}, ${r.screenshots} Screenshot(s) Sessions zugeordnet.`
+        + (r.hinweise.length ? " " + r.hinweise.join(" ") : "") + (r.fehler.length ? " Fehler: " + r.fehler.join("; ") : ""), !!r.fehler.length, 12000);
+      neu(); planSync();
+    };
+  }
+  $$("[data-analyse]", t).forEach(b => {
+    if (jobLaeuft(`analyse-${b.dataset.analyse}`)) { b.disabled = true; b.textContent = "Wird ausgewertet …"; }
+  });
   $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Wird ausgewertet …";
-    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
+    const name = (D.dateien.find(d => String(d._id) === b.dataset.analyse) || {}).name || "Transkript";
+    let r = null;
+    try { r = await apiJob("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`, {}, `Transkript auswerten: ${name}`, `analyse-${b.dataset.analyse}`); }
+    catch (e) { toast(e.message, true, 10000); }
     if (r) toast(r.modus !== "stichwort" ? `Inhalte ${r.sessions} Session(s) zugeordnet und in die Auditnotizen geschrieben, ${r.vorschlaege} mögliche Feststellung(en), ${r.screenshots || 0} Screenshot(s) zugeordnet. ${(r.hinweise || []).join(" ")}`
       : `${r.vorschlaege} mögliche Feststellung(en) erzeugt. ${r.hinweise[0] || ""}`, false, 9000);
     neu(); planSync();
@@ -1745,7 +1812,9 @@ async function tabMeineNotizen(t) {
   };
   $("#mn-konsolidieren").onclick = async () => {
     const b = $("#mn-konsolidieren"); b.disabled = true; b.textContent = "Wird konsolidiert …";
-    const r = await tryApi("POST", `/api/audits/${a.id}/eigene/konsolidieren`);
+    let r = null;
+    try { r = await apiJob("POST", `/api/audits/${a.id}/eigene/konsolidieren`, {}, "Notizen konsolidieren", `konsolidieren-${a.id}`); }
+    catch (e) { toast(e.message, true, 10000); }
     b.disabled = false; b.textContent = "⇄ Konsolidieren";
     if (r) konsolidierungZeigen(r, D, neu);
   };
@@ -1798,7 +1867,7 @@ async function pdfErzeugen(aid, did, knopf, modus = "") {
   const text = knopf ? knopf.textContent : "";
   if (knopf) { knopf.disabled = true; knopf.textContent = "PDF wird erzeugt …"; }
   let r;
-  try { r = await api("POST", `/api/audits/${aid}/dokumente/${did}/pdf`, { modus }); }
+  try { r = await apiJob("POST", `/api/audits/${aid}/dokumente/${did}/pdf`, { modus }, "PDF erzeugen", `pdf-${did}`); }
   catch (e) { toast(e.message, true, 8000); return; }
   finally { if (knopf) { knopf.disabled = false; knopf.textContent = text; } }
   if (r.existiert) {  // immer nachfragen: überschreiben oder beide behalten

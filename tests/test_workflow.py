@@ -1999,6 +1999,117 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 1, True)
             self.assertEqual([p["status"] for p in zf_wachsen.dashboard(aid)[1]["punkte"]], ["na"])
 
+    def test_56_hintergrundaufgaben(self):
+        import time
+        def warte(jid):
+            for _ in range(200):
+                j = server.get_job(None, {}, {}, jid)
+                if j["status"] != "laeuft":
+                    return j
+                time.sleep(0.02)
+            self.fail("Aufgabe endet nicht")
+        q = {"job": ["Test"], "ziel": ["#/audit/x/meinenotizen"], "schluessel": ["k1"]}
+        r = server._job_starten(lambda h, b, q, aid: {"wert": b["x"] * 2, "aid": aid}, None, {"x": 21}, q, {"aid": "a1"})
+        j = warte(r["job"])
+        self.assertEqual((j["status"], j["ergebnis"]), ("fertig", {"wert": 42, "aid": "a1"}))
+        liste = server.get_jobs(None, {}, {})
+        e = [x for x in liste if x["id"] == r["job"]][0]
+        self.assertNotIn("ergebnis", e)
+        self.assertEqual((e["titel"], e["schluessel"], e["audit_id"]), ("Test", "k1", "a1"))
+        def kaputt(h, b, q):
+            raise server.audits.Fehler("geht nicht", 409, {"existiert": True})
+        j = warte(server._job_starten(kaputt, None, {}, {"job": ["X"]}, {})["job"])
+        self.assertEqual((j["status"], j["fehler"], j["code"], j["details"]), ("fehler", "geht nicht", 409, {"existiert": True}))
+        server.post_job_gesehen(None, {}, {}, r["job"])
+        self.assertFalse(any(x["id"] == r["job"] for x in server.get_jobs(None, {}, {})))
+        # alle Transkripte auswerten: eine Aufgabe, Fehler einzelner Transkripte gesammelt
+        tr = [{"_id": 1, "art": "transkript", "name": "a.txt"}, {"_id": 2, "art": "transkript", "name": "b.txt"},
+              {"_id": 3, "art": "screenshot", "name": "c.png"}]
+        def ana(aid, iid):
+            if iid == 2:
+                raise RuntimeError("kaputt")
+            return {"vorschlaege": 2, "screenshots": 1, "modus": "lokal", "hinweise": ["Session 1.2: x", "anderes"]}
+        with mock.patch.object(server.eigennotizen, "_items", lambda aid, kind: tr), \
+             mock.patch.object(server.eigennotizen, "analysieren", ana):
+            r = server.post_eigene_alle_auswerten(None, {}, {}, "a1")
+        self.assertEqual((r["gesamt"], r["ok"], r["vorschlaege"], r["screenshots"]), (2, 1, 2, 1))
+        self.assertEqual(r["hinweise"], ["Session 1.2: x"])
+        self.assertEqual(r["fehler"], ["b.txt: kaputt"])
+    def test_57_lange_transkripte_in_abschnitten_mit_wiederaufnahme(self):
+        import base64, json as _json, threading, time
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from app import eigennotizen, fortschritt, ki
+        # Aufteilen an Zeilen-/Satzgrenzen, nichts geht verloren
+        text = "\n".join(f"Zeile {i}: Die Organisation erläuterte den Prozess Nummer {i} ausführlich." for i in range(120))
+        teile = ki.abschnitte(text, 2000)
+        self.assertGreater(len(teile), 3)
+        self.assertTrue(all(len(x) <= 2000 for x in teile))
+        self.assertEqual("\n".join(teile).split(), text.split())
+        lang = "Satz ohne Umbruch. " * 400
+        self.assertTrue(all(len(x) <= 2000 for x in ki.abschnitte(lang, 2000)))
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        audits.create_audit_folder(aid)
+        r = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "lang.txt", "daten": base64.b64encode(text.encode()).decode()}])
+        iid = r["neu"][0]
+        aufrufe, kaputt = [], {"an": True}
+        def auswerten(teil, liste, standards, einst, audit_id="", abschnitt=""):
+            aufrufe.append(abschnitt)
+            if abschnitt.startswith("Abschnitt 3 ") and kaputt["an"]:
+                raise ki.KiFehler("Ollama hat 900 s lang nichts geliefert")
+            return {"sessions": [{"id": "allgemein", "notiz": f"Notiz {abschnitt}.", "dokumente": []}],
+                    "feststellungen": [{"sachverhalt": f"Befund {abschnitt}", "einstufung": "VP"}] if abschnitt.startswith("Abschnitt 1 ") else []}
+        job = {}
+        fortschritt.setzen(job)
+        try:
+            with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
+                    mock.patch.object(ki, "abschnitt_groesse", return_value=2000), \
+                    mock.patch.object(ki, "transkript_auswerten", auswerten):
+                with self.assertRaises(audits.Fehler) as cm:
+                    eigennotizen.analysieren(aid, iid)
+                self.assertIn("Abschnitt 3 von", str(cm.exception))
+                self.assertIn("setzt hier fort", str(cm.exception))
+                self.assertEqual([a.split()[1] for a in aufrufe], ["1", "2", "3", "3"])   # Abschnitt 3: zweiter Versuch
+                self.assertEqual(job["anteil"], round(2 / len(teile), 3))
+                kaputt["an"] = False; aufrufe.clear()
+                res = eigennotizen.analysieren(aid, iid)
+        finally:
+            fortschritt.setzen(None)
+        self.assertEqual(aufrufe[0].split()[1], "3")               # fortgesetzt, nicht von vorn
+        self.assertEqual(len(aufrufe), len(teile) - 2)
+        self.assertEqual(res["vorschlaege"], 1)
+        self.assertEqual(job["anteil"], 1.0)
+        d = eigennotizen._eintrag(aid, iid, "eigendatei")
+        self.assertNotIn("teilergebnisse", d)
+        allg = {x["session"]: x for x in eigennotizen.uebersicht(aid)["notizen"]}["allgemein"]
+        alles = " ".join(t["text"] for t in allg["aus_transkripten"])
+        self.assertIn(f"Notiz Abschnitt {len(teile)} von {len(teile)}.", alles)
+        self.assertIn("Notiz Abschnitt 1 von", alles)
+        # Ollama gestreamt: Zeitlimit gilt je Lesevorgang; Stillstand -> verständlicher Fehler
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def do_POST(self):
+                body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self.send_response(200); self.send_header("Content-Type", "application/x-ndjson"); self.end_headers()
+                if body["messages"][1]["content"] == "haengt":
+                    time.sleep(2.5); return
+                for i, stueck in enumerate(['{"a": ', '1}']):
+                    time.sleep(0.6)
+                    self.wfile.write((_json.dumps({"message": {"content": stueck}, "done": False}) + "\n").encode()); self.wfile.flush()
+                self.wfile.write(b'{"done": true}\n')
+        srv = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            c = config.load()
+            config.save({"ki": {**(c.get("ki") or {}), "stand": 2, "zeitlimit": 1, "ollama_url": f"http://127.0.0.1:{srv.server_port}"}})
+            self.assertEqual(ki._ollama("s", "x"), '{"a": 1}')     # insgesamt > 1 s, aber nie 1 s Stillstand
+            with self.assertRaises(ki.KiFehler) as cm:
+                ki._ollama("s", "haengt")
+            self.assertIn("nichts geliefert", str(cm.exception))
+        finally:
+            config.save({"ki": c.get("ki") or {}})
+            srv.shutdown()
 
 if __name__ == "__main__":
     unittest.main()

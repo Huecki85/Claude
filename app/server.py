@@ -8,6 +8,7 @@ import mimetypes
 import re
 import sys
 import threading
+import uuid
 import traceback
 import webbrowser
 from http import HTTPStatus
@@ -15,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import audits, bericht, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -30,6 +31,67 @@ def route(method: str, pattern: str):
         routes.append((method, re.compile("^" + pattern + "$"), fn))
         return fn
     return deco
+
+
+# ------------------------------------------------------------------ Hintergrundaufgaben (Ben, 14.12.2026)
+# Eine schreibende Anfrage mit ?job=<Titel> läuft im Hintergrund weiter; die Antwort kommt sofort mit der Job-Id.
+# Die Oberfläche zeigt laufende Aufgaben global an und meldet, wenn sie fertig sind – auch nach Reiterwechsel/Neuladen.
+
+_jobs: dict = {}
+_jobs_lock = threading.Lock()
+
+
+def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "titel": (q.get("job") or ["Aufgabe"])[0][:120], "ziel": (q.get("ziel") or [""])[0][:300],
+           "schluessel": (q.get("schluessel") or [""])[0][:120], "audit_id": gruppen.get("aid") or "",
+           "status": "laeuft", "start": db.now(), "ende": "", "ergebnis": None, "fehler": "", "details": None}
+    with _jobs_lock:
+        alt = [k for k, j in _jobs.items() if j["status"] != "laeuft"]
+        for k in alt[:-40]:   # nur die letzten Ergebnisse behalten
+            _jobs.pop(k, None)
+        _jobs[jid] = job
+
+    def lauf():
+        fortschritt.setzen(job)
+        try:
+            res = fn(h, body, q, **gruppen)
+            job.update(status="fertig", ergebnis=res if not (isinstance(res, tuple)) else None)
+        except audits.Fehler as e:
+            job.update(status="fehler", fehler=str(e), details=e.details, code=e.status)
+        except audits.wordsync.AltesFormat as e:
+            job.update(status="fehler", fehler=str(e), details={"umwandeln": True}, code=409)
+        except Exception as e:
+            traceback.print_exc()
+            job.update(status="fehler", fehler=f"Interner Fehler: {e}", code=500)
+        finally:
+            fortschritt.setzen(None)
+            job["ende"] = db.now()
+    threading.Thread(target=lauf, daemon=True).start()
+    return {"job": jid}
+
+
+@route("GET", r"/api/jobs")
+def get_jobs(h, body, q):
+    with _jobs_lock:
+        return [{k: v for k, v in j.items() if k != "ergebnis"} for j in _jobs.values()]
+
+
+@route("GET", r"/api/jobs/(?P<jid>\w+)")
+def get_job(h, body, q, jid):
+    with _jobs_lock:
+        j = _jobs.get(jid)
+    if not j:
+        raise audits.Fehler("Aufgabe nicht gefunden (App neu gestartet?).", 404)
+    return j
+
+
+@route("POST", r"/api/jobs/(?P<jid>\w+)/gesehen")
+def post_job_gesehen(h, body, q, jid):
+    with _jobs_lock:
+        if jid in _jobs and _jobs[jid]["status"] != "laeuft":
+            _jobs.pop(jid)
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ Einstellungen
@@ -647,6 +709,23 @@ def post_eigene_loeschen(h, body, q, aid, iid):
     return eigennotizen.loeschen(aid, int(iid))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/transkripte/alle-auswerten")
+def post_eigene_alle_auswerten(h, body, q, aid):
+    """Alle Transkripte nacheinander auswerten (läuft als eine Hintergrundaufgabe)."""
+    tr = [d for d in eigennotizen._items(aid, "eigendatei") if d.get("art") == "transkript"]
+    ok, fs, sc, modus, hinw, fehler = 0, 0, 0, "", [], []
+    for i, d in enumerate(tr, 1):
+        fortschritt.praefix(f"Transkript {i} von {len(tr)}: " if len(tr) > 1 else "")
+        try:
+            r = eigennotizen.analysieren(aid, d["_id"])
+            ok += 1; fs += r.get("vorschlaege", 0); sc += r.get("screenshots", 0) or 0; modus = r.get("modus", "")
+            hinw += [x for x in r.get("hinweise") or [] if x.startswith("Session")]
+        except Exception as e:
+            fehler.append(f"{d.get('name')}: {e}")
+    fortschritt.praefix("")
+    return {"gesamt": len(tr), "ok": ok, "vorschlaege": fs, "screenshots": sc, "modus": modus, "hinweise": hinw, "fehler": fehler}
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/transkripte/(?P<iid>\d+)/analysieren")
 def post_eigene_analysieren(h, body, q, aid, iid):
     return eigennotizen.analysieren(aid, int(iid))
@@ -777,6 +856,8 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             mt = pat.match(url.path)
             if mt:
+                if method in ("POST", "PUT") and q.get("job"):
+                    return self._send(200, _job_starten(fn, self, body, q, mt.groupdict()))
                 try:
                     res = fn(self, body, q, **mt.groupdict())
                     if isinstance(res, tuple) and res and res[0] == "__datei__":
