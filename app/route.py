@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import ssl
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -36,14 +39,35 @@ def dienst() -> str:
 
 
 def apple_moeglich() -> bool:
-    return sys.platform == "darwin" and Path("/usr/bin/xcrun").exists()
+    return sys.platform == "darwin"
 
 
 # ------------------------------------------------------------------ OpenStreetMap
 
+def _ssl_kontext() -> ssl.SSLContext:
+    """Python von python.org (macOS) bringt keine Stammzertifikate mit – jede HTTPS-Anfrage scheitert dann mit
+    CERTIFICATE_VERIFY_FAILED (Ben, 14.12.2026). Darum: certifi, sonst die Stammzertifikate des Systems."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        pass
+    ctx = ssl.create_default_context()
+    if sys.platform == "darwin" and not ctx.get_ca_certs():
+        try:
+            pem = subprocess.run(["/usr/bin/security", "find-certificate", "-a", "-p",
+                                  "/System/Library/Keychains/SystemRootCertificates.keychain"],
+                                 capture_output=True, text=True, timeout=20).stdout
+            if pem:
+                ctx.load_verify_locations(cadata=pem)
+        except Exception:
+            pass
+    return ctx
+
+
 def _json(url: str, timeout: int = 20):
     req = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept-Language": "de"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_kontext()) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -117,6 +141,81 @@ ausgabe(["fehler": "Apple Karten hat nicht rechtzeitig geantwortet"], 4)
 '''
 
 
+# Apple Karten direkt über pyobjc (ohne Übersetzen): eigener Prozess, weil MapKit seine Antworten auf dem Haupt-Thread
+# (Run Loop) liefert. Auf Bens Mac ließ sich das Swift-Programm nicht übersetzen (Command Line Tools passen nicht zum SDK).
+PY_MAPKIT = r'''
+import json, sys, time
+import MapKit
+from Foundation import NSDate, NSDefaultRunLoopMode, NSRunLoop
+
+def ausgabe(d, code):
+    sys.stdout.write(json.dumps(d)); sys.stdout.flush(); sys.exit(code)
+
+zustand = {}
+def warten(schluessel, sek=20):
+    ende = time.time() + sek
+    while schluessel not in zustand and time.time() < ende:
+        NSRunLoop.currentRunLoop().runMode_beforeDate_(NSDefaultRunLoopMode, NSDate.dateWithTimeIntervalSinceNow_(0.1))
+    return zustand.get(schluessel)
+
+def suchen(q, k):
+    req = MapKit.MKLocalSearchRequest.alloc().init()
+    req.setNaturalLanguageQuery_(q)
+    def fertig(resp, err):
+        items = resp.mapItems() if resp is not None else None
+        zustand[k] = (items[0] if items and len(items) else None, err)
+    such = MapKit.MKLocalSearch.alloc().initWithRequest_(req)
+    such.startWithCompletionHandler_(fertig)
+    return warten(k) or (None, None)
+
+def beschreibung(m):
+    p = m.placemark()
+    strasse = p.thoroughfare()
+    if strasse and p.subThoroughfare():
+        strasse = f"{strasse} {p.subThoroughfare()}"
+    return ", ".join(str(x) for x in (m.name(), strasse, p.postalCode(), p.locality()) if x)
+
+start, ziel = sys.argv[1], sys.argv[2]
+a, e = suchen(start, "a")
+if a is None:
+    ausgabe({"fehler": "Start nicht gefunden: " + start + (f" ({e.localizedDescription()})" if e else "")}, 2)
+b, e = suchen(ziel, "b")
+if b is None:
+    ausgabe({"fehler": "Ziel nicht gefunden: " + ziel + (f" ({e.localizedDescription()})" if e else "")}, 2)
+req = MapKit.MKDirectionsRequest.alloc().init()
+req.setSource_(a)
+req.setDestination_(b)
+req.setTransportType_(MapKit.MKDirectionsTransportTypeAutomobile)
+def route(resp, err):
+    zustand["r"] = (resp.routes()[0] if resp is not None and resp.routes() and len(resp.routes()) else None, err)
+rechner = MapKit.MKDirections.alloc().initWithRequest_(req)
+rechner.calculateDirectionsWithCompletionHandler_(route)
+r, e = warten("r", 30) or (None, None)
+if r is None:
+    ausgabe({"fehler": "Keine Autoroute gefunden" + (": " + str(e.localizedDescription()) if e else "")}, 3)
+ausgabe({"km": r.distance() / 1000.0, "fahrzeit_min": r.expectedTravelTime() / 60.0,
+         "start_gefunden": beschreibung(a), "ziel_gefunden": beschreibung(b)}, 0)
+'''
+
+
+def _apple_pyobjc(start: str, ziel: str) -> dict | None:
+    """None = pyobjc-MapKit nicht vorhanden (dann Swift-Programm)."""
+    try:
+        r = subprocess.run([sys.executable, "-c", PY_MAPKIT, start, ziel], capture_output=True, text=True, timeout=75)
+    except subprocess.TimeoutExpired:
+        raise RoutenFehler("Apple Karten hat nicht rechtzeitig geantwortet.")
+    if "No module named" in (r.stderr or "") and "MapKit" in (r.stderr or ""):
+        return None
+    try:
+        return json.loads(r.stdout or "{}")
+    except ValueError:
+        print(f"Apple Karten (pyobjc) fehlgeschlagen: {(r.stderr or '')[-1500:]}", file=sys.stderr)
+        raise RoutenFehler("Apple Karten hat keine Route geliefert (Einzelheiten im Protokoll).")
+
+
+_SWIFT_SPERRE = threading.Lock()
+
+
 def _apple_programm() -> Path:
     if not apple_moeglich():
         raise RoutenFehler("Apple Karten ist nur auf dem Mac verfügbar.")
@@ -131,25 +230,36 @@ def _apple_programm() -> Path:
     prog = ordner / f"route_{kenn}"
     if prog.is_file():
         return prog
-    quelle = ordner / f"route_{kenn}.swift"
-    quelle.write_text(SWIFT, encoding="utf-8")
-    r = subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", str(quelle), "-o", str(prog)], capture_output=True, text=True, timeout=600)
-    if r.returncode != 0 or not prog.is_file():
-        print(f"Routenprogramm (Swift) nicht übersetzbar: {r.stderr[-800:]}", file=sys.stderr)
-        raise RoutenFehler("Apple Karten konnte nicht eingerichtet werden.")
-    return prog
+    with _SWIFT_SPERRE:   # zwei gleichzeitige Anfragen haben die Quelldatei während des Übersetzens überschrieben
+        if prog.is_file():
+            return prog
+        quelle = ordner / f"route_{kenn}_{os.getpid()}.swift"
+        quelle.write_text(SWIFT, encoding="utf-8")
+        tmp = ordner / f"route_{kenn}.{os.getpid()}.tmp"
+        r = subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", str(quelle), "-o", str(tmp)], capture_output=True, text=True, timeout=600)
+        if r.returncode != 0 or not tmp.is_file():
+            fehler = [z for z in (r.stderr or "").splitlines() if "error" in z.lower() and len(z) < 400]
+            print("Routenprogramm (Swift) nicht übersetzbar: " + (" | ".join(fehler[:8]) or (r.stderr or "")[:800]), file=sys.stderr)
+            raise RoutenFehler("Apple Karten konnte nicht eingerichtet werden: Die Command Line Tools passen nicht zu "
+                               "macOS (Terminal: softwareupdate --list, dann die Command Line Tools aktualisieren).")
+        os.replace(tmp, prog)
+        return prog
 
 
 def apple(start: str, ziel: str) -> dict:
-    prog = _apple_programm()
-    try:
-        r = subprocess.run([str(prog), start, ziel], capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        raise RoutenFehler("Apple Karten hat nicht rechtzeitig geantwortet.")
-    try:
-        d = json.loads(r.stdout or "{}")
-    except ValueError:
-        d = {}
+    if not apple_moeglich():
+        raise RoutenFehler("Apple Karten ist nur auf dem Mac verfügbar.")
+    d = _apple_pyobjc(start, ziel)
+    if d is None:
+        prog = _apple_programm()
+        try:
+            r = subprocess.run([str(prog), start, ziel], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise RoutenFehler("Apple Karten hat nicht rechtzeitig geantwortet.")
+        try:
+            d = json.loads(r.stdout or "{}")
+        except ValueError:
+            d = {}
     if d.get("fehler") or "km" not in d:
         raise RoutenFehler(str(d.get("fehler") or "Apple Karten hat keine Route geliefert."))
     return {"km": round(float(d["km"]), 1), "fahrzeit_min": round(float(d["fahrzeit_min"])),

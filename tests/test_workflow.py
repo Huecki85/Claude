@@ -3254,6 +3254,19 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(all(w[k] for k in bericht.REMOTE_PUNKTE))
         vals_, fdefs = bericht.extra_felder(aid2, sd, "A00F207 - Auditbericht.docx")
         self.assertEqual((vals_["RemotePercentage"], vals_["RemotePoint07"]), ("29", True))
+        # Routenplaner: HTTPS mit eigenen Stammzertifikaten (python.org-Python hat keine), Apple ohne Übersetzen
+        from app import route
+        import io, ssl
+        gesehen = {}
+        def urlopen(req, timeout=0, context=None):
+            gesehen["ctx"] = context
+            return io.BytesIO(b'[]')
+        with mock.patch("urllib.request.urlopen", urlopen):
+            self.assertEqual(route._json("https://example.invalid/x"), [])
+        self.assertIsInstance(gesehen["ctx"], ssl.SSLContext)
+        compile(route.PY_MAPKIT, "mapkit", "exec")
+        with mock.patch("subprocess.run", return_value=mock.Mock(stdout='{"km": 284.3, "fahrzeit_min": 170.2}', stderr="")):
+            self.assertEqual(route._apple_pyobjc("a", "b")["km"], 284.3)
 
 
 if __name__ == "__main__":
