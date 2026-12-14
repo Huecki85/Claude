@@ -1403,9 +1403,10 @@ async function tabMeineNotizen(t) {
               ${v.status === "validiert" ? `<span class="badge ok">✓ übernommen</span>` : `<button type="button" class="klein" data-validieren="${v._id}" title="Als Feststellung übernehmen – fließt in die Auditdokumente">✓ Validieren</button>`}</div>
             <textarea data-vk="sachverhalt" rows="3" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.sachverhalt || "")}</textarea>
             <input data-vk="normbezug" value="${esc(v.normbezug || "")}" placeholder="Normbezug, z. B. ISO 27001 A.5.15" ${v.status === "validiert" ? "disabled" : ""}>
+            <textarea data-vk="nachweis" rows="2" placeholder="Objektiver Nachweis (neutral, ohne Zitate/Zeitstempel)" ${v.status === "validiert" ? "disabled" : ""}>${esc(v.nachweis || "")}</textarea>
             <select data-vk="session" title="Session" class="mn-vor-sess" ${v.status === "validiert" ? "disabled" : ""}>${sessOptions(v.session)}</select>
             <div class="muted klein">${v.quelle_name ? "aus " + esc(v.quelle_name) : ""}${v.konsolidiert_aus ? " · konsolidiert" : ""}
-              ${v.beleg && v.beleg !== v.sachverhalt ? `<details><summary>Beleg</summary>${esc(v.beleg)}</details>` : ""}</div></div>`).join("")
+              ${v.beleg && v.beleg !== v.sachverhalt ? `<details><summary title="Nur zur Kontrolle in der App – geht nicht in die Dokumente">Textstelle (nur intern)</summary>${esc(v.beleg)}</details>` : ""}</div></div>`).join("")
           : `<p class="muted klein">Noch keine. Transkript ablegen und „Auswerten“ klicken – oder selbst eine mögliche Feststellung notieren.</p>`}
         <button type="button" class="sekundaer klein" id="mn-vor-neu" style="margin-top:8px">+ Mögliche Feststellung</button>
       </aside>
@@ -2429,7 +2430,7 @@ function schema(kind) {
     notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
     pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
     nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
-    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", L.einstufung], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Normbezug (Standard + Kapitel/Annex)"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", S.audit.einstufungen || L.einstufung], ["standard", "Standard", "versteckt"], ["kriterium", "Normbezug", "versteckt"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
     massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
   }[kind];
 }
@@ -2462,6 +2463,49 @@ async function tabEintraege(kind, t = $("#tab")) {
   });
 }
 
+/* Feststellung: je auditiertem Standard ein Feld „betroffen“ + Normbezug (Ben, 14.12.2026).
+   Gespeichert wird wie bisher in „kriterium“ („ISO 27001 A.5.15; ITSiKat 1b ENR 5.15“) und „standard“ (erster betroffener). */
+function normFelder(form) {
+  const sd = S.audit.stammdaten;
+  const stds = [1, 2, 3, 4].map(i => { const v = sd["Standard" + i]; return v && v !== "---" ? (/^sonstiges$/i.test(v) && sd["Stand" + i] ? sd["Stand" + i] : v) : null; }).filter(Boolean);
+  const hk = form.querySelector('[name="kriterium"]'), hs = form.querySelector('[name="standard"]');
+  if (!hk || !stds.length) return;
+  const box = document.createElement("div");
+  box.className = "feld breit nb-felder";
+  box.innerHTML = `<label>Standard und Normbezug <span class="muted klein">(je auditiertem Standard prüfen, ob die Feststellung ihn betrifft)</span></label>
+    ${stds.map((st, i) => `<div class="nb-feld"><label class="nb-std-wahl"><input type="checkbox" data-nbstd="${i}"> ${esc(st)}</label>
+      <input data-nbwert="${i}" placeholder="Kapitel / Control, z. B. A.5.15 – leer lassen, wenn nicht betroffen"></div>`).join("")}`;
+  const nach = form.querySelector('[name="einstufung"]').closest(".feld");
+  nach.after(box);
+  const norm = x => String(x || "").toLowerCase().replace(/[\s\-_:]/g, "");
+  const setzen = text => {
+    $$("[data-nbstd]", box).forEach(c => c.checked = false); $$("[data-nbwert]", box).forEach(w => w.value = "");
+    String(text || "").split(";").map(t => t.trim()).filter(Boolean).forEach(teil => {
+      let i = stds.findIndex(st => norm(teil).startsWith(norm(st)));
+      let rest = teil;
+      if (i >= 0) rest = teil.slice(teil.toLowerCase().indexOf(st0(stds[i])) + stds[i].length).trim();
+      else i = Math.max(0, stds.indexOf(hs.value));
+      $(`[data-nbstd="${i}"]`, box).checked = true;
+      const w = $(`[data-nbwert="${i}"]`, box); w.value = [w.value, rest].filter(Boolean).join(", ");
+    });
+  };
+  const st0 = st => st.toLowerCase();
+  const zusammen = () => {
+    const teile = stds.map((st, i) => $(`[data-nbstd="${i}"]`, box).checked ? `${st} ${$(`[data-nbwert="${i}"]`, box).value.trim()}`.trim() : null).filter(Boolean);
+    hk.value = teile.join("; ");
+    hs.value = stds.find((st, i) => $(`[data-nbstd="${i}"]`, box).checked) || "";
+  };
+  setzen(hk.value);
+  if (!hk.value && hs.value) { const i = stds.indexOf(hs.value); if (i >= 0) $(`[data-nbstd="${i}"]`, box).checked = true; }
+  zusammen();
+  $$("[data-nbwert]", box).forEach(w => w.addEventListener("input", () => {
+    $(`[data-nbstd="${w.dataset.nbwert}"]`, box).checked = !!w.value.trim() || $(`[data-nbstd="${w.dataset.nbwert}"]`, box).checked;
+    zusammen(); hk.dispatchEvent(new Event("input"));
+  }));
+  $$("[data-nbstd]", box).forEach(c => c.addEventListener("change", () => { zusammen(); hk.dispatchEvent(new Event("input")); }));
+  form._nbSetzen = text => { setzen(text); zusammen(); box.classList.add("vorgeschlagen"); setTimeout(() => box.classList.remove("vorgeschlagen"), 1200); };
+}
+
 /* Feststellung: Bereich und Normbezug aus dem Text vorschlagen (lokal, Stichwortkatalog) */
 function normVorschlag(form, auditId) {
   const grid = $(".grid", form);
@@ -2475,6 +2519,7 @@ function normVorschlag(form, auditId) {
   let timer;
   const setze = (feld, el, wert) => {
     el.value = wert; auto[feld] = wert;
+    if (feld === "kriterium" && form._nbSetzen) form._nbSetzen(wert);
     el.classList.add("vorgeschlagen"); setTimeout(() => el.classList.toggle("vorgeschlagen", false), 1200);
   };
   const zeige = v => {
@@ -2537,6 +2582,7 @@ function eintragDialog(kind, daten, fs) {
   const dlg = $("#modal"), form = $("#modal-form");
   const feld = ([k, label, typ, opts, frei]) => {
     const v = daten[k] ?? "";
+    if (typ === "versteckt") return `<input type="hidden" name="${k}" value="${esc(v)}">`;
     let input;
     if (typ === "auswahl") {
       const o = (opts || []).slice(); if (v && !o.includes(v)) o.push(v);
@@ -2553,7 +2599,7 @@ function eintragDialog(kind, daten, fs) {
     <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
     <div class="grid">${sc.felder.map(feld).join("")}</div>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
-  if (kind === "feststellung") { normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
+  if (kind === "feststellung") { normFelder(form); normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
   if (kind === "feststellung" && !daten._id) {
     const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
   }

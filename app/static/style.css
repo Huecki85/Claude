@@ -385,3 +385,7 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .fortschritt { height: 6px; background: var(--rand); border-radius: 3px; margin: 6px 0; overflow: hidden; }
 .fortschritt div { height: 100%; background: var(--blau); transition: width .3s; }
 @media (max-width: 1100px) { .zf-layout { grid-template-columns: 1fr; } .zf-offen { position: static; } }
+
+.nb-felder .nb-feld{display:grid;grid-template-columns:200px 1fr;gap:8px;align-items:center;margin-top:4px}
+.nb-felder .nb-std-wahl{display:flex;gap:6px;align-items:center;font-weight:600;margin:0}
+.nb-felder.vorgeschlagen{background:#eef6ee;transition:background .3s}

@@ -356,6 +356,38 @@ def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None)
     raise KiFehler("Für diesen Einsatzfall ist keine KI gewählt (Seite „Prompts“).")
 
 
+# ------------------------------------------------------------------ keine Spuren eines Transkripts in den Dokumenten
+
+_ZEITSTEMPEL = re.compile(r"\s*(?:[\(\[]\s*\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?\s*(?:[-–]\s*\d{1,2}:\d{2}(?::\d{2})?)?\s*[\)\]]"
+                          r"|\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b)")
+_TRANSKRIPT = re.compile(r"\s*\(?\b(?:(?:laut|gemäß|lt\.|im|in dem|aus dem|aus|siehe|vgl\.)\s+)?(?:dem\s+)?"
+                         r"(?:Transkript|Transcript|Mitschnitt|Gesprächsmitschnitt|Audioaufnahme|Tonaufnahme|Aufzeichnung des Gesprächs)"
+                         r"(?:[\w.\-]*)\)?", re.I)
+_SPRECHER = re.compile(r"(?m)^\s*(?:Sprecher|Speaker)\s*\d+\s*:\s*|\b(?:Sprecher|Speaker)\s*\d+\b", re.I)
+
+
+def ohne_transkript(text: str) -> str:
+    """Entfernt alles, was in Auditdokumenten auf ein Transkript hinweist (Zeitstempel, „laut Transkript“, Sprecher,
+    Dateinamen). Ben, 14.12.2026: Inhalte sollen wie aus den eigenen Notizen wirken."""
+    t = str(text or "")
+    if not t:
+        return t
+    t = re.sub(r"\b[\w\-]*transkript[\w\-]*\.(?:txt|docx|pdf|vtt|srt|json|md)\b", "", t, flags=re.I)
+    t = _SPRECHER.sub("", t)
+    t = _ZEITSTEMPEL.sub("", t)
+    t = _TRANSKRIPT.sub("", t)
+    t = re.sub(r"\(\s*(?:siehe|vgl\.|s\.)?\s*\)", "", t, flags=re.I)
+    t = re.sub(r"(?m)^(\s*)([a-zäöü])", lambda m: m.group(1) + m.group(2).upper(), t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r" +([.,;:])", r"\1", t)
+    return "\n".join(z.strip() for z in t.splitlines()).strip()
+
+
+NEUTRAL = ("WICHTIG: Schreibe alle Texte (Notizen, Sachverhalte, Nachweise) so, als stammten sie aus den eigenen Notizen "
+           "des Auditors: keine Zeitstempel, keine wörtlichen Zitate, keine Umgangssprache, keine Hinweise auf ein Transkript, "
+           "eine Aufnahme, einen Mitschnitt oder Sprecher; Gesprächspartner nur mit ihrer Funktion.")
+
+
 def _obj(props: dict) -> dict:
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
@@ -363,7 +395,8 @@ def _obj(props: dict) -> dict:
 _S = {"type": "string"}
 SCHEMA_TRANSKRIPT = _obj({
     "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S, "dokumente": {"type": "array", "items": _S}})},
-    "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "beleg": _S, "session": _S})}})
+    "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "nachweis": _S,
+                                                        "beleg": _S, "session": _S})}})
 SCHEMA_KONSOLIDIEREN = _obj({
     "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S})},
     "feststellungen": {"type": "array", "items": _obj({"ids": {"type": "array", "items": {"type": "integer"}}, "sachverhalt": _S,
@@ -415,8 +448,13 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Das Transkript ist keiner bestimmten Session zugeordnet; es kann Inhalte mehrerer Sessions enthalten.\n"
               "Aufgabe: " + (prompt("notizen_transkript") or "Ordne die Inhalte den Sessions zu, schreibe neutrale Auditnotizen und liste mögliche Feststellungen.") + "\n"
               "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“).\n"
+              + NEUTRAL + "\n"
+              "Feld nachweis: objektiver Nachweis, neutral beschrieben (z. B. „Im Interview mit dem ISB erläutert; eingesehen: "
+              "Organigramm, Stand 03/2026“). Feld beleg: kurze Textstelle aus dem Transkript nur zur internen Kontrolle.\n"
+              "Feld normbezug: prüfe für JEDEN auditierten Standard, ob die Feststellung ihn betrifft, und nenne je betroffenem "
+              "Standard Standard und Kapitel/Control, getrennt durch „; “ (z. B. „ISO 27001 A.5.15; ITSiKat 1b ENR 5.15“).\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
-              '"einstufung": "...", "normbezug": "...", "beleg": "...", "session": "..."}]}\n\n'
+              '"einstufung": "...", "normbezug": "...", "nachweis": "...", "beleg": "...", "session": "..."}]}\n\n'
               f"TRANSKRIPT:\n{text if wahl('notizen_transkript') == 'claude' else text[:60000]}")
     return frage(system(), prompt_, "notizen_transkript", SCHEMA_TRANSKRIPT)
 

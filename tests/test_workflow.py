@@ -1809,6 +1809,51 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with self.assertRaises(audits.Fehler):
             screenshots.aufnehmen(aid, "", programm=str(TMP / "gibtsnicht"))
 
+    def test_53_feststellungen_ohne_transkript_spuren_und_einstufungen(self):
+        from app import eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Standard2": "ISO 9001", "Auditart2": "1. Überwachungsaudit",
+                "Auditleiter": "Benjamin Hücker"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        sd = audits.get_audit(aid)["stammdaten"]
+        e = bericht.einstufungen(sd)
+        self.assertIn("Anmerkung", e)
+        self.assertNotIn("Hinweis", e)
+        self.assertNotIn("Identifizierte Schwachstelle (IS)", e)
+        self.assertIn("Hinweis", bericht.einstufungen({**sd, "Auditart1": "Zertifizierungsaudit"}))
+        self.assertEqual(eigennotizen._einstufung("Hinweis", e), "Anmerkung")
+        self.assertEqual(eigennotizen._einstufung("Identifizierte Schwachstelle", e), "Verbesserungspotenzial (VP)")
+        self.assertEqual(server._detail(aid)["einstufungen"], e)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Führungs- und Steuerungsprozess", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+        eigennotizen.notiz_speichern(aid, ss[1]["id"], {"dokumente": "Organigramm 2026"})
+        zitat = "Und dann muss man sich selber durchfinden. (00:44:33)"
+        vid = eigennotizen._neu(aid, "vorschlag", {"sachverhalt": "Die Berichtslinien sind laut Transkript schwer erkennbar.",
+                                                   "einstufung": "Hinweis", "normbezug": "ISO 27001 5.3", "beleg": zitat,
+                                                   "session": ss[1]["id"], "status": "offen", "quelle_name": "transkript.txt"})
+        r = eigennotizen.validieren(None, aid, vid, server.post_item)
+        f = next(x for x in bericht._items(aid, "feststellung") if x["_id"] == r["id"])
+        self.assertEqual(f["einstufung"], "Anmerkung")
+        self.assertNotIn("durchfinden", f["nachweis"])
+        self.assertNotIn("00:44", f["nachweis"])
+        self.assertIn("Session 1.1", f["nachweis"])
+        self.assertIn("Organigramm 2026", f["nachweis"])
+        self.assertNotIn("Transkript", f["sachverhalt"])
+        self.assertIn(["Die Berichtslinien sind schwer erkennbar.", "Führungs- und Steuerungsprozess", "ISO 27001 5.3"],
+                      bericht.tabellen_zeilen(aid)["Anm"])
+        # alte, schon übernommene Feststellung mit Zitat wird bereinigt
+        d = {k: v for k, v in f.items() if not k.startswith("_")}
+        d["nachweis"] = zitat + "\nSession 1.1 (Führungs- und Steuerungsprozess, BH)"
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), f["_id"]))
+        self.assertEqual(eigennotizen.spuren_bereinigen(aid), 1)
+        f2 = next(x for x in bericht._items(aid, "feststellung") if x["_id"] == r["id"])
+        self.assertNotIn("durchfinden", f2["nachweis"])
+        self.assertEqual(eigennotizen.spuren_bereinigen(aid), 0)
+        self.assertEqual(ki.ohne_transkript("Sprecher 1: Laut Transkript (00:12:01) gilt 12:30 Uhr."), "Gilt 12:30 Uhr.")
+
 
 if __name__ == "__main__":
     unittest.main()

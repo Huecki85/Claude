@@ -79,6 +79,13 @@ def load() -> dict:
                             out.insert(pos, x)
                             namen.add(x.get("thema"))
                         cfg[k] = out
+                    elif k == "listen" and isinstance(v, dict):
+                        cfg[k] = {**cfg[k], **v}
+                        e = list(cfg[k].get("einstufung") or [])
+                        if e and "Anmerkung" not in e:  # neue Einstufung (Ben, 14.12.2026) in ältere Listen einsortieren
+                            pos = next((i + 1 for i, x in enumerate(e) if str(x).lower().startswith("positiv")), len(e))
+                            e.insert(pos, "Anmerkung")
+                            cfg[k]["einstufung"] = e
                     elif k == "je_standard_vorlagen" and isinstance(v, list):
                         cfg[k] = list(v) + [x for x in cfg[k] if x not in v]  # neue Voreinstellungen ergänzen
                     elif k == "ki_prompts" and isinstance(v, dict):

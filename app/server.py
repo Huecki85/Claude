@@ -64,8 +64,18 @@ def new_audit(h, body, q):
     return audits.create_draft()
 
 
+_bereinigt: set = set()
+
+
 def _detail(aid):
+    if aid not in _bereinigt:  # einmal je Programmstart: Transkript-Spuren aus übernommenen Feststellungen entfernen
+        _bereinigt.add(aid)
+        try:
+            eigennotizen.spuren_bereinigen(aid)
+        except Exception as e:
+            print(f"Bereinigung Feststellungen {aid}: {e}")
     a = audits.get_audit(aid)
+    a["einstufungen"] = bericht.einstufungen(a["stammdaten"])
     a["pruefung"] = audits.validate(aid)
     a["vorschlag_auditname"] = audits.suggested_name(a["stammdaten"])
     a["offene_pruefungen"] = len(audits.list_pending(aid))

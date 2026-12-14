@@ -59,6 +59,21 @@ def is_nc_a(x: dict) -> bool:
     return _norm(x.get("einstufung")).startswith("nc a")
 
 
+NUR_STUFE1 = ("hinweis", "identifizierte")
+
+
+def einstufungen(sd: dict | None = None) -> list[str]:
+    """Erlaubte Einstufungen. Hinweis und identifizierte Schwachstelle gibt es ausschließlich im Stufe-1-Verfahren
+    (Ben, 14.12.2026); sonst Verbesserungspotenzial, positive Feststellung, Anmerkung und NC."""
+    liste = list(config.load().get("listen", {}).get("einstufung") or [])
+    if sd is None:
+        return liste
+    from . import planung
+    if planung.stufe1_noetig(sd)[0]:
+        return liste
+    return [e for e in liste if not _norm(e).startswith(NUR_STUFE1)]
+
+
 def stufe(x: dict) -> int:
     e = _norm(x.get("einstufung"))
     if e.startswith("nc"):
@@ -191,6 +206,7 @@ def ergebnis_werte(audit_id: str, sd: dict) -> dict[str, str]:
 
 def nk_werte(audit_id: str, rel_path: str) -> dict[str, str] | None:
     """Werte für ein NK-Formular, das mit einer Feststellung verknüpft ist."""
+    from . import ki
     fs = _items(audit_id, "feststellung")
     x = next((f for f in fs if f.get("nk_datei") == rel_path), None)
     if not x:
@@ -200,8 +216,8 @@ def nk_werte(audit_id: str, rel_path: str) -> dict[str, str] | None:
     total = len([f for f in fs if f.get("nk_datei")])
     norm = normtext(x)
     return {"Einstufung": NK_EINSTUFUNG[0] if is_nc_a(x) else NK_EINSTUFUNG[1],
-            "Sachverhalt": x.get("sachverhalt", ""), "NCBereich": x.get("bereich", ""),
-            "Anforderungen": norm, "ObjNachweise": x.get("nachweis", ""),
+            "Sachverhalt": ki.ohne_transkript(x.get("sachverhalt", "")), "NCBereich": x.get("bereich", ""),
+            "Anforderungen": norm, "ObjNachweise": ki.ohne_transkript(x.get("nachweis", "")),
             "nNC": str(x.get("nk_nr") or ""), "nNCtotal": str(total), "Frist01": frist or "",
             "Ausgestellt": x.get("nk_ausgestellt") or ""}
 
@@ -247,12 +263,16 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
     c = config.load()
     fs = _items(audit_id, "feststellung")
     out = {}
+    from . import ki
     for key, einst in c.get("bericht_tabellen", {}).items():
+        muster = [_norm(e) for e in (einst if isinstance(einst, list) else [einst])]
+        if key == "Anm" and _norm("Anmerkung") not in muster:
+            muster.append(_norm("Anmerkung"))  # Tabelle „Anmerkungen“: Anmerkung (und im Stufe-1-Verfahren Hinweis)
         rows = []
         for x in fs:
-            if _norm(x.get("einstufung")).startswith(_norm(einst)):
+            if any(_norm(x.get("einstufung")).startswith(m) for m in muster):
                 norm = normtext(x)
-                rows.append([str(x.get("sachverhalt") or "").strip(), str(x.get("bereich") or "").strip(), norm.strip()])
+                rows.append([ki.ohne_transkript(str(x.get("sachverhalt") or "").strip()), str(x.get("bereich") or "").strip(), norm.strip()])
         out[key] = rows
     return out
 

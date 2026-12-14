@@ -116,7 +116,7 @@ def uebersicht(audit_id: str) -> dict:
             x["session_verwaist"] = True
     c = config.load()
     return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
-            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status("notizen_transkript"),
+            "einstufungen": bericht.einstufungen(sd), "ki": ki.status("notizen_transkript"),
             "ki_schluessel": ki.schluessel_vorhanden(),
             "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
 
@@ -299,21 +299,27 @@ def _norm_vorschlag(audit_id: str, text: str, sd: dict) -> str:
 
 
 def _einstufung(e: str, liste: list[str]) -> str:
+    """Einstufung der KI auf die erlaubten Einstufungen abbilden. Hinweis und identifizierte Schwachstelle gibt es nur
+    im Stufe-1-Verfahren (Ben, 14.12.2026); sonst werden sie zu Anmerkung bzw. Verbesserungspotenzial."""
     e = str(e or "").strip()
     if e in liste:
         return e
     el = e.lower()
     for kandidat, muster in (("NC A (major)", r"major|nc a|\bha\b|haupt"), ("NC B (minor)", r"minor|nc b|neben|\bna\b"),
-                             ("Verbesserungspotenzial (VP)", r"verbesser|vp|empfehl"), ("Identifizierte Schwachstelle (IS)", r"schwachstelle|\bis\b"),
-                             ("Positive Feststellung", r"positiv|stärke"), ("Hinweis", r"hinweis|anmerk")):
+                             ("Identifizierte Schwachstelle (IS)", r"schwachstelle|\bis\b"),
+                             ("Verbesserungspotenzial (VP)", r"verbesser|vp|empfehl|schwachstelle|\bis\b"),
+                             ("Positive Feststellung", r"positiv|stärke"), ("Hinweis", r"hinweis"), ("Anmerkung", r"anmerk|hinweis")):
         if re.search(muster, el) and kandidat in liste:
             return kandidat
-    return "Hinweis" if "Hinweis" in liste else (liste[0] if liste else e)
+    for rueckfall in ("Anmerkung", "Hinweis"):
+        if rueckfall in liste:
+            return rueckfall
+    return liste[0] if liste else e
 
 
 def vorschlag_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     v = _eintrag(audit_id, iid, "vorschlag")
-    for k in ("sachverhalt", "einstufung", "normbezug", "session", "beleg"):
+    for k in ("sachverhalt", "einstufung", "normbezug", "session", "beleg", "nachweis"):
         if k in daten:
             v[k] = str(daten[k] or "")
     _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})
@@ -412,8 +418,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
     text = d.get("text") or ""
     if not text.strip():
         raise audits.Fehler("Im Transkript wurde kein Text gefunden.")
-    c = config.load()
-    einst = c.get("listen", {}).get("einstufung", [])
+    einst = bericht.einstufungen(sd)
     ss = sessions(audit_id, sd)
     gueltig = {s["id"] for s in ss}
     st = ki.status("notizen_transkript")
@@ -431,8 +436,8 @@ def analysieren(audit_id: str, iid: int) -> dict:
             if not isinstance(x, dict):
                 continue
             sid = _session_finden(x, ss)
-            notiz = str(x.get("notiz") or "").strip()
-            doks = [str(y) for y in (x.get("dokumente") or []) if str(y).strip()]
+            notiz = ki.ohne_transkript(str(x.get("notiz") or "").strip())
+            doks = [ki.ohne_transkript(str(y)) for y in (x.get("dokumente") or []) if str(y).strip()]
             if notiz or doks:
                 alt = neue.setdefault(sid, ["", []])
                 alt[0] = (alt[0] + "\n\n" + notiz).strip()
@@ -463,9 +468,10 @@ def analysieren(audit_id: str, iid: int) -> dict:
     for f in fs:
         if not isinstance(f, dict) or not str(f.get("sachverhalt") or "").strip():
             continue
-        sv = str(f["sachverhalt"]).strip()
+        sv = ki.ohne_transkript(str(f["sachverhalt"]).strip())
         sid = f.get("session") if f.get("session") in gueltig and f.get("session") != ALLGEMEIN else ""
         _neu(audit_id, "vorschlag", {"sachverhalt": sv, "einstufung": _einstufung(f.get("einstufung"), einst),
+                                     "nachweis": ki.ohne_transkript(str(f.get("nachweis") or "").strip()),
                                      "normbezug": str(f.get("normbezug") or "").strip() or _norm_vorschlag(audit_id, sv, sd),
                                      "beleg": str(f.get("beleg") or "").strip(), "session": sid, "quelle": iid,
                                      "quelle_name": d["name"], "status": "offen", "modus": modus})
@@ -479,6 +485,48 @@ def analysieren(audit_id: str, iid: int) -> dict:
             "screenshots": sc["zugeordnet"]}
 
 
+def _nachweis(audit_id: str, v: dict, s: dict | None) -> str:
+    """Objektiver Nachweis wie aus den eigenen Notizen: der neutral formulierte Nachweis der KI, sonst Session und
+    eingesehene Dokumente. Nie die wörtliche Textstelle (beleg) – sie bleibt nur in der App (Ben, 14.12.2026)."""
+    teile = []
+    n = ki.ohne_transkript(str(v.get("nachweis") or "").strip())
+    if n:
+        teile.append(n)
+    if s and s.get("nr"):
+        doks = next((str(x.get("dokumente") or "") for x in _items(audit_id, "eigennotiz") if x.get("session") == s["id"]), "")
+        doks = [d.strip() for d in doks.splitlines() if d.strip()]
+        if not n:
+            teile.append(f"Interview im Rahmen der Session {s['nr']} ({s['thema']})")
+        else:
+            teile.append(f"Session {s['nr']} ({s['thema']})")
+        if doks and not n:
+            teile.append("Eingesehen: " + "; ".join(doks))
+    return "\n".join(teile)
+
+
+def spuren_bereinigen(audit_id: str) -> int:
+    """Bereits übernommene Feststellungen nachträglich bereinigen: wörtliche Textstellen/Zeitstempel aus Transkripten
+    im objektiven Nachweis durch einen neutralen Nachweis ersetzen. Gibt die Zahl der geänderten Feststellungen zurück."""
+    a = audits.get_audit(audit_id)
+    ss = {x["id"]: x for x in sessions(audit_id, a["stammdaten"])}
+    vorschlaege = {v.get("feststellung_id"): v for v in _items(audit_id, "vorschlag") if v.get("feststellung_id")}
+    n = 0
+    for f in _items(audit_id, "feststellung"):
+        v = vorschlaege.get(f["_id"])
+        alt_n, alt_s = str(f.get("nachweis") or ""), str(f.get("sachverhalt") or "")
+        neu_n = alt_n
+        if v and str(v.get("beleg") or "").strip() and str(v["beleg"]).strip() in alt_n:
+            neu_n = _nachweis(audit_id, v, ss.get(v.get("session") or ""))
+        neu_n, neu_s = ki.ohne_transkript(neu_n), ki.ohne_transkript(alt_s)
+        neu_n = re.sub(r"(Session [\w.\-]+ \([^,()]+), [A-ZÄÖÜ]{1,4}(?:, [A-ZÄÖÜ]{1,4})*\)", r"\1)", neu_n)
+        if (neu_n, neu_s) != (alt_n, alt_s):
+            d = _ohne_id(f)
+            d["nachweis"], d["sachverhalt"] = neu_n, neu_s
+            _speichern(audit_id, f["_id"], d)
+            n += 1
+    return n
+
+
 def validieren(h, audit_id: str, iid: int, post_item) -> dict:
     """Vorschlag als echte Feststellung übernehmen (fließt sofort in die Auditdokumente)."""
     a = audits.get_audit(audit_id)
@@ -488,14 +536,13 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
     ss = {s["id"]: s for s in sessions(audit_id, a["stammdaten"])}
     s = ss.get(v.get("session") or "")
     nr = len(_items(audit_id, "feststellung")) + 1
-    nachweis = v.get("beleg") or ""
-    if s and s.get("nr"):
-        nachweis = (nachweis + "\n" if nachweis else "") + f"Session {s['nr']} ({s['thema']}, {', '.join(s['kuerzel'])})"
+    nachweis = _nachweis(audit_id, v, s)
     nb = v.get("normbezug") or ""
     treffer = sorted((nb.find(x), x) for x in planung.standards(a["stammdaten"]) if x and x in nb)
     std = treffer[0][1] if treffer else ""
-    daten = {"nr": str(nr), "einstufung": v.get("einstufung") or "", "standard": std, "kriterium": v.get("normbezug") or "",
-             "bereich": (s or {}).get("thema") or "", "sachverhalt": v.get("sachverhalt") or "", "nachweis": nachweis}
+    daten = {"nr": str(nr), "einstufung": _einstufung(v.get("einstufung"), bericht.einstufungen(a["stammdaten"])),
+             "standard": std, "kriterium": v.get("normbezug") or "", "bereich": (s or {}).get("thema") or "",
+             "sachverhalt": ki.ohne_transkript(v.get("sachverhalt") or ""), "nachweis": nachweis, "aus_vorschlag": iid}
     res = post_item(h, {"art": "feststellung", "daten": daten}, {}, audit_id)
     v["status"], v["feststellung_id"] = "validiert", res.get("id")
     _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})
@@ -572,7 +619,7 @@ def konsolidieren(audit_id: str) -> dict:
     ss = sessions(audit_id, sd)
     offen = [v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen"]
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
-    einst = config.load().get("listen", {}).get("einstufung", [])
+    einst = bericht.einstufungen(a["stammdaten"])
     st = ki.status("notizen_konsolidieren")
     if st["bereit"]:
         voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] +

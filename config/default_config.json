@@ -1190,9 +1190,10 @@
    "NC A (major)",
    "NC B (minor)",
    "Verbesserungspotenzial (VP)",
-   "Identifizierte Schwachstelle (IS)",
    "Positive Feststellung",
-   "Hinweis"
+   "Anmerkung",
+   "Hinweis",
+   "Identifizierte Schwachstelle (IS)"
   ],
   "pruefstatus": [
    "offen",
@@ -1318,7 +1319,7 @@
  "bericht_tabellen": {
   "VP": "Verbesserungspotenzial",
   "PA": "Positive",
-  "Anm": "Hinweis",
+  "Anm": ["Anmerkung", "Hinweis"],
   "IS": "Identifizierte Schwachstelle"
  },
  "standard_ausgaben": {
