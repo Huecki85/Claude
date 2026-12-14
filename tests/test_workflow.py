@@ -2393,5 +2393,51 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             config.save({"ki": c.get("ki") or {}})
             srv.shutdown()
 
+    def test_61_vorjahr_pdf_ohne_textebene_per_texterkennung(self):
+        import base64
+        from unittest import mock
+        from pypdf import PdfWriter
+        from app import eigennotizen, ocr, vorjahr
+        import io as _io
+        w = PdfWriter(); w.add_blank_page(width=595, height=842)
+        b = _io.BytesIO(); w.write(b)
+        leer = b.getvalue()
+        def wort(t, x, y):
+            return {"text": t, "x0": x, "x1": x + 6 * len(t), "top": y, "bottom": y + 9}
+        zeilen = [("Management einer Nichtkonformitat", 60), ("Abschnitt 1: Festgestellte Nichtkonformitat", 100),
+                  ("Nichtkonformitatsbericht Nr.: 2 von 2 Einstufung der Nichtkonformitat: NC B", 120),
+                  ("Sachverhalt: Was wurde festgestellt?", 140), ("Lieferanten werden nicht bewertet.", 155),
+                  ("Bereich/Ort/Prozess: Sicherheit in der Lieferkette", 170),
+                  ("Normative Anforderungen: Welche Anforderungen müssen in der Situation angewendet werden?", 185),
+                  ("Es gibt Konsens Uber das Ergebnis der Verifizierung:", 400)]
+        woerter = []
+        for satz, y in zeilen:
+            x = 50
+            for t in satz.split():
+                woerter.append(wort(t, x, y)); x += 6 * len(t) + 4
+        seiten = [{"breite": 595, "hoehe": 842, "woerter": woerter}]
+        # Suche wie bei pdfplumber, Umlaute tolerant („Uber“ = „über“)
+        import pdfplumber
+        with pdfplumber.open(_io.BytesIO(leer)) as pdf:
+            d = ocr.Dokument(pdf, seiten)
+            self.assertTrue(vorjahr._suchen(d, "Konsens über das Ergebnis der Verifizierung"))
+        aid = new_confirmed()
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        r = vorjahr.ablegen(aid, [{"name": "Scan 2.pdf", "daten": base64.b64encode(leer).decode()}])
+        iid = r["neu"][0]
+        self.assertEqual(eigennotizen._eintrag(aid, iid, "vj_datei")["art"], "bericht")   # Name verrät nichts
+        with mock.patch.object(ocr, "erkennen", return_value=seiten):
+            vorjahr.auswerten(aid, iid)
+        dd = eigennotizen._eintrag(aid, iid, "vj_datei")
+        self.assertEqual(dd["art"], "nc")                                                  # nach Texterkennung als NC erkannt
+        self.assertTrue((folder / vorjahr.ORDNER / "Scan 2.pdf").is_file())
+        n = [p for p in vorjahr.uebersicht(aid)["punkte"] if p["typ"] == "NC"][0]
+        self.assertEqual((n["nr"], n["bereich"]), ("2", "Sicherheit in der Lieferkette"))
+        with mock.patch.object(ocr, "erkennen", side_effect=ocr.OcrFehler("keine Texterkennung")):
+            r2 = vorjahr.ablegen(aid, [{"name": "x.pdf", "daten": base64.b64encode(leer).decode()}])
+            with self.assertRaises(audits.Fehler):
+                vorjahr.auswerten(aid, r2["neu"][0])
+        self.assertIn("keine Texterkennung", eigennotizen._eintrag(aid, r2["neu"][0], "vj_datei")["fehler"])
+
 if __name__ == "__main__":
     unittest.main()

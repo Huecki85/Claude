@@ -17,7 +17,7 @@ import zlib
 from datetime import date, datetime
 from pathlib import Path
 
-from . import audits, config, db, eigennotizen, fortschritt, ki, planung, wordsync
+from . import audits, config, db, eigennotizen, fortschritt, ki, ocr, planung, wordsync
 
 ORDNER = "Nichtkonformitäten aus vorangegangenem Audit"
 ARTEN_VERIF = ["Nachaudit vor Ort", "Bewertung eingereichter Nachweise/Unterlagen", "Im folgenden regulären Audit (nur für NC B)"]
@@ -257,10 +257,14 @@ def ablegen(audit_id: str, dateien: list[dict]) -> dict:
             text = _pdf_text(roh)
         except Exception as e:
             raise audits.Fehler(f"„{name}“ ist kein lesbares PDF ({e}).")
-        art = "nc" if ist_nc_dokument(text, name) else "bericht"
+        arm = _textarm(text, roh)
+        if arm:   # Scan bzw. Schrift als Kurven: Texterkennung erst beim Auswerten (Hintergrund); Typ vorerst nach Dateiname
+            art = "nc" if re.search(r"(^|[^a-z])nc\s*\d|nichtkonformit|nk\s*\d", Path(name).stem, re.I) else "bericht"
+        else:
+            art = "nc" if ist_nc_dokument(text, name) else "bericht"
         d = {"art": art, "name": name, "abgelegt": db.now(), "text": text[:200000]}
-        if not text.strip():
-            d["fehler"] = "Kein Text im PDF (Scan?) – bitte ein PDF mit Text verwenden."
+        if arm:
+            d["ocr_noetig"] = True
         if art == "nc":
             ziel = _frei(_nc_ordner(audit_id) / name)
             with open(ziel, "xb") as fh:
@@ -275,6 +279,18 @@ def ablegen(audit_id: str, dateien: list[dict]) -> dict:
     return {"neu": neu, "abgelehnt": abgelehnt}
 
 
+def _seiten(roh: bytes) -> int:
+    from pypdf import PdfReader
+    try:
+        return len(PdfReader(io.BytesIO(roh)).pages)
+    except Exception:
+        return 1
+
+
+def _textarm(text: str, roh: bytes) -> bool:
+    return len(re.sub(r"\s", "", text or "")) < 80 * _seiten(roh)
+
+
 def _roh(audit_id: str, d: dict) -> bytes:
     if d.get("ablage"):
         return (_auditordner(audit_id) / d["ablage"]).read_bytes()
@@ -285,6 +301,23 @@ def auswerten(audit_id: str, iid: int) -> dict:
     d = eigennotizen._eintrag(audit_id, iid, "vj_datei")
     fortschritt.melden(f"{d['name']} wird gelesen …")
     roh = _roh(audit_id, d)
+    if d.get("ocr_noetig") or _textarm(d.get("text") or "", roh):
+        fortschritt.melden(f"{d['name']}: kein lesbarer Text – Texterkennung läuft …")
+        try:
+            text = ocr.text(ocr.erkennen(roh))
+        except ocr.OcrFehler as e:
+            d["fehler"] = str(e)
+            eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+            raise audits.Fehler(str(e))
+        d["text"], d["ocr"] = text[:200000], True
+        d.pop("ocr_noetig", None)
+        d.pop("fehler", None)
+        eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
+        art = "nc" if ist_nc_dokument(text, d["name"]) else "bericht"
+        if art != d.get("art") and not d.get("art_manuell"):
+            art_aendern(audit_id, iid, art, manuell=False)
+        d = eigennotizen._eintrag(audit_id, iid, "vj_datei")
+        fortschritt.melden(f"{d['name']} wird ausgewertet …")
     alt = {(_ws(p.get("typ")), _ws(p.get("text"))): p for p in _items(audit_id, "vj_punkt")}
     with db.tx() as con:
         for p in _items(audit_id, "vj_punkt"):
@@ -352,7 +385,7 @@ def datei_loeschen(audit_id: str, iid: int) -> dict:
     return {"ok": True, "hinweis": f"Die Datei bleibt im Ordner „{ORDNER}“ erhalten." if d.get("ablage") else ""}
 
 
-def art_aendern(audit_id: str, iid: int, art: str) -> dict:
+def art_aendern(audit_id: str, iid: int, art: str, manuell: bool = True) -> dict:
     """Typ einer Datei von Hand umstellen (NC-Dokument ⇄ Auditbericht). Nichts wird gelöscht: die Datei wird an den
     neuen Ort kopiert (NC → Auditordner/„Nichtkonformitäten …“), die bisherige Ablage bleibt liegen."""
     if art not in ("nc", "bericht"):
@@ -373,7 +406,7 @@ def art_aendern(audit_id: str, iid: int, art: str) -> dict:
             fh.write(roh)
         d["datei"] = f"vorjahr/{ziel.name}"
         d.pop("ablage", None)
-    d["art"], d["art_manuell"] = art, True
+    d["art"], d["art_manuell"] = art, manuell or bool(d.get("art_manuell"))
     for k in ("ausgewertet", "anzahl", "fehler"):
         d.pop(k, None)
     with db.tx() as con:
@@ -603,10 +636,20 @@ def _start(page, m: dict) -> float:
     return x
 
 
+def _kaesten(page) -> list[dict]:
+    """Ankreuzkästchen: Rechtecke, bei „plattgedrückten“ PDFs auch quadratische Kurven (Kästchen-Zeichen als Kontur)."""
+    out = [r for r in page.rects if 5 <= r["width"] <= 16 and 5 <= r["height"] <= 16]
+    for c in getattr(page, "curves", []) or []:
+        b, h = c["x1"] - c["x0"], c["bottom"] - c["top"]
+        if 7 <= b <= 16 and abs(b - h) < 0.6:
+            out.append({**c, "width": b, "height": h})
+    return out
+
+
 def _kaestchen(o: "_Ueberlagerung", page, wort: dict, fs: float = 10) -> None:
     """Kreuz in das Kästchen links vor einem Wort (Rechteck im PDF; sonst geschätzte Lage)."""
     h = page.height
-    kand = [r for r in page.rects if 5 <= r["width"] <= 16 and 5 <= r["height"] <= 16 and wort["x0"] - 26 <= r["x1"] <= wort["x0"] + 1
+    kand = [r for r in _kaesten(page) if wort["x0"] - 26 <= r["x1"] <= wort["x0"] + 3
             and r["top"] < wort["bottom"] and r["bottom"] > wort["top"]]
     if kand:
         r = max(kand, key=lambda r: r["x1"])
@@ -651,6 +694,11 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
         writer.write(out)
         return out.getvalue(), weg
     with pdfplumber.open(io.BytesIO(roh)) as pdf:
+        if not _suchen(pdf, "Abschnitt 3") and any(len(re.sub(r"\s", "", p.extract_text() or "")) < 80 for p in pdf.pages):
+            try:   # Text als Bild/Kurven: Lage der Beschriftungen per Texterkennung
+                pdf = ocr.Dokument(pdf, ocr.erkennen(roh, positionen=True))
+            except ocr.OcrFehler as e:
+                print(f"Abschnitt 3: {e}")
         a3 = _suchen(pdf, "Abschnitt 3")
         fund = {}
         if a3:
@@ -663,6 +711,12 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             if fund.get("kom"):
                 fund["datum"] = _suchen(pdf, "Datum:", (fund["kom"][0], fund["kom"][1]["top"]))
                 fund["al"] = _suchen(pdf, "Zuständiger Auditleiter", (fund["kom"][0], fund["kom"][1]["top"]))
+                if fund["al"] and not fund["datum"]:   # „Datum:“ nicht erkannt (Texterkennung): links in der Zeile des Auditleiters
+                    j, am = fund["al"]
+                    x0 = fund["kom"][1]["x0"]
+                    if am["x0"] - x0 > 60:
+                        fund["datum"] = (j, {"text": "Datum:", "x0": x0, "x1": x0 + _breite("Datum:", 9.5),
+                                             "top": am["top"], "bottom": am["bottom"]})
         noetig = ("art", "konsens", "kom", "datum", "al")
         if a3 and all(fund.get(k) for k in noetig):
             ovs: dict = {}
@@ -687,14 +741,20 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             i, m = fund["konsens"]
             wahl = "ja" if w.get("konsens", "ja") == "ja" else "n.z."
             ziel = [x for x in _woerter_zeile(pdf.pages[i], m, m["x1"]) if x["text"].strip("☐□").lower() in (wahl, wahl + ".")]
+            kaesten = sorted([r for r in _kaesten(pdf.pages[i]) if r["x0"] > m["x1"]
+                              and r["top"] < m["bottom"] + 3 and r["bottom"] > m["top"] - 3], key=lambda r: r["x0"])
             if ziel:
                 _kaestchen(ov(i), pdf.pages[i], ziel[0])
+            elif len(kaesten) >= 2:   # Wörter nicht erkannt (Texterkennung): 1. Kästchen = ja, 2. = n.z.
+                r = kaesten[0 if wahl == "ja" else 1]
+                ov(i).kreuz(r["x0"] + (r["width"] - 6.67) / 2, pdf.pages[i].height - r["bottom"] + (r["height"] - 7.2) / 2, 10)
             else:
                 ov(i).text(m["x1"] + 8, y(i, m), wahl)
             k = "verif" if w.get("ergebnis", "verifiziert") == "verifiziert" else "zurueck"
             if fund.get(k):
                 i, m = fund[k]
-                erstes = min([x for x in pdf.pages[i].extract_words() if abs(x["top"] - m["top"]) < 4] or [m], key=lambda x: x["x0"])
+                erstes = min([x for x in pdf.pages[i].extract_words() if abs(x["top"] - m["top"]) < 4
+                              and not re.fullmatch(r"[\[\]_|LlIi1□☐()]+", x["text"])] or [m], key=lambda x: x["x0"])
                 _kaestchen(ov(i), pdf.pages[i], erstes)
             i, m = fund["kom"]
             j, dm = fund["datum"]
