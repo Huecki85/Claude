@@ -496,3 +496,15 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .sc-weitere .badge a { text-decoration:none; margin-left:2px; }
 .sc-weitere select { max-width:100%; font-size:11px; }
 .vorschau .vs-bild { display:block; height:auto; margin:4px 0; border:1px solid #ddd; }
+
+/* Standorte: Angaben für die Zertifikatsbestellung und Screenshot der Kalkulation */
+.st-layout .st-tabelle tr.st-x td{background:var(--bg2,#f6f7f9);padding:8px 10px}
+.st-x label{display:flex;flex-direction:column;gap:2px;font-size:12px;margin:4px 0}
+.st-x textarea{width:100%;min-height:44px}
+.st-x .st-spr{border-top:1px solid var(--rand,#e2e5ea);margin-top:8px;padding-top:6px}
+.st-x .st-spr .row label{flex:0 1 160px}
+.st-x-kopf{margin-bottom:4px}
+.st-sc-zone{padding:6px 12px;min-height:0;font-size:12px}
+.st-vorschlag{margin-top:8px}
+.st-vtab{width:100%;margin-top:6px;font-size:12px}
+.st-vtab th,.st-vtab td{padding:3px 6px;text-align:left}

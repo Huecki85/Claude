@@ -177,9 +177,18 @@ def standortdokument(path: Path):
     t.cell(2, 0).text = "Gesamt"
     _para(doc, "Anzahl Standorte", _formtext("nSites", "1"))
     for nr in (1, 2):
-        k = doc.add_table(rows=5, cols=2)
+        # Aufbau wie die Karte in A00F261: Kopf mit Registriernummer (Zelle 4), Anschrift, je Sprache eine Zeile
+        # (Sprache, PDF, A3, A4) und darunter eine Zeile über die ganze Breite für den Geltungsbereich
+        k = doc.add_table(rows=11, cols=5)
+        k.cell(0, 2).text = "Registriernummer:"
+        for r in range(1, 5):
+            k.cell(r, 1).merge(k.cell(r, 4))
         for r, txt in enumerate(["Standort-Nr.:", "Firmierung:", "Straße:", "PLZ Ort", "Land:"]):
             k.cell(r, 0).text = txt
+        for r, spr in ((5, "Deutsch"), (7, "Englisch"), (9, "")):
+            k.cell(r, 0).text = "Geltungsbereich Sprache:"
+            k.cell(r, 1).text = spr
+            k.cell(r + 1, 0).merge(k.cell(r + 1, 4))
         k.cell(0, 1).text = str(nr)
         doc.add_paragraph()
     doc.save(path)

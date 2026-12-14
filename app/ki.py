@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -688,6 +688,29 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
         if x in gueltig and x not in nrn:
             nrn.append(x)
     return {"name": name, "sessions": nrn}
+
+
+SCHEMA_STANDORTE = _obj({
+    "einheit": _S,
+    "standorte": {"type": "array", "items": _obj({
+        "name": _S, "strasse": _S, "plz": _S, "ort": _S, "land": _S, "personen": _S, "dauer": _S, "zentrale": {"type": "boolean"},
+        "zeiten": {"type": "array", "items": _obj({"standard": _S, "wert": _S})}})}})
+
+
+def standorte_auslesen(text: str, bild: tuple | None, standards: list[str]) -> dict:
+    """Standorte aus einem Screenshot der Kalkulation (Ben, 14.12.2026): erkannter Text (lokale Texterkennung) und/oder
+    das Bild → je Standort Name, Anschrift, Personen, Auditzeit (gesamt und je Standard)."""
+    anweisung = prompt("standorte_auslesen") or ("Lies aus dem Screenshot der Auditzeitkalkulation alle Standorte ab: je Standort "
+                                                 "eine Zeile mit Firmierung, Anschrift, Personen und Auditzeit.")
+    p = (f"{anweisung}\n\nAuditierte Standards (Reihenfolge): {', '.join(standards) or '–'}\n\n"
+         + (f"ERKANNTER TEXT DES SCREENSHOTS (Zeile für Zeile, Tabellenzellen mit Leerzeichen getrennt):\n{text}\n\n" if text else "")
+         + "Gib je Standort: name (Firmierung/Bezeichnung), strasse, plz, ort, land (leer, wenn nicht genannt), personen "
+           "(Anzahl Mitarbeiter/Personen am Standort), dauer (Auditzeit vor Ort gesamt für diesen Standort), zentrale "
+           "(true für Hauptsitz/Zentrale), zeiten (Auditzeit je Standard, falls die Tabelle sie getrennt ausweist; standard "
+           "wie in der Liste oben). Zahlen wie in der Tabelle (Komma als Dezimaltrennzeichen). einheit: „Stunden“ oder "
+           "„Tage“, je nachdem, worin die Tabelle die Auditzeit angibt. Summen- und Kopfzeilen sind keine Standorte. "
+           "Nichts erfinden: was nicht zu sehen ist, bleibt leer.")
+    return frage(system(), p, "standorte_auslesen", SCHEMA_STANDORTE, [bild] if bild else None) or {}
 
 
 def abschnitt_groesse(zweck: str = "notizen_transkript") -> int:

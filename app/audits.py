@@ -1481,7 +1481,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             for key, (tbl, start, rows) in tab_write.items():
                 bericht.schreibe_tabelle(tbl, start, rows)
             for key, (tbl, werte_) in karten_write.items():
-                standorte.karte_schreiben(tbl, werte_)
+                (standorte.karte_x_schreiben if key.startswith("_kartex:") else standorte.karte_schreiben)(tbl, werte_)
             for key, (fn, rows) in plan_write.items():
                 fn(rows)
         if not locked:
@@ -1568,6 +1568,24 @@ def _plan_karten(a, wd, lw, new_pending, pend_fields):
             kind = "word_aenderung" if lwv is not None and soll == lwv else "konflikt"
             new_pending.append((field, kind, cur, soll, lwv))
             pend_fields.add(field)
+    # Zusatzangaben je Karte (Registriernummer, Sprachen, PDF/A3/A4, Geltungsbereich) – eigener Prüfpunkt
+    for i, tbl in enumerate(ks):
+        field = f"_kartex:{i + 1}"
+        cur = standorte.karte_x_lesen(tbl)
+        soll = standorte.karte_x_soll(weitere[i] if i < len(weitere) else None, cur, tbl)
+        lwv = lw.get(field)
+        if cur == soll:
+            lw[field] = soll
+            resolved.append(field)
+            continue
+        if field in pend_fields:
+            continue
+        if (lwv is None and standorte.karte_x_leer(cur)) or cur == lwv:
+            write[field] = (tbl, soll)
+        else:
+            kind = "word_aenderung" if lwv is not None and soll == lwv else "konflikt"
+            new_pending.append((field, kind, cur, soll, lwv))
+            pend_fields.add(field)
     return write, resolved
 
 
@@ -1634,8 +1652,9 @@ def list_pending(audit_id: str) -> list[dict]:
             d[k] = db.pj(d[k])
         d["label"] = fmap.get(r["field"], {}).get("label", r["field"])
         d["typ"] = fmap.get(r["field"], {}).get("typ", "text")
-        if r["field"].startswith("_karte:"):
-            d["label"] = f"Standort-Karteikarte {r['field'][7:]}"
+        if r["field"].startswith(("_karte:", "_kartex:")):
+            d["label"] = (f"Standort-Karteikarte {r['field'][7:]}" if r["field"].startswith("_karte:")
+                          else f"Standort-Karteikarte {r['field'][8:]} (Registriernummer, Sprachen, Geltungsbereich)")
             d["typ"] = "textarea"
             d["tabelle"] = True
             for k in ("doc_value", "app_value"):
@@ -1662,7 +1681,7 @@ def resolve_pending(audit_id: str, pid: int, aktion: str) -> dict:
         docv = db.pj(p["doc_value"])
         if aktion == "word":
             fmap = fields()
-            if p["field"].startswith(("_tab:", "_karte:")):
+            if p["field"].startswith(("_tab:", "_karte:", "_kartex:")):
                 raise Fehler("Eine Tabelle kann nicht automatisch in die App übernommen werden. Bitte die Einträge "
                              "(Feststellungen, Auditplanung, Teilnehmer) in der App so anpassen, wie es in Word steht, "
                              "oder „App-Wert in Word schreiben“ wählen.")

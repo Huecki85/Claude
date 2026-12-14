@@ -671,6 +671,11 @@ def post_screenshot_aufnehmen(h, body, q, aid):
     return screenshots.aufnehmen(aid, str(body.get("session") or ""))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/standorte/auslesen")
+def post_standorte_auslesen(h, body, q, aid):
+    return screenshots.standorte_lesen(aid, str(body.get("daten") or ""), bool(body.get("aufnehmen")))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/screenshots-benennen")
 def post_screenshots_benennen(h, body, q, aid):
     """Mit id: diesen Screenshot jetzt benennen (auch wenn er schon einen Namen hat). Ohne: alle unbenannten im Hintergrund."""

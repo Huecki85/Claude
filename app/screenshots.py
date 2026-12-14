@@ -235,18 +235,14 @@ def beobachter_starten(intervall: float = 2.0) -> None:
 _aufnahme = threading.Lock()
 
 
-def aufnehmen(audit_id: str, session: str = "", programm: str = "/usr/sbin/screencapture") -> dict:
-    """Bereichsauswahl wie ⌘⇧4 (macOS screencapture -i). Das Bild landet direkt im Audit („Meine Notizen“ und
-    Auditordner/Screenshots), nicht auf dem Schreibtisch. Esc bricht ab. Ben, 14.12.2026."""
-    from . import eigennotizen
+def _bild_aufnehmen(programm: str) -> bytes | None:
+    """Bereichsauswahl wie ⌘⇧4 in einen Temp-Ordner; None bei Abbruch (Esc)."""
     import tempfile
-    audits.get_audit(audit_id)
     if not Path(programm).exists():
         raise audits.Fehler("Screenshots aufnehmen geht nur auf dem Mac (Programm screencapture fehlt).")
     if not _aufnahme.acquire(blocking=False):
         raise audits.Fehler("Es läuft bereits eine Aufnahme.", 409)
     try:
-        jetzt = datetime.now()
         with tempfile.TemporaryDirectory(prefix="auditmanager-sc-") as tmp:
             ziel = Path(tmp) / "aufnahme.png"
             try:
@@ -254,18 +250,143 @@ def aufnehmen(audit_id: str, session: str = "", programm: str = "/usr/sbin/scree
             except subprocess.TimeoutExpired:
                 raise audits.Fehler("Keine Auswahl innerhalb von 5 Minuten – Aufnahme abgebrochen.")
             if not ziel.is_file() or ziel.stat().st_size == 0:
-                return {"abgebrochen": True, "hinweis": "Keine Aufnahme (abgebrochen). Falls nichts passiert ist: in den "
-                        "Systemeinstellungen → Datenschutz & Sicherheit → Bildschirmaufnahme dem Auditmanager erlauben."}
-            name = f"Screenshot {jetzt:%Y-%m-%d-%H-%M-%S}.png"
-            ss = eigennotizen.sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])
-            gewaehlt = session if session and session != eigennotizen.ALLGEMEIN else ""
-            if not gewaehlt:
-                gewaehlt = eigennotizen._session_zur_zeit(jetzt, ss)
-            r = eigennotizen.dateien_ablegen(audit_id, "screenshot", [{
-                "name": name, "daten": base64.b64encode(ziel.read_bytes()).decode(), "aufnahme": jetzt.isoformat(timespec="seconds")}],
-                session=gewaehlt, automatisch=not (session and session != eigennotizen.ALLGEMEIN))
-        with db.tx() as con:
-            db.log(con, audit_id, "Screenshot aufgenommen", name)
-        return {"abgebrochen": False, "neu": r["neu"]}
+                return None
+            return ziel.read_bytes()
     finally:
         _aufnahme.release()
+
+
+ABGEBROCHEN = ("Keine Aufnahme (abgebrochen). Falls nichts passiert ist: in den Systemeinstellungen → Datenschutz & "
+               "Sicherheit → Bildschirmaufnahme dem Auditmanager erlauben.")
+
+
+def aufnehmen(audit_id: str, session: str = "", programm: str = "/usr/sbin/screencapture") -> dict:
+    """Bereichsauswahl wie ⌘⇧4 (macOS screencapture -i). Das Bild landet direkt im Audit („Meine Notizen“ und
+    Auditordner/Screenshots), nicht auf dem Schreibtisch. Esc bricht ab. Ben, 14.12.2026."""
+    from . import eigennotizen
+    audits.get_audit(audit_id)
+    jetzt = datetime.now()
+    roh = _bild_aufnehmen(programm)
+    if roh is None:
+        return {"abgebrochen": True, "hinweis": ABGEBROCHEN}
+    name = f"Screenshot {jetzt:%Y-%m-%d-%H-%M-%S}.png"
+    ss = eigennotizen.sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])
+    gewaehlt = session if session and session != eigennotizen.ALLGEMEIN else ""
+    if not gewaehlt:
+        gewaehlt = eigennotizen._session_zur_zeit(jetzt, ss)
+    r = eigennotizen.dateien_ablegen(audit_id, "screenshot", [{
+        "name": name, "daten": base64.b64encode(roh).decode(), "aufnahme": jetzt.isoformat(timespec="seconds")}],
+        session=gewaehlt, automatisch=not (session and session != eigennotizen.ALLGEMEIN))
+    with db.tx() as con:
+        db.log(con, audit_id, "Screenshot aufgenommen", name)
+    return {"abgebrochen": False, "neu": r["neu"]}
+
+
+# ------------------------------------------------------------------ Standorte aus der Kalkulation (Stammdatenblatt)
+
+def _als_pdf(roh: bytes) -> bytes:
+    from PIL import Image
+    import io
+    with Image.open(io.BytesIO(roh)) as im:
+        im = im.convert("RGB")
+        if max(im.size) < 2000:   # kleine Screenshots vergrößern – die Texterkennung liest dann sicherer
+            f = 2000 / max(im.size)
+            im = im.resize((int(im.width * f), int(im.height * f)))
+        b = io.BytesIO()
+        im.save(b, "PDF", resolution=144)
+        return b.getvalue()
+
+
+def _zahl(v) -> float | None:
+    t = re.sub(r"[^\d,.\-]", "", str(v or ""))
+    if not t:
+        return None
+    if "," in t or re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):   # deutsches Format: 1.200 = tausendzweihundert
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _fmt(x: float) -> str:
+    return (f"{x:.2f}".rstrip("0").rstrip(".") if x % 1 else str(int(x))).replace(".", ",")
+
+
+def standorte_lesen(audit_id: str, daten: str = "", aufnehmen_: bool = False, programm: str = "/usr/sbin/screencapture") -> dict:
+    """Screenshot der Kalkulation (aufgenommen oder abgelegt/eingefügt) → Vorschlag je Standort eine Zeile.
+    Ben, 14.12.2026. Erst lokale Texterkennung; der Text (und, wenn keiner erkannt wurde, das Bild) geht an die KI
+    des Einsatzfalls „standorte_auslesen“ (Prompts-Seite, Voreinstellung lokal). Die Liste wird erst nach Bens
+    „Übernehmen“ gespeichert."""
+    from . import fortschritt, ki, ocr
+    from .standorte import ATTRS
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    if aufnehmen_:
+        fortschritt.melden("Bereich auswählen (wie ⌘⇧4) …")
+        roh = _bild_aufnehmen(programm)
+        if roh is None:
+            return {"abgebrochen": True, "hinweis": ABGEBROCHEN}
+    else:
+        try:
+            roh = base64.b64decode((daten or "").split(",")[-1], validate=False)
+        except Exception:
+            roh = b""
+        if not roh:
+            raise audits.Fehler("Kein Bild übergeben.")
+    if ki.wahl("standorte_auslesen") == "aus":
+        raise audits.Fehler("Für „Standorte aus Screenshot lesen“ ist keine KI gewählt (Seite „Prompts“).")
+    text = ""
+    fortschritt.melden("Texterkennung …")
+    try:
+        text = ocr.text(ocr.erkennen(_als_pdf(roh), positionen=True)).strip()
+    except Exception as e:
+        print(f"Standorte: Texterkennung nicht möglich: {e}", file=sys.stderr)
+    bild = None
+    if len(text) < 20:
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as t:
+            t.write(roh)
+        try:
+            bild = ki.bild_vorbereiten(t.name)
+        finally:
+            os.unlink(t.name)
+    standards = [str(sd.get(f"Standard{i}") or "").strip() for i in range(1, 5)]
+    aktiv = [(i, s_) for i, s_ in enumerate(standards, 1) if s_ and s_ != "---"]
+    fortschritt.melden("KI liest die Standorte …")
+    try:
+        r = ki.standorte_auslesen(text, bild, [s_ for _, s_ in aktiv])
+    except ki.KiFehler as e:
+        raise audits.Fehler(str(e))
+    tage = str(r.get("einheit") or "").strip().lower().startswith("tag")
+    def std(v):
+        x = _zahl(v)
+        return "" if x is None else _fmt(x * 8 if tage else x)
+    def norm(t):
+        return re.sub(r"[^a-z0-9]", "", str(t).lower())
+    out = []
+    for e in r.get("standorte") or []:
+        if not isinstance(e, dict):
+            continue
+        d = {k: "" for k in ATTRS if k != "zentrale"}
+        for k in ("name", "strasse", "plz", "ort", "land"):
+            d[k] = re.sub(r"\s+", " ", str(e.get(k) or "")).strip()
+        if not (d["name"] or d["strasse"] or d["ort"]):
+            continue
+        p = _zahl(e.get("personen"))
+        d["personen"] = "" if p is None else _fmt(p)
+        d["dauer"] = std(e.get("dauer"))
+        for z in e.get("zeiten") or []:
+            n = norm(z.get("standard") if isinstance(z, dict) else "")
+            for i, s_ in aktiv:
+                if n and (n in norm(s_) or norm(s_) in n):
+                    d[f"dauer{i}"] = std(z.get("wert"))
+                    break
+        d["zentrale"] = bool(e.get("zentrale"))
+        d["land"] = d["land"] or str(sd.get("Land") or "")
+        out.append(d)
+    if not out:
+        raise audits.Fehler("Im Screenshot wurden keine Standorte erkannt." + ("" if text else " (Kein Text erkannt.)"))
+    with db.tx() as con:
+        db.log(con, audit_id, "Standorte aus Screenshot gelesen", f"{len(out)} Standort(e)")
+    return {"abgebrochen": False, "standorte": out, "einheit": "Tage → Stunden (× 8)" if tage else "Stunden"}

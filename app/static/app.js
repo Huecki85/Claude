@@ -351,6 +351,7 @@ async function renderPrompts() {
   const gruppen = [
     ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt.", false]]],
     ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`, true])],
+    ["Stammdaten", [["standorte_auslesen", "Standorte aus einem Screenshot der Kalkulation lesen", "Stammdatenblatt → Standorte: „📷 Screenshot aus der Kalkulation“ (oder Bild ablegen/⌘V). Die App erkennt den Text lokal; der Text – und nur wenn keiner erkannt wurde, das Bild – geht an die gewählte KI. Ergebnis ist ein Vorschlag je Standort, übernommen wird erst nach „✓ Übernehmen“.", true]]],
     ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
@@ -371,7 +372,7 @@ async function renderPrompts() {
       <option value="aus" ${w === "aus" ? "selected" : ""}>Keine KI</option></select>`;
   };
   const netz = c.ki_internet || {};
-  const optNetz = k => k === "screenshot_benennen" ? "" : `<label class="klein row" style="gap:4px;margin:0" title="Nur mit Claude: Die KI darf für diesen Einsatzfall im Internet recherchieren (Websuche, Webseiten abrufen). Die lokale KI hat kein Internet – sie schreibt dann nur aus dem Material der App.">
+  const optNetz = k => ["screenshot_benennen", "standorte_auslesen"].includes(k) ? "" : `<label class="klein row" style="gap:4px;margin:0" title="Nur mit Claude: Die KI darf für diesen Einsatzfall im Internet recherchieren (Websuche, Webseiten abrufen). Die lokale KI hat kein Internet – sie schreibt dann nur aus dem Material der App.">
       <input type="checkbox" data-netz="${esc(k)}" ${netz[k] ? "checked" : ""}> 🌐 Internetrecherche</label>`;
   const k = c.ki || {};
   app().innerHTML = `
@@ -2211,50 +2212,121 @@ function standortPruefung(sd, liste) {
     ${hinweise.length ? `<ul class="klein warnliste">${hinweise.map(h => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p class="klein ok-text">Keine Auffälligkeiten.</p>`}</div>`;
 }
 
+// Angaben je Standort für die Zertifikatsbestellung (A00F261, Karteikarten „Standort-Nr.“) – Ben, 14.12.2026
+const ST_SPRACHE_VORGABE = { 1: "Deutsch", 2: "Englisch", 3: "" };
+function standortZusatzHtml(s, i, kartenNr, spalten) {
+  const v = k => esc(s[k] || "");
+  const sprache = k => `<div class="st-spr"><div class="row" style="gap:10px;flex-wrap:wrap">
+      <label>Sprache ${k}<input data-sa="sprache${k}" value="${v(`sprache${k}`)}" placeholder="${ST_SPRACHE_VORGABE[k] || "z. B. Französisch"}"></label>
+      <label>PDF<select data-sa="pdf${k}"><option value=""></option>${["Ja", "Nein"].map(o => `<option ${s[`pdf${k}`] === o ? "selected" : ""}>${o}</option>`).join("")}</select></label>
+      <label>Papier A3 (Anzahl)<input data-sa="a3_${k}" value="${v(`a3_${k}`)}" inputmode="numeric" class="zahl"></label>
+      <label>Papier A4 (Anzahl)<input data-sa="a4_${k}" value="${v(`a4_${k}`)}" inputmode="numeric" class="zahl"></label></div>
+    <label>Geltungsbereich (Sprache ${k})<textarea data-sa="scope${k}" rows="2">${v(`scope${k}`)}</textarea></label>
+    <button class="ghost klein" data-st-gb="${i}:${k}">Geltungsbereich aus den Stammdaten einsetzen</button></div>`;
+  return `<tr class="st-x" data-st-x="${i}" ${S.stOffen && S.stOffen.has(i) ? "" : "hidden"}><td></td><td colspan="${spalten}">
+    <div class="st-x-kopf"><b>Zertifikatsbestellung – Karteikarte ${kartenNr}</b> <span class="muted klein">Leere Felder lassen den Eintrag im Dokument unverändert (z. B. „Deutsch“ aus der Vorlage).</span></div>
+    <label>Zertifikat-Registriernummer<input data-sa="zertnr" value="${v("zertnr")}"></label>
+    ${[1, 2, 3].map(sprache).join("")}</td></tr>`;
+}
+
 function standorteHtml(f, sd) {
   const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
   const ST_SPALTEN = stSpalten(sd);
+  const nSp = ST_SPALTEN.length + 3;
+  let karte = 0;
   return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
     <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Hauptstandort/Zentrale – bekommt keine eigene Karteikarte in A00F261">Zentrale</th><th></th></tr></thead>
     <tbody>${liste.map((s, i) => `<tr data-st="${i}"><td class="muted">${i + 1}</td>
       ${ST_SPALTEN.map(c => `<td>${c[3] === "datum" ? datumInput(`data-sa="${c[0]}"`, s[c[0]] || "") : `<input data-sa="${c[0]}" value="${esc(s[c[0]] || "")}" ${c[3] === "zahl" ? 'inputmode="decimal" class="zahl"' : ""}>`}</td>`).join("")}
       <td class="zahl">${fmtH(stdAktiv(sd).reduce((b, [k]) => b + (zahlDe(s[`dauer${k}`]) || 0), 0))}</td>
       <td style="text-align:center"><input type="checkbox" data-sa="zentrale" ${s.zentrale ? "checked" : ""}></td>
-      <td><button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button></td></tr>`).join("")
+      <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>`}
+        <button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button></td></tr>
+      ${s.zentrale ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
       || `<tr><td colspan="16" class="muted">Noch keine Standorte erfasst.</td></tr>`}</tbody></table></div>
     ${liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null)) ? standortPruefung(sd, liste) : ""}</div>
-    <div class="row" style="margin-top:6px"><button class="sekundaer" id="st-neu">+ Standort hinzufügen</button>
-      ${liste.length ? "" : `<button class="ghost" id="st-org">Anschrift der Organisation als ersten Standort übernehmen</button>`}</div>
+    <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px"><button class="sekundaer" id="st-neu">+ Standort hinzufügen</button>
+      ${liste.length ? "" : `<button class="ghost" id="st-org">Anschrift der Organisation als ersten Standort übernehmen</button>`}
+      <button class="sekundaer" id="st-sc-auf" title="Bereich auswählen wie ⌘⇧4 – z. B. die Standorttabelle der Kalkulation. Das Bild wird nur gelesen, nicht abgelegt.">📷 Screenshot aus der Kalkulation</button>
+      <div class="dropzone st-sc-zone" id="st-sc-zone" tabindex="0" title="Screenshot der Kalkulation hierher ziehen, klicken oder mit ⌘V einfügen"><span class="dz-text">… oder Bild hierher ziehen / ⌘V</span><input type="file" accept="image/*" hidden></div></div>
+    <div id="st-vorschlag">${standortVorschlagHtml(liste)}</div>
     ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
 }
 
+const stNorm = t => String(t || "").toLowerCase().replace(/str(\.|asse|aße)/g, "str").replace(/[^a-z0-9äöüß]/g, "");
+function standortTreffer(liste, n) {
+  return liste.findIndex(s => (stNorm(n.name) && stNorm(s.name) === stNorm(n.name))
+    || (stNorm(n.strasse) && stNorm(s.strasse) === stNorm(n.strasse) && stNorm(s.plz || s.ort) === stNorm(n.plz || n.ort)));
+}
+function standortVorschlagHtml(liste) {
+  const V = S.stVorschlag && S.audit && S.stVorschlag[S.audit.id];
+  if (!V) return jobLaeuft(`st-${S.audit && S.audit.id}`) ? `<div class="hinweis">⏳ Standorte werden aus dem Screenshot gelesen …</div>` : "";
+  const sd = S.audit.stammdaten;
+  const std = stdAktiv(sd);
+  return `<div class="st-vorschlag hinweis"><b>Aus dem Screenshot gelesen: ${V.standorte.length} Standort(e)</b> <span class="muted klein">(Auditzeit in ${esc(V.einheit)}) – bitte prüfen. Ausgewählte Zeilen werden übernommen: bekannte Standorte (gleiche Firmierung oder Anschrift) werden aktualisiert, die übrigen neu angelegt.</span>
+    <table class="st-vtab"><thead><tr><th></th><th>Firmierung</th><th>Straße</th><th>PLZ</th><th>Ort</th><th>Land</th><th>Personen</th><th>Dauer (h)</th>${std.map(([k, n]) => `<th>${esc(n)} (h)</th>`).join("")}<th>Zentrale</th><th></th></tr></thead>
+    <tbody>${V.standorte.map((n, j) => { const t = standortTreffer(liste, n); return `<tr><td><input type="checkbox" data-stv="${j}" checked></td>
+      ${["name", "strasse", "plz", "ort", "land", "personen", "dauer"].map(k => `<td>${esc(n[k] || "")}</td>`).join("")}
+      ${std.map(([k]) => `<td>${esc(n[`dauer${k}`] || "")}</td>`).join("")}
+      <td>${n.zentrale ? "✓" : ""}</td><td class="muted klein">${t >= 0 ? `aktualisiert Standort ${t + 1}` : "neu"}</td></tr>`; }).join("")}</tbody></table>
+    <div class="row" style="gap:8px;margin-top:6px"><button id="st-v-ok">✓ Übernehmen</button><button class="ghost" id="st-v-weg">Verwerfen</button></div></div>`;
+}
+
+let _stPaste = null;
 function standorteBinden(t) {
   const box = $("#wrap_Standorte", t);
   if (!box) return;
+  S.stOffen = S.stOffen || new Set();
+  const aid = S.audit.id;
   const lies = () => $$("tr[data-st]", box).map(tr => {
     const o = {};
-    $$("[data-sa]", tr).forEach(el => {
+    const x = $(`tr[data-st-x="${tr.dataset.st}"]`, box);
+    [...$$("[data-sa]", tr), ...(x ? $$("[data-sa]", x) : [])].forEach(el => {
       if (el.type === "checkbox") o[el.dataset.sa] = el.checked;
       else if (el.dataset.datum) o[el.dataset.sa] = isoAusDe(el.value) ?? el.value;
       else o[el.dataset.sa] = el.value.trim();
     });
     return o;
   });
+  const neuZeichnen = () => {
+    const b = $("#wrap_Standorte", t);
+    if (!b) return;
+    const f = felder().find(x => x.key === "Standorte");
+    b.outerHTML = standorteHtml(f, S.audit.stammdaten);
+    standorteBinden(t);
+  };
   const speichern = async liste => {
     await speichereFelder({ Standorte: liste });
-    const f = felder().find(x => x.key === "Standorte");
-    box.outerHTML = standorteHtml(f, S.audit.stammdaten);
-    standorteBinden(t);
+    neuZeichnen();
   };
   $$("[data-sa]", box).forEach(el => el.addEventListener("change", () => {
     if (el.dataset.datum && isoAusDe(el.value) === null) return toast("Bitte Datum als TT.MM.JJJJ eingeben.", true);
     speichern(lies());
   }));
+  $$("[data-st-auf]", box).forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const i = +b.dataset.stAuf;
+    S.stOffen.has(i) ? S.stOffen.delete(i) : S.stOffen.add(i);
+    const x = $(`tr[data-st-x="${i}"]`, box);
+    if (x) x.hidden = !S.stOffen.has(i);
+    b.textContent = `${S.stOffen.has(i) ? "▾" : "▸"} Zertifikat`;
+  });
+  $$("[data-st-gb]", box).forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const [i, k] = b.dataset.stGb.split(":").map(Number);
+    const sd = S.audit.stammdaten;
+    const gb = (k === 1 ? sd.Vorgabe_Geltungsbereich || sd.Geltungsbereich1 : "") || "";
+    if (!gb) return toast(k === 1 ? "Im Stammdatenblatt ist kein Geltungsbereich eingetragen." : "Für weitere Sprachen bitte den übersetzten Geltungsbereich eintragen.", true);
+    const liste = lies();
+    liste[i][`scope${k}`] = gb;
+    speichern(liste);
+  });
   $$("[data-st-del]", box).forEach(b => b.onclick = e => {
     e.preventDefault();
     const liste = lies(), i = +b.dataset.stDel;
     if (!confirm(`Standort ${i + 1} „${liste[i].name || liste[i].ort || ""}“ entfernen? Seine Zeile bzw. Karteikarte in den Dokumenten wird ebenfalls entfernt bzw. geleert (vorher wird gesichert).`)) return;
     liste.splice(i, 1);
+    S.stOffen.clear();
     speichern(liste);
   });
   $("#st-neu", box).onclick = e => {
@@ -2268,6 +2340,54 @@ function standorteBinden(t) {
     const sd = S.audit.stammdaten;
     speichern([{ name: sd.Organisation || "", strasse: sd.Strasse || "", plz: sd.PLZ || "", ort: sd.Ort || "", land: sd.Land || "",
       von: sd.Von || "", bis: sd.Bis || "", personen: sd.Mitarbeiter || "", dauer: "", zentrale: true }]);
+  };
+  // Screenshot der Kalkulation → Vorschlag je Standort eine Zeile (Ben, 14.12.2026)
+  const lesen = async body => {
+    if (jobLaeuft(`st-${aid}`)) return toast("Es wird bereits ein Screenshot gelesen.");
+    S.stVorschlag = S.stVorschlag || {};
+    delete S.stVorschlag[aid];
+    const v = $("#st-vorschlag", box);
+    if (v) v.innerHTML = `<div class="hinweis">⏳ ${body.aufnehmen ? "Bereich auswählen (Esc = abbrechen) …" : "Standorte werden aus dem Screenshot gelesen …"}</div>`;
+    try {
+      const r = await apiJob("POST", `/api/audits/${aid}/standorte/auslesen`, body, "Standorte aus Screenshot lesen", `st-${aid}`);
+      if (r.abgebrochen) toast(r.hinweis, false, 9000);
+      else S.stVorschlag[aid] = r;
+    } catch (e) { toast(e.message, true, 9000); }
+    if (S.audit && S.audit.id === aid && S.tab === "stammdaten") neuZeichnen();
+  };
+  $("#st-sc-auf", box).onclick = e => { e.preventDefault(); lesen({ aufnehmen: true }); };
+  const zone = $("#st-sc-zone", box);
+  ablageEinrichten(zone, async files => {
+    const bild = files.find(f => f.type.startsWith("image/"));
+    if (!bild) return toast("Bitte ein Bild (Screenshot) ablegen.", true);
+    lesen({ daten: (await dateienAlsBase64([bild]))[0].daten });
+  });
+  if (_stPaste) document.removeEventListener("paste", _stPaste);
+  _stPaste = async e => {
+    if (S.tab !== "stammdaten" || !$("#st-sc-zone")) return;
+    const bild = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+    if (!bild) return;
+    e.preventDefault();
+    lesen({ daten: (await dateienAlsBase64([bild]))[0].daten });
+  };
+  document.addEventListener("paste", _stPaste);
+  if ($("#st-v-weg", box)) $("#st-v-weg", box).onclick = e => { e.preventDefault(); delete S.stVorschlag[aid]; neuZeichnen(); };
+  if ($("#st-v-ok", box)) $("#st-v-ok", box).onclick = e => {
+    e.preventDefault();
+    const V = S.stVorschlag[aid];
+    const gewaehlt = $$("[data-stv]", box).filter(c => c.checked).map(c => V.standorte[+c.dataset.stv]);
+    if (!gewaehlt.length) return toast("Keine Zeile ausgewählt.", true);
+    const liste = lies().filter(s => s.name || s.strasse || s.ort);
+    const hatZentrale = liste.some(s => s.zentrale);
+    let neu = 0, akt = 0;
+    for (const n of gewaehlt) {
+      const i = standortTreffer(liste, n);
+      const werte = Object.fromEntries(Object.entries(n).filter(([k, w]) => k !== "zentrale" && String(w || "").trim()));
+      if (i >= 0) { Object.assign(liste[i], werte); akt++; }
+      else { liste.push({ ...werte, zentrale: !hatZentrale && !!n.zentrale }); neu++; }
+    }
+    delete S.stVorschlag[aid];
+    speichern(liste).then(() => toast(`Standorte übernommen: ${neu} neu, ${akt} aktualisiert. Die Dokumente (u. a. Zertifikatsbestellung) werden beim nächsten Abgleich angepasst.`, false, 8000));
   };
 }
 

@@ -17,7 +17,12 @@ from docx.oxml.ns import qn
 from . import wordsync
 
 W = wordsync.W
-ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4", "zentrale")
+# Zertifikatsbestellung (A00F261) je Karteikarte: Registriernummer und bis zu drei Sprachen mit PDF/A3/A4 und Geltungsbereich
+KARTE_X = ("zertnr", "sprache1", "pdf1", "a3_1", "a4_1", "scope1", "sprache2", "pdf2", "a3_2", "a4_2", "scope2",
+           "sprache3", "pdf3", "a3_3", "a4_3", "scope3")
+KARTE_X_VORGABE = {"sprache1": "Deutsch", "sprache2": "Englisch"}
+ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4",
+         "zentrale") + KARTE_X
 SUFFIX = re.compile(r"^(.*)_(\d+)$")
 
 
@@ -308,6 +313,48 @@ def karte_schreiben(tbl, werte: list[str]) -> None:
             _set_cell(tc, v)
 
 
+def _x_zellen(tbl) -> list:
+    """Zellen der Zusatzangaben einer Karte in der Reihenfolge von KARTE_X (None, wenn die Karte anders aufgebaut ist)."""
+    trs = tbl.findall(W("w:tr"))
+    def tc(r, i):
+        if r >= len(trs):
+            return None
+        tcs = trs[r].findall(W("w:tc"))
+        return tcs[i] if i < len(tcs) else None
+    out = [tc(0, 3)]
+    for k in range(3):
+        r = 5 + 2 * k
+        out += [tc(r, 1), tc(r, 2), tc(r, 3), tc(r, 4), tc(r + 1, 0)]
+    return out
+
+
+def karte_x_lesen(tbl) -> list[str]:
+    return [_txt(z) if z is not None else "" for z in _x_zellen(tbl)]
+
+
+def karte_x_soll(s: dict | None, cur: list[str], tbl=None) -> list[str]:
+    """Sollwerte der Zusatzangaben. Leere Angaben in der App lassen den Wert in Word stehen (z. B. „Deutsch“ aus der
+    Vorlage oder eine in Word eingetragene Registriernummer); ohne Standort gilt die leere Karte der Vorlage.
+    Zellen, die es in der Karte nicht gibt (anders aufgebaute Vorlage), bleiben leer."""
+    da = [z is not None for z in _x_zellen(tbl)] if tbl is not None else [True] * len(KARTE_X)
+    if not s:
+        soll = [KARTE_X_VORGABE.get(a, "") for a in KARTE_X]
+    else:
+        soll = [str(s.get(a) or "").strip() or (cur[j] if j < len(cur) else "") for j, a in enumerate(KARTE_X)]
+    return [v if d else "" for v, d in zip(soll, da)]
+
+
+def karte_x_leer(cur: list[str]) -> bool:
+    return all(c in ("", KARTE_X_VORGABE.get(a, "")) for a, c in zip(KARTE_X, cur))
+
+
+def karte_x_schreiben(tbl, werte: list[str]) -> None:
+    from .bericht import _set_cell
+    for z, v in zip(_x_zellen(tbl), werte):
+        if z is not None:
+            _set_cell(z, v)
+
+
 def karten_ergaenzen(wd, anzahl: int) -> int:
     """Hängt Karteikarten an, bis mindestens 'anzahl' vorhanden sind. Rückgabe: Zahl neuer Karten."""
     ks = karten(wd)
@@ -318,6 +365,7 @@ def karten_ergaenzen(wd, anzahl: int) -> int:
         last = ks[-1]
         kopie = copy.deepcopy(last)
         karte_schreiben(kopie, ["", "", "", ""])
+        karte_x_schreiben(kopie, karte_x_soll(None, [], kopie))
         nr = _zelle(kopie, 0)
         if nr is not None:
             from .bericht import _set_cell

@@ -2495,5 +2495,67 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             eigennotizen.screenshot_benennen(aid, iid)
         self.assertEqual(eigennotizen._eintrag(aid, iid, "eigendatei")["sessionen"], [ss[3]["id"], ss[1]["id"]])
 
+    def test_63_standorte_aus_screenshot_und_zertifikatsangaben_je_karte(self):
+        import base64, io
+        from unittest import mock
+        from PIL import Image
+        from app import ki, ocr, screenshots
+        aid = new_confirmed(("Standorte.docx",))
+        audits.create_audit_folder(aid)
+        p = docpath(aid, "Standorte.docx")
+        audits.update_stammdaten(aid, {"Standard2": "ISO 14001"})
+        std = ["ISO 9001", "ISO 14001"]
+        # Screenshot der Kalkulation → Vorschlag (Texterkennung + KI, Tage → Stunden, Zeiten je Standard)
+        b = io.BytesIO(); Image.new("RGB", (400, 120), "white").save(b, "PNG")
+        ki_antwort = {"einheit": "Tage", "standorte": [
+            {"name": "Zentrale GmbH", "strasse": "Hauptstr. 1", "plz": "12345", "ort": "Musterstadt", "land": "", "personen": "80",
+             "dauer": "3", "zentrale": True, "zeiten": [{"standard": "STD1", "wert": "2"}, {"standard": "STD2", "wert": "1"}]},
+            {"name": "Werk Nord", "strasse": "Nordweg 2", "plz": "20000", "ort": "Hamburg", "land": "Deutschland", "personen": "1.200",
+             "dauer": "0,5", "zentrale": False, "zeiten": []},
+            {"name": "", "strasse": "", "plz": "", "ort": "", "land": "", "personen": "", "dauer": "", "zentrale": False, "zeiten": []}]}
+        gesehen = {}
+        def frage(sys_, prompt_, zweck, schema, bilder=None):
+            gesehen.update(zweck=zweck, prompt=prompt_, bilder=bilder)
+            return ki_antwort
+        ki_antwort["standorte"][0]["zeiten"] = [{"standard": std[0] or "", "wert": "2"}, {"standard": std[1] or "", "wert": "1"}]
+        with mock.patch.object(ocr, "erkennen", return_value=[{"woerter": [], "text": "Standort Personen Tage\nZentrale GmbH Hauptstr. 1 12345 Musterstadt 80 3"}]), \
+                mock.patch.object(ki, "frage", side_effect=frage), mock.patch.object(ki, "wahl", return_value="lokal"):
+            r = screenshots.standorte_lesen(aid, base64.b64encode(b.getvalue()).decode())
+        self.assertEqual(gesehen["zweck"], "standorte_auslesen")
+        self.assertIn("Zentrale GmbH Hauptstr. 1", gesehen["prompt"])
+        self.assertIsNone(gesehen["bilder"])   # Text erkannt -> kein Bild an die KI
+        self.assertEqual(len(r["standorte"]), 2)
+        z, n = r["standorte"]
+        self.assertEqual((z["dauer"], z["dauer1"], z["dauer2"], z["personen"], z["zentrale"]), ("24", "16", "8", "80", True))
+        self.assertEqual((n["dauer"], n["personen"], n["zentrale"]), ("4", "1200", False))
+        # gespeichert wird erst nach „Übernehmen“ (Browser) – hier direkt, mit Angaben für die Zertifikatsbestellung
+        self.assertFalse(audits.get_audit(aid)["stammdaten"].get("Standorte"))
+        n.update(zertnr="44 100 2701", scope1="Entwicklung von Software", pdf1="Ja", a4_1="2", sprache3="Französisch")
+        audits.update_stammdaten(aid, {"Standorte": [z, n]})
+        audits.sync_all(aid)
+        wd = wordsync.WordDoc(p)
+        k1 = standorte.karten(wd)[0]
+        self.assertEqual(standorte.karte_lesen(k1), ["Werk Nord", "Nordweg 2", "20000 Hamburg", "Deutschland"])
+        x = dict(zip(standorte.KARTE_X, standorte.karte_x_lesen(k1)))
+        self.assertEqual((x["zertnr"], x["sprache1"], x["pdf1"], x["a4_1"], x["scope1"], x["sprache2"], x["sprache3"]),
+                         ("44 100 2701", "Deutsch", "Ja", "2", "Entwicklung von Software", "Englisch", "Französisch"))
+        self.assertEqual(audits.list_pending(aid), [])
+        # in Word nachgetragen (Feld in der App leer) -> bleibt stehen, kein Prüfpunkt
+        from app.bericht import _set_cell
+        KARTE = standorte.KARTE_X.index("a3_1")
+        _set_cell(standorte._x_zellen(k1)[KARTE], "1")
+        wd.save()
+        audits.sync_all(aid)
+        self.assertEqual(standorte.karte_x_lesen(standorte.karten(wordsync.WordDoc(p))[0])[KARTE], "1")
+        self.assertEqual(audits.list_pending(aid), [])
+        # Ohne erkannten Text geht das Bild an die KI; ohne KI-Wahl klare Meldung
+        with mock.patch.object(ocr, "erkennen", side_effect=ocr.OcrFehler("nichts")), \
+                mock.patch.object(ki, "frage", side_effect=frage), mock.patch.object(ki, "wahl", return_value="lokal"):
+            screenshots.standorte_lesen(aid, base64.b64encode(b.getvalue()).decode())
+        self.assertTrue(gesehen["bilder"])
+        with mock.patch.object(ki, "wahl", return_value="aus"), self.assertRaises(audits.Fehler):
+            screenshots.standorte_lesen(aid, base64.b64encode(b.getvalue()).decode())
+
+
 if __name__ == "__main__":
     unittest.main()
