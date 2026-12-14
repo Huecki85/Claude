@@ -64,8 +64,8 @@ def _osascript(skript: str, timeout: int = 180) -> str:
     return r.stdout.strip()
 
 
-def _mit_word(src: Path, ziel_tmp: Path) -> None:
-    """src mit Microsoft Word als PDF nach ziel_tmp (im Word-Container) speichern."""
+def _mit_word(src: Path, ziel_tmp: Path, fmt: str = "format PDF") -> None:
+    """src mit Microsoft Word als PDF (bzw. fmt) nach ziel_tmp (im Word-Container) speichern."""
     such = f'''
 tell application "Microsoft Word"
   set gesucht to {_as(str(src))}
@@ -100,7 +100,7 @@ tell application "Microsoft Word"
   repeat with d in documents
     set fn to full name of d
     if fn is gesucht or fn is hfs then
-      save as d file name ziel file format format PDF
+      save as d file name ziel file format {fmt}
       {"" if war_offen else "close d saving no"}
       return "ok"
     end if
@@ -119,16 +119,16 @@ def _soffice() -> str | None:
     return None
 
 
-def _mit_libreoffice(src: Path, ziel_tmp: Path) -> None:
+def _mit_libreoffice(src: Path, ziel_tmp: Path, ext: str = "pdf") -> None:
     so = _soffice()
     if not so:
         raise Fehler("Keine Umwandlung möglich: weder Microsoft Word noch LibreOffice gefunden.")
     with tempfile.TemporaryDirectory() as td:
-        r = subprocess.run([so, "--headless", f"-env:UserInstallation=file://{td}/profil", "--convert-to", "pdf",
+        r = subprocess.run([so, "--headless", f"-env:UserInstallation=file://{td}/profil", "--convert-to", ext,
                             "--outdir", td, str(src)], capture_output=True, text=True, timeout=180)
-        erg = Path(td) / (src.stem + ".pdf")
+        erg = Path(td) / (src.stem + "." + ext)
         if not erg.is_file():
-            raise Fehler(f"LibreOffice konnte keine PDF erzeugen. {r.stderr.strip()[-300:]}")
+            raise Fehler(f"LibreOffice konnte die Datei nicht umwandeln. {r.stderr.strip()[-300:]}")
         shutil.move(str(erg), str(ziel_tmp))
 
 
@@ -155,24 +155,11 @@ def erzeugen(audit_id: str, doc_id: int, modus: str = "") -> dict:
     hinweis = ""
     if wordsync.lock_file(src):
         hinweis = "Das Dokument ist in Word geöffnet."
-    wtmp = _word_tmp()
-    tmp = (wtmp or Path(tempfile.gettempdir())) / f"{uuid.uuid4().hex}.pdf"
-    weg = ""
+    tmp = Path(tempfile.gettempdir()) / "nicht-vorhanden.pdf"
     try:
-        if wtmp:
-            try:
-                _mit_word(src, tmp)
-                weg = "Microsoft Word"
-            except (Fehler, subprocess.TimeoutExpired, OSError) as e:
-                if not _soffice():
-                    raise Fehler(f"PDF konnte nicht mit Word erzeugt werden: {e}")
-                _mit_libreoffice(src, tmp)
-                weg = "LibreOffice"
-        else:
-            _mit_libreoffice(src, tmp)
-            weg = "LibreOffice"
-            if hinweis:
-                hinweis += " Ungespeicherte Änderungen in Word sind in der PDF nicht enthalten."
+        tmp, weg = _konvertieren(src, f"{uuid.uuid4().hex}.pdf", "format PDF", "pdf")
+        if weg == "LibreOffice" and hinweis:
+            hinweis += " Ungespeicherte Änderungen in Word sind in der PDF nicht enthalten."
         if not tmp.is_file() or tmp.stat().st_size == 0:
             raise Fehler("Die PDF wurde nicht erzeugt.")
         sicherung = ""
@@ -191,3 +178,45 @@ def erzeugen(audit_id: str, doc_id: int, modus: str = "") -> dict:
     except Exception:
         pass
     return {"ok": True, "datei": rel_pdf, "name": ziel.name, "mit": weg, "sicherung": sicherung, "hinweis": hinweis}
+
+
+def _konvertieren(src: Path, tmp_name: str, word_fmt: str, ext: str) -> tuple[Path, str]:
+    wtmp = _word_tmp()
+    tmp = (wtmp or Path(tempfile.gettempdir())) / tmp_name
+    if wtmp:
+        try:
+            _mit_word(src, tmp, word_fmt)
+            return tmp, "Microsoft Word"
+        except (Fehler, subprocess.TimeoutExpired, OSError) as e:
+            if not _soffice():
+                raise Fehler(f"Umwandlung mit Word fehlgeschlagen: {e}")
+    _mit_libreoffice(src, tmp, ext)
+    return tmp, "LibreOffice"
+
+
+def in_docx_umwandeln(audit_id: str, doc_id: int) -> dict:
+    """Altes Word-Format (.doc) mit der Endung .docx in ein echtes .docx umwandeln (Original vorher gesichert)."""
+    folder, src, rel = _pfad(audit_id, doc_id)
+    if not wordsync.ist_altes_word(src):
+        return {"ok": True, "unveraendert": True}
+    if wordsync.lock_file(src):
+        raise Fehler("Das Dokument ist in Word geöffnet. Bitte schließen und erneut versuchen.", 409)
+    tmp, weg = _konvertieren(src, f"{uuid.uuid4().hex}.docx", "format document", "docx")
+    try:
+        if not tmp.is_file() or wordsync.ist_altes_word(tmp):
+            raise Fehler("Die Umwandlung hat kein .docx erzeugt.")
+        from docx import Document
+        Document(str(tmp))  # lesbar?
+        b = wordsync.backup_file(src, folder / audits.MANAGED_DIR / "sicherungen", rel)
+        shutil.move(str(tmp), str(src))
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    with db.tx() as con:
+        db.log(con, audit_id, "Dokument in .docx umgewandelt", f"{rel} ({weg}); Original gesichert: {b.relative_to(folder).as_posix()}")
+    sync = ""
+    try:
+        sync = audits.sync_document(audit_id, doc_id, force=True).get("status", "")
+    except Exception as e:
+        sync = f"Fehler: {e}"
+    return {"ok": True, "mit": weg, "sicherung": b.relative_to(folder).as_posix(), "sync": sync}

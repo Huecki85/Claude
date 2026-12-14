@@ -227,6 +227,13 @@ def post_pdf(h, body, q, aid, did):
         return pdfexport.erzeugen(aid, int(did), str(body.get("modus") or ""))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/in-docx")
+def post_in_docx(h, body, q, aid, did):
+    """Datei im alten Word-Format mit Endung .docx in ein echtes .docx umwandeln (Original wird gesichert)."""
+    with audits.audit_lock(aid):
+        return pdfexport.in_docx_umwandeln(aid, int(did))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/ordner-oeffnen")
 def post_open_folder(h, body, q, aid):
     a = audits.get_audit(aid)
@@ -444,6 +451,11 @@ def post_bnetza_alt_entfernen(h, body, q, aid, iid):
     return bnetza.entfernen(aid, int(iid))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/zuruecksetzen")
+def post_bnetza_zuruecksetzen(h, body, q, aid, did):
+    return bnetza.zuruecksetzen(aid, int(did))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/verschieben")
 def post_bnetza_alt_verschieben(h, body, q, aid, iid):
     return bnetza.verschieben(aid, int(iid), int(body.get("dok") or 0))
@@ -636,6 +648,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, res)
                 except audits.Fehler as e:
                     return self._send(e.status, {"fehler": str(e), "details": e.details})
+                except audits.wordsync.AltesFormat as e:
+                    return self._send(409, {"fehler": str(e), "details": {"umwandeln": True}})
                 except Exception as e:
                     traceback.print_exc()
                     return self._send(500, {"fehler": f"Interner Fehler: {e}"})

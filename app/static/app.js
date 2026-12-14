@@ -927,7 +927,10 @@ async function tabBnetza(t) {
       const wahl = alte.find(x => x._id === S.bnWahl[d.id]) || alte[alte.length - 1];
       return `<div class="card bn-dok" data-dok="${d.id}">
         <div class="row"><h3 style="margin:0">${esc(d.titel)}</h3><span class="muted klein">${esc(d.datei)}</span><span class="spacer"></span>
+          ${d.zuruecksetzbar ? `<button class="ghost klein" data-zurueck title="Stellt das neue Dokument so her, wie es vor der ersten Übertragung war (der aktuelle Stand wird vorher gesichert)">Auf Stand vor der Übertragung zurücksetzen</button>` : ""}
           <button class="ghost klein" data-oeffnen>In Word öffnen</button></div>
+        ${d.altes_format ? `<div class="hinweis warn">Das neue Dokument ist im alten Word-Format (.doc) gespeichert, obwohl es auf .docx endet – so kann nichts übertragen werden.
+          <button class="klein" data-umwandeln>In .docx umwandeln</button></div>` : ""}
         ${d.bearbeitbar ? "" : `<div class="hinweis warn">Das neue Dokument ist kein .docx – bitte in Word öffnen, als .docx speichern und unter „⚙ Dokumente verwalten“ neu einlesen.</div>`}
         <div class="dropzone mn-zone" tabindex="0"><input type="file" accept=".docx,.doc,.docm,.rtf,.odt,.pdf" multiple hidden>
           <span class="dz-text">Altes Dokument hierher ziehen oder klicken (Word oder PDF)</span></div>
@@ -962,6 +965,12 @@ async function tabBnetza(t) {
       neu();
     });
     $("[data-oeffnen]", card).onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
+    if ($("[data-zurueck]", card)) $("[data-zurueck]", card).onclick = async () => {
+      if (!confirm(`„${d.datei}“ auf den Stand vor der ersten Übertragung zurücksetzen?\n\nAlles, was seitdem übertragen oder in Word geändert wurde, ist dann nur noch in der Sicherung. Der aktuelle Stand wird vorher gesichert.`)) return;
+      const r = await tryApi("POST", `/api/audits/${a.id}/bnetza/${did}/zuruecksetzen`);
+      if (r) { toast(`Zurückgesetzt. Bisheriger Stand gesichert: ${r.sicherung}`, false, 7000); neu(); ladeDokReiter(); }
+    };
+    if ($("[data-umwandeln]", card)) $("[data-umwandeln]", card).onclick = () => inDocxUmwandeln(a.id, did, $("[data-umwandeln]", card), neu);
     $$("input[type=radio]", card).forEach(r => r.onchange = () => { S.bnWahl[did] = +r.value; neu(); });
     $$("[data-weg]", card).forEach(b => b.onclick = async () => {
       if (!confirm("Altes Dokument aus der Ablage nehmen? (Die Datei wird in den Ordner „entfernt“ verschoben.)")) return;
@@ -1267,6 +1276,20 @@ function konsolidierungZeigen(r, D, fertig) {
   dlg.showModal();
 }
 
+/* ---------------------------------------------------------------- altes Word-Format (.doc mit Endung .docx) umwandeln */
+async function inDocxUmwandeln(aid, did, knopf, fertig) {
+  if (!confirm("Datei in ein echtes .docx umwandeln?\n\nDas Original wird vorher unter .auditmanager/sicherungen gesichert. Bitte das Dokument in Word schließen.")) return;
+  const text = knopf ? knopf.textContent : "";
+  if (knopf) { knopf.disabled = true; knopf.textContent = "Wird umgewandelt …"; }
+  try {
+    const r = await api("POST", `/api/audits/${aid}/dokumente/${did}/in-docx`);
+    toast(r.unveraendert ? "Die Datei ist bereits ein .docx." : `Umgewandelt (mit ${r.mit}). Original gesichert: ${r.sicherung}`, false, 7000);
+    if (fertig) fertig();
+    ladeDokReiter();
+  } catch (e) { toast(e.message, true, 8000); }
+  finally { if (knopf) { knopf.disabled = false; knopf.textContent = text; } }
+}
+
 /* ---------------------------------------------------------------- PDF aus Word erzeugen */
 async function pdfErzeugen(aid, did, knopf, modus = "") {
   const text = knopf ? knopf.textContent : "";
@@ -1379,7 +1402,11 @@ async function tabDokument(t, did) {
   t.innerHTML = `<div class="muted">Dokument wird gelesen …</div>`;
   let v;
   try { v = await api("GET", `/api/audits/${a.id}/dokumente/${did}/felder`); }
-  catch (e) { t.innerHTML = `<div class="card">${esc(e.message)}</div>`; return; }
+  catch (e) {
+    t.innerHTML = `<div class="card">${esc(e.message)}${e.details && e.details.umwandeln ? `<div class="row" style="margin-top:10px"><span class="spacer"></span><button id="dok-umwandeln">In .docx umwandeln</button></div>` : ""}</div>`;
+    if ($("#dok-umwandeln")) $("#dok-umwandeln").onclick = () => inDocxUmwandeln(a.id, did, $("#dok-umwandeln"), () => tabDokument(t, did));
+    return;
+  }
   const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1",
     ansicht: localStorage.getItem("dokAnsicht") || "dokument" };
   t.innerHTML = `<div id="dok-kopf"></div><div class="dok-split"><div id="dok-felder"></div>

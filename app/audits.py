@@ -1120,6 +1120,10 @@ def scan_audit_folder(audit_id: str) -> list[dict]:
 
 def list_documents(audit_id: str) -> list[dict]:
     rows = db.conn().execute("SELECT * FROM documents WHERE audit_id=? ORDER BY origin, rel_path", (audit_id,)).fetchall()
+    try:
+        folder = audit_folder(get_audit(audit_id))
+    except Exception:
+        folder = None
     out = []
     for r in rows:
         d = dict(r)
@@ -1128,6 +1132,7 @@ def list_documents(audit_id: str) -> list[dict]:
                                        (r["id"],)).fetchone()[0]
         sfx = Path(r["rel_path"]).suffix.lower()
         d["bearbeitbar"] = sfx in wordsync.EDITABLE_SUFFIXES
+        d["altes_format"] = bool(folder and sfx in wordsync.EDITABLE_SUFFIXES and wordsync.ist_altes_word(folder / r["rel_path"]))
         out.append(d)
     return out
 

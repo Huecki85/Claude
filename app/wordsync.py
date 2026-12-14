@@ -529,12 +529,35 @@ def _new_sdt(key: str, label: str, text: str, rpr=None):
 
 # ============================================================ Dokumentmodell
 
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def ist_altes_word(path: Path) -> bool:
+    """Datei im alten Word-Format (.doc, OLE), auch wenn sie .docx heißt."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(8) == OLE_MAGIC
+    except OSError:
+        return False
+
+
+class AltesFormat(Exception):
+    """Datei heißt .docx, ist aber im alten Word-Format (.doc)."""
+
+
+def _oeffnen(path: Path):
+    if ist_altes_word(path):
+        raise AltesFormat(f"„{Path(path).name}“ ist im alten Word-Format (.doc) gespeichert, obwohl die Datei auf .docx endet. "
+                          f"Bitte mit „In .docx umwandeln“ umwandeln (das Original wird vorher gesichert).")
+    return Document(str(path))
+
+
 class WordDoc:
     """Geöffnetes Word-Dokument mit allen erkannten Ankern."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
-        self.doc = Document(str(self.path))
+        self.doc = _oeffnen(self.path)
         self._scan()
 
     def _scan(self):

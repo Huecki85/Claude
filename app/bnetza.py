@@ -23,6 +23,7 @@ import difflib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -150,7 +151,10 @@ def dokumente(audit_id: str) -> list[dict]:
         if not t:
             continue
         out.append({"id": d["id"], "datei": rel, "name": Path(rel).stem, "typ": t["key"], "titel": t["titel"],
-                    "bearbeitbar": d.get("bearbeitbar", False), "verwaltet": bool(d.get("managed"))})
+                    "bearbeitbar": d.get("bearbeitbar", False), "verwaltet": bool(d.get("managed")),
+                    "altes_format": bool(d.get("altes_format"))})
+    for x in out:
+        x["zuruecksetzbar"] = bool(_erste_sicherung(audit_id, x["datei"]))
     reihen = {t["key"]: i for i, t in enumerate(dokument_typen())}
     out.sort(key=lambda x: (reihen.get(x["typ"], 99), x["datei"]))
     return out
@@ -263,7 +267,7 @@ def _lesefassung(audit_id: str, d: dict) -> dict:
     for k in ("fehler", "lesen", "umgewandelt", "pdf_info"):
         d.pop(k, None)
     try:
-        if ext in (".docx", ".docm", ".dotx"):
+        if ext in (".docx", ".docm", ".dotx") and not wordsync.ist_altes_word(orig):
             d["lesen"] = d["datei"]
         else:
             conv_dir = orig.parent / "umgewandelt"
@@ -1525,6 +1529,9 @@ def _pfade(audit_id: str, doc_id: int, iid: int, trotzdem: bool = False):
         _speichern(audit_id, iid, alt)
         if alt.get("fehler"):
             raise Fehler(alt["fehler"])
+    if doc.get("altes_format"):
+        raise Fehler("Das neue Dokument ist im alten Word-Format (.doc), obwohl es auf .docx endet. Bitte zuerst "
+                     "„In .docx umwandeln“ klicken (das Original wird vorher gesichert).", 409, {"umwandeln": True})
     if not doc["bearbeitbar"]:
         raise Fehler("Das neue Dokument ist kein .docx. Bitte in Word öffnen und als .docx speichern.")
     if "typ_vermutet" not in alt:
@@ -1547,7 +1554,7 @@ def _ki_cache_merken(alt: dict, bericht: dict) -> None:
 def pruefen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False, trotzdem: bool = False) -> dict:
     """Vorschau: Übertragung im Speicher durchspielen, nichts schreiben (KI-Antwort wird für „Übertragen“ gemerkt)."""
     a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid, trotzdem)
-    bericht = _uebertragen(Document(str(neu_p)), Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")),
+    bericht = _uebertragen(wordsync._oeffnen(neu_p), Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")),
                            doc["typ"], alt.get("ki_cache"))
     _ki_cache_merken(alt, bericht)
     bericht.update(modus="pruefen", geprueft=db.now(), bewertungen=bewertungen)
@@ -1802,3 +1809,50 @@ def _ki_zuordnen(nt, rest_tbls, rest_zeilen, ctx, vorher: dict, zweck: str) -> N
                                f"bitte besonders prüfen.")
     else:
         ctx["hinweise"].append(f"Die {wer} hat für die restlichen Inhalte keine passende Stelle gefunden.")
+
+
+# ------------------------------------------------------------------ zurücksetzen
+
+def _erste_sicherung(audit_id: str, datei: str) -> str:
+    """Sicherung vor der ersten Übertragung in dieses Dokument (aus dem Änderungsprotokoll)."""
+    rows = db.conn().execute("SELECT detail FROM changelog WHERE audit_id=? AND action=? ORDER BY ts, rowid",
+                             (audit_id, "BNetzA: Vorjahresdokument übertragen")).fetchall()
+    for r in rows:
+        m = re.search(r"→ (.+) \(Sicherung: (.+)\)$", r["detail"] or "")
+        if m and m.group(1) == datei:
+            return m.group(2)
+    return ""
+
+
+def zuruecksetzen(audit_id: str, doc_id: int) -> dict:
+    """Neues Dokument auf den Stand vor der ersten Übertragung zurücksetzen (aktueller Stand wird vorher gesichert)."""
+    with audits.audit_lock(audit_id):
+        a = audits.get_audit(audit_id)
+        folder = audits.audit_folder(a)
+        doc = next((d for d in dokumente(audit_id) if d["id"] == doc_id), None)
+        if not doc or not folder:
+            raise Fehler("BNetzA-Dokument nicht gefunden.", 404)
+        rel = _erste_sicherung(audit_id, doc["datei"])
+        quelle = folder / rel if rel else None
+        if not quelle or not audits.inside(folder, quelle) or not quelle.is_file():
+            raise Fehler("Keine Sicherung vor der ersten Übertragung gefunden.", 404)
+        ziel = folder / doc["datei"]
+        if wordsync.lock_file(ziel):
+            raise Fehler("Das Dokument ist in Word geöffnet. Bitte schließen und erneut versuchen.", 409)
+        b = wordsync.backup_file(ziel, folder / audits.MANAGED_DIR / "sicherungen", doc["datei"])
+        shutil.copy2(str(quelle), str(ziel))
+        os.utime(str(ziel), None)
+        with db.tx() as con:
+            db.log(con, audit_id, "BNetzA: auf Stand vor der Übertragung zurückgesetzt",
+                   f"{doc['datei']} ← {rel} (bisheriger Stand gesichert: {b.relative_to(folder).as_posix()})")
+        for x in _items(audit_id):
+            if x.get("dok") == doc_id and x.get("bericht"):
+                x.pop("bericht", None)
+                _speichern(audit_id, x["_id"], x)
+        sync = ""
+        if doc["verwaltet"]:
+            try:
+                sync = audits.sync_document(audit_id, doc_id, force=True).get("status", "")
+            except Exception as e:
+                sync = f"Fehler: {e}"
+        return {"ok": True, "aus": rel, "sicherung": b.relative_to(folder).as_posix(), "sync": sync}

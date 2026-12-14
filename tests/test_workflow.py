@@ -1244,6 +1244,13 @@ Audit spätestens am: 19.08.2027
         self.assertEqual(t[2].cell(2, 1).text, "Ben")
         self.assertEqual(t[2].cell(1, 1).text, __import__("datetime").date.today().strftime("%d.%m.%Y"))
         self.assertEqual(bnetza.bericht(aid, iid)["modus"], "uebernommen")
+        # zweite Übertragung, dann auf Stand vor der ersten Übertragung zurücksetzen
+        bnetza.uebernehmen(aid, d["id"], iid)
+        self.assertTrue(next(x for x in bnetza.dokumente(aid) if x["id"] == d["id"])["zuruecksetzbar"])
+        z = bnetza.zuruecksetzen(aid, d["id"])
+        self.assertEqual(z["aus"], b["sicherung"])
+        self.assertEqual(wordsync.file_hash(neu), vorher)
+        self.assertTrue((folder / z["sicherung"]).exists())
         # Ablage entfernen: Datei wird verschoben, nicht gelöscht
         bnetza.entfernen(aid, iid)
         self.assertEqual(bnetza.uebersicht(aid)["dokumente"][0]["alte"], [])
@@ -1345,6 +1352,32 @@ Audit spätestens am: 19.08.2027
         d = {"name": "Anlage 3 - A50-01F208 - Betriebsstätten 1b.pdf", "typ_vermutet": "betriebsstaetten"}
         self.assertIn("Betriebsstätten 1b", bnetza._falsch_abgelegt("x", d, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}))
         self.assertEqual(bnetza._falsch_abgelegt("x", {"name": "Vorjahr.pdf", "typ_vermutet": ""}, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}), "")
+
+    def test_44_altes_word_format_mit_docx_endung(self):
+        import subprocess
+        from unittest import mock
+        from app import pdfexport
+        if not pdfexport._soffice():
+            self.skipTest("LibreOffice fehlt")
+        aid = new_confirmed()
+        audits.create_audit_folder(aid)
+        folder = Path(audits.get_audit(aid)["folder"])
+        tmp = Path(tempfile.mkdtemp())
+        fixtures.assets_1b(tmp / "x.docx")
+        subprocess.run(["soffice", "--headless", "--convert-to", "doc", "--outdir", str(tmp), str(tmp / "x.docx")],
+                       capture_output=True, timeout=120)
+        ziel = folder / "A50-01F209 - Assets 1b.docx"
+        ziel.write_bytes((tmp / "x.doc").read_bytes())  # .doc-Inhalt mit Endung .docx
+        audits.scan_audit_folder(aid)
+        d = next(x for x in audits.list_documents(aid) if x["rel_path"] == ziel.name)
+        self.assertTrue(d["altes_format"])
+        with self.assertRaises(wordsync.AltesFormat):
+            wordsync.WordDoc(ziel)
+        with mock.patch.object(pdfexport, "_word_tmp", lambda: None):
+            r = pdfexport.in_docx_umwandeln(aid, d["id"])
+        self.assertFalse(wordsync.ist_altes_word(ziel))
+        self.assertTrue(wordsync.ist_altes_word(folder / r["sicherung"]))
+        wordsync.WordDoc(ziel)
 
     def test_43_pdf_erzeugen(self):
         import shutil as _sh
