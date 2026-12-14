@@ -19,6 +19,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -107,9 +108,64 @@ def _swift_programm() -> Path | None:
     fortschritt.detail("Texterkennung wird eingerichtet (einmalig) …")
     r = subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", str(quelle), "-o", str(prog)], capture_output=True, text=True, timeout=600)
     if r.returncode != 0 or not prog.is_file():
-        print(f"Texterkennung (Swift) nicht übersetzbar: {r.stderr[-800:]}")
+        print(f"Texterkennung (Swift) nicht übersetzbar: {r.stderr[-800:]}", file=sys.stderr)
         return None
     return prog
+
+
+def _mit_vision(roh: bytes) -> list[dict] | None:
+    """macOS-Texterkennung direkt aus Python (pyobjc), ohne Command Line Tools."""
+    import sys
+    if sys.platform != "darwin":
+        return None
+    try:
+        import Quartz
+        import Vision
+        from Foundation import NSData
+    except ImportError:
+        return None
+    doc = Quartz.PDFDocument.alloc().initWithData_(NSData.dataWithBytes_length_(roh, len(roh)))
+    if doc is None:
+        return None
+    seiten = []
+    for i in range(doc.pageCount()):
+        fortschritt.detail(f"Texterkennung Seite {i + 1} …")
+        page = doc.pageAtIndex_(i)
+        box = page.boundsForBox_(Quartz.kPDFDisplayBoxMediaBox)
+        b, h, f = float(box.size.width), float(box.size.height), 3.0
+        ctx = Quartz.CGBitmapContextCreate(None, int(b * f), int(h * f), 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(),
+                                           Quartz.kCGImageAlphaPremultipliedLast)
+        Quartz.CGContextSetRGBFillColor(ctx, 1, 1, 1, 1)
+        Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, b * f, h * f))
+        Quartz.CGContextScaleCTM(ctx, f, f)
+        page.drawWithBox_toContext_(Quartz.kPDFDisplayBoxMediaBox, ctx)
+        bild = Quartz.CGBitmapContextCreateImage(ctx)
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+        req.setUsesLanguageCorrection_(True)
+        req.setRecognitionLanguages_(["de-DE", "en-US"])
+        handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(bild, {})
+        handler.performRequests_error_([req], None)
+        woerter = []
+        for obs in req.results() or []:
+            kand = obs.topCandidates_(1)
+            if not kand:
+                continue
+            kand = kand[0]
+            text = str(kand.string())
+            for m in re.finditer(r"\S+", text):
+                bb = obs.boundingBox()
+                try:
+                    rb, _fehler = kand.boundingBoxForRange_error_((m.start(), m.end() - m.start()), None)
+                    if rb is not None:
+                        bb = rb.boundingBox()
+                except Exception:
+                    pass
+                x, y, bw, bh = bb.origin.x, bb.origin.y, bb.size.width, bb.size.height
+                woerter.append({"text": m.group(0), "x0": x * b, "x1": (x + bw) * b,
+                                "top": (1 - y - bh) * h, "bottom": (1 - y) * h})
+        seiten.append({"breite": b, "hoehe": h, "woerter": woerter})
+    return seiten
 
 
 def _mit_swift(roh: bytes) -> list[dict] | None:
@@ -121,7 +177,7 @@ def _mit_swift(roh: bytes) -> list[dict] | None:
         p.write_bytes(roh)
         r = subprocess.run([str(prog), str(p)], capture_output=True, timeout=600)
     if r.returncode != 0:
-        print(f"Texterkennung (macOS) fehlgeschlagen: {r.stderr.decode(errors='replace')[-500:]}")
+        print(f"Texterkennung (macOS) fehlgeschlagen: {r.stderr.decode(errors='replace')[-500:]}", file=sys.stderr)
         return None
     return json.loads(r.stdout or b"{}").get("seiten")
 
@@ -181,18 +237,20 @@ def _mit_ki(roh: bytes) -> list[dict] | None:
 def erkennen(roh: bytes, positionen: bool = False) -> list[dict]:
     """Text erkennen. positionen=True: nur Wege mit Wortpositionen (zum Beschreiben des PDFs)."""
     fehler = []
-    wege = [_mit_swift, _mit_tesseract] + ([] if positionen else [_mit_ki])
+    wege = [_mit_vision, _mit_swift, _mit_tesseract] + ([] if positionen else [_mit_ki])
     for weg in wege:
         try:
             s = weg(roh)
         except Exception as e:
+            import sys
+            print(f"Texterkennung {weg.__name__}: {e}", file=sys.stderr)
             fehler.append(f"{weg.__name__}: {e}")
             continue
         if s and any(x.get("woerter") or x.get("text") for x in s):
             return s
     raise OcrFehler("Das PDF enthält keinen lesbaren Text, und die Texterkennung war nicht möglich"
                     + (f" ({'; '.join(fehler)[:300]})" if fehler else "")
-                    + ". Unter macOS hilft: im Terminal „xcode-select --install“.")
+                    + ". Bitte das Installationsskript erneut ausführen (installiert die macOS-Texterkennung).")
 
 
 def zeilen(woerter: list[dict]) -> list[list[dict]]:

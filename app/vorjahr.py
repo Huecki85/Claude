@@ -665,7 +665,7 @@ def _woerter_zeile(page, m, rechts_von: float) -> list[dict]:
 
 def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes, str]:
     """Abschnitt 3 ins NC-PDF schreiben. Weg „Formular“ (Formularfelder vorhanden), „Abschnitt 3“ (Text an den
-    Beschriftungen des Formulars) oder „Nachtragsseite“ (Formular nicht erkannt: zusätzliche Seite am Ende)."""
+    Beschriftungen des Formulars). Formular nicht erkannt → Fehler, es wird nichts geschrieben."""
     import pdfplumber
     from pypdf import PdfReader, PdfWriter
     reader = PdfReader(io.BytesIO(roh))
@@ -698,7 +698,7 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             try:   # Text als Bild/Kurven: Lage der Beschriftungen per Texterkennung
                 pdf = ocr.Dokument(pdf, ocr.erkennen(roh, positionen=True))
             except ocr.OcrFehler as e:
-                print(f"Abschnitt 3: {e}")
+                raise audits.Fehler(f"Abschnitt 3 konnte nicht ins Formular geschrieben werden: {e}")
         a3 = _suchen(pdf, "Abschnitt 3")
         fund = {}
         if a3:
@@ -822,35 +822,8 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             out = io.BytesIO()
             writer.write(out)
             return out.getvalue(), "Abschnitt 3" + (" + Nachtragsseite" if nachtrag else "")
-        breite, hoehe = (float(pdf.pages[-1].width), float(pdf.pages[-1].height)) if pdf.pages else (595.0, 842.0)
-    # Formular nicht erkannt: Nachtragsseite mit allen Angaben
-    seite = writer.add_blank_page(width=breite, height=hoehe)
-    o = _Ueberlagerung()
-    yy = hoehe - 70
-    o.ops.append(b"BT /AMHelvB 13 Tf 0 0 0 rg 60 %.2f Td " % yy + _pdf_str("Abschnitt 3: Verifizierung der Umsetzung") + b" Tj ET")
-    yy -= 30
-    for lab, wert in (("Art Verifizierung:", art), ("Datum Verifizierung:", dv),
-                      ("Konsens über das Ergebnis der Verifizierung:", "ja" if w.get("konsens", "ja") == "ja" else "n.z."),
-                      ("Ergebnis:", "Die wirksame Umsetzung der vereinbarten Maßnahmen ist abschließend verifiziert."
-                       if w.get("ergebnis", "verifiziert") == "verifiziert" else "Die Behandlung der Nichtkonformität wird endgültig zurückgewiesen.")):
-        o.ops.append(b"BT /AMHelvB 10 Tf 0 0 0 rg 60 %.2f Td " % yy + _pdf_str(lab) + b" Tj ET")
-        for z in _umbrechen(wert, breite - 290, 10):
-            o.text(280, yy, z, 10)
-            yy -= 14
-        yy -= 6
-    o.ops.append(b"BT /AMHelvB 10 Tf 0 0 0 rg 60 %.2f Td " % yy + _pdf_str("Kommentare/Hinweise/Bemerkungen/Auflagen zum Ergebnis der Verifizierung") + b" Tj ET")
-    yy -= 16
-    for z in _umbrechen(kom, breite - 120, 10):
-        o.text(60, yy, z, 10)
-        yy -= 13
-    yy -= 12
-    o.ops.append(b"BT /AMHelvB 10 Tf 0 0 0 rg 60 %.2f Td " % yy + _pdf_str("Datum:") + b" Tj ET")
-    o.text(100, yy, sd_, 10)
-    o.ops.append(b"BT /AMHelvB 10 Tf 0 0 0 rg 280 %.2f Td " % yy + _pdf_str("Zuständiger Auditleiter:") + b" Tj ET")
-    o.text(400, yy, al, 10)
-    if bild:
-        o.unterschrift(280, yy - 50, 130, 36)
-    _seite_anwenden(writer, seite, o, bild if bild else None)
-    out = io.BytesIO()
-    writer.write(out)
-    return out.getvalue(), "Nachtragsseite"
+        fehlt = [n for k, n in (("art", "„Art Verifizierung“"), ("konsens", "„Konsens …“"), ("kom", "„Kommentare …“"),
+                                ("datum", "„Datum“"), ("al", "„Zuständiger Auditleiter“")) if not fund.get(k)]
+    # Formular nicht erkannt: keine Ersatzseite (Ben, 14.12.: Format des Formulars muss erhalten bleiben)
+    raise audits.Fehler("Abschnitt 3 wurde im PDF nicht gefunden" + (f" (es fehlt: {', '.join(fehlt)})" if a3 else "")
+                        + ". Es wurde nichts geschrieben – das Formular bleibt unverändert.")

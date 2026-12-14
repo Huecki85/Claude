@@ -2334,10 +2334,11 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(res["sicherung"])
         self.assertEqual(res["weg"], "Abschnitt 3 + Nachtragsseite")
         self.assertEqual(len(PdfReader(str(aus)).pages), 2)
-        # Formular nicht erkennbar -> Nachtragsseite
-        roh, weg = vorjahr.abschnitt3_schreiben(pdf([(50, 800, "Irgendein Dokument")]), {"art": "Nachaudit vor Ort", "kommentar": "ok"}, None)
-        self.assertEqual(weg, "Nachtragsseite")
-        self.assertIn("Abschnitt 3: Verifizierung der Umsetzung", PdfReader(io.BytesIO(roh)).pages[1].extract_text())
+        # Formular nicht erkennbar -> Fehler, keine Ersatzseite
+        with self.assertRaises(audits.Fehler) as cm:
+            vorjahr.abschnitt3_schreiben(pdf([(50, 800, "Irgendein Dokument mit genug Text, damit keine Texterkennung nötig ist. " * 3)]),
+                                         {"art": "Nachaudit vor Ort", "kommentar": "ok"}, None)
+        self.assertIn("nicht gefunden", str(cm.exception))
 
     def test_60_lokale_ki_nacheinander_mit_vorrang(self):
         import json as _json, threading, time
