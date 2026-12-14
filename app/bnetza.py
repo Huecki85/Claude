@@ -422,6 +422,18 @@ def _spalten_normalisieren(zeilen):
         return zeilen
     k = next((i for i, (_, zr) in enumerate(zeilen) if voll(zr)), 1)
     k = max(1, min(k, 4))
+
+    def fortsetzung(zr):
+        """Zeile setzt die Kopfzeile fort (im PDF umbrochener Kopftext wie „Zert.“ / „2024“ unter „(Re-)“):
+        erste Spalte leer, nur wenige kurze Texte."""
+        if not zr or voll(zr):
+            return False
+        texte = [t for _, t in zr if (t or "").strip()]
+        n_kopf = max(len(zeilen[0][1]), len(zr))
+        links_belegt = any((t or "").strip() and c[0] <= tx0 + 0.15 * breite for c, t in zr)
+        return 0 < len(texte) <= max(1, n_kopf // 3) and all(len(t.strip()) <= 15 for t in texte) and not links_belegt
+    while k < min(len(zeilen) - 1, 6) and fortsetzung(zeilen[k][1]):
+        k += 1
     bereiche = []
     for _, zr in zeilen[:k]:
         for c, t in zr:
@@ -786,13 +798,34 @@ def _tabellen_signatur(tbl) -> str:
     return _schluessel(" ".join(_text(tr) for tr in trs))[:400]
 
 
+def _titel_schluessel(tbl) -> str:
+    trs = _zeilen(tbl)
+    if not trs:
+        return ""
+    t = _norm(_text(trs[0]))
+    t = re.sub(r"^\s*\d+(\.\d+)*\.?\s*", "", t)  # Nummerierung
+    return _schluessel(t)[:200]
+
+
 def _tabellen_zuordnen(neu_tbls, alt_tbls) -> dict[int, int]:
     paare = []
     sn = [_tabellen_signatur(t) for t in neu_tbls]
     sa = [_tabellen_signatur(t) for t in alt_tbls]
+    tn = [_titel_schluessel(t) for t in neu_tbls]
+    ta = [_titel_schluessel(t) for t in alt_tbls]
     for i, a in enumerate(sn):
         for j, b in enumerate(sa):
-            s = _aehnlich(a, b) - 0.15 * abs(i / max(len(sn), 1) - j / max(len(sa), 1))
+            s = _aehnlich(a, b)
+            # Titelzeile allein vergleichen (Nummerierung „1.3.“/„1.3“, Zusätze wie „/ georeferenzierte Darstellung“
+            # oder Platzhaltertexte der Vorlage sollen die Zuordnung nicht verhindern)
+            x, y = tn[i], ta[j]
+            if len(x) >= 8 and len(y) >= 8:
+                st = _ueberschrift_aehnlich(x, y)
+                kurz, lang = sorted((x, y), key=len)
+                if len(kurz) >= 12 and lang.startswith(kurz):
+                    st = max(st, 0.85)
+                s = max(s, st)
+            s -= 0.15 * abs(i / max(len(sn), 1) - j / max(len(sa), 1))
             if s >= 0.5:
                 paare.append((s, i, j))
     paare.sort(key=lambda x: (-round(x[0], 1), x[2], x[1]))  # bei Gleichstand: erste (oberste) alte Tabelle
@@ -992,6 +1025,21 @@ def _zeile_leeren_kopie(tr):
     return k
 
 
+def _zeilen_aehnlich(a: str, b: str) -> float:
+    """Ähnlichkeit zweier Zeilenschlüssel; andere Nummerierung („1.3.“/„1.3“) und Zusätze am Ende einer Überschrift
+    („… / georeferenzierte Darstellung“) zählen wenig."""
+    s = _aehnlich(a, b)
+    if s >= 0.8:
+        return s
+    x, y = (re.sub(r"^\s*[\d#]+(\.[\d#]+)*\.?\s*", "", v) for v in (a, b))
+    if x != a or y != b:
+        s = max(s, _aehnlich(x, y))
+    kurz, lang = sorted((x, y), key=len)
+    if len(kurz) >= 12 and lang.startswith(kurz):
+        s = max(s, 0.85)
+    return s
+
+
 def _tabelle_uebertragen(tn, alt_tbls, ctx, tnr: int, titel: str) -> dict:
     rows_n = _zeilen(tn)
     rows_a = [tr for tr in _zeilen(alt_tbls[0]) if not _zeile_leer(tr)]
@@ -1034,7 +1082,7 @@ def _tabelle_uebertragen(tn, alt_tbls, ctx, tnr: int, titel: str) -> dict:
         treffer = None
         best = 0.0
         for j in range(p, len(rows_a)):
-            s = _aehnlich(k, _zeilen_schluessel(rows_a[j]))
+            s = _zeilen_aehnlich(k, _zeilen_schluessel(rows_a[j]))
             if s >= 0.8 and s > best:
                 treffer, best = j, s
                 if s == 1.0:
