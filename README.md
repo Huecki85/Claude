@@ -288,13 +288,13 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 - **Konsolidieren**: Vorschlag zum Zusammenfassen ähnlicher Feststellungen und (nur mit KI) zum Umsortieren der Notizen; übernommen wird erst nach Bestätigung, frühere Fassungen bleiben gespeichert.
 
 Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
-KI: Standard für alle Audits ist lokal – Einstellung `ki` → `anbieter` = `aus` (Stichwortsuche) oder `ollama` (lokales Modell, Voreinstellung `gemma4:26b`). Claude (Anthropic-API, Modell `claude-opus-5-5`) nur, wenn es unter „KI-Einstellung“ für das einzelne Audit ausdrücklich eingeschaltet ist; dann werden Transkripte und Notizen dieses Audits an Anthropic übertragen. Anmeldung: `ant auth login` oder API-Schlüssel (wird nur im Datenordner gespeichert, Datei `anthropic_api_key`, Rechte 600).
+KI: je Einsatzfall (Prompt) auf der Seite „Prompts“ wählbar (`ki_auswahl`: `lokal` = Ollama, Voreinstellung `gemma4:26b`; `claude` = Anthropic-API, Modell `claude-opus-5-5`; `aus`). Voreinstellung überall lokal; bei „Claude“ gehen nur die Inhalte dieses Einsatzfalls an Anthropic. Anmeldung: `ant auth login` oder API-Schlüssel (wird nur im Datenordner gespeichert, Datei `anthropic_api_key`, Rechte 600).
 
 ## Prompts für die KI (Startseite → „Prompts“)
 Gelten für alle Audits: Grundhaltung, je Einstufung ein Prompt für „✨ Mit KI formulieren“ bei Feststellungen
 („Mein Text“ → KI-angepasster Sachverhalt, der in die Dokumente geht), „✨ Neutral formulieren“ für eigene Auditnotizen,
-Transkript-Auswertung und Konsolidieren. Ein leeres Feld setzt die Voreinstellung wieder ein. Welche KI genutzt wird,
-bleibt je Audit wählbar (lokal oder Claude).
+Transkript-Auswertung und Konsolidieren. Ein leeres Feld setzt die Voreinstellung wieder ein. Je Prompt wird gewählt,
+welche KI ihn ausführt (lokal, Claude oder keine); dort stehen auch Ollama-Modell und Claude-Schlüssel.
 
 
 ## BNetzA-Dokumente (Vorjahresdokumente übernehmen)
@@ -313,3 +313,10 @@ deren Name „Assets“, „Betriebsst…“ oder „27019“ enthält (anpassba
   Zeilen des passenden Abschnitts (fehlende Zeilen werden ergänzt); Bilder; Platzhalter „… hier einfügen“ werden ersetzt.
   Texte der neuen Vorlage bleiben immer erhalten (Abweichungen stehen im Bericht). Bearbeitung: Datum = heute,
   Bearbeiter = Auditleiter. Bewertungen (Spalte „B*“ der 27019-Liste) nur auf Wunsch.
+
+KI-Zuordnung: Was die feste Zuordnung (Tabellen, Abschnitte, Spaltenköpfe, Beschriftungen) nicht unterbringt, ordnet die
+für „BNetzA: Zuordnung alt → neu“ gewählte KI zu. Ein 27019-Fragebogen nach älterer Fassung (dreistufige Nummern wie
+A.9.2.1) wird per KI („BNetzA: 27019 ältere Fassung“) auf die 2024er Liste abgebildet. Die KI schreibt nur in leere Zellen
+bzw. unter wiederholte Beschriftungen („Remark/Anm“), nie in Vorlagentext oder Kopfzeilen; KI-Einträge sind im Bericht
+markiert. Die KI-Antwort aus „Prüfen“ wird für „Übertragen“ wiederverwendet. Falsch abgelegte Dokumente (andere
+Formularnummer A50-…, anderer Dokumenttyp) werden gemeldet und können per Knopf verschoben werden.

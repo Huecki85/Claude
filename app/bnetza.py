@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import copy
 import difflib
+import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
@@ -73,6 +75,43 @@ def _typ(name: str) -> dict | None:
     return None
 
 
+def _formularnummer(s: str) -> str:
+    m = re.search(r"A50[-_ ]?(\d\dF\d{3})", s or "", re.I)
+    return m.group(1).upper() if m else ""
+
+
+def _vermuteter_typ(audit_id: str, d: dict) -> str:
+    """Um welches BNetzA-Dokument handelt es sich beim alten Dokument? (Dateiname, sonst Inhalt des Dokumentkopfs)"""
+    t = _typ(d.get("name") or "")
+    if t:
+        return t["key"]
+    if d.get("lesen"):
+        try:
+            doc = Document(str(ordner(audit_id) / d["lesen"]))
+            kopf = " ".join(_text(t._tbl) for t in doc.tables[:2])[:3000]
+            kopf += " " + " ".join(p.text for p in doc.paragraphs[:15])
+            t = _typ(kopf)
+            if t:
+                return t["key"]
+        except Exception:
+            pass
+    return ""
+
+
+def _falsch_abgelegt(audit_id: str, d: dict, doc: dict) -> str:
+    """Hinweistext, wenn das alte Dokument vermutlich zu einem anderen BNetzA-Dokument gehört, sonst ""."""
+    fa, fn = _formularnummer(d.get("name") or ""), _formularnummer(doc.get("datei") or "")
+    vt = d.get("typ_vermutet")
+    titel = {t["key"]: t["titel"] for t in dokument_typen()}
+    if fa and fn and fa != fn:
+        ziel = vt if vt and vt != doc["typ"] else ""
+        return (f"Das alte Dokument trägt die Formularnummer A50-{fa}, das neue A50-{fn}"
+                + (f" – es gehört vermutlich zu „{titel.get(ziel, ziel)}“." if ziel else "."))
+    if vt and vt != doc["typ"]:
+        return f"Das alte Dokument ist vermutlich „{titel.get(vt, vt)}“, nicht „{doc['titel']}“."
+    return ""
+
+
 def _items(audit_id: str) -> list[dict]:
     rows = db.conn().execute("SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY position, id",
                              (audit_id, KIND)).fetchall()
@@ -121,10 +160,36 @@ def uebersicht(audit_id: str) -> dict:
     audits.get_audit(audit_id)
     docs = dokumente(audit_id)
     alte = _items(audit_id)
+    for a in alte:
+        if "typ_vermutet" not in a and not a.get("fehler"):
+            a["typ_vermutet"] = _vermuteter_typ(audit_id, a)
+            _speichern(audit_id, a["_id"], a)
     for d in docs:
-        d["alte"] = [{k: v for k, v in a.items() if k not in ("bericht",)} | {"hat_bericht": bool(a.get("bericht"))}
-                     for a in alte if a.get("dok") == d["id"]]
+        d["alte"] = []
+        for a in alte:
+            if a.get("dok") != d["id"]:
+                continue
+            x = {k: v for k, v in a.items() if k not in ("bericht", "ki_cache")} | {"hat_bericht": bool(a.get("bericht"))}
+            x["falsch"] = _falsch_abgelegt(audit_id, a, d)
+            ziel = next((o for o in docs if o["typ"] == a.get("typ_vermutet") and o["id"] != d["id"]), None)
+            if x["falsch"] and ziel:
+                x["ziel"] = {"id": ziel["id"], "titel": ziel["titel"]}
+            d["alte"].append(x)
     return {"dokumente": docs, "konverter": konverter_name()}
+
+
+def verschieben(audit_id: str, iid: int, doc_id: int) -> dict:
+    """Altes Dokument einem anderen BNetzA-Dokument zuordnen (z. B. wenn es im falschen Feld abgelegt wurde)."""
+    d = _eintrag(audit_id, iid)
+    ziel = next((x for x in dokumente(audit_id) if x["id"] == doc_id), None)
+    if not ziel:
+        raise Fehler("BNetzA-Dokument nicht gefunden.", 404)
+    d["dok"] = doc_id
+    d.pop("bericht", None)
+    _speichern(audit_id, iid, d)
+    with db.tx() as con:
+        db.log(con, audit_id, "BNetzA: altes Dokument verschoben", f"{d.get('name', '')} → {ziel['titel']}")
+    return {"ok": True}
 
 
 def konverter_name() -> str | None:
@@ -179,6 +244,7 @@ def ablegen(audit_id: str, doc_id: int, dateien: list[dict]) -> dict:
             fh.write(base64.b64decode(f.get("daten") or ""))
         d = {"dok": doc_id, "name": name, "datei": f"{sub.name}/{name}", "abgelegt": db.now()}
         _lesefassung(audit_id, d)
+        d["typ_vermutet"] = _vermuteter_typ(audit_id, d)
         with db.tx() as con:
             pos = con.execute("SELECT COALESCE(MAX(position),0)+1 FROM items WHERE audit_id=? AND kind=?",
                               (audit_id, KIND)).fetchone()[0]
@@ -1013,12 +1079,14 @@ def _tabelle_uebertragen(tn, alt_tbls, ctx, tnr: int, titel: str) -> dict:
                     info["zeilen_ergaenzt"] += 1
                 else:
                     info["nicht_platziert"].append(_kurz(" | ".join(_anzeige(tc) for _, _, tc in _zellen(tr_a))))
+                    ctx.setdefault("rest_zeilen", []).append((abschnitt_titel, tr_a))
             continue
         letzte = slots[-1]
         for n, tr_a in enumerate(daten):
             za = _zellen(tr_a)
             if len(za) == 1 and len(_zellen(slots[0])) > 1:
                 info["nicht_platziert"].append(_kurz(_text(tr_a)) + " (Abschnitt fehlt in der neuen Vorlage)")
+                ctx.setdefault("rest_zeilen", []).append(("", tr_a))
                 continue
             if n < len(slots):
                 ziel = slots[n]
@@ -1161,6 +1229,7 @@ def _abschnitte_uebertragen(neu_tbls, alt_tbls, ctx) -> tuple[dict[int, dict], s
                 ziel = info[abschnitte[0]["tbl"]]
                 ziel["nicht_platziert"].append(f"Abschnitt „{_kurz(b['titel'], 40)}“ ({len(daten)} Zeilen) – "
                                                f"kein passender Abschnitt in der neuen Vorlage")
+                ctx.setdefault("rest_zeilen", []).extend((b["titel"], tr) for tr in daten)
             continue
         benutzt.add(b["tbl"])
         x = abschnitte[zu_b[bi]]
@@ -1320,12 +1389,22 @@ def _verwaltete_felder(a: dict) -> set[str]:
     return set(audits.fields()) | set(c.get("abgeleitete_felder", {})) | set(audits.team_ableitung(a["stammdaten"]))
 
 
-def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False) -> dict:
+def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False, typ: str = "",
+                 ki_cache: dict | None = None, ki_nutzen: bool = True) -> dict:
     sd = a["stammdaten"]
     ctx = {"alt_part": alt_doc.part, "neu_part": neu_doc.part, "bewertungen": bewertungen,
            "stat": {"zellen": 0, "felder": 0, "bilder": 0}, "aenderungen": [], "abweichungen": [],
-           "aktualisiert": [], "hinweise": [], "felder_erledigt": set(),
+           "aktualisiert": [], "hinweise": [], "felder_erledigt": set(), "rest_zeilen": [], "ki_cache": ki_cache or {},
            "verwaltet": _verwaltete_felder(a), "auditleiter": sd.get("Auditleiter") or "", "pdf": pdf}
+    vorher = {tc: _text(tc) for tc in neu_doc.element.body.iter(W("w:tc"))}
+    # Fragebogen nach älterer 27019/27002-Fassung: Maßnahmenliste nicht über Nummern zuordnen (die Nummern haben
+    # sich geändert), sondern per KI auf die neue Fassung abbilden
+    alte_fassung = _alte_27019_tabellen(alt_doc) if typ == "a27019" else []
+    for tbl in alte_fassung:
+        tbl.getparent().remove(tbl)  # nur im Speicher (das alte Dokument wird nie gespeichert)
+    if alte_fassung:
+        ctx["hinweise"].append("Der alte Fragebogen beruht auf einer älteren Fassung der ISO/IEC 27019/27002 (andere "
+                               "Maßnahmennummern). Die Maßnahmenliste wird per KI auf ISO/IEC 27019:2024 abgebildet.")
     nt, at = neu_doc.tables, alt_doc.tables
     # 1. Abschnittstabellen (Überschriftszeilen mit leeren Zeilen darunter) abschnittsweise füllen –
     #    unabhängig davon, wie die Abschnitte im alten Dokument auf Tabellen verteilt sind
@@ -1358,8 +1437,24 @@ def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False
         ctx["vorlage_kette"] = _ohne_trenner(_text(neu_doc.element.body).replace("\u00ad", ""))
         ungenutzt = [j for j in ungenutzt if any(
             _norm(_text(tr)) and not _ist_vorlagentext(_anzeige(tr), ctx) for tr in _zeilen(at[j]._tbl))]
+    ungenutzt = [j for j in ungenutzt if _norm(_text(at[j]._tbl))]
+    # 3. KI: was nicht fest zugeordnet werden konnte (Einsatzfall je Prompt wählbar)
+    if ki_nutzen and (ungenutzt or alte_fassung or any(_norm(_text(tr)) for _, tr in ctx["rest_zeilen"])):
+        _ki_zuordnen(nt, alte_fassung + [at[j]._tbl for j in ungenutzt], ctx["rest_zeilen"], ctx, vorher,
+                     "bnetza_27019" if alte_fassung else "bnetza_zuordnung")
+    elif alte_fassung:
+        ctx["hinweise"].append("Ohne KI kann die Maßnahmenliste der älteren Fassung nicht übertragen werden.")
+    ki_lief = bool(ctx.get("ki_info"))
+    for t in tabellen:
+        tbl = nt[t["tabelle"] - 1]._tbl
+        if any(vorher.get(tc) != _text(tc) for tc in tbl.iter(W("w:tc"))) and ki_lief and \
+                any(x["ort"].startswith(f"KI · Tabelle {t['tabelle']},") for x in ctx["aenderungen"]):
+            t["ki"] = True
+            if not t.get("zugeordnet"):
+                t.update(zugeordnet=True, zeilen_gefuellt=0, zeilen_ergaenzt=0, nicht_platziert=[])
+            t["nicht_platziert"] = []  # Reste wurden der KI übergeben
     for j in ungenutzt:
-        if _norm(_text(at[j]._tbl)):
+        if not ki_lief:
             ctx["hinweise"].append(f"Tabelle „{_kurz(_anzeige(_zeilen(at[j]._tbl)[0]), 50)}“ aus dem alten Dokument "
                                    f"hat keine Entsprechung in der neuen Vorlage und wurde nicht übernommen.")
 
@@ -1411,13 +1506,13 @@ def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False
         if not t.get("zugeordnet") and t["titel"]:
             hinweise.append(f"Tabelle {t['tabelle']} „{t['titel']}“: keine passende Tabelle im alten Dokument.")
     st = ctx["stat"]
-    return {"tabellen": tabellen, "hinweise": hinweise, "abweichungen": ctx["abweichungen"][:200],
+    return {"tabellen": tabellen, "hinweise": hinweise, "ki": ctx.get("ki_info"), "_ki_cache": ctx.get("ki_cache_neu"), "abweichungen": ctx["abweichungen"][:200],
             "aenderungen": ctx["aenderungen"][:400], "aktualisiert": ctx["aktualisiert"],
-            "summe": {**st, "zeilen_ergaenzt": sum(t.get("zeilen_ergaenzt", 0) for t in tabellen),
+            "summe": {**st, "zeilen_ergaenzt": sum(t.get("zeilen_ergaenzt", 0) for t in tabellen) + st.get("ki_zeilen", 0),
                       "aenderungen": len(ctx["aenderungen"]), "abweichungen": len(ctx["abweichungen"])}}
 
 
-def _pfade(audit_id: str, doc_id: int, iid: int):
+def _pfade(audit_id: str, doc_id: int, iid: int, trotzdem: bool = False):
     a = audits.get_audit(audit_id)
     doc = next((d for d in dokumente(audit_id) if d["id"] == doc_id), None)
     if not doc:
@@ -1432,29 +1527,46 @@ def _pfade(audit_id: str, doc_id: int, iid: int):
             raise Fehler(alt["fehler"])
     if not doc["bearbeitbar"]:
         raise Fehler("Das neue Dokument ist kein .docx. Bitte in Word öffnen und als .docx speichern.")
+    if "typ_vermutet" not in alt:
+        alt["typ_vermutet"] = _vermuteter_typ(audit_id, alt)
+        _speichern(audit_id, iid, alt)
+    falsch = _falsch_abgelegt(audit_id, alt, doc)
+    if falsch and not trotzdem:
+        raise Fehler(falsch + " Bitte das alte Dokument beim richtigen BNetzA-Dokument ablegen "
+                     "(Knopf „Verschieben“) oder „Trotzdem übertragen“ wählen.", 409)
     folder = audits.audit_folder(a)
     return a, doc, alt, folder / doc["datei"], ordner(audit_id) / alt["lesen"]
 
 
-def pruefen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False) -> dict:
-    """Vorschau: Übertragung im Speicher durchspielen, nichts schreiben."""
-    a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid)
-    bericht = _uebertragen(Document(str(neu_p)), Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")))
+def _ki_cache_merken(alt: dict, bericht: dict) -> None:
+    c = bericht.pop("_ki_cache", None)
+    if c:
+        alt["ki_cache"] = c
+
+
+def pruefen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False, trotzdem: bool = False) -> dict:
+    """Vorschau: Übertragung im Speicher durchspielen, nichts schreiben (KI-Antwort wird für „Übertragen“ gemerkt)."""
+    a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid, trotzdem)
+    bericht = _uebertragen(Document(str(neu_p)), Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")),
+                           doc["typ"], alt.get("ki_cache"))
+    _ki_cache_merken(alt, bericht)
     bericht.update(modus="pruefen", geprueft=db.now(), bewertungen=bewertungen)
     alt["bericht"] = bericht
     _speichern(audit_id, iid, alt)
     return bericht
 
 
-def uebernehmen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False) -> dict:
+def uebernehmen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False, trotzdem: bool = False) -> dict:
     with audits.audit_lock(audit_id):
-        a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid)
+        a, doc, alt, neu_p, alt_p = _pfade(audit_id, doc_id, iid, trotzdem)
         if wordsync.lock_file(neu_p):
             raise Fehler("Das neue Dokument ist in Word geöffnet. Bitte schließen und erneut versuchen.", 409)
         folder = audits.audit_folder(a)
         mtime = neu_p.stat().st_mtime
         wd = wordsync.WordDoc(neu_p)
-        bericht = _uebertragen(wd.doc, Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")))
+        bericht = _uebertragen(wd.doc, Document(str(alt_p)), a, bewertungen, bool(alt.get("pdf_info")),
+                               doc["typ"], alt.get("ki_cache"))
+        _ki_cache_merken(alt, bericht)
         b = wordsync.backup_file(neu_p, folder / audits.MANAGED_DIR / "sicherungen", doc["datei"])
         wd.save(expected_mtime=mtime)
         bericht.update(modus="uebernommen", uebernommen=db.now(), bewertungen=bewertungen,
@@ -1471,3 +1583,222 @@ def uebernehmen(audit_id: str, doc_id: int, iid: int, bewertungen: bool = False)
             except Exception as e:  # Übertragung ist gespeichert; Sync-Fehler nur melden
                 bericht["sync"] = f"Fehler: {e}"
         return bericht
+
+
+# ------------------------------------------------------------------ KI-Zuordnung (Reste, ältere 27019-Fassung)
+
+_S = {"type": "string"}
+_I = {"type": "integer"}
+
+
+def _obj(props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+SCHEMA_KI = _obj({
+    "zellen": {"type": "array", "items": _obj({"tabelle": _I, "zeile": _I, "spalte": _I, "text": _S, "quelle": _S})},
+    "zeilen": {"type": "array", "items": _obj({"tabelle": _I, "nach_zeile": _I, "quelle": _S,
+                                               "werte": {"type": "array", "items": _obj({"spalte": _I, "text": _S})}})}})
+
+_NR3 = re.compile(r"(?<![\d.])(?:A\.)?(?:[5-9]|1[0-8])\.\d{1,2}\.\d{1,2}(?![\d.])")
+
+
+def _alte_27019_tabellen(alt_doc) -> list:
+    """Tabellen eines Fragebogens nach älterer 27002/27019-Fassung (dreistufige Nummern wie A.9.2.1, 12.1.2)."""
+    out = []
+    for t in alt_doc.tables:
+        nrs = {m.group(0) for tr in _zeilen(t._tbl)[:400] for m in _NR3.finditer(_text(_zellen(tr)[0][2]) if _zellen(tr) else "")}
+        if len(nrs) >= 5:
+            out.append(t._tbl)
+    return out
+
+
+def _zeilen_liste(tbl, n: int = 70) -> list:
+    out = []
+    for r, tr in enumerate(_zeilen(tbl)):
+        out.append([r, [_kurz(_anzeige(tc), n) for _, _, tc in _zellen(tr)]])
+    return out
+
+
+def _ki_anfrage(nt, rest_tbls, rest_zeilen, zweck: str) -> str:
+    from . import ki
+    neu = []
+    for i, t in enumerate(nt):
+        rows = _zeilen_liste(t._tbl, 45 if len(_zeilen(t._tbl)) > 60 else 70)
+        if rows:
+            neu.append({"tabelle": i, "zeilen": rows})
+    alt = []
+    k = 0
+    for titel, tr in rest_zeilen:
+        werte = [_anzeige(tc) for _, _, tc in _zellen(tr)]
+        if any(w.strip() for w in werte):
+            k += 1
+            alt.append({"quelle": f"R{k}", "abschnitt": titel, "werte": werte})
+    for j, tbl in enumerate(rest_tbls):
+        for r, tr in enumerate(_zeilen(tbl)):
+            werte = [_anzeige(tc) for _, _, tc in _zellen(tr)]
+            if any(w.strip() for w in werte):
+                alt.append({"quelle": f"T{j + 1}.{r}", "werte": werte})
+    aufgabe = ki.prompt(zweck) or "Übertrage die Inhalte aus dem alten Dokument in die passenden Stellen der neuen Vorlage."
+    return (f"{aufgabe}\n\n"
+            "NEUE VORLAGE (bereits teilweise ausgefüllt): je Tabelle die Zeilen als [Zeilennummer, [Zellentexte]]. "
+            "Spaltenindex = Position in der Zellenliste dieser Zeile. Leere Zellen sind \"\".\n"
+            f"{json.dumps(neu, ensure_ascii=False)}\n\n"
+            "NOCH NICHT ÜBERTRAGENE INHALTE AUS DEM ALTEN DOKUMENT (je Eintrag die Zellentexte einer Zeile):\n"
+            f"{json.dumps(alt, ensure_ascii=False)}\n\n"
+            "Regeln:\n"
+            "- „zellen“: einen Wert in eine bestehende Zelle der neuen Vorlage schreiben (tabelle, zeile, spalte). Nur in leere "
+            "Zellen oder in Zellen, die nur eine Beschriftung wie „Remark/Anm“ oder „Covered by/Abgedeckt durch“ tragen (der "
+            "Wert wird dann darunter ergänzt). Nie Text der Vorlage ersetzen, nie in Überschriften- oder Kopfzeilen schreiben.\n"
+            "- „zeilen“: eine neue Datenzeile in einen Abschnitt einfügen; nach_zeile = Zeilennummer der Abschnittsüberschrift oder "
+            "der letzten Zeile des Abschnitts; werte = Spaltenindex + Text in der Spaltenreihenfolge der Datenzeilen dieser Tabelle.\n"
+            "- quelle = Kennung des alten Eintrags (z. B. R3 oder T1.12).\n"
+            "- Nur Werte aus dem alten Dokument, unverändert; Beschriftungen und Vorlagentext nicht abschreiben; nichts doppelt "
+            "eintragen, was in der neuen Vorlage schon steht; Unpassendes weglassen.\n"
+            'JSON-Format: {"zellen": [{"tabelle": 0, "zeile": 0, "spalte": 0, "text": "...", "quelle": "..."}], '
+            '"zeilen": [{"tabelle": 0, "nach_zeile": 0, "quelle": "...", "werte": [{"spalte": 0, "text": "..."}]}]}')
+
+
+def _ki_anwenden(nt, antwort: dict, ctx, vorher: dict) -> int:
+    st = ctx["stat"]
+    n = 0
+    gesperrt = set()
+
+    def frei(tc) -> bool:
+        if tc in gesperrt or _ff_der_zelle(tc) or _hat_bild(tc):
+            return False
+        return vorher.get(tc, None) == _text(tc)
+
+    wiederholt = {}
+
+    def beschriftung(tbl, g, t) -> bool:
+        """Text kommt in dieser Spalte in mehreren Zeilen gleich vor (z. B. „Remark/Anm“) → Beschriftung, Wert darunter."""
+        key = (id(tbl), g)
+        if key not in wiederholt:
+            zaehl = {}
+            for tr in _zeilen(tbl):
+                for gg, _, c in _zellen(tr):
+                    if gg == g:
+                        x = _norm(vorher.get(c, _text(c)))
+                        if x:
+                            zaehl[x] = zaehl.get(x, 0) + 1
+            wiederholt[key] = {x for x, n in zaehl.items() if n >= 3}
+        return _norm(t) in wiederholt[key]
+
+    def schreiben(tc, text: str, ort: str, quelle: str, bew: bool = False, tbl=None, g: int = -1) -> bool:
+        text = str(text or "").strip()
+        if not text or not frei(tc) or (bew and not ctx.get("bewertungen")):
+            return False
+        t = _text(tc).strip()
+        if t and (_norm(text) in _norm(t) or _ist_platzhalter(t) is False and not beschriftung(tbl, g, t)):
+            return False
+        if not t or _ist_platzhalter(t):
+            _zelle_setzen(tc, text)
+        else:  # Beschriftung in der Zelle (z. B. „Remark/Anm“): Wert darunter ergänzen
+            p = copy.deepcopy(tc.findall(W("w:p"))[-1])
+            for c in list(p):
+                if c.tag != W("w:pPr"):
+                    p.remove(c)
+            p.append(wordsync._new_run(text))
+            tc.append(p)
+        gesperrt.add(tc)
+        st["zellen"] += 1
+        st["ki"] = st.get("ki", 0) + 1
+        ctx["aenderungen"].append({"ort": f"KI · {ort}", "text": _kurz(text) + (f" (aus {quelle})" if quelle else "")})
+        return True
+
+    for z in (antwort or {}).get("zellen") or []:
+        try:
+            tbl = nt[int(z["tabelle"])]._tbl
+            rows = _zeilen(tbl)
+            r = int(z["zeile"])
+            if r <= 0 or r >= len(rows):
+                continue
+            zs = _zellen(rows[r])
+            g, _, tc = zs[int(z["spalte"])]
+        except (KeyError, IndexError, ValueError, TypeError):
+            continue
+        if schreiben(tc, z.get("text"), f"Tabelle {int(z['tabelle']) + 1}, Zeile {r + 1}", str(z.get("quelle") or ""),
+                     g in _bewertungsspalten(tbl), tbl, g):
+            n += 1
+    for z in (antwort or {}).get("zeilen") or []:
+        try:
+            tbl = nt[int(z["tabelle"])]._tbl
+            rows = _zeilen(tbl)
+            nach = max(0, min(int(z["nach_zeile"]), len(rows) - 1))
+        except (KeyError, IndexError, ValueError, TypeError):
+            continue
+        werte = [w for w in z.get("werte") or [] if isinstance(w, dict) and str(w.get("text") or "").strip()]
+        if not werte:
+            continue
+        # erste leere Datenzeile im Abschnitt, sonst eine Zeile nach dem Abschnittsende ergänzen
+        while nach > 0 and len(_zellen(rows[nach])) > 1:  # zurück zur Abschnittsüberschrift
+            nach -= 1
+        ziel, letzte, vorbild = None, rows[nach], None
+        for tr in rows[nach + 1:]:
+            if len(_zellen(tr)) > 1 and _zeile_leer(tr) and all(frei(tc) for _, _, tc in _zellen(tr)):
+                ziel = tr
+                break
+            if _ist_abschnitt_zeile(tr) and not _zeile_leer(tr):
+                break
+            letzte = tr
+            if len(_zellen(tr)) > 1:
+                vorbild = tr
+        if ziel is None:
+            vorbild = vorbild if vorbild is not None else (rows[nach] if len(_zellen(rows[nach])) > 1 else None)
+            if vorbild is None:
+                vorbild = next((tr for tr in rows[1:] if len(_zellen(tr)) > 1), None)
+            if vorbild is None:
+                continue
+            ziel = _zeile_leeren_kopie(vorbild)
+            letzte.addnext(ziel)
+            for _, _, tc in _zellen(ziel):
+                vorher[tc] = _text(tc)
+            st["ki_zeilen"] = st.get("ki_zeilen", 0) + 1
+        zs = _zellen(ziel)
+        geschrieben = False
+        for w in werte:
+            try:
+                g, _, tc = zs[int(w["spalte"])]
+            except (IndexError, ValueError, TypeError, KeyError):
+                continue
+            geschrieben |= schreiben(tc, w["text"], f"Tabelle {int(z['tabelle']) + 1}, neue Zeile",
+                                     str(z.get("quelle") or ""), g in _bewertungsspalten(tbl), tbl, g)
+        if geschrieben:
+            n += 1
+        for _, _, tc in zs:
+            gesperrt.add(tc)
+    return n
+
+
+def _ki_zuordnen(nt, rest_tbls, rest_zeilen, ctx, vorher: dict, zweck: str) -> None:
+    """Was die feste Zuordnung nicht unterbringen konnte, per KI zuordnen (KI je Einsatzfall auf der Seite „Prompts“)."""
+    from . import ki
+    if not rest_tbls and not any(_norm(_text(tr)) for _, tr in rest_zeilen):
+        return
+    st = ki.status(zweck)
+    name = "„BNetzA: ISO/IEC 27019-Liste (ältere Fassung)“" if zweck == "bnetza_27019" else "„BNetzA: Zuordnung alt → neu“"
+    if not st.get("bereit"):
+        ctx["hinweise"].append(f"Nicht zugeordnete Inhalte wurden nicht per KI übertragen: {st.get('text')} "
+                               f"(KI für {name} auf der Seite „Prompts“ wählen.)")
+        return
+    anfrage = _ki_anfrage(nt, rest_tbls, rest_zeilen, zweck)
+    schluessel = hashlib.sha256((st.get("anbieter", "") + str(st.get("modell", "")) + anfrage).encode()).hexdigest()
+    cache = ctx.get("ki_cache") or {}
+    if cache.get("schluessel") == schluessel:
+        antwort = cache.get("antwort") or {}
+    else:
+        try:
+            antwort = ki.frage(ki.system(), anfrage, zweck, SCHEMA_KI)
+        except ki.KiFehler as e:
+            ctx["hinweise"].append(f"KI-Zuordnung nicht möglich: {e}")
+            return
+        ctx["ki_cache_neu"] = {"schluessel": schluessel, "antwort": antwort}
+    n = _ki_anwenden(nt, antwort, ctx, vorher)
+    wer = "Claude" if st.get("anbieter") == "claude" else f"lokale KI ({st.get('modell', 'Ollama')})"
+    ctx["ki_info"] = {"anbieter": wer, "eintraege": n}
+    if n:
+        ctx["hinweise"].append(f"{n} Eintrag/Einträge wurden per {wer} zugeordnet (im Bericht mit „KI“ markiert) – "
+                               f"bitte besonders prüfen.")
+    else:
+        ctx["hinweise"].append(f"Die {wer} hat für die restlichen Inhalte keine passende Stelle gefunden.")

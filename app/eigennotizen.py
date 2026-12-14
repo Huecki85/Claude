@@ -3,7 +3,7 @@ und daraus abgeleitete mögliche Feststellungen.
 
 Alles bleibt lokal: Dateien liegen unter <Datenordner>/eigene/<audit_id>/, Einträge in der items-Tabelle.
 Gelöschte Dateien werden nach eigene/<audit_id>/entfernt/ verschoben (nichts wird still gelöscht).
-KI-Auswertung nur über app/ki.py (Voreinstellung: aus; lokal per Ollama möglich).
+KI-Auswertung nur über app/ki.py (KI je Einsatzfall auf der Seite „Prompts“ wählbar; Voreinstellung lokal per Ollama).
 """
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ def uebersicht(audit_id: str) -> dict:
             x["session_verwaist"] = True
     c = config.load()
     return {"sessions": ss, "notizen": list(notizen.values()), "dateien": dateien, "vorschlaege": vorschlaege,
-            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status(audit_id),
+            "einstufungen": c.get("listen", {}).get("einstufung", []), "ki": ki.status("notizen_transkript"),
             "ki_schluessel": ki.schluessel_vorhanden(),
             "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
 
@@ -335,7 +335,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
     einst = c.get("listen", {}).get("einstufung", [])
     ss = sessions(audit_id, sd)
     gueltig = {s["id"] for s in ss}
-    st = ki.status(audit_id)
+    st = ki.status("notizen_transkript")
     hinweise, zugeordnet = [], []
     if st["bereit"]:
         liste = [{"id": s["id"], "session": s.get("nr") or "", "thema": s["thema"] or s["label"], "datum": s.get("datum", ""),
@@ -423,7 +423,7 @@ def konsolidieren(audit_id: str) -> dict:
     offen = [v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen"]
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
     einst = config.load().get("listen", {}).get("einstufung", [])
-    st = ki.status(audit_id)
+    st = ki.status("notizen_konsolidieren")
     if st["bereit"]:
         voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] + [
             str(x.get("text") or "") for x in notizen.get(sid, {}).get("aus_transkripten") or []] if t)

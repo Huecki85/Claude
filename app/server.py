@@ -262,11 +262,12 @@ def post_ki_formulieren(h, body, q, aid):
     text = str(body.get("text") or "").strip()
     if not text:
         raise audits.Fehler("Bitte zuerst einen eigenen Text eingeben.")
-    st = ki.status(aid)
-    if not st.get("bereit"):
-        raise audits.Fehler("Keine KI bereit: " + str(st.get("hinweis") or st.get("text") or "bitte unter „Meine Notizen“ → KI-Einstellung einrichten."))
     art = "feststellung" if body.get("art") == "feststellung" else "notiz"
     kontext = {k: str(v) for k, v in (body.get("kontext") or {}).items() if isinstance(k, str)}
+    zweck = f"feststellung_{kontext.get('einstufung', '').strip()}" if art == "feststellung" else "notiz_formulieren"
+    st = ki.status(zweck)
+    if not st.get("bereit"):
+        raise audits.Fehler("Keine KI bereit: " + str(st.get("text") or "") + " (Auswahl je Prompt auf der Seite „Prompts“.)")
     try:
         return {"text": ki.formulieren(art, text, kontext, aid), "anbieter": st.get("anbieter")}
     except ki.KiFehler as e:
@@ -436,6 +437,11 @@ def post_bnetza_alt_entfernen(h, body, q, aid, iid):
     return bnetza.entfernen(aid, int(iid))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/verschieben")
+def post_bnetza_alt_verschieben(h, body, q, aid, iid):
+    return bnetza.verschieben(aid, int(iid), int(body.get("dok") or 0))
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/bnetza/alt/(?P<iid>\d+)/datei")
 def get_bnetza_alt_datei(h, body, q, aid, iid):
     p, name = bnetza.datei_pfad(aid, int(iid))
@@ -449,12 +455,12 @@ def get_bnetza_bericht(h, body, q, aid, iid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/pruefen")
 def post_bnetza_pruefen(h, body, q, aid, did):
-    return bnetza.pruefen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")))
+    return bnetza.pruefen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")), bool(body.get("trotzdem")))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/bnetza/(?P<did>\d+)/uebernehmen")
 def post_bnetza_uebernehmen(h, body, q, aid, did):
-    return bnetza.uebernehmen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")))
+    return bnetza.uebernehmen(aid, int(did), int(body.get("alt") or 0), bool(body.get("bewertungen")), bool(body.get("trotzdem")))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/eigene")
@@ -509,14 +515,18 @@ def post_eigene_transkriptteil_entfernen(h, body, q, aid):
     return eigennotizen.transkript_teil_entfernen(aid, str(body.get("session") or ""), int(body.get("quelle") or 0))
 
 
-@route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/ki")
-def put_eigene_ki(h, body, q, aid):
-    audits.get_audit(aid)
+@route("GET", r"/api/ki")
+def get_ki(h, body, q):
+    """KI-Status je Einsatzfall (Seite „Prompts“). Der API-Schlüssel wird nie zurückgegeben."""
+    einst = config.load().get("listen", {}).get("einstufung", [])
+    return ki.alle_status(ki.EINSATZFAELLE_FEST + [f"feststellung_{e}" for e in einst])
+
+
+@route("PUT", r"/api/ki")
+def put_ki(h, body, q):
     if "schluessel" in body:
         ki.schluessel_speichern(str(body.get("schluessel") or ""))
-    if "claude" in body:
-        ki.claude_setzen(aid, bool(body["claude"]))
-    return {"ok": True, "ki": ki.status(aid), "ki_schluessel": ki.schluessel_vorhanden()}
+    return {"ok": True, "schluessel": ki.schluessel_vorhanden()}
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren")

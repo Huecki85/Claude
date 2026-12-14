@@ -4,9 +4,9 @@ Anbieter (Einstellung „ki“ → „anbieter“):
 - „aus“ (Voreinstellung): keine KI. Mögliche Feststellungen werden per Stichwortsuche vorgeschlagen,
   eine neutrale Notiz entsteht nicht automatisch. Nichts verlässt den Rechner.
 - „ollama“: lokales Modell über Ollama (http://127.0.0.1:11434). Nichts verlässt den Rechner.
-- Claude (Anthropic-API): nur für Audits, bei denen es im Reiter „Meine Notizen“ ausdrücklich eingeschaltet wurde
-  (Entscheidung Ben, 13.12.2026: Standard lokal, Claude je Audit wählbar). Dann werden Transkript- und Notiztexte
-  an Anthropic übertragen. Der API-Schlüssel liegt nur im Datenordner (Datei anthropic_api_key, nur für den Benutzer lesbar)
+- „claude“ (Anthropic-API): nur für Einsatzfälle (Prompts), bei denen es auf der Seite „Prompts“ ausdrücklich
+  gewählt wurde (Entscheidung Ben, 14.12.2026: KI je Einsatzfall wählbar, Voreinstellung lokal). Dann werden die
+  Texte dieses Einsatzfalls an Anthropic übertragen. Der API-Schlüssel liegt nur im Datenordner (Datei anthropic_api_key, nur für den Benutzer lesbar)
   oder kommt aus ANTHROPIC_API_KEY bzw. `ant auth login`.
 """
 from __future__ import annotations
@@ -57,21 +57,6 @@ def schluessel_speichern(schluessel: str) -> None:
     os.chmod(str(p), 0o600)
 
 
-def claude_fuer_audit(audit_id: str) -> bool:
-    if not audit_id:
-        return False
-    r = db.conn().execute("SELECT data FROM items WHERE audit_id=? AND kind='kieinstellung' ORDER BY id DESC LIMIT 1", (audit_id,)).fetchone()
-    return bool(r and db.pj(r["data"], {}).get("claude"))
-
-
-def claude_setzen(audit_id: str, an: bool) -> None:
-    with db.tx() as con:
-        con.execute("DELETE FROM items WHERE audit_id=? AND kind='kieinstellung'", (audit_id,))
-        con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                    (audit_id, "kieinstellung", db.j({"claude": bool(an), "geaendert": db.now()}), 1, db.now(), db.now()))
-        db.log(con, audit_id, "KI-Auswertung mit Claude (Anthropic-API) " + ("eingeschaltet" if an else "ausgeschaltet"))
-
-
 def _sdk():
     try:
         import anthropic
@@ -80,20 +65,57 @@ def _sdk():
         return None
 
 
-def status(audit_id: str = "") -> dict:
+# Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
+EINSATZFAELLE_FEST = ["notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "bnetza_zuordnung", "bnetza_27019"]
+WAHL = ("lokal", "claude", "aus")
+
+
+def wahl(zweck: str) -> str:
+    """KI für einen Einsatzfall: Auswahl auf der Prompts-Seite (config ki_auswahl), sonst lokal."""
+    w = (config.load().get("ki_auswahl") or {})
+    v = str(w.get(zweck) or "").strip()
+    if not v and zweck.startswith("feststellung_"):
+        v = str(w.get("feststellung") or "").strip()
+    return v if v in WAHL else "lokal"
+
+
+def _claude_status(e: dict) -> dict:
+    if _sdk() is None:
+        return {"anbieter": "claude", "bereit": False, "claude": True,
+                "text": "Das Paket „anthropic“ fehlt – bitte das Installationsskript erneut ausführen."}
+    if not schluessel_vorhanden() and not Path.home().joinpath(".config", "anthropic").exists():
+        return {"anbieter": "claude", "bereit": False, "claude": True,
+                "text": "Kein API-Schlüssel hinterlegt (Seite „Prompts“ → KI-Einstellungen) bzw. keine Anmeldung per ant auth login."}
+    return {"anbieter": "claude", "bereit": True, "claude": True, "modell": e["claude_modell"],
+            "text": f"Claude ({e['claude_modell']}) über die Anthropic-API – die Texte dieses Einsatzfalls werden an Anthropic übertragen."}
+
+
+def status(zweck: str = "", audit_id: str = "") -> dict:
+    """Status der KI für einen Einsatzfall (audit_id nur noch aus Kompatibilität)."""
     e = einstellungen()
-    if claude_fuer_audit(audit_id):
-        if _sdk() is None:
-            return {"anbieter": "claude", "bereit": False, "claude": True,
-                    "text": "Claude ist eingeschaltet, aber das Paket „anthropic“ fehlt – bitte das Installationsskript erneut ausführen."}
-        if not schluessel_vorhanden() and not Path.home().joinpath(".config", "anthropic").exists():
-            return {"anbieter": "claude", "bereit": False, "claude": True,
-                    "text": "Claude ist eingeschaltet, aber es ist kein API-Schlüssel hinterlegt (KI-Einstellung)."}
-        return {"anbieter": "claude", "bereit": True, "claude": True, "modell": e["claude_modell"],
-                "text": f"Claude ({e['claude_modell']}) über die Anthropic-API – Texte dieses Audits werden an Anthropic übertragen."}
-    st = _lokal_status(e)
-    st["claude"] = False
+    w = wahl(zweck) if zweck else "lokal"
+    if w == "claude":
+        st = _claude_status(e)
+    elif w == "aus":
+        st = {"anbieter": "aus", "bereit": False, "claude": False, "text": "Für diesen Einsatzfall ist keine KI gewählt."}
+    else:
+        st = _lokal_status({**e, "anbieter": "ollama"})
+        st["claude"] = False
+    st["wahl"] = w
+    st["zweck"] = zweck
     return st
+
+
+def alle_status(zwecke: list[str]) -> dict:
+    e = einstellungen()
+    lokal = _lokal_status({**e, "anbieter": "ollama"})
+    claude = _claude_status(e)
+    out = {}
+    for z in zwecke:
+        w = wahl(z)
+        out[z] = {"wahl": w, **(claude if w == "claude" else lokal if w == "lokal" else
+                                {"anbieter": "aus", "bereit": False, "text": "keine KI"})}
+    return {"zwecke": out, "lokal": lokal, "claude": claude, "schluessel": schluessel_vorhanden()}
 
 
 def _lokal_status(e: dict) -> dict:
@@ -146,8 +168,10 @@ class KiFehler(Exception):
 
 def _ollama(system: str, prompt: str, schema: dict | None = None) -> str:
     e = einstellungen()
+    # Kontextlänge nach Umfang (ca. 3 Zeichen je Token), mindestens 32k
+    ctx = 32768 if len(prompt) < 80000 else 65536 if len(prompt) < 180000 else 131072
     body = json.dumps({"model": _ollama_modell(e), "stream": False, "format": schema or "json",
-                       "options": {"temperature": 0.2, "num_ctx": 32768},
+                       "options": {"temperature": 0.2 if not schema else 0, "num_ctx": ctx},
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}).encode()
     req = urllib.request.Request(e["ollama_url"].rstrip("/") + "/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
@@ -204,13 +228,13 @@ def _claude(system: str, prompt: str, schema: dict | None) -> str:
     return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
 
 
-def frage(system: str, prompt: str, audit_id: str = "", schema: dict | None = None) -> dict:
-    e = einstellungen()
-    if claude_fuer_audit(audit_id):
+def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None) -> dict:
+    w = wahl(zweck) if zweck else "lokal"
+    if w == "claude":
         return _json(_claude(system, prompt, schema))
-    if e["anbieter"] == "ollama":
+    if w == "lokal":
         return _json(_ollama(system, prompt, schema))
-    raise KiFehler("Keine KI eingerichtet.")
+    raise KiFehler("Für diesen Einsatzfall ist keine KI gewählt (Seite „Prompts“).")
 
 
 def _obj(props: dict) -> dict:
@@ -257,7 +281,8 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
     ktext = "\n".join(f"{k}: {v}" for k, v in kontext.items() if str(v or "").strip())
     p = (f"{anweisung}\n\n" + (f"KONTEXT:\n{ktext}\n\n" if ktext else "") + f"TEXT:\n{text}\n\n"
          'Gib nur den fertigen Text zurück. JSON-Format: {"text": "..."}')
-    r = frage(system(), p, audit_id, SCHEMA_TEXT)
+    zweck = (f"feststellung_{str(kontext.get('einstufung') or '').strip()}" if art == "feststellung" else "notiz_formulieren")
+    r = frage(system(), p, zweck, SCHEMA_TEXT)
     out = str((r or {}).get("text") or "").strip()
     if not out:
         raise KiFehler("Die KI hat keinen Text geliefert.")
@@ -273,8 +298,8 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“).\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "beleg": "...", "session": "..."}]}\n\n'
-              f"TRANSKRIPT:\n{text if claude_fuer_audit(audit_id) else text[:60000]}")
-    return frage(system(), prompt_, audit_id, SCHEMA_TRANSKRIPT)
+              f"TRANSKRIPT:\n{text if wahl('notizen_transkript') == 'claude' else text[:60000]}")
+    return frage(system(), prompt_, "notizen_transkript", SCHEMA_TRANSKRIPT)
 
 
 def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:
@@ -285,7 +310,7 @@ def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: l
               '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n\n'
               f"SESSIONS:\n{json.dumps(sessions, ensure_ascii=False)[:50000]}\n\n"
               f"FESTSTELLUNGEN:\n{json.dumps(vorschlaege, ensure_ascii=False)[:20000]}")
-    return frage(system(), prompt_, audit_id, SCHEMA_KONSOLIDIEREN)
+    return frage(system(), prompt_, "notizen_konsolidieren", SCHEMA_KONSOLIDIEREN)
 
 
 # ------------------------------------------------------------------ ohne KI: Stichwortsuche

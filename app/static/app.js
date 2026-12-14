@@ -178,23 +178,50 @@ const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a hr
 async function renderPrompts() {
   document.title = "Prompts – Auditmanager";
   const c = S.cfg = await api("GET", "/api/config");
+  let KI = null;
+  try { KI = await api("GET", "/api/ki"); } catch (e) { KI = null; }
   const p = c.ki_prompts || {};
+  const wahl = c.ki_auswahl || {};
   const einst = (c.listen && c.listen.einstufung) || [];
   const gruppen = [
-    ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt."]]],
-    ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`])],
-    ["Notizen", [["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz)."],
-      ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen."],
-      ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen."]]],
+    ["Allgemein", [["allgemein", "Grundhaltung für alle KI-Anfragen", "Rolle, Stil und Grenzen – wird jeder Anfrage vorangestellt.", false]]],
+    ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`, true])],
+    ["Notizen", [["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
+      ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
+      ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true]]],
+    ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
+      ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
   ];
+  const optWahl = k => {
+    const w = ["lokal", "claude", "aus"].includes(wahl[k]) ? wahl[k] : "lokal";
+    return `<select data-wahl="${esc(k)}" class="klein" style="width:auto">
+      <option value="lokal" ${w === "lokal" ? "selected" : ""}>Lokale KI (Ollama, nichts verlässt den Mac)</option>
+      <option value="claude" ${w === "claude" ? "selected" : ""}>Claude (Anthropic-API, Cloud)</option>
+      <option value="aus" ${w === "aus" ? "selected" : ""}>Keine KI</option></select>`;
+  };
+  const k = c.ki || {};
   app().innerHTML = `
   <h1>Auditübersicht</h1>
   ${startReiter("prompts")}
+  <div class="card"><h2 style="margin-top:0">KI-Einstellungen</h2>
+    <div class="klein">Lokal: ${KI ? `<span class="badge ${KI.lokal.bereit ? "ok" : "err"}">${esc(KI.lokal.text)}</span>` : "–"}</div>
+    <div class="klein" style="margin-top:4px">Claude: ${KI ? `<span class="badge ${KI.claude.bereit ? "ok" : "info"}">${KI.claude.bereit ? "bereit" : esc(KI.claude.text)}</span>` : "–"}</div>
+    <div class="row" style="margin-top:10px;gap:16px;align-items:flex-end">
+      <label style="flex:1">Lokales Modell (Ollama)<input id="ki-mod" value="${esc((k.stand >= 2 && k.ollama_modell) || "gemma4:26b")}" list="ki-modelle" placeholder="gemma4:26b"></label>
+      <label style="flex:1">Claude-API-Schlüssel ${KI && KI.schluessel ? `<span class="badge ok">hinterlegt</span>` : `<span class="badge info">nicht hinterlegt</span>`}
+        <input id="ki-key" type="password" autocomplete="off" placeholder="${KI && KI.schluessel ? "unverändert lassen" : "sk-ant-…"}"></label>
+      <button class="sekundaer" id="ki-speichern">Speichern</button>
+    </div>
+    <datalist id="ki-modelle">${((KI && KI.lokal.modelle) || []).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+    <p class="muted klein">Ollama: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.
+      Der Claude-Schlüssel wird nur im Datenordner der App auf diesem Mac gespeichert (nur für dich lesbar) und nie angezeigt; alternativ im Terminal <span class="pfad">ant auth login</span>.</p>
+  </div>
   <div class="card"><div class="row"><h2 style="margin:0">Prompts für die KI</h2><span class="muted klein" id="gespeichert"></span></div>
-    <p class="muted">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat, Sessionliste und Texte ergänzt die App selbst.
-      Welche KI genutzt wird (lokal oder Claude), stellst du je Audit unter „Meine Notizen“ → KI-Einstellung ein. Ein leeres Feld setzt die Voreinstellung wieder ein.</p>
-    ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe]) => `<div class="feld breit" style="margin-bottom:12px">
-      <label>${esc(label)}</label><textarea data-prompt="${esc(k)}" rows="4">${esc(p[k] || "")}</textarea>
+    <p class="muted klein">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat und Inhalte ergänzt die App selbst. Je Prompt wählst du,
+      welche KI ihn ausführt. Bei „Claude“ werden die Inhalte dieses Einsatzfalls an Anthropic übertragen. Ein leeres Textfeld setzt die Voreinstellung wieder ein.</p>
+    ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe, mitWahl]) => `<div class="feld breit" style="margin-bottom:12px">
+      <div class="row" style="gap:8px"><label style="margin:0">${esc(label)}</label><span class="spacer"></span>${mitWahl ? optWahl(k) : `<span class="muted klein">gilt für alle</span>`}</div>
+      <textarea data-prompt="${esc(k)}" rows="4">${esc(p[k] || "")}</textarea>
       <div class="muted klein">${esc(hilfe)}</div></div>`).join("")}`).join("")}
   </div>`;
   let tm;
@@ -206,6 +233,20 @@ async function renderPrompts() {
       catch (e) { toast(e.message, true); }
     }, 600);
   });
+  $$("select[data-wahl]").forEach(sel => sel.onchange = async () => {
+    if (sel.value === "claude" && !confirm("Für diesen Einsatzfall Claude (Anthropic-API) verwenden?\n\nDie Inhalte dieses Einsatzfalls (z. B. Transkripte, Notizen oder Vorjahresdokumente) werden dann an Anthropic übertragen.")) {
+      sel.value = wahl[sel.dataset.wahl] || "lokal"; return;
+    }
+    const neu = {}; $$("select[data-wahl]").forEach(x => neu[x.dataset.wahl] = x.value);
+    try { await api("PUT", "/api/config", { ki_auswahl: neu }); Object.assign(wahl, neu); const g = $("#gespeichert"); if (g) g.textContent = "gespeichert"; }
+    catch (e) { toast(e.message, true); }
+  });
+  $("#ki-speichern").onclick = async () => {
+    const cc = await api("GET", "/api/config");
+    await tryApi("PUT", "/api/config", { ki: { ...(cc.ki || {}), anbieter: "ollama", ollama_modell: $("#ki-mod").value.trim() || "gemma4:26b", stand: 2 } });
+    if ($("#ki-key").value.trim()) await tryApi("PUT", "/api/ki", { schluessel: $("#ki-key").value.trim() });
+    toast("Gespeichert."); renderPrompts();
+  };
 }
 
 /* ================================================================ Auditansicht */
@@ -843,15 +884,15 @@ function bnBericht(b) {
   return `<div class="bn-bericht ${b.modus === "uebernommen" ? "ok" : ""}">
     <div><b>${b.modus === "uebernommen" ? `✓ Übertragen am ${esc(deZeit(b.uebernommen))}` : `Prüfergebnis (${esc(deZeit(b.geprueft))}) – noch nichts geschrieben`}</b></div>
     <div class="klein">${s.zellen || 0} Zellen, ${s.felder || 0} Formularfelder, ${s.bilder || 0} Bilder übernommen · ${s.zeilen_ergaenzt || 0} Zeilen ergänzt
-      · ${s.abweichungen || 0} Abweichungen (neue Vorlage behalten)${b.bewertungen ? " · Bewertungen übernommen" : ""}</div>
+      · ${s.abweichungen || 0} Abweichungen (neue Vorlage behalten)${b.bewertungen ? " · Bewertungen übernommen" : ""}${b.ki ? ` · davon ${b.ki.eintraege} per ${esc(b.ki.anbieter)} zugeordnet` : ""}</div>
     ${b.sicherung ? `<div class="klein muted">Sicherung des vorherigen Stands: ${esc(b.sicherung)}</div>` : ""}
     ${(b.hinweise || []).length ? `<div class="hinweis warn"><b>Bitte prüfen</b><ul>${b.hinweise.map(h => `<li>${esc(h)}</li>`).join("")}</ul></div>` : ""}
     ${(b.aktualisiert || []).length ? `<div class="klein"><b>Aktualisiert:</b> ${b.aktualisiert.map(esc).join(" · ")}</div>` : ""}
     <details><summary>Tabellen (${(b.tabellen || []).length})</summary>
       <table class="klein"><thead><tr><th>Nr.</th><th>Tabelle</th><th>Zuordnung</th><th>Zeilen gefüllt</th><th>ergänzt</th></tr></thead><tbody>
-      ${(b.tabellen || []).map(t => `<tr><td>${t.tabelle}</td><td>${esc(t.titel)}</td><td>${t.zugeordnet ? "✓" : "<span class='muted'>keine im alten Dokument</span>"}</td>
+      ${(b.tabellen || []).map(t => `<tr><td>${t.tabelle}</td><td>${esc(t.titel)}</td><td>${t.zugeordnet ? (t.ki ? "✓ (auch KI)" : "✓") : "<span class='muted'>keine im alten Dokument</span>"}</td>
         <td>${t.zeilen_gefuellt ?? ""}</td><td>${t.zeilen_ergaenzt ?? ""}</td></tr>`).join("")}</tbody></table></details>
-    <details><summary>Übernommene Inhalte (${s.aenderungen || 0})</summary>${liste(b.aenderungen, x => `<li><span class="muted">${esc(x.ort)}:</span> ${esc(x.text)}</li>`)}</details>
+    <details><summary>Übernommene Inhalte (${s.aenderungen || 0})</summary>${liste(b.aenderungen, x => `<li>${x.ort.startsWith("KI ·") ? `<span class="badge warn">KI</span> ` : ""}<span class="muted">${esc(x.ort.replace(/^KI · /, ""))}:</span> ${esc(x.text)}</li>`)}</details>
     <details ${s.abweichungen ? "" : ""}><summary>Abweichungen – neue Vorlage behalten (${s.abweichungen || 0})</summary>${liste(b.abweichungen, x => `<li><span class="muted">${esc(x.ort)}:</span> neu „${esc(x.neu)}“ · alt „${esc(x.alt)}“</li>`)}</details>
     ${nichtPl.length ? `<details open><summary>Nicht zugeordnete Zeilen (${nichtPl.length})</summary>${liste(nichtPl, x => `<li>${esc(x)}</li>`)}</details>` : ""}
   </div>`;
@@ -865,6 +906,15 @@ async function tabBnetza(t) {
   const a = S.audit;
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/bnetza`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  let KI = null;
+  try { KI = await api("GET", "/api/ki"); } catch (e) { KI = null; }
+  const kiZeile = zweck => {
+    const z = KI && KI.zwecke[zweck];
+    if (!z) return "";
+    const name = z.wahl === "claude" ? "Claude (Cloud)" : z.wahl === "aus" ? "keine KI" : `lokale KI${z.modell ? " (" + z.modell + ")" : ""}`;
+    return `<span class="badge ${z.wahl === "aus" ? "info" : z.bereit ? (z.wahl === "claude" ? "warn" : "ok") : "err"}" title="${esc(z.text || "")}">KI für nicht passende Inhalte: ${esc(name)}${z.wahl !== "aus" && !z.bereit ? " – nicht bereit" : ""}</span>
+      <a href="#/prompts" class="klein">ändern</a>`;
+  };
   S.bnWahl = S.bnWahl || {};
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">BNetzA-Dokumente</h2></div>
@@ -885,11 +935,14 @@ async function tabBnetza(t) {
           <td><input type="radio" name="bn-${d.id}" value="${x._id}" ${wahl && wahl._id === x._id ? "checked" : ""}></td>
           <td><a href="/api/audits/${a.id}/bnetza/alt/${x._id}/datei" download="${esc(x.name)}">${esc(x.name)}</a>
             ${x.umgewandelt ? `<span class="muted klein"> · ${x.pdf_info ? `PDF ausgewertet: ${x.pdf_info.tabellen} Tabellen, ${x.pdf_info.bilder} Bilder` : `umgewandelt mit ${esc(x.umgewandelt)}`}</span>` : ""}
-            ${x.fehler ? `<div class="klein fehlertext">${esc(x.fehler)}</div>` : ""}</td>
+            ${x.fehler ? `<div class="klein fehlertext">${esc(x.fehler)}</div>` : ""}
+            ${x.falsch ? `<div class="hinweis warn klein" style="margin:4px 0 0">⚠ ${esc(x.falsch)}
+              ${x.ziel ? `<button class="sekundaer klein" data-verschieben="${x._id}" data-ziel="${x.ziel.id}">Zu „${esc(x.ziel.titel)}“ verschieben</button>` : ""}</div>` : ""}</td>
           <td class="muted klein">abgelegt ${esc(deZeit(x.abgelegt))}${x.uebernommen ? `<br>übertragen ${esc(deZeit(x.uebernommen))}` : ""}</td>
           <td><button class="ghost klein" data-weg="${x._id}" title="Aus der Ablage nehmen">✕</button></td></tr>`).join("")}</tbody></table>` : ""}
         ${alte.length ? `<div class="row">
           ${d.typ === "a27019" ? `<label class="klein"><input type="checkbox" data-bew> Bewertungen (B*) aus dem alten Dokument übernehmen</label>` : ""}
+          ${kiZeile(d.typ === "a27019" ? "bnetza_27019" : "bnetza_zuordnung")}
           <span class="spacer"></span>
           <button class="sekundaer" data-pruefen ${d.bearbeitbar ? "" : "disabled"}>Prüfen</button>
           <button data-uebertragen ${d.bearbeitbar ? "" : "disabled"}>In neues Dokument übertragen</button></div>
@@ -914,20 +967,30 @@ async function tabBnetza(t) {
       if (!confirm("Altes Dokument aus der Ablage nehmen? (Die Datei wird in den Ordner „entfernt“ verschoben.)")) return;
       await tryApi("POST", `/api/audits/${a.id}/bnetza/alt/${b.dataset.weg}/entfernen`); neu();
     });
+    $$("[data-verschieben]", card).forEach(b => b.onclick = async () => {
+      const r = await tryApi("POST", `/api/audits/${a.id}/bnetza/alt/${b.dataset.verschieben}/verschieben`, { dok: +b.dataset.ziel });
+      if (r) { S.bnWahl[+b.dataset.ziel] = +b.dataset.verschieben; toast("Verschoben."); neu(); }
+    });
     const ziel = $("[data-bericht]", card);
     const zeige = b => { if (ziel) ziel.innerHTML = bnBericht(b); };
     const p = $("[data-pruefen]", card), u = $("[data-uebertragen]", card);
+    const gewaehlt = () => d.alte.find(x => x._id === altId()) || {};
+    // falsch abgelegt: erst nachfragen, dann mit „trotzdem“ senden
+    const trotzdem = () => { const w = gewaehlt(); return !w.falsch || confirm(`${w.falsch}\n\nTrotzdem fortfahren?`); };
+    const kiHinweis = () => { const z = KI && KI.zwecke[d.typ === "a27019" ? "bnetza_27019" : "bnetza_zuordnung"]; return z && z.bereit ? `<div class="muted klein">Prüfe … (die KI kann bei großen Dokumenten einige Minuten brauchen)</div>` : `<div class="muted klein">Prüfe …</div>`; };
     if (p) p.onclick = async () => {
-      p.disabled = true; ziel.innerHTML = `<div class="muted klein">Prüfe …</div>`;
-      try { zeige(await api("POST", `/api/audits/${a.id}/bnetza/${did}/pruefen`, { alt: altId(), bewertungen: bew() })); }
+      if (!trotzdem()) return;
+      p.disabled = true; ziel.innerHTML = kiHinweis();
+      try { zeige(await api("POST", `/api/audits/${a.id}/bnetza/${did}/pruefen`, { alt: altId(), bewertungen: bew(), trotzdem: true })); }
       catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
       finally { p.disabled = false; }
     };
     if (u) u.onclick = async () => {
+      if (!trotzdem()) return;
       if (!confirm(`Inhalte aus dem alten Dokument in „${d.datei}“ übertragen?\n\nDas neue Dokument wird vorher gesichert. Bitte das Dokument in Word schließen.`)) return;
-      u.disabled = true; ziel.innerHTML = `<div class="muted klein">Übertrage …</div>`;
+      u.disabled = true; ziel.innerHTML = kiHinweis().replace("Prüfe", "Übertrage");
       try {
-        const b = await api("POST", `/api/audits/${a.id}/bnetza/${did}/uebernehmen`, { alt: altId(), bewertungen: bew() });
+        const b = await api("POST", `/api/audits/${a.id}/bnetza/${did}/uebernehmen`, { alt: altId(), bewertungen: bew(), trotzdem: true });
         zeige(b); toast("Übertragen – bitte das Dokument in Word prüfen."); ladeDokReiter();
       } catch (e) { ziel.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
       finally { u.disabled = false; }
@@ -996,11 +1059,11 @@ async function tabMeineNotizen(t) {
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Meine Notizen</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
       <label class="klein muted">Ich bin <select id="mn-ich">${D.team.map(p => `<option value="${esc(p.name)}" ${ich && p.name === ich.name ? "selected" : ""}>${esc(p.name)} (${esc(p.kuerzel)})</option>`).join("") || "<option>–</option>"}</select></label>
-      <span class="badge ${D.ki.claude ? "warn" : D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI: ${D.ki.claude ? (D.ki.bereit ? "Claude (Cloud)" : "Claude – nicht bereit") : D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "lokal nicht bereit"}</span>
-      <button type="button" class="sekundaer klein" id="mn-ki">KI-Einstellung</button>
+      <span class="badge ${D.ki.claude ? "warn" : D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI (Transkripte): ${D.ki.claude ? (D.ki.bereit ? "Claude (Cloud)" : "Claude – nicht bereit") : D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "lokal nicht bereit"}</span>
+      <a href="#/prompts" class="klein" title="KI je Einsatzfall auf der Seite „Prompts“ wählen">KI wählen</a>
       <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button></div>
     <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
-      nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für dieses Audit ist Claude eingeschaltet: Transkripte und Notizen werden beim Auswerten/Konsolidieren an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
+      nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für die Transkript-Auswertung ist Claude gewählt: Transkripte werden dabei an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
     <div class="card mn-transkripte">
       <div class="row"><h3 style="margin:0">Transkripte</h3><span class="muted klein">allgemeine Ablage – beim Auswerten werden die Inhalte thematisch den Sessions zugeordnet</span>
         <span class="spacer"></span>${transkripte.length ? `<button type="button" id="mn-alle-auswerten">Alle auswerten (${transkripte.length})</button>` : ""}</div>
@@ -1168,7 +1231,6 @@ async function tabMeineNotizen(t) {
     await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Hinweis", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
     await neu(); const l = $$(".mn-vor textarea", t).pop(); if (l) l.focus();
   };
-  $("#mn-ki").onclick = () => kiEinstellung(D, neu);
   $("#mn-konsolidieren").onclick = async () => {
     const b = $("#mn-konsolidieren"); b.disabled = true; b.textContent = "Wird konsolidiert …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/konsolidieren`);
@@ -1199,45 +1261,6 @@ function konsolidierungZeigen(r, D, fertig) {
     const feststellungen = r.feststellungen.filter((_, i) => $(`[data-kf="${i}"]`, form).checked);
     const res = await tryApi("POST", `/api/audits/${S.audit.id}/eigene/konsolidieren/uebernehmen`, { sessions, feststellungen });
     if (res) toast(`Übernommen: ${res.sessions} Notiz(en), ${res.feststellungen} Feststellung(en).`);
-    fertig();
-  };
-  dlg.returnValue = "";
-  dlg.showModal();
-}
-
-function kiEinstellung(D, fertig) {
-  const st = D.ki, dlg = $("#modal"), form = $("#modal-form");
-  form.innerHTML = `<h2 style="margin-top:0">KI für Transkripte</h2>
-    <p class="klein">Status: ${esc(st.text)}</p>
-    <h3>Standard (alle Audits)</h3>
-    <label>Lokale Auswertung<select id="ki-anb">
-      <option value="aus">Keine KI (Stichwortsuche, keine automatische Notiz)</option>
-      <option value="ollama">Lokales Modell über Ollama (nichts verlässt den Mac)</option></select></label>
-    <label>Modell (Ollama)<input id="ki-mod" value="" list="ki-modelle" placeholder="gemma4:26b"></label>
-    <datalist id="ki-modelle">${(st.modelle || []).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
-    ${(st.modelle || []).length ? `<p class="muted klein">Installiert: ${st.modelle.map(esc).join(", ")}</p>` : ""}
-    <p class="muted klein">Ollama einrichten: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.</p>
-    <h3>Claude für dieses Audit</h3>
-    <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="ki-claude" style="margin-top:3px" ${st.claude ? "checked" : ""}>
-      <span>Dieses Audit mit Claude (Anthropic-API) auswerten – Transkripte, Notizen und mögliche Feststellungen dieses Audits werden dabei an Anthropic übertragen.</span></label>
-    <label>API-Schlüssel ${D.ki_schluessel ? `<span class="badge ok">hinterlegt</span>` : `<span class="badge info">nicht hinterlegt</span>`}
-      <input id="ki-key" type="password" autocomplete="off" placeholder="${D.ki_schluessel ? "unverändert lassen" : "sk-ant-…"}"></label>
-    <p class="muted klein">Der Schlüssel wird nur im Datenordner der App auf diesem Mac gespeichert (nur für dich lesbar) und nie angezeigt.
-      Alternativ im Terminal <span class="pfad">ant auth login</span> (Anmeldung mit dem Claude-Console-Konto) – dann ist kein Schlüssel nötig.</p>
-    <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button><button value="ok">Speichern</button></div>`;
-  api("GET", "/api/config").then(c => {
-    const k = c.ki || {};
-    $("#ki-anb", form).value = k.anbieter === "ollama" ? "ollama" : "aus";
-    $("#ki-mod", form).value = (k.stand >= 2 && k.ollama_modell) || "gemma4:26b";
-    if (!(k.stand >= 2)) $("#ki-anb", form).value = "ollama";
-  });
-  dlg.onclose = async () => {
-    if (dlg.returnValue !== "ok") return;
-    const c = await api("GET", "/api/config");
-    await tryApi("PUT", "/api/config", { ki: { ...(c.ki || {}), anbieter: $("#ki-anb", form).value, ollama_modell: $("#ki-mod", form).value.trim() || "gemma4:26b", stand: 2 } });
-    const body = { claude: $("#ki-claude", form).checked };
-    if ($("#ki-key", form).value.trim()) body.schluessel = $("#ki-key", form).value.trim();
-    await tryApi("PUT", `/api/audits/${S.audit.id}/eigene/ki`, body, "Gespeichert.");
     fertig();
   };
   dlg.returnValue = "";

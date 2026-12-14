@@ -1074,22 +1074,24 @@ Audit spätestens am: 19.08.2027
         a1 = new_confirmed()
         a2 = new_confirmed()
         with mock.patch.object(ki, "_sdk", return_value=fake):
-            self.assertFalse(ki.status(a1)["claude"])
-            with self.assertRaises(ki.KiFehler):  # ohne Zustimmung und ohne lokale KI: nichts wird gesendet
+            config.save({"ki": {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:9"}})
+            self.assertFalse(ki.status("notizen_transkript")["claude"])
+            with self.assertRaises(ki.KiFehler):  # ohne Auswahl „Claude“ und ohne lokale KI: nichts wird gesendet
                 ki.transkript_auswerten("Text", "", [], [], a1)
             self.assertEqual(aufrufe, [])
             ki.schluessel_speichern("sk-test")
             self.assertEqual(oct((config.data_dir() / "anthropic_api_key").stat().st_mode & 0o777), "0o600")
-            ki.claude_setzen(a1, True)
-            self.assertTrue(ki.status(a1)["bereit"])
-            self.assertFalse(ki.status(a2)["claude"])  # gilt nur für dieses Audit
+            config.save({"ki_auswahl": {"notizen_transkript": "claude"}})
+            self.assertTrue(ki.status("notizen_transkript")["bereit"])
+            self.assertFalse(ki.status("notizen_konsolidieren")["claude"])  # gilt nur für diesen Einsatzfall
             r = ki.transkript_auswerten("Text", "", [], [], a1)
             self.assertEqual(r["notiz"], "N")
             self.assertEqual(aufrufe[0]["model"], "claude-opus-5-5")
             self.assertEqual(aufrufe[0]["output_config"]["format"]["type"], "json_schema")
             self.assertEqual(aufrufe[0]["fallbacks"], "default")
-            ki.claude_setzen(a1, False)
-            self.assertFalse(ki.status(a1)["claude"])
+            config.save({"ki_auswahl": {"notizen_transkript": "aus"}})
+            self.assertFalse(ki.status("notizen_transkript")["claude"])
+            config.save({"ki_auswahl": {}, "ki": {"stand": 2, "anbieter": "aus"}})
             ki.schluessel_speichern("")
 
     def test_33_ollama_erkennt_installiertes_modell(self):
@@ -1121,7 +1123,7 @@ Audit spätestens am: 19.08.2027
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             config.save({"ki": {"anbieter": "ollama", "ollama_modell": "qwen2.5:14b", "ollama_url": f"http://127.0.0.1:{srv.server_port}"}})
-            st = ki.status()
+            st = ki.status("notizen_transkript")
             self.assertTrue(st["bereit"])
             self.assertEqual(st["modell"], "gemma4:26b")  # alte Einstellung -> neue Voreinstellung bzw. installiertes Modell
             ki.transkript_auswerten("Text", [], [], [])
@@ -1286,6 +1288,63 @@ Audit spätestens am: 19.08.2027
         self.assertIn("MEIN PROMPT NC B", gesehen["p"])
         self.assertIn("zugang nicht geprüft", gesehen["p"])
         self.assertIn("JSON", gesehen["s"])
+
+    def test_42_bnetza_ki_und_falsch_abgelegt(self):
+        from docx import Document
+        from unittest import mock
+        from app import bnetza, ki
+        # neue 27019-Liste (synthetisch): Spalten Nr. | Anforderung | Remark | Covered by
+        neu = Document()
+        t = neu.add_table(rows=1, cols=4)
+        for i, x in enumerate(["Nr.", "Requirement", "Remark", "Covered by"]):
+            t.rows[0].cells[i].text = x
+        for nr, txt in [("5.1", "Policies"), ("5.2", "Roles"), ("5.3", "Segregation of duties"), ("5.4", "Management")]:
+            c = t.add_row().cells
+            c[0].text, c[1].text, c[2].text, c[3].text = nr, txt, "Remark Anm", ""
+        alt = Document()
+        t = alt.add_table(rows=1, cols=3)
+        t.rows[0].cells[0].text, t.rows[0].cells[1].text, t.rows[0].cells[2].text = "Nr.", "Anforderung", "Anmerkung"
+        for nr, txt, anm in [("A.5.1.1", "Policies", "IS-01"), ("A.6.1.2", "Segregation of duties", "RK-2"), ("A.9.2.1", "User", ""),
+                             ("A.12.1.2", "Change", "CAB"), ("A.18.1.1", "Legal", "Kataster")]:
+            c = t.add_row().cells
+            c[0].text, c[1].text, c[2].text = nr, txt, anm
+        self.assertEqual(len(bnetza._alte_27019_tabellen(alt)), 1)
+        import io
+        puffer = io.BytesIO()
+        alt.save(puffer)
+        gesehen = {}
+
+        def frage(system, prompt, zweck="", schema=None):
+            gesehen["zweck"] = zweck
+            return {"zellen": [{"tabelle": 0, "zeile": 1, "spalte": 2, "text": "IS-01", "quelle": "T1.1"},
+                               {"tabelle": 0, "zeile": 3, "spalte": 2, "text": "RK-2", "quelle": "T1.2"},
+                               {"tabelle": 0, "zeile": 1, "spalte": 1, "text": "überschreiben?", "quelle": "x"},  # Vorlagentext: nie
+                               {"tabelle": 0, "zeile": 0, "spalte": 3, "text": "Kopf", "quelle": "x"}],  # Kopfzeile: nie
+                    "zeilen": []}
+        with mock.patch.object(ki, "frage", frage), \
+                mock.patch.object(ki, "status", lambda z="", a="": {"bereit": True, "anbieter": "ollama", "modell": "m"}), \
+                mock.patch.object(bnetza, "_verwaltete_felder", lambda a: set()):
+            r = bnetza._uebertragen(neu, alt, {"stammdaten": {}}, False, False, "a27019")
+        self.assertEqual(gesehen["zweck"], "bnetza_27019")
+        self.assertEqual(r["ki"]["eintraege"], 2)
+        zeilen = [[c.text for c in row.cells] for row in neu.tables[0].rows]
+        self.assertEqual(zeilen[0], ["Nr.", "Requirement", "Remark", "Covered by"])
+        self.assertEqual(zeilen[1][1], "Policies")
+        self.assertIn("IS-01", zeilen[1][2])
+        self.assertIn("RK-2", zeilen[3][2])
+        self.assertTrue(r["_ki_cache"])
+        # KI je Einsatzfall: „aus“ → keine Anfrage, nur Hinweis
+        config.save({"ki_auswahl": {"bnetza_27019": "aus"}})
+        try:
+            puffer.seek(0)
+            r = bnetza._uebertragen(Document(), Document(puffer), {"stammdaten": {}}, False, False, "a27019")
+            self.assertTrue(any("Prompts" in h for h in r["hinweise"]))
+        finally:
+            config.save({"ki_auswahl": {}})
+        # falsch abgelegt (Formularnummer)
+        d = {"name": "Anlage 3 - A50-01F208 - Betriebsstätten 1b.pdf", "typ_vermutet": "betriebsstaetten"}
+        self.assertIn("Betriebsstätten 1b", bnetza._falsch_abgelegt("x", d, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}))
+        self.assertEqual(bnetza._falsch_abgelegt("x", {"name": "Vorjahr.pdf", "typ_vermutet": ""}, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}), "")
 
 
 if __name__ == "__main__":
