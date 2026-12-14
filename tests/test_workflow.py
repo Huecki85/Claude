@@ -1346,6 +1346,33 @@ Audit spätestens am: 19.08.2027
         self.assertIn("Betriebsstätten 1b", bnetza._falsch_abgelegt("x", d, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}))
         self.assertEqual(bnetza._falsch_abgelegt("x", {"name": "Vorjahr.pdf", "typ_vermutet": ""}, {"datei": "A50-01F209 - Assets 1b.docx", "typ": "assets", "titel": "Assets 1b"}), "")
 
+    def test_43_pdf_erzeugen(self):
+        import shutil as _sh
+        from unittest import mock
+        from app import pdfexport
+        if not pdfexport._soffice():
+            self.skipTest("LibreOffice fehlt")
+        aid = new_confirmed()
+        tmp = Path(tempfile.mkdtemp())
+        fixtures.assets_1b(tmp / "Assets.docx")
+        with mock.patch.object(pdfexport, "_pfad", lambda a, d: (tmp, tmp / "Assets.docx", "Assets.docx")), \
+                mock.patch.object(pdfexport, "_word_tmp", lambda: None):
+            r = pdfexport.erzeugen(aid, 1)
+            self.assertTrue((tmp / "Assets.pdf").is_file())
+            self.assertEqual(r["name"], "Assets.pdf")
+            alt = (tmp / "Assets.pdf").read_bytes()
+            r = pdfexport.erzeugen(aid, 1)  # vorhanden: nur nachfragen, nichts schreiben
+            self.assertTrue(r["existiert"])
+            self.assertEqual(r["neuer_name"], "Assets (2).pdf")
+            self.assertEqual((tmp / "Assets.pdf").read_bytes(), alt)
+            r = pdfexport.erzeugen(aid, 1, "beide")
+            self.assertEqual(r["name"], "Assets (2).pdf")
+            r = pdfexport.erzeugen(aid, 1, "ueberschreiben")
+            self.assertEqual(r["name"], "Assets.pdf")
+            self.assertTrue(r["sicherung"])
+            self.assertTrue((tmp / r["sicherung"]).is_file())
+        _sh.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
+from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, report, vorschau
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -218,6 +218,13 @@ def post_sync_doc(h, body, q, aid, did):
 @route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/oeffnen")
 def post_open(h, body, q, aid, did):
     return {"ergebnis": audits.open_document(aid, int(did))}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/pdf")
+def post_pdf(h, body, q, aid, did):
+    """PDF aus dem Word-Dokument erzeugen; bei vorhandener PDF erst nachfragen (modus ueberschreiben|beide)."""
+    with audits.audit_lock(aid):
+        return pdfexport.erzeugen(aid, int(did), str(body.get("modus") or ""))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/ordner-oeffnen")

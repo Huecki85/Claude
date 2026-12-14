@@ -1501,6 +1501,7 @@
  "planung_themen": [
   {"thema": "Vorgespräch", "art": "ablauf", "dauer": 30},
   {"thema": "Auditvorbereitung", "art": "ablauf", "dauer": 60},
+  {"thema": "Validierung Systemdokumente", "art": "ablauf", "dauer": 60},
   {"thema": "Abstimmung des Audittages", "art": "ablauf", "dauer": 30},
   {"thema": "Eröffnungsgespräch", "art": "ablauf", "dauer": 30, "norm_allgemein": "ISO/IEC 17021-1 9.4.2 (Vorgaben der Zertifizierungsstelle)"},
   {"thema": "Pause", "art": "ablauf", "dauer": 30},

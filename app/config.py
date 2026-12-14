@@ -66,6 +66,18 @@ def load() -> dict:
                         # neue Felder späterer Versionen ergänzen, eigene Anpassungen behalten
                         eigene = {f.get("key") for f in v if isinstance(f, dict)}
                         cfg[k] = list(v) + [f for f in cfg[k] if f["key"] not in eigene]
+                    elif k == "planung_themen" and isinstance(v, list):
+                        # neue Themen späterer Versionen ergänzen (Ablauf nach dem Vorgänger einsortieren)
+                        out = list(v)
+                        namen = {x.get("thema") for x in v if isinstance(x, dict)}
+                        for i, x in enumerate(cfg[k]):
+                            if x.get("thema") in namen:
+                                continue
+                            vor = cfg[k][i - 1].get("thema") if i else None
+                            pos = next((n + 1 for n, y in enumerate(out) if isinstance(y, dict) and y.get("thema") == vor), len(out))
+                            out.insert(pos, x)
+                            namen.add(x.get("thema"))
+                        cfg[k] = out
                     elif k == "je_standard_vorlagen" and isinstance(v, list):
                         cfg[k] = list(v) + [x for x in cfg[k] if x not in v]  # neue Voreinstellungen ergänzen
                     elif k == "ki_prompts" and isinstance(v, dict):

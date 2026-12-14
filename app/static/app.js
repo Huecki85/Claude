@@ -1267,6 +1267,29 @@ function konsolidierungZeigen(r, D, fertig) {
   dlg.showModal();
 }
 
+/* ---------------------------------------------------------------- PDF aus Word erzeugen */
+async function pdfErzeugen(aid, did, knopf, modus = "") {
+  const text = knopf ? knopf.textContent : "";
+  if (knopf) { knopf.disabled = true; knopf.textContent = "PDF wird erzeugt …"; }
+  let r;
+  try { r = await api("POST", `/api/audits/${aid}/dokumente/${did}/pdf`, { modus }); }
+  catch (e) { toast(e.message, true, 8000); return; }
+  finally { if (knopf) { knopf.disabled = false; knopf.textContent = text; } }
+  if (r.existiert) {  // immer nachfragen: überschreiben oder beide behalten
+    const dlg = $("#modal"), form = $("#modal-form");
+    form.innerHTML = `<h2 style="margin-top:0">PDF existiert bereits</h2>
+      <p>Im Dokumentordner liegt schon <b>${esc(r.name)}</b>.</p>
+      <p class="muted klein">„Überschreiben“ sichert die alte PDF vorher unter .auditmanager/sicherungen. „Beide behalten“ legt die neue PDF als <b>${esc(r.neuer_name)}</b> ab.</p>
+      <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button>
+        <button value="beide" class="sekundaer">Beide behalten</button><button value="ueberschreiben">Überschreiben</button></div>`;
+    dlg.onclose = () => { if (["beide", "ueberschreiben"].includes(dlg.returnValue)) pdfErzeugen(aid, did, knopf, dlg.returnValue); };
+    dlg.returnValue = "";
+    dlg.showModal();
+    return;
+  }
+  toast(`PDF erzeugt: ${r.name} (mit ${r.mit})${r.sicherung ? " – alte PDF gesichert" : ""}${r.hinweis ? ". " + r.hinweis : ""}`, false, 7000);
+}
+
 /* ---------------------------------------------------------------- Dokument-Reiter */
 const kurzName = d => d.replace(/\.docx$/i, "").replace(/^.*\//, "");
 const reiterName = d => { const k = kurzName(d), m = k.match(/^(\S+)\s+-\s+(.+)$/); return m ? m[2] : k; };
@@ -1474,6 +1497,7 @@ async function tabDokument(t, did) {
             <option value="dokument" ${opt.ansicht === "dokument" ? "selected" : ""}>Im Dokument bearbeiten</option>
             <option value="beides" ${opt.ansicht === "beides" ? "selected" : ""}>Feldliste + Dokument</option>
             <option value="liste" ${opt.ansicht === "liste" ? "selected" : ""}>Nur Feldliste</option></select></label>
+          <button class="ghost" id="dok-pdf" title="PDF aus der Word-Datei erzeugen und im Dokumentordner ablegen">PDF erzeugen</button>
           <button class="ghost" id="dok-oeffnen">In Word öffnen</button></div>
         <div class="fuell"><div class="fuell-balken"><div style="width:${pz}%"></div></div>
           <b>${v.gefuellt} von ${v.gesamt}</b> Feldern ausgefüllt (${pz} %)${v.gefuellt < v.gesamt ? ` · <a href="#" id="naechstes-leer">zum nächsten leeren Feld</a>` : " ✓"}</div>
@@ -1499,6 +1523,7 @@ async function tabDokument(t, did) {
       setzeAnsicht(); zeichne(); ladeVorschau();
     };
     $("#dok-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dokumente/${did}/oeffnen`);
+    $("#dok-pdf").onclick = () => pdfErzeugen(a.id, did, $("#dok-pdf"));
     if ($("#naechstes-leer")) $("#naechstes-leer").onclick = e => {
       e.preventDefault();
       const el = opt.ansicht === "dokument" ? $(".ff.leer .vs-in:not([disabled])", vs)

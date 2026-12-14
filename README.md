@@ -320,3 +320,9 @@ A.9.2.1) wird per KI („BNetzA: 27019 ältere Fassung“) auf die 2024er Liste 
 bzw. unter wiederholte Beschriftungen („Remark/Anm“), nie in Vorlagentext oder Kopfzeilen; KI-Einträge sind im Bericht
 markiert. Die KI-Antwort aus „Prüfen“ wird für „Übertragen“ wiederverwendet. Falsch abgelegte Dokumente (andere
 Formularnummer A50-…, anderer Dokumenttyp) werden gemeldet und können per Knopf verschoben werden.
+
+## PDF erzeugen
+Jede Dokumentseite hat den Knopf „PDF erzeugen“ (`app/pdfexport.py`). Die PDF landet neben dem Word-Dokument im
+Auditordner. Liegt dort schon eine PDF gleichen Namens, fragt die App immer: „Überschreiben“ (alte PDF wird vorher unter
+`.auditmanager/sicherungen` gesichert) oder „Beide behalten“ (`Name (2).pdf`). Umwandlung mit Microsoft Word per
+AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), sonst mit LibreOffice.
