@@ -284,15 +284,20 @@ def _pdf_tabellen(pdf) -> list[dict]:
     roh = []
     for pno, page in enumerate(pdf.pages):
         h = float(page.height)
-        for t in page.find_tables():
+        tabs = page.find_tables()
+        for t in tabs:
             x0, top, x1, bottom = t.bbox
             if bottom < 0.13 * h:  # Seitenkopf
                 continue
+            if any(u is not t and u.bbox[0] <= x0 + 2 and u.bbox[1] <= top + 2 and u.bbox[2] >= x1 - 2
+                   and u.bbox[3] >= bottom - 2 and (u.bbox[2] - u.bbox[0]) * (u.bbox[3] - u.bbox[1]) > (x1 - x0) * (bottom - top)
+                   for u in tabs):
+                continue  # in einer Zelle einer anderen Tabelle (Text steckt schon in der äußeren Tabelle)
             rows = []
             for r in t.rows:
                 rows.append([tuple(c) if c else None for c in r.cells])
             texte = t.extract()
-            roh.append({"seite": pno, "page": page, "top": top, "bottom": bottom, "h": h,
+            roh.append({"seite": pno, "page": page, "top": top, "bottom": bottom, "h": h, "x0": x0, "x1": x1,
                         "zellen": rows, "texte": texte, "ncol": max((len(r) for r in rows), default=0)})
     # auf mehreren Seiten gleich → Kopf-/Fußbereich
     sig = {}
@@ -300,8 +305,97 @@ def _pdf_tabellen(pdf) -> list[dict]:
         k = repr(t["texte"])
         sig.setdefault(k, set()).add(t["seite"])
     roh = [t for t in roh if len(sig[repr(t["texte"])]) < 2]
-    # Seitenumbrüche werden beim Übertragen zusammengeführt (Fortsetzungstabellen, _fortsetzungen)
-    out = [{"ncol": t["ncol"], "teile": [t]} for t in roh]
+    # Seitenumbruch: letzte Tabelle unten auf der Seite + erste Tabelle oben auf der nächsten Seite, gleiche Breite
+    letzte, erste = {}, {}
+    for nr, t in enumerate(roh):
+        t["nr"] = nr
+        erste.setdefault(t["seite"], t)
+        letzte[t["seite"]] = t
+    out = []
+    for t in roh:
+        v = out[-1] if out else None
+        if v:
+            vt = v["teile"][-1]
+            if (letzte.get(vt["seite"])["nr"] == vt["nr"] and erste.get(t["seite"]) is t
+                    and t["seite"] == vt["seite"] + 1 and t["top"] < 0.3 * t["h"]
+                    and (t["ncol"] == vt["ncol"] or len([x for x in (t["texte"][0] if t["texte"] else []) if x]) > 1)
+                    and abs(t["x0"] - vt["x0"]) < 6 and abs(t["x1"] - vt["x1"]) < 6):
+                kopf = v["teile"][0]["texte"]
+                a0 = _norm(" ".join(x or "" for x in (kopf[0] if kopf else [])))
+                b0 = _norm(" ".join(x or "" for x in (t["texte"][0] if t["texte"] else [])))
+                r0 = [x for x in (t["texte"][0] if t["texte"] else []) if x]
+                if (a0 != b0 and _aehnlich(a0, b0) >= 0.6) or (
+                        len(r0) == 1 and re.match(r"^\d+(\.\d+)*\.?\s+\S", r0[0] or "")):
+                    out.append({"ncol": t["ncol"], "teile": [t]})  # ähnliche, aber andere Kopfzeile: neue Tabelle
+                    continue
+                n = 0
+                while n < len(t["texte"]) and n < len(kopf) and t["texte"][n] == kopf[n]:
+                    n += 1  # in Word wiederholte Kopfzeilen
+                v["teile"].append({**t, "zellen": t["zellen"][n:], "texte": t["texte"][n:]})
+                continue
+        out.append({"ncol": t["ncol"], "teile": [t]})
+    return out
+
+
+def _spalten_normalisieren(zeilen):
+    """Tabellen mit Kopfzeile: Zellen den Spalten der Kopfzeile zuordnen (PDF-Linien erzeugen oft
+    Schein-Spalten). Ergebnis: eine Kopfzeile mit den Spaltenbezeichnungen, Datenzeilen in diesen Spalten."""
+    alle = [c for _, zr in zeilen for c, _ in zr]
+    if not alle:
+        return zeilen
+    tx0, tx1 = min(c[0] for c in alle), max(c[2] for c in alle)
+    breite = tx1 - tx0
+
+    def voll(zr):
+        return len(zr) == 1 and (zr[0][0][2] - zr[0][0][0]) >= 0.85 * breite
+    if voll(zeilen[0][1]):
+        return zeilen
+    k = next((i for i, (_, zr) in enumerate(zeilen) if voll(zr)), 1)
+    k = max(1, min(k, 4))
+    bereiche = []
+    for _, zr in zeilen[:k]:
+        for c, t in zr:
+            if (c[2] - c[0]) < 8 or not (t or "").strip():
+                continue
+            for b in bereiche:
+                ov = min(b[1], c[2]) - max(b[0], c[0])
+                if ov > 0.5 * min(b[1] - b[0], c[2] - c[0]):
+                    b[0], b[1] = min(b[0], c[0]), max(b[1], c[2])
+                    b[2].append(t)
+                    break
+            else:
+                bereiche.append([c[0], c[2], [t]])
+    daten_n = sorted(len(zr) for _, zr in zeilen[k:] if not voll(zr))
+    if len(bereiche) < 2 or (daten_n and daten_n[len(daten_n) // 2] > len(bereiche)):
+        return zeilen  # Kopfzeile beschreibt nicht alle Spalten (z. B. Kapitel-Listen) → Raster beibehalten
+    bereiche.sort(key=lambda b: b[0])
+    for i in range(len(bereiche) - 1):  # lückenlos
+        mitte = (bereiche[i][1] + bereiche[i + 1][0]) / 2
+        bereiche[i][1], bereiche[i + 1][0] = mitte, mitte
+    bereiche[0][0], bereiche[-1][1] = tx0, tx1
+
+    def bereich(c):
+        cx = (c[0] + c[2]) / 2
+        for i, b in enumerate(bereiche):
+            if b[0] - 1 <= cx <= b[1] + 1:
+                return i
+        return min(range(len(bereiche)), key=lambda i: abs((bereiche[i][0] + bereiche[i][1]) / 2 - cx))
+    teil0 = zeilen[0][0]
+    top, bot = zeilen[0][1][0][0][1], zeilen[k - 1][1][0][0][3]
+    out = [(teil0, [((b[0], top, b[1], bot), "\n".join(x for x in b[2] if x)) for b in bereiche])]
+    for teil, zr in zeilen[k:]:
+        if voll(zr):
+            out.append((teil, zr))
+            continue
+        neu = {}
+        for c, t in zr:
+            i = bereich(c)
+            if i in neu:
+                (pc, pt) = neu[i]
+                neu[i] = ((pc[0], min(pc[1], c[1]), pc[2], max(pc[3], c[3])), " ".join(x for x in (pt, t) if x))
+            else:
+                neu[i] = ((bereiche[i][0], c[1], bereiche[i][1], c[3]), t)
+        out.append((teil, [neu[i] for i in sorted(neu)]))
     return out
 
 
@@ -362,7 +456,7 @@ def _pdf_zu_docx(src: Path, ziel_ordner: Path) -> tuple[Path, dict]:
                       for teil in tab["teile"] for zr, tr in zip(teil["zellen"], teil["texte"])]
             if not zeilen:
                 continue
-            zeilen = _scheinspalten_entfernen(zeilen)
+            zeilen = _spalten_normalisieren(_scheinspalten_entfernen(zeilen))
             xs = sorted({round(c[0]) for _, zr in zeilen for c, _ in zr})
             grenzen = []
             for x in xs:
@@ -646,6 +740,9 @@ def _ist_ueberschrift(tr) -> bool:
     return len(zs) == 1 and bool(re.match(r"^\d+(\.\d+)*\s+\S", _anzeige(zs[0])))
 
 
+_LEER_TBL = None  # Platzhalter für bereits verwendete Tabellen (siehe _fortsetzungen)
+
+
 def _fortsetzungen(zu: dict[int, int], alt_tbls) -> dict[int, list[int]]:
     """Nicht zugeordnete alte Tabellen direkt hinter einer zugeordneten = Fortsetzung über einen Seitenumbruch
     (typisch bei PDF). Beginnt die Tabelle mit einer nummerierten Überschrift, ist es eine eigene Tabelle."""
@@ -653,7 +750,7 @@ def _fortsetzungen(zu: dict[int, int], alt_tbls) -> dict[int, list[int]]:
     out = {}
     for j in sorted(benutzt):
         k = j + 1
-        while k < len(alt_tbls) and k not in benutzt:
+        while k < len(alt_tbls) and k not in benutzt and alt_tbls[k] is not None:
             rows = [tr for tr in _zeilen(alt_tbls[k]) if not _zeile_leer(tr)]
             if rows and _ist_ueberschrift(rows[0]):
                 break
@@ -787,6 +884,9 @@ def _zelle_uebernehmen(tn, ta, ctx, ort: str, modus: str) -> None:
         return
     if _norm(t_neu) == _norm(t_alt) and b_neu == b_alt:
         return
+    if b_neu == b_alt and t_neu and re.sub(r"^[\d.\s]+", "", _norm(t_neu)) and \
+            re.sub(r"^[\d.\s]+", "", _norm(t_neu)) == re.sub(r"^[\d.\s]+", "", _norm(t_alt)):
+        return  # nur andere Nummerierung („1.2. Bearbeitung“ ↔ „Bearbeitung“)
     if ctx.get("pdf") and not b_alt and (_ist_vorlagentext(t_alt, ctx) or
                                          (len(_ohne_trenner(t_alt)) >= 4 and _ohne_trenner(t_alt) in _ohne_trenner(t_neu)) or
                                          (_aehnlich(_ohne_trenner(t_neu), _ohne_trenner(t_alt)) >= 0.9
@@ -935,6 +1035,214 @@ def _tabelle_uebertragen(tn, alt_tbls, ctx, tnr: int, titel: str) -> dict:
     return info
 
 
+def _ist_abschnitt_zeile(tr) -> bool:
+    zs = _zellen(tr)
+    return len(zs) == 1 and bool(_norm(_text(tr)))
+
+
+def _label_schluessel(s: str) -> str:
+    return re.sub(r"(19|20)\d\d", "", _ohne_trenner(s)).strip(".:")
+
+
+def _ueberschrift_aehnlich(a: str, b: str) -> float:
+    """Ähnlichkeit zweier Abschnittsüberschriften; Klammerzusätze („(Gelände, Gebäude …)“) zählen weniger."""
+    s = _aehnlich(a, b)
+    ka, kb = re.sub(r"\(.*?\)?$|\(.*?\)", "", a), re.sub(r"\(.*?\)?$|\(.*?\)", "", b)
+    if len(ka) >= 5 and len(kb) >= 5:
+        s = max(s, _aehnlich(ka, kb) * 0.95)
+    return s
+
+
+def _spalten_labels(tbl) -> list[tuple[int, int, str]]:
+    """(Gitterbeginn, Breite, Spaltenkopf) der ersten Zeile."""
+    rows = _zeilen(tbl)
+    return [(g, sp, _anzeige(tc)) for g, sp, tc in _zellen(rows[0])] if rows else []
+
+
+def _spaltenzuordnung(neu_tbl, slot_tr, alt_tbl, alt_tr) -> list[int | None]:
+    """Je Zelle der neuen Datenzeile: Index der passenden Zelle in der alten Zeile (über die Spaltenköpfe)."""
+    zn, za = _zellen(slot_tr), _zellen(alt_tr)
+    if len(zn) == len(za):
+        return list(range(len(zn)))
+
+    def label(kopf, g):
+        for kg, ks, t in kopf:
+            if kg <= g < kg + ks:
+                return _label_schluessel(t)
+        return ""
+    kn, ka = _spalten_labels(neu_tbl), _spalten_labels(alt_tbl)
+    ln = [label(kn, g) for g, _, _ in zn]
+    la = [label(ka, g) for g, _, _ in za]
+    paare = sorted(((max(_aehnlich(a, b), 0.9 if a and b and (a.startswith(b) or b.startswith(a)) else 0), i, j)
+                    for i, a in enumerate(ln) for j, b in enumerate(la) if i and j), reverse=True)
+    out: list[int | None] = [None] * len(zn)
+    out[0] = 0
+    benutzt = {0}
+    for sc, i, j in paare:
+        if sc < 0.5 or out[i] is not None or j in benutzt:
+            continue
+        out[i] = j
+        benutzt.add(j)
+    return out
+
+
+def _abschnitte_uebertragen(neu_tbls, alt_tbls, ctx) -> tuple[dict[int, dict], set[int]]:
+    # Abschnitte der neuen Vorlage
+    abschnitte = []
+    for i, t in enumerate(neu_tbls):
+        rows = _zeilen(t)
+        for k, tr in enumerate(rows):
+            if k == 0 or not _ist_abschnitt_zeile(tr):
+                continue
+            slots = []
+            for tr2 in rows[k + 1:]:
+                if not _zeile_leer(tr2):
+                    break
+                slots.append(tr2)
+            if slots:
+                abschnitte.append({"tbl": i, "titel": _anzeige(tr), "key": _label_schluessel(_anzeige(tr)),
+                                   "slots": slots, "kontext": set(_woerter(_anzeige(rows[0])))})
+    if not abschnitte:
+        return {}, set()
+    keys = [x["key"] for x in abschnitte]
+
+    def ist_ueberschrift(tr):
+        zs = _zellen(tr)
+        if not zs or any(_norm(_text(tc)) for _, _, tc in zs[1:]):
+            return None
+        k = _label_schluessel(_anzeige(zs[0][2]))
+        best = max(((_ueberschrift_aehnlich(k, x), x) for x in keys), default=(0, None))
+        return k if best[0] >= 0.8 else None
+    # Blöcke im alten Dokument: Überschrift + folgende Zeilen
+    bloecke = []
+    for j, t in enumerate(alt_tbls):
+        rows = [tr for tr in _zeilen(t) if not _zeile_leer(tr)]
+        if not rows:
+            continue
+        kontext = set(_woerter(_anzeige(rows[0])))
+        akt = None
+        for tr in rows[1:]:
+            k = ist_ueberschrift(tr)
+            if k is not None:
+                akt = {"tbl": j, "titel": _anzeige(tr), "key": k, "zeilen": [], "kontext": kontext}
+                bloecke.append(akt)
+            elif akt is not None:
+                akt["zeilen"].append(tr)
+    if not bloecke:
+        return {}, set()
+    # Zuordnung: Überschrift ähnlich + Kontext (z. B. „kritisch“/„hoch“) der Tabellenkopfzeile
+    paare = []
+    for bi, b in enumerate(bloecke):
+        for ai, x in enumerate(abschnitte):
+            h = _ueberschrift_aehnlich(b["key"], x["key"])
+            if h < 0.8:
+                continue
+            u = b["kontext"] | x["kontext"]
+            jac = len(b["kontext"] & x["kontext"]) / len(u) if u else 0
+            paare.append((h + 0.5 * jac, bi, ai))
+    paare.sort(key=lambda p: (-p[0], p[1], p[2]))
+    zu_b, zu_a = {}, set()
+    for sc, bi, ai in paare:
+        if bi in zu_b or ai in zu_a:
+            continue
+        zu_b[bi] = ai
+        zu_a.add(ai)
+    info = {x["tbl"]: {"zugeordnet": True, "zeilen_gefuellt": 0, "zeilen_ergaenzt": 0, "nicht_platziert": [],
+                       "neue_abschnitte": []} for x in abschnitte}
+    benutzt, kopf_geprueft = set(), set()
+    for bi, b in enumerate(bloecke):
+        daten = [tr for tr in b["zeilen"] if not _zeile_leer(tr)]
+        if ctx.get("pdf"):
+            ctx["vorlage_kette"] = _ohne_trenner(_text(neu_tbls[abschnitte[zu_b[bi]]["tbl"]] if bi in zu_b
+                                                       else neu_tbls[0]).replace("\u00ad", ""))
+            daten = [tr for tr in daten if _hat_bild(tr) or not _ist_vorlagentext(_anzeige(tr), ctx)]
+        if bi not in zu_b:
+            if daten:
+                ziel = info[abschnitte[0]["tbl"]]
+                ziel["nicht_platziert"].append(f"Abschnitt „{_kurz(b['titel'], 40)}“ ({len(daten)} Zeilen) – "
+                                               f"kein passender Abschnitt in der neuen Vorlage")
+            continue
+        benutzt.add(b["tbl"])
+        x = abschnitte[zu_b[bi]]
+        tbl = neu_tbls[x["tbl"]]
+        if (x["tbl"], b["tbl"]) not in kopf_geprueft:
+            kopf_geprueft.add((x["tbl"], b["tbl"]))
+            _kopf_abweichungen(tbl, alt_tbls[b["tbl"]], ctx, f"Tabelle {x['tbl'] + 1} · Kopfzeile")
+        ctx["vorlage_woerter"] = set(_woerter(" ".join(_text(p) for p in tbl.iter(W("w:p")))))
+        ctx["vorlage_kette"] = _ohne_trenner(_text(tbl).replace("\u00ad", ""))
+        ort = f"Tabelle {x['tbl'] + 1} · {_kurz(x['titel'], 40)}"
+        slots, letzte = x["slots"], x["slots"][-1]
+        for n, tr_a in enumerate(daten):
+            if n < len(slots):
+                ziel = slots[n]
+            else:
+                ziel = _zeile_leeren_kopie(slots[0])
+                letzte.addnext(ziel)
+                letzte = ziel
+                info[x["tbl"]]["zeilen_ergaenzt"] += 1
+            karte = _spaltenzuordnung(tbl, ziel, alt_tbls[b["tbl"]], tr_a)
+            za = _zellen(tr_a)
+            for (g, _, tn), m in zip(_zellen(ziel), karte):
+                if m is not None and m < len(za):
+                    _zelle_uebernehmen(tn, za[m][2], ctx, ort, "daten")
+            info[x["tbl"]]["zeilen_gefuellt"] += 1
+    for ai, x in enumerate(abschnitte):
+        if ai not in zu_a:
+            info[x["tbl"]]["neue_abschnitte"].append(_kurz(x["titel"], 50))
+    return info, benutzt
+
+
+def _kopf_abweichungen(neu_tbl, alt_tbl, ctx, ort) -> None:
+    """Nur melden: Jahreszahlen in den Spaltenköpfen weichen ab (es gilt die neue Vorlage)."""
+    rn, ra = _zeilen(neu_tbl), [tr for tr in _zeilen(alt_tbl) if not _zeile_leer(tr)]
+    if not rn or not ra:
+        return
+    zn, za = _zellen(rn[0]), _zellen(ra[0])
+    karte = _spaltenzuordnung(neu_tbl, rn[0], alt_tbl, ra[0])
+    for (_, _, tn), m in zip(zn, karte):
+        if m is None or m >= len(za):
+            continue
+        a, b = _anzeige(tn), _anzeige(za[m][2])
+        ja, jb = re.findall(r"(?:19|20)\d\d", a), re.findall(r"(?:19|20)\d\d", b)
+        if ja and jb and ja != jb:
+            ctx["abweichungen"].append({"ort": ort, "neu": _kurz(a), "alt": _kurz(b)})
+
+
+def _beschriftungen_uebertragen(neu_tbls, alt_tbls, ctx) -> tuple[set[int], set[int]]:
+    """Zeilen „Beschriftung | (leer)“ der neuen Vorlage aus gleich beschrifteten Zeilen des alten Dokuments füllen."""
+    alt = []
+    for j, t in enumerate(alt_tbls):
+        for tr in _zeilen(t):
+            zs = _zellen(tr)
+            if len(zs) >= 2 and _norm(_text(zs[1][2])):
+                k = _label_schluessel(_anzeige(zs[0][2]))
+                if len(k) >= 4:
+                    alt.append((k, zs, j))
+    gefuellt_n, genutzt_a = set(), set()
+    for i, t in enumerate(neu_tbls):
+        for tr in _zeilen(t):
+            zs = _zellen(tr)
+            if len(zs) < 2 or any(_norm(_text(tc)) or _hat_ff(tc) or _hat_bild(tc) for _, _, tc in zs[1:]):
+                continue
+            k = _label_schluessel(_anzeige(zs[0][2]))
+            if len(k) < 4 or k in ("datum", "bearbeiter", "name"):
+                continue
+            best, bs, bj = None, 0.0, None
+            for ka, za, j in alt:
+                sc = _aehnlich(k, ka)
+                kurz, lang = sorted((k, ka), key=len)
+                if sc < 0.85 and len(kurz) >= 6 and len(kurz) >= 0.5 * len(lang) and lang.endswith(kurz):
+                    sc = 0.85
+                if sc > bs:
+                    best, bs, bj = za, sc, j
+            if best is not None and bs >= 0.85:
+                for (_, _, tn), (_, _, ta) in zip(zs[1:], best[1:]):
+                    _zelle_uebernehmen(tn, ta, ctx, f"„{_kurz(_anzeige(zs[0][2]), 40)}“", "daten")
+                gefuellt_n.add(i)
+                genutzt_a.add(bj)
+    return gefuellt_n, genutzt_a
+
+
 def _datum_aus(text: str) -> date | None:
     m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{2,4})", text)
     if m:
@@ -1019,17 +1327,37 @@ def _uebertragen(neu_doc, alt_doc, a: dict, bewertungen: bool, pdf: bool = False
            "aktualisiert": [], "hinweise": [], "felder_erledigt": set(),
            "verwaltet": _verwaltete_felder(a), "auditleiter": sd.get("Auditleiter") or "", "pdf": pdf}
     nt, at = neu_doc.tables, alt_doc.tables
-    zu = _tabellen_zuordnen([t._tbl for t in nt], [t._tbl for t in at])
-    fort = _fortsetzungen(zu, [t._tbl for t in at])
+    # 1. Abschnittstabellen (Überschriftszeilen mit leeren Zeilen darunter) abschnittsweise füllen –
+    #    unabhängig davon, wie die Abschnitte im alten Dokument auf Tabellen verteilt sind
+    abschnitt_info, alt_benutzt = _abschnitte_uebertragen([t._tbl for t in nt], [t._tbl for t in at], ctx)
+    rest_n = [i for i in range(len(nt)) if i not in abschnitt_info]
+    rest_a = [j for j in range(len(at)) if j not in alt_benutzt]
+    zu_r = _tabellen_zuordnen([nt[i]._tbl for i in rest_n], [at[j]._tbl for j in rest_a])
+    zu = {rest_n[i]: rest_a[j] for i, j in zu_r.items()}
+    fort = {}
     tabellen = []
     for i, t in enumerate(nt):
         titel = _kurz(_anzeige(_zeilen(t._tbl)[0]) if _zeilen(t._tbl) else "", 60)
+        if i in abschnitt_info:
+            tabellen.append({"tabelle": i + 1, "titel": titel, **abschnitt_info[i]})
+            continue
         if i not in zu:
             tabellen.append({"tabelle": i + 1, "titel": titel, "zugeordnet": False})
             continue
         alt_tbls = [at[zu[i]]._tbl] + [at[j]._tbl for j in fort.get(zu[i], [])]
         tabellen.append(_tabelle_uebertragen(t._tbl, alt_tbls, ctx, i, titel))
-    ungenutzt = [j for j in range(len(at)) if j not in zu.values() and not any(j in v for v in fort.values())]
+    # 2. Beschriftete Werte (z. B. „Gruppe Kritisch“ ↔ „Kritisch“) im ganzen alten Dokument suchen
+    fn, fa = _beschriftungen_uebertragen([nt[i]._tbl for i in rest_n], [t._tbl for t in at], ctx)
+    for i in fn:
+        t = tabellen[rest_n[i]]
+        if not t.get("zugeordnet"):
+            t.update(zugeordnet=True, zeilen_gefuellt=0, zeilen_ergaenzt=0, nicht_platziert=[], ueber_beschriftung=True)
+    ungenutzt = [j for j in range(len(at)) if j not in zu.values() and j not in alt_benutzt and j not in fa
+                 and not any(j in v for v in fort.values())]
+    if pdf:  # Reste, die nur aus Vorlagentext bestehen, nicht melden
+        ctx["vorlage_kette"] = _ohne_trenner(_text(neu_doc.element.body).replace("\u00ad", ""))
+        ungenutzt = [j for j in ungenutzt if any(
+            _norm(_text(tr)) and not _ist_vorlagentext(_anzeige(tr), ctx) for tr in _zeilen(at[j]._tbl))]
     for j in ungenutzt:
         if _norm(_text(at[j]._tbl)):
             ctx["hinweise"].append(f"Tabelle „{_kurz(_anzeige(_zeilen(at[j]._tbl)[0]), 50)}“ aus dem alten Dokument "
