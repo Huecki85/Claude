@@ -2320,9 +2320,12 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual((res["weg"], res["unterschrift"]), ("Abschnitt 3", True))
         aus = folder / vorjahr.ORDNER / "NC2 – verifiziert.pdf"
         self.assertTrue(aus.is_file())
-        self.assertEqual((folder / vorjahr.ORDNER / "NC2.pdf").read_bytes(), nc)   # Original unverändert
+        self.assertFalse((folder / vorjahr.ORDNER / "NC2.pdf").exists())          # Original nicht doppelt im Ordner …
+        gesichert = list((folder / audits.MANAGED_DIR / "entfernt").rglob("NC2.pdf"))
+        self.assertEqual([g.read_bytes() for g in gesichert], [nc])                # … sondern unverändert gesichert
         text = PdfReader(str(aus)).pages[0].extract_text()
-        for x in ("Im folgenden regulären Audit (nur für NC B)", "10.12.2026", "Bewertung aller Lieferanten liegt vor.", "14.12.2026", "Ben"):
+        self.assertNotIn("Ben", text)                                              # Unterschrift statt Name
+        for x in ("Im folgenden regulären Audit (nur für NC B)", "10.12.2026", "Bewertung aller Lieferanten liegt vor.", "14.12.2026"):
             self.assertIn(x, text)
         import pdfplumber
         with pdfplumber.open(str(aus)) as p:

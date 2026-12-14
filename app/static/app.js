@@ -2720,11 +2720,14 @@ async function tabVorjahr(t) {
   const typ = k => d.punkte.filter(p => p.typ === k);
   const vp = typ("VP"), anm = typ("Anm"), nc = typ("NC");
   const zaehler = l => `${l.filter(p => p.besprochen).length}/${l.length} besprochen`;
-  const liste = (l, leer) => l.length ? `<ul class="vj-liste">${l.map(p => `<li class="${p.besprochen ? "erledigt" : ""}">
+  // Ben (14.12.): Abgearbeitetes ausblenden, oben ein Haken „Abgearbeitete einblenden“
+  const alle = localStorage.getItem("vjAlle") === "1";
+  const sichtbar = l => alle ? l : l.filter(p => !(p.typ === "NC" ? p.ausgabe : p.besprochen));
+  const liste = (l0, leer) => { const l = sichtbar(l0); return l.length ? `<ul class="vj-liste">${l.map(p => `<li class="${p.besprochen ? "erledigt" : ""}">
       <label class="vj-haken"><input type="checkbox" data-bespr="${p._id}" ${p.besprochen ? "checked" : ""}></label>
       <div><div>${p.nr ? `<b>${esc(p.nr)}.</b> ` : ""}${esc(p.text)}</div>
         <div class="muted klein">${[p.bereich, p.norm].filter(Boolean).map(esc).join(" · ")}${p.besprochen_am ? ` · besprochen ${esc(deDatum(String(p.besprochen_am).slice(0, 10)))}` : ""}</div></div></li>`).join("")}</ul>`
-    : `<div class="muted klein">${leer}</div>`;
+    : `<div class="muted klein">${l0.length ? "Alle besprochen ✓" : leer}</div>`; };
   const ncKarte = p => {
     const w = p.abschnitt3 || {}, n = p.nc || {};
     const auf = !!offen[p._id];
@@ -2758,7 +2761,8 @@ async function tabVorjahr(t) {
   };
   t.innerHTML = `<div class="zf-layout">
     <div>
-      <div class="row"><h2 style="margin:0">Validierung der Feststellungen aus dem vorangegangenen Audit</h2></div>
+      <div class="row"><h2 style="margin:0">Validierung der Feststellungen aus dem vorangegangenen Audit</h2><span class="spacer"></span>
+        <label class="row klein" style="gap:6px"><input type="checkbox" data-vjalle ${alle ? "checked" : ""}> Abgearbeitete einblenden</label></div>
       <div class="dropzone vj-zone" tabindex="0" style="margin:10px 0"><input type="file" accept=".pdf,application/pdf" multiple hidden>
         <span class="dz-text">Auditbericht und NC-Dokumente des Vorjahres hierher ziehen oder klicken (PDF). NC-Dokumente werden im Auditordner unter „${esc(d.ordner)}“ abgelegt.</span></div>
       ${d.dateien.length ? `<ul class="co-dateien">${d.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>
@@ -2769,7 +2773,7 @@ async function tabVorjahr(t) {
         <button class="klein sekundaer" data-vjaus="${f._id}" ${jobLaeuft("vj-" + f._id) ? "disabled" : ""}>Neu auswerten</button>
         <button class="klein ghost" data-vjdel="${f._id}" title="Aus der Liste entfernen (Datei bleibt erhalten)">✕</button></li>`).join("")}</ul>` : ""}
       <h3 class="vj-titel">Nichtkonformitäten <span class="muted klein">${nc.filter(p => p.ausgabe).length}/${nc.length} mit Abschnitt 3</span></h3>
-      ${nc.length ? nc.map(ncKarte).join("") : `<div class="muted klein">Noch keine NC – NC-Dokumente (PDF) oben ablegen.</div>`}
+      ${sichtbar(nc).length ? sichtbar(nc).map(ncKarte).join("") : `<div class="muted klein">${nc.length ? "Alle NC abgearbeitet ✓" : "Noch keine NC – NC-Dokumente (PDF) oben ablegen."}</div>`}
       <div class="vj-zwei">
         <div class="card"><h3 style="margin-top:0">Verbesserungspotenziale <span class="muted klein">${zaehler(vp)}</span></h3>${liste(vp, "Keine VP im Auditbericht gefunden.")}</div>
         <div class="card"><h3 style="margin-top:0">Anmerkungen <span class="muted klein">${zaehler(anm)}</span></h3>${liste(anm, "Keine Anmerkungen im Auditbericht gefunden.")}</div>
@@ -2798,6 +2802,8 @@ async function tabVorjahr(t) {
   const auswerten = id => apiJob("POST", `/api/audits/${a.id}/vorjahr/dateien/${id}/auswerten`, {}, "Vorjahresdokument auswerten", `vj-${id}`)
     .then(() => neu()).catch(e => { toast(e.message, true, 9000); neu(); });
   $$("[data-vjaus]", t).forEach(b => b.onclick = () => { auswerten(b.dataset.vjaus); setTimeout(neu, 300); });
+  const alleBox = $("[data-vjalle]", t);
+  if (alleBox) alleBox.onchange = () => { localStorage.setItem("vjAlle", alleBox.checked ? "1" : "0"); neu(); };
   $$("[data-vjart]", t).forEach(s => s.onchange = async () => {
     try { await api("PUT", `/api/audits/${a.id}/vorjahr/dateien/${s.dataset.vjart}`, { art: s.value }); }
     catch (e) { toast(e.message, true, 9000); return neu(); }
@@ -2827,7 +2833,7 @@ async function tabVorjahr(t) {
       b.disabled = true;
       try {
         const r = await api("POST", `/api/audits/${a.id}/vorjahr/punkte/${k.dataset.nc}/nc`, { abschnitt3: werte() });
-        toast(`Abschnitt 3 geschrieben: ${r.datei}${r.unterschrift ? " (mit Unterschrift)" : ""}${r.weg.includes("Nachtrag") ? " – Kommentar auf Nachtragsseite" : ""}${r.sicherung ? " – frühere Fassung gesichert" : ""}`, false, 9000);
+        toast(`Abschnitt 3 geschrieben: ${r.datei}${r.unterschrift ? " (mit Unterschrift)" : ""}${r.weg.includes("Nachtrag") ? " – Kommentar auf Nachtragsseite" : ""}${r.sicherung ? " – frühere Fassung gesichert" : ""}${r.original_entfernt ? " – abgelegtes Original aus dem Ordner genommen (gesichert unter .auditmanager/entfernt)" : ""}`, false, 9000);
         neu();
       } catch (e) { toast(e.message, true, 9000); b.disabled = false; }
     };

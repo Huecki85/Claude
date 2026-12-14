@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 import re
+import shutil
 import uuid
 import zlib
 from datetime import date, datetime
@@ -466,16 +467,19 @@ def nc_uebernehmen(audit_id: str, iid: int, daten: dict | None = None) -> dict:
     p = eigennotizen._eintrag(audit_id, iid, "vj_punkt")
     if p.get("typ") != "NC":
         raise audits.Fehler("Nur Nichtkonformitäten haben einen Abschnitt 3.")
-    d = eigennotizen._eintrag(audit_id, int(p["quelle"]), "vj_datei")
-    if not d.get("ablage"):
-        raise audits.Fehler("Zu dieser NC gibt es kein NC-Dokument (nur im Auditbericht genannt). Bitte das NC-PDF ablegen.")
+    did = int(p["quelle"])
+    d = eigennotizen._eintrag(audit_id, did, "vj_datei")
     ordner = _auditordner(audit_id)
-    quelle = ordner / d["ablage"]
-    if not quelle.is_file():
+    rel = d.get("ablage") or d.get("ablage_ursprung")
+    if not rel:
+        raise audits.Fehler("Zu dieser NC gibt es kein NC-Dokument (nur im Auditbericht genannt). Bitte das NC-PDF ablegen.")
+    quelle = ordner / rel
+    if d.get("ablage") and not quelle.is_file():
         raise audits.Fehler(f"Das NC-Dokument „{d['ablage']}“ fehlt im Auditordner.")
+    roh = _roh(audit_id, d)
     w = {**_standard3(audit_id, p), **(p.get("abschnitt3") or {})}
     bild = _unterschrift_pfad() if w.get("unterschrift") and _unterschrift_pfad().is_file() else None
-    pdf, weg = abschnitt3_schreiben(quelle.read_bytes(), w, bild)
+    pdf, weg = abschnitt3_schreiben(roh, w, bild)
     ziel = quelle.with_name(f"{quelle.stem} – verifiziert.pdf")
     sicherung = None
     if ziel.exists():   # eigene frühere Ausgabe: vorher sichern
@@ -484,12 +488,24 @@ def nc_uebernehmen(audit_id: str, iid: int, daten: dict | None = None) -> dict:
     else:
         with open(ziel, "xb") as fh:
             fh.write(pdf)
+    verschoben = bool(d.get("ablage"))
+    if d.get("ablage"):   # Ben (14.12.): abgelegtes Original nicht doppelt neben der verifizierten Fassung liegen lassen
+        kopie = _datenordner(audit_id) / f"{uuid.uuid4().hex}.pdf"   # Quelle für spätere Neuausgaben
+        with open(kopie, "xb") as fh:
+            fh.write(roh)
+        weg_ordner = audits._entfernen_ziel(ordner)
+        (weg_ordner / Path(rel).parent).mkdir(parents=True, exist_ok=True)
+        shutil.move(str(quelle), str(_frei(weg_ordner / rel)))
+        d["datei"], d["ablage_ursprung"] = f"vorjahr/{kopie.name}", rel
+        d.pop("ablage", None)
+        eigennotizen._speichern(audit_id, did, {k: v for k, v in d.items() if not k.startswith("_")})
     p = eigennotizen._eintrag(audit_id, iid, "vj_punkt")
     p["ausgabe"], p["ausgabe_zeit"], p["ausgabe_weg"] = ziel.relative_to(ordner).as_posix(), db.now(), weg
     eigennotizen._speichern(audit_id, iid, {k: v for k, v in p.items() if not k.startswith("_")})
     with db.tx() as con:
         db.log(con, audit_id, "Vorjahres-NC: Abschnitt 3 geschrieben", p["ausgabe"])
-    return {"ok": True, "datei": p["ausgabe"], "weg": weg, "unterschrift": bool(bild), "sicherung": bool(sicherung)}
+    return {"ok": True, "datei": p["ausgabe"], "weg": weg, "unterschrift": bool(bild), "sicherung": bool(sicherung),
+            "original_entfernt": verschoben}
 
 
 def oeffnen(audit_id: str, iid: int) -> dict:
@@ -534,7 +550,7 @@ class _Ueberlagerung:
 
     def text(self, x: float, y: float, t: str, fs: float = 9.5):
         if str(t).strip():
-            self.ops.append(b"BT /AMHelv %.1f Tf 0 0 0.55 rg %.2f %.2f Td " % (fs, x, y) + _pdf_str(t) + b" Tj ET")
+            self.ops.append(b"BT /AMHelv %.1f Tf 0 0 0 rg %.2f %.2f Td " % (fs, x, y) + _pdf_str(t) + b" Tj ET")
 
     def weiss(self, x0: float, y0: float, x1: float, y1: float):
         """Vorhandenen Text (z. B. vorbelegte Auswahl des Word-Formulars) unter einem neuen Wert abdecken."""
@@ -542,7 +558,7 @@ class _Ueberlagerung:
             self.ops.append(b"1 1 1 rg %.2f %.2f %.2f %.2f re f" % (x0, y0, x1 - x0, y1 - y0))
 
     def kreuz(self, x: float, y: float, fs: float = 10):
-        self.ops.append(b"BT /AMHelvB %.1f Tf 0 0 0.55 rg %.2f %.2f Td (X) Tj ET" % (fs, x, y))
+        self.ops.append(b"BT /AMHelvB %.1f Tf 0 0 0 rg %.2f %.2f Td (X) Tj ET" % (fs, x, y))
 
     def unterschrift(self, x: float, y: float, b: float, h: float):
         self.bild = (x, y, b, h)
@@ -753,9 +769,17 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             k = "verif" if w.get("ergebnis", "verifiziert") == "verifiziert" else "zurueck"
             if fund.get(k):
                 i, m = fund[k]
-                erstes = min([x for x in pdf.pages[i].extract_words() if abs(x["top"] - m["top"]) < 4
-                              and not re.fullmatch(r"[\[\]_|LlIi1□☐()]+", x["text"])] or [m], key=lambda x: x["x0"])
-                _kaestchen(ov(i), pdf.pages[i], erstes)
+                # Kästchen am Zeilenanfang: das am weitesten rechts liegende Kästchen der Zeile links vom Satz
+                zeile_k = [r for r in _kaesten(pdf.pages[i]) if r["top"] < m["bottom"] + 3 and r["bottom"] > m["top"] - 3 and r["x1"] <= m["x0"]]
+                woerter = [x for x in pdf.pages[i].extract_words() if abs(x["top"] - m["top"]) < 4
+                           and not re.fullmatch(r"[\[\]_|LlIi1□☐()oO0口•·]+", x["text"])]
+                if woerter:
+                    zeile_k = [r for r in zeile_k if r["x1"] <= min(x["x0"] for x in woerter) + 3] or zeile_k
+                if zeile_k:
+                    r = max(zeile_k, key=lambda r: r["x1"])
+                    ov(i).kreuz(r["x0"] + (r["width"] - 6.67) / 2, pdf.pages[i].height - r["bottom"] + (r["height"] - 7.2) / 2, 10)
+                else:
+                    _kaestchen(ov(i), pdf.pages[i], min(woerter or [m], key=lambda x: x["x0"]))
             i, m = fund["kom"]
             j, dm = fund["datum"]
             unten_grenze = dm["top"] - 4 if j == i else pdf.pages[i].height - 40
@@ -776,27 +800,27 @@ def abschnitt3_schreiben(roh: bytes, w: dict, bild: Path | None) -> tuple[bytes,
             rechts = fund["al"][1]["x0"] - 4 if fund["al"][0] == i and abs(fund["al"][1]["top"] - m["top"]) < 4 else pdf.pages[i].width - 30
             linien = [ln["x0"] for ln in pdf.pages[i].lines + pdf.pages[i].rects
                       if m["x1"] < ln["x0"] < rechts and ln.get("height", 0) > 4 and ln["top"] <= m["bottom"] and ln["bottom"] >= m["top"]]
-            rechts = min([rechts] + [x - 3 for x in linien])
+            rechts = min([rechts] + [x - 4 for x in linien])
             _abdecken(ov(i), pdf.pages[i], m["x1"] + 1, m["top"], rechts, m["bottom"])
             fs = 9.5
-            while fs > 6 and _breite(sd_, fs) > rechts - m["x1"] - 5:
+            while fs > 6 and _breite(sd_, fs) > rechts - _start(pdf.pages[i], m):
                 fs -= 0.5
             ov(i).text(_start(pdf.pages[i], m), y(i, m), sd_, fs)
             i, m = fund["al"]
             _abdecken(ov(i), pdf.pages[i], m["x1"] + 1, m["top"], pdf.pages[i].width, m["bottom"])
-            ov(i).text(_start(pdf.pages[i], m), y(i, m), al)
-            if bild:
+            if bild:   # Unterschrift in die Zelle „Zuständiger Auditleiter“ (statt des Namens), wie bei Abschnitt 2
                 from PIL import Image
-                b, h = 130.0, 36.0
                 with Image.open(bild) as im:
-                    h = min(40.0, b * im.height / max(1, im.width))
-                    b = h * im.width / max(1, im.height) if h == 40.0 else b
+                    ratio = im.width / max(1, im.height)
+                h = 24.0
+                b = h * ratio
+                platz = pdf.pages[i].width - _start(pdf.pages[i], m) - 40
+                if b > platz:
+                    b, h = platz, platz / ratio
                 hoehe = pdf.pages[i].height
-                y_unten = hoehe - m["bottom"] - 6 - h
-                if y_unten < 18:   # kein Platz unter der Zeile: rechts neben den Namen
-                    ov(i).unterschrift(min(pdf.pages[i].width - b - 30, m["x1"] + 12 + _breite(al, 9.5)), hoehe - m["bottom"], b, h)
-                else:
-                    ov(i).unterschrift(m["x0"], y_unten, b, h)
+                ov(i).unterschrift(_start(pdf.pages[i], m) + 4, hoehe - m["bottom"] - 4, b, h)
+            else:
+                ov(i).text(_start(pdf.pages[i], m), y(i, m), al)
             for i, o in ovs.items():
                 _seite_anwenden(writer, writer.pages[i], o, bild if o.bild else None)
             if nachtrag:
