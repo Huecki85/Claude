@@ -262,7 +262,10 @@ async function route() {
   } else {
     S.audit = null;
     zeigeAktiv();
-    if (h[0] === "prompts") renderPrompts(); else renderUebersicht();
+    if (h[0] === "prompts") {
+      await renderPrompts();
+      if (h[1]) promptMarkieren(decodeURIComponent(h[1]));
+    } else renderUebersicht();
   }
 }
 
@@ -340,6 +343,86 @@ async function renderUebersicht(filter = {}) {
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a></nav>`;
 
+/* ---------------------------------------------------------------- Sprung Prompt <-> Verwendung (Ben, 14.12.2026) */
+// Einsatzfall -> [Reiter, CSS-Auswahl der Stelle, Beschreibung, falls die Stelle erst in einem Dialog erscheint]
+const PROMPT_ORTE = {
+  standorte_auslesen: ["stammdaten", "#st-sc-auf"],
+  feststellungen_abgleich: ["feststellung", "#fs-validieren"],
+  screenshot_benennen: ["meinenotizen", "[data-dki]", "Die Stelle ist das ✨ an einem Screenshot in der Bildleiste rechts."],
+  notiz_formulieren: ["meinenotizen", "#mn-ki-notiz"],
+  notizen_transkript: ["meinenotizen", "#mn-alle-auswerten, [data-analyse]", "Die Stelle erscheint, sobald ein Transkript abgelegt ist."],
+  notizen_konsolidieren: ["meinenotizen", "#mn-konsolidieren"],
+  vorschlaege_konsolidieren: ["meinenotizen", "#mn-fs-zusammen"],
+  vorjahr_auswerten: ["vorjahr", "[data-vjaus]", "Die Stelle erscheint, sobald ein Vorjahresbericht abgelegt ist."],
+  conotizen_auswerten: ["coauditoren", "[data-coaus]", "Die Stelle erscheint, sobald Notizen eines Co-Auditors abgelegt sind."],
+  bnetza_zuordnung: ["bnetza", "[data-pruefen]"],
+  bnetza_27019: ["bnetza", "[data-pruefen]"],
+  zusammenfassung_firmenprofil: ["zusammenfassung", "[data-ki]"],
+  zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
+  planung_pruefgrundlage: ["planung", "#pg-zone"],
+  feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
+};
+const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT_ORTE.feststellung : null);
+
+function zurVerwendung(k) {
+  const o = promptOrt(k);
+  const aid = (S.audit && S.audit.id) || localStorage.getItem("letztesAudit");
+  if (!o) return;
+  if (!aid) return toast("Bitte zuerst ein Audit öffnen – die Stelle liegt in einem Audit.", true);
+  S.sprung = { sel: o[0] === "feststellung" && k.startsWith("feststellung_") ? o[1] : o[1], hinweis: o[2] || "", bis: Date.now() + 4000 };
+  location.hash = `#/audit/${aid}/${o[0]}`;
+}
+
+function promptMarkieren(k) {
+  const el = document.getElementById(`prompt-${k}`) || (k.startsWith("feststellung_") && $$("[id^='prompt-feststellung_']")[0]);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.classList.add("sprung-ziel"); setTimeout(() => el.classList.remove("sprung-ziel"), 2500);
+  const ta = $("textarea", el); if (ta) ta.focus({ preventScroll: true });
+}
+
+// Rückweg: an jeder KI-Stelle ein „⚙ Prompt“-Link; nach einem Sprung die Stelle hervorheben
+function promptStellenVerknuepfen() {
+  if (!S.audit) return;
+  const erledigt = new Set();
+  for (const [k, [tab, sel]] of Object.entries(PROMPT_ORTE)) {
+    if (tab !== S.tab || erledigt.has(sel)) continue;
+    erledigt.add(sel);
+    const el = document.querySelector(sel);
+    if (!el || (el.nextElementSibling && el.nextElementSibling.classList.contains("prompt-link"))) continue;
+    let ziel = k;
+    if (k === "feststellung") {
+      const e = document.querySelector("#modal-form select[name=einstufung], #modal-form [data-k=einstufung], #modal-form select");
+      ziel = `feststellung_${(e && e.value) || ""}`;
+    }
+    const a = document.createElement("a");
+    a.className = "prompt-link klein"; a.href = `#/prompts/${encodeURIComponent(ziel)}`; a.textContent = "⚙ Prompt";
+    a.title = "Den Prompt für diese KI-Aktion ansehen bzw. bearbeiten";
+    if (k === "feststellung") a.onclick = () => {
+      const e = document.querySelector("#modal-form [name=einstufung]");
+      a.href = `#/prompts/${encodeURIComponent("feststellung_" + ((e && e.value) || ""))}`;
+      const d = $("#modal"); if (d && d.open) d.close();
+    };
+    el.insertAdjacentElement("afterend", a);
+  }
+  const sp = S.sprung;
+  if (sp) {
+    const el = document.querySelector(sp.sel);
+    if (el) {
+      S.sprung = null;
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("sprung-ziel"); setTimeout(() => el.classList.remove("sprung-ziel"), 2500);
+    } else if (Date.now() > sp.bis) {
+      S.sprung = null;
+      toast(sp.hinweis || "Die Stelle ist in diesem Audit gerade nicht sichtbar.", false, 8000);
+    }
+  }
+}
+let _pvTimer;
+new MutationObserver(() => { clearTimeout(_pvTimer); _pvTimer = setTimeout(promptStellenVerknuepfen, 120); })
+  .observe(document.body, { childList: true, subtree: true });
+setInterval(() => { if (S.sprung) promptStellenVerknuepfen(); }, 1000);
+
 async function renderPrompts() {
   document.title = "Prompts – Auditmanager";
   const c = S.cfg = await api("GET", "/api/config");
@@ -357,6 +440,7 @@ async function renderPrompts() {
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true],
+      ["vorschlaege_konsolidieren", "Mögliche Feststellungen zusammenführen", "„Meine Notizen“ → Mögliche Feststellungen, Knopf „⇄ Zusammenführen“: nur die noch nicht validierten Feststellungen werden gegeneinander abgeglichen und überlappende zusammengeführt (über alle Sessions). Übernommen wird erst nach deiner Bestätigung.", true],
       ["vorjahr_auswerten", "Auditbericht des Vorjahres lesen", "Reiter „Vorjahresfeststellungen“: nur wenn im Bericht-PDF keine Feststellungstabellen erkannt werden – die KI listet VP, Anmerkungen und NC im Wortlaut.", true],
       ["conotizen_auswerten", "Co-Auditoren-Notizen auswerten", "Reiter „Co-Auditoren-Notizen“: Absätze den Sessions des Co-Auditors zuordnen (der Wortlaut bleibt unverändert), mögliche Feststellungen erkennen und mit deinen abgleichen. Die KI-Fassung der Feststellungen nutzt den Prompt der Einstufung.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
@@ -401,11 +485,12 @@ async function renderPrompts() {
   <div class="card"><div class="row"><h2 style="margin:0">Prompts für die KI</h2><span class="muted klein" id="gespeichert"></span></div>
     <p class="muted klein">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat und Inhalte ergänzt die App selbst. Je Prompt wählst du,
       welche KI ihn ausführt. Bei „Claude“ werden die Inhalte dieses Einsatzfalls an Anthropic übertragen. Ein leeres Textfeld setzt die Voreinstellung wieder ein.</p>
-    ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe, mitWahl]) => `<div class="feld breit" style="margin-bottom:12px">
-      <div class="row" style="gap:8px"><label style="margin:0">${esc(label)}</label><span class="spacer"></span>${mitWahl ? optNetz(k) + optWahl(k) : `<span class="muted klein">gilt für alle</span>`}</div>
+    ${gruppen.map(([titel, felder]) => `<h3>${esc(titel)}</h3>${felder.map(([k, label, hilfe, mitWahl]) => `<div class="feld breit" style="margin-bottom:12px" id="prompt-${esc(k)}">
+      <div class="row" style="gap:8px"><label style="margin:0">${esc(label)}</label>${promptOrt(k) ? `<button type="button" class="ghost klein" data-sprung="${esc(k)}" title="Zur Stelle in der App springen, an der dieser Prompt verwendet wird (im zuletzt geöffneten Audit)">↗ Zur Verwendung</button>` : ""}<span class="spacer"></span>${mitWahl ? optNetz(k) + optWahl(k) : `<span class="muted klein">gilt für alle</span>`}</div>
       <textarea data-prompt="${esc(k)}" rows="4">${esc(p[k] || "")}</textarea>
       <div class="muted klein">${esc(hilfe)}</div></div>`).join("")}`).join("")}
   </div>`;
+  $$("[data-sprung]").forEach(b => b.onclick = () => zurVerwendung(b.dataset.sprung));
   let tm;
   $$("textarea[data-prompt]").forEach(ta => ta.oninput = () => {
     clearTimeout(tm);
@@ -1870,7 +1955,8 @@ async function tabMeineNotizen(t) {
           || `<p class="muted klein">Noch keine Screenshots.</p>`}
       </aside>
       <aside class="card mn-fs">
-        <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span></div>
+        <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span>
+          <button type="button" class="klein" id="mn-fs-zusammen" ${offen.length < 2 ? "disabled" : ""} title="Nicht validierte Feststellungen aller Sessions abgleichen und überlappende zusammenführen (Prompt „Mögliche Feststellungen zusammenführen“)">⇄ Zusammenführen</button></div>
         <div class="row klein" style="gap:14px;margin:6px 0"><label class="row" style="gap:6px"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
           <label class="row" style="gap:6px" title="Bereits als Feststellung übernommene ausblenden"><input type="checkbox" id="mn-ohne-val" ${S.mnOhneValidierte ? "checked" : ""}> validierte ausblenden</label></div>
         ${fsListe.length ? fsListe.map(v => `<div class="mn-vor ${v.status === "validiert" ? "validiert" : ""}" data-vor="${v._id}">
@@ -2062,6 +2148,14 @@ async function tabMeineNotizen(t) {
   $("#mn-vor-neu").onclick = async () => {
     await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Hinweis", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
     await neu(); const l = $$(".mn-vor textarea", t).pop(); if (l) l.focus();
+  };
+  $("#mn-fs-zusammen").onclick = async () => {
+    const b = $("#mn-fs-zusammen"); b.disabled = true; b.textContent = "Wird zusammengeführt …";
+    let r = null;
+    try { r = await apiJob("POST", `/api/audits/${a.id}/eigene/konsolidieren`, { nur_feststellungen: true }, "Mögliche Feststellungen zusammenführen", `fs-zusammen-${a.id}`); }
+    catch (e) { toast(e.message, true, 10000); }
+    b.disabled = false; b.textContent = "⇄ Zusammenführen";
+    if (r) konsolidierungZeigen(r, D, neu);
   };
   $("#mn-konsolidieren").onclick = async () => {
     const b = $("#mn-konsolidieren"); b.disabled = true; b.textContent = "Wird konsolidiert …";

@@ -537,3 +537,6 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .st-layout .st-tabelle td:nth-child(8),.st-layout .st-tabelle td:nth-child(9){min-width:135px}
 .st-layout .st-tabelle td:nth-child(10){min-width:80px}
 .st-layout .st-plausi{max-width:760px}
+/* Sprung Prompt <-> Verwendung */
+.prompt-link{margin-left:6px;white-space:nowrap;font-size:12px}
+.sprung-ziel{outline:3px solid #f0a020;outline-offset:3px;border-radius:6px;transition:outline-color .4s}

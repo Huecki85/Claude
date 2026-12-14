@@ -981,7 +981,7 @@ def put_ki(h, body, q):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren")
 def post_eigene_konsolidieren(h, body, q, aid):
-    return eigennotizen.konsolidieren(aid)
+    return eigennotizen.konsolidieren(aid, bool((body or {}).get("nur_feststellungen")))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/konsolidieren/uebernehmen")

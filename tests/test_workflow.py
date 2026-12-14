@@ -2739,6 +2739,40 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             self.assertFalse(adobe_sign.info()["verbunden"])
 
 
+    def test_69_moegliche_feststellungen_zusammenfuehren_eigener_prompt(self):
+        from unittest import mock
+        from app import eigennotizen, ki
+        aid = new_confirmed()
+        ids = [eigennotizen._neu(aid, "vorschlag", {"sachverhalt": t, "einstufung": e, "normbezug": n, "session": "", "status": st})
+               for t, e, n, st in [("Lieferantenbewertung fehlt.", "Hinweis", "ISO 27001 A.5.19", "offen"),
+                                   ("Lieferanten werden nicht bewertet.", "NC B (minor)", "ISO 27001 A.5.22", "offen"),
+                                   ("Gute Schulungsplanung.", "Positive Feststellung", "", "offen"),
+                                   ("Bereits übernommen.", "Hinweis", "", "validiert")]]
+        gesehen = {}
+
+        def frage(sys_, p, zweck, schema, bilder=None):
+            gesehen["zweck"], gesehen["p"] = zweck, p
+            return {"feststellungen": [{"ids": [ids[0], ids[1], ids[3]], "sachverhalt": "Lieferanten werden nicht bewertet (A.5.19/A.5.22).",
+                                        "einstufung": "NC B (minor)", "normbezug": "ISO 27001 A.5.19; A.5.22", "session": ""},
+                                       {"ids": [ids[2]], "sachverhalt": "Gute Schulungsplanung.", "einstufung": "Positive Feststellung"}]}
+        alt = dict(config.load().get("ki_prompts") or {})
+        config.save({"ki_prompts": {**alt, "vorschlaege_konsolidieren": "MEIN PROMPT ZUM ZUSAMMENFÜHREN"}})
+        self.addCleanup(config.save, {"ki_prompts": alt})
+        with mock.patch.object(ki, "frage", side_effect=frage), \
+                mock.patch.object(ki, "status", return_value={"bereit": True, "anbieter": "ollama"}):
+            k = server.post_eigene_konsolidieren(None, {"nur_feststellungen": True}, {}, aid)
+        self.assertEqual(gesehen["zweck"], "vorschlaege_konsolidieren")
+        self.assertIn("MEIN PROMPT ZUM ZUSAMMENFÜHREN", gesehen["p"])
+        self.assertNotIn("Bereits übernommen", gesehen["p"])           # validierte gehen nicht an die KI
+        self.assertEqual(k["sessions"], [])
+        self.assertEqual(len(k["feststellungen"]), 1)                  # unveränderte Einzel-Feststellung entfällt
+        self.assertEqual(k["feststellungen"][0]["ids"], [ids[0], ids[1]])  # validierte ID ignoriert
+        eigennotizen.konsolidierung_uebernehmen(aid, {"feststellungen": k["feststellungen"]})
+        offen = [x for x in eigennotizen.uebersicht(aid)["vorschlaege"] if x["status"] == "offen"]
+        self.assertEqual(sorted(x["sachverhalt"] for x in offen), ["Gute Schulungsplanung.", "Lieferanten werden nicht bewertet (A.5.19/A.5.22)."])
+        self.assertIn("vorschlaege_konsolidieren", ki.EINSATZFAELLE_FEST)
+
+
     def test_65_feststellungen_validieren_und_zusammenfuehren(self):
         from unittest import mock
         from app import fs_validieren, ki, report

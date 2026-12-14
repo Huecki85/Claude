@@ -781,16 +781,45 @@ def _aehnlich(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, re.sub(r"\W+", " ", a.lower()), re.sub(r"\W+", " ", b.lower())).ratio()
 
 
-def konsolidieren(audit_id: str) -> dict:
-    """Vorschlag zur Konsolidierung (wird erst nach Bestätigung übernommen)."""
+def konsolidieren(audit_id: str, nur_feststellungen: bool = False) -> dict:
+    """Vorschlag zur Konsolidierung (wird erst nach Bestätigung übernommen). Mit `nur_feststellungen` (Ben, 14.12.2026):
+    nur die nicht validierten möglichen Feststellungen zusammenführen – eigener Prompt „vorschlaege_konsolidieren“."""
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     ss = sessions(audit_id, sd)
     offen = [v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen"]
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
     einst = bericht.einstufungen(a["stammdaten"])
+    if nur_feststellungen:
+        st = ki.status("vorschlaege_konsolidieren")
+        if len(offen) < 2:
+            return {"modus": st["anbieter"], "sessions": [], "feststellungen": [],
+                    "hinweis": "Es gibt weniger als zwei nicht validierte Feststellungen."}
+        if st["bereit"]:
+            gueltig = {s["id"]: s["label"] for s in ss}
+            eingabe_f = [{"id": v["_id"], "sachverhalt": v.get("sachverhalt"), "einstufung": v.get("einstufung"),
+                          "normbezug": v.get("normbezug"), "session": v.get("session"),
+                          "session_thema": gueltig.get(v.get("session"), "")} for v in offen]
+            try:
+                r = ki.vorschlaege_konsolidieren(eingabe_f, einst, audit_id)
+            except ki.KiFehler as e:
+                raise audits.Fehler(str(e))
+            nach_id = {v["_id"]: v for v in offen}
+            f_neu, benutzt = [], set()
+            for x in r.get("feststellungen") or []:
+                ids = [int(i) for i in (x.get("ids") or []) if str(i).isdigit() and int(i) in nach_id and int(i) not in benutzt]
+                text = str(x.get("sachverhalt") or "").strip()
+                if not ids or not text:
+                    continue
+                benutzt.update(ids)
+                if len(ids) == 1 and text == str(nach_id[ids[0]].get("sachverhalt") or "").strip():
+                    continue   # unverändert
+                sess = x.get("session") if x.get("session") in gueltig else nach_id[ids[0]].get("session", "")
+                f_neu.append({"ids": ids, "sachverhalt": text, "einstufung": _einstufung(x.get("einstufung"), einst),
+                              "normbezug": str(x.get("normbezug") or ""), "session": sess})
+            return {"modus": st["anbieter"], "sessions": [], "feststellungen": f_neu}
     st = ki.status("notizen_konsolidieren")
-    if st["bereit"]:
+    if st["bereit"] and not nur_feststellungen:
         voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] +
                                         transkript_teile(notizen.get(sid, {})) if t)
         eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": voll(s["id"])} for s in ss if voll(s["id"]) or s["id"] != ALLGEMEIN]

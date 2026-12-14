@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -813,6 +813,25 @@ def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: l
               f"SESSIONS:\n{json.dumps(sessions, ensure_ascii=False)[:50000]}\n\n"
               f"FESTSTELLUNGEN:\n{json.dumps(vorschlaege, ensure_ascii=False)[:20000]}")
     return frage(system(), prompt_, "notizen_konsolidieren", SCHEMA_KONSOLIDIEREN)
+
+
+SCHEMA_VORSCHLAEGE = _obj({
+    "feststellungen": {"type": "array", "items": _obj({"ids": {"type": "array", "items": {"type": "integer"}}, "sachverhalt": _S,
+                                                        "einstufung": _S, "normbezug": _S, "session": _S})}})
+
+
+def vorschlaege_konsolidieren(vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:
+    """Ben, 14.12.2026: nur die noch nicht validierten möglichen Feststellungen aus „Meine Notizen“ zusammenführen
+    (eigener Prompt „vorschlaege_konsolidieren“ auf der Seite Prompts)."""
+    p = ((prompt("vorschlaege_konsolidieren") or "Konsolidiere die möglichen Feststellungen eines Audits und führe gleiche "
+          "oder überlappende zusammen.") + "\n"
+         "Gib jede Feststellung des Ergebnisses mit der Liste der IDs an, aus denen sie entsteht (eine ID allein = "
+         "unverändert oder nur neu formuliert). Jede ID höchstens einmal.\n"
+         f"Mögliche Einstufungen: {', '.join(einstufungen)}\n"
+         'JSON-Format: {"feststellungen": [{"ids": [1, 2], "sachverhalt": "...", "einstufung": "...", "normbezug": "...", '
+         '"session": "..."}]}\n\n'
+         f"FESTSTELLUNGEN:\n{json.dumps(vorschlaege, ensure_ascii=False)[:60000]}")
+    return frage(system(), p, "vorschlaege_konsolidieren", SCHEMA_VORSCHLAEGE)
 
 
 # ------------------------------------------------------------------ ohne KI: Stichwortsuche
