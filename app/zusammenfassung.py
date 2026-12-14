@@ -268,7 +268,7 @@ def _kontext(audit_id: str, a: dict) -> str:
         ses = {}
     notizen = []
     for n in bericht._items(audit_id, "eigennotiz"):
-        txt = [str(n.get("notiz") or "").strip()] + [str(t.get("text") or "").strip() for t in n.get("aus_transkripten") or [] if isinstance(t, dict)]
+        txt = [str(n.get("notiz") or "").strip()] + [str(t.get("text") or "").strip() for t in n.get("aus_transkripten") or [] if isinstance(t, dict) and not t.get("in_notiz")]
         txt = " ".join(t for t in txt if t)
         if txt:
             s = ses.get(n.get("session")) or {}

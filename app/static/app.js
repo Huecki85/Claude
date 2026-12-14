@@ -1372,25 +1372,27 @@ async function tabMeineNotizen(t) {
         <div class="card">
           <h3 style="margin-top:0">${esc(cur.id === "allgemein" ? cur.label : `Session ${cur.nr}: ${cur.thema || "–"}`)}</h3>
           ${cur.id !== "allgemein" ? `<p class="muted klein">${esc(deDatum(cur.datum))} ${esc(cur.zeit)}${cur.ort ? " · " + esc(cur.ort) : ""} · ${esc(cur.kuerzel.join(", "))}${cur.partner ? " · Gesprächspartner: " + esc(cur.partner) : ""}</p>` : ""}
-          <label>Auditnotizen <span class="muted klein">(fließen mit den Auswertungen und Dokumenten in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="12" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
+          <label>Auditnotizen <span class="muted klein">(Auswertungen der Transkripte landen hier und können bearbeitet werden; fließen mit Dokumenten und Screenshots in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="16" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
           <div class="row klein" style="gap:8px;margin:-2px 0 8px"><button type="button" class="klein sekundaer" id="mn-ki-notiz">✨ Neutral formulieren</button>
             <span class="muted" id="mn-ki-info">Stichpunkte → neutrale Auditnotiz (Prompt „Notizen“ auf der Startseite)</span></div>
-          ${(n.aus_transkripten || []).map(tt => `<div class="mn-teil"><div class="row"><span class="muted klein">aus Transkript „${esc(tt.name)}“</span><span class="spacer"></span>
+          ${(n.aus_transkripten || []).filter(tt => !tt.in_notiz).map(tt => `<div class="mn-teil"><div class="row"><span class="muted klein">aus Transkript „${esc(tt.name)}“</span><span class="spacer"></span>
               <button type="button" class="klein ghost" data-teilweg="${tt.quelle}" title="Diese Auswertung aus der Session entfernen">✕</button></div>${esc(tt.text)}</div>`).join("")}
           <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile, z. B. „ISMS-Leitlinie v3.1 vom 12.02.2026“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
         </div>
-        <div class="card">
-          <h3 style="margin-top:0">Screenshots</h3>
-          <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0"><input type="file" accept="image/*" multiple hidden>
-            <span class="dz-text">Screenshots hierher ziehen, klicken oder mit ⌘V einfügen – sie werden dieser Session zugeordnet. Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema).</span></div>
-          <div class="mn-bilder">${dateienVon(cur.id, "screenshot").map(d => `<figure data-datei="${d._id}">
-              <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
-              <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="Thema des Screenshots">
-                <select data-dk="session" title="Session">${sessOptions(d.session)}</select>
-                <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button></figcaption></figure>`).join("")
-              || `<p class="muted klein">Keine Screenshots in dieser Session.</p>`}</div>
-        </div>
       </section>
+      <aside class="card mn-bildleiste" id="mn-bildleiste">
+        <div class="row"><h3 style="margin:0">Screenshots</h3><span class="spacer"></span><span class="badge info">${D.dateien.filter(d => d.art === "screenshot").length}</span></div>
+        <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
+          <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – zu ${esc(cur.id === "allgemein" ? "„allgemein“" : "Session " + cur.nr)}</span></div>
+        ${sessions.filter(s => dateienVon(s.id, "screenshot").length).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
+          <a href="#" class="mn-bkopf" data-sess="${esc(s.id)}">${esc(s.id === "allgemein" ? "Nicht zugeordnet" : `${s.nr} ${s.thema || ""}`)}</a>
+          ${dateienVon(s.id, "screenshot").map(d => `<figure data-datei="${d._id}">
+            <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
+            <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="Thema">
+              <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button>
+              <select data-dk="session" title="Session${d.session_manuell ? " (von dir gewählt)" : " (automatisch)"}">${sessOptions(d.session)}</select></figcaption></figure>`).join("")}</div>`).join("")
+          || `<p class="muted klein">Noch keine Screenshots.</p>`}
+      </aside>
       <aside class="card mn-fs">
         <div class="row"><h3 style="margin:0">Mögliche Feststellungen</h3><span class="spacer"></span><span class="badge ${offen.length ? "warn" : "ok"}">${offen.length} offen</span></div>
         <label class="row klein" style="gap:6px;margin:6px 0"><input type="checkbox" id="mn-alle" ${S.mnAlleVorschlaege ? "checked" : ""}> alle Sessions anzeigen</label>
@@ -1440,6 +1442,7 @@ async function tabMeineNotizen(t) {
     neu();
   };
   ablageEinrichten($("#mn-sc-zone"), f => ablegen("screenshot", f));
+  { const g = $(".mn-bgruppe.aktiv"), l = $("#mn-bildleiste"); if (g && l) l.scrollTop = g.offsetTop - l.offsetTop - 8; }
   ablageEinrichten($("#mn-tr-zone"), f => ablegen("transkript", f));
   if (_mnPaste) document.removeEventListener("paste", _mnPaste);
   _mnPaste = e => {
@@ -1447,7 +1450,8 @@ async function tabMeineNotizen(t) {
     const bilder = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
     if (!bilder.length) return;
     e.preventDefault();
-    const st = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+    const j = new Date(), z = x => String(x).padStart(2, "0");   // Ortszeit (für die Zuordnung zur Session)
+    const st = `${j.getFullYear()}-${z(j.getMonth() + 1)}-${z(j.getDate())}-${z(j.getHours())}-${z(j.getMinutes())}-${z(j.getSeconds())}`;
     ablegen("screenshot", bilder.map((f, i) => new File([f], `Screenshot ${st}${i ? "-" + i : ""}.${(f.type.split("/")[1] || "png").replace("jpeg", "jpg")}`, { type: f.type })));
   };
   document.addEventListener("paste", _mnPaste);
@@ -1472,21 +1476,22 @@ async function tabMeineNotizen(t) {
   if ($("#mn-alle-auswerten")) $("#mn-alle-auswerten").onclick = async () => {
     const b = $("#mn-alle-auswerten"); b.disabled = true;
     $$("[data-analyse]", t).forEach(x => x.disabled = true);
-    let ok = 0, fs = 0, mod = "";
+    let ok = 0, fs = 0, mod = "", sc = 0;
+    const hinw = [];
     const fehler = [];
     for (const [i, d] of transkripte.entries()) {
       b.textContent = `Wird ausgewertet … ${i + 1} von ${transkripte.length}`;
-      try { const r = await api("POST", `/api/audits/${a.id}/eigene/transkripte/${d._id}/analysieren`); ok++; fs += r.vorschlaege; mod = r.modus; }
+      try { const r = await api("POST", `/api/audits/${a.id}/eigene/transkripte/${d._id}/analysieren`); ok++; fs += r.vorschlaege; mod = r.modus; sc += r.screenshots || 0; hinw.push(...(r.hinweise || []).filter(h => h.startsWith("Session"))); }
       catch (e) { fehler.push(`${d.name}: ${e.message}`); }
     }
-    toast(`${ok} von ${transkripte.length} Transkript(en) ausgewertet, ${fs} mögliche Feststellung(en)${mod === "stichwort" ? " (Stichwortsuche, ohne KI)" : ""}.`
-      + (fehler.length ? " Fehler: " + fehler.join("; ") : ""), !!fehler.length, 10000);
+    toast(`${ok} von ${transkripte.length} Transkript(en) ausgewertet und in die Auditnotizen geschrieben, ${fs} mögliche Feststellung(en)${mod === "stichwort" ? " (Stichwortsuche, ohne KI)" : ""}, ${sc} Screenshot(s) Sessions zugeordnet.`
+      + (hinw.length ? " " + hinw.join(" ") : "") + (fehler.length ? " Fehler: " + fehler.join("; ") : ""), !!fehler.length, 12000);
     neu(); planSync();
   };
   $$("[data-analyse]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "Wird ausgewertet …";
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/transkripte/${b.dataset.analyse}/analysieren`);
-    if (r) toast(r.modus !== "stichwort" ? `Inhalte ${r.sessions} Session(s) zugeordnet, neutrale Notizen geschrieben, ${r.vorschlaege} mögliche Feststellung(en).`
+    if (r) toast(r.modus !== "stichwort" ? `Inhalte ${r.sessions} Session(s) zugeordnet und in die Auditnotizen geschrieben, ${r.vorschlaege} mögliche Feststellung(en), ${r.screenshots || 0} Screenshot(s) zugeordnet. ${(r.hinweise || []).join(" ")}`
       : `${r.vorschlaege} mögliche Feststellung(en) erzeugt. ${r.hinweise[0] || ""}`, false, 9000);
     neu(); planSync();
   });

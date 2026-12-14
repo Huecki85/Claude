@@ -1029,13 +1029,15 @@ Audit spätestens am: 19.08.2027
         u = eigennotizen.uebersicht(aid)
         n = {x["session"]: x for x in u["notizen"]}
         self.assertEqual([t["text"] for t in n[ss[1]["id"]]["aus_transkripten"]], ["Die Organisation erläuterte das Rollenkonzept."])
+        # seit 14.12.: Auswertung steht direkt im Notizfeld (bearbeitbar), erneutes Auswerten verdoppelt nicht
+        self.assertEqual(n[ss[1]["id"]]["notiz"], "Die Organisation erläuterte das Rollenkonzept.")
         self.assertEqual(n[ss[1]["id"]]["dokumente"], "Rollenkonzept v2")
         self.assertIn("Cloud-Dienstleister", n[ss[2]["id"]]["aus_transkripten"][0]["text"])
         self.assertIn("Smalltalk", n["allgemein"]["aus_transkripten"][0]["text"])
         self.assertEqual((u["vorschlaege"][0]["einstufung"], u["vorschlaege"][0]["session"]), ("NC B (minor)", ss[1]["id"]))
         self.assertEqual(len(u["vorschlaege"]), 1)
         # eigene Notiz dazu -> Session-Tabelle im eigenen Notizen-Dokument (BH), nicht bei SH
-        eigennotizen.notiz_speichern(aid, ss[1]["id"], {"notiz": "Stichprobe 3 Neuanlagen geprüft."})
+        eigennotizen.notiz_speichern(aid, ss[1]["id"], {"notiz": "Stichprobe 3 Neuanlagen geprüft.\n\nDie Organisation erläuterte das Rollenkonzept."})
         audits.sync_all(aid)
         bh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx")))
         sh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx".replace("_BH", "_SH"))))
@@ -1046,6 +1048,8 @@ Audit spätestens am: 19.08.2027
         eigennotizen.loeschen(aid, r["neu"][0])
         n = {x["session"]: x for x in eigennotizen.uebersicht(aid)["notizen"]}
         self.assertEqual(n[ss[1]["id"]]["aus_transkripten"], [])
+        self.assertEqual(n[ss[1]["id"]]["notiz"], "Stichprobe 3 Neuanlagen geprüft.")   # unveränderte Auswertung raus, eigener Text bleibt
+        self.assertEqual(n[ss[2]["id"]]["notiz"], "")
 
     def test_32_claude_nur_mit_zustimmung_je_audit(self):
         import json as _json
@@ -1715,6 +1719,57 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                 os.environ.pop(k, None)
             config.save({"ki": {**config.load()["ki"], "claude_weg": "abo", "claude_cli": ""}, "ki_auswahl": {}})
             ki._cli_cache.clear()
+
+    def test_50_screenshots_zuordnen_und_im_notizen_dokument(self):
+        import base64, io, zipfile
+        from unittest import mock
+        from PIL import Image
+        from app import eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+        buf = io.BytesIO(); Image.new("RGB", (40, 20), "red").save(buf, "PNG")
+        png = base64.b64encode(buf.getvalue()).decode()
+        # macOS-Name mit Uhrzeit 10:15 -> Session 2; manuell zugeordneter bleibt; Ablage ohne Zeit -> bleibt allgemein
+        r1 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Bildschirmfoto 2027-02-10 um 10.15.02.png", "daten": png}],
+                                          session=ss[1]["id"], automatisch=True)
+        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-05-00.png", "daten": png}], session=ss[2]["id"])
+        r3 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+        tr = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "t.txt", "daten": base64.b64encode(b"Rollen.").decode()}])
+        # lokale KI liefert Session-Nummer statt id
+        antwort = {"sessions": [{"id": "1.1", "notiz": "Rollenkonzept erläutert.", "dokumente": []}], "feststellungen": []}
+        eigennotizen.notiz_speichern(aid, ss[1]["id"], {"notiz": "Eigene Stichpunkte."})
+        with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
+                mock.patch.object(ki, "transkript_auswerten", return_value=antwort):
+            res = eigennotizen.analysieren(aid, tr["neu"][0])
+        self.assertEqual(res["sessions"], 1)
+        self.assertEqual(res["screenshots"], 1)
+        u = eigennotizen.uebersicht(aid)
+        n = {x["session"]: x for x in u["notizen"]}
+        self.assertEqual(n[ss[1]["id"]]["notiz"], "Eigene Stichpunkte.\n\nRollenkonzept erläutert.")
+        sc = {d["_id"]: d for d in u["dateien"] if d["art"] == "screenshot"}
+        self.assertEqual(sc[r1["neu"][0]]["session"], ss[2]["id"])   # nach Zeit
+        self.assertEqual(sc[r2["neu"][0]]["session"], ss[2]["id"])   # bewusst gewählt, bleibt
+        self.assertEqual(sc[r3["neu"][0]]["session"], "")
+        # Notizen-Dokument (BH): Bilder eingebettet, Text stabil
+        audits.sync_all(aid)
+        p = folder / "A00F213 - Notizen Sessions_BH.docx"
+        zeilen = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(p)))
+        self.assertIn("Screenshot: ", zeilen[1][1])
+        self.assertEqual(zeilen[1][1].count("Screenshot: "), 2)
+        with zipfile.ZipFile(p) as z:
+            self.assertEqual(len([x for x in z.namelist() if x.startswith("word/media/")]), 1)   # gleiches Bild nur einmal
+            self.assertEqual(z.read("word/document.xml").decode().count("<w:drawing>"), 2)
+        audits.sync_all(aid)
+        self.assertEqual(audits.list_pending(aid), [])
+        with zipfile.ZipFile(p) as z:
+            self.assertEqual(z.read("word/document.xml").decode().count("<w:drawing>"), 2)
 
 
 if __name__ == "__main__":

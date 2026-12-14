@@ -133,7 +133,9 @@ def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
 
 # ------------------------------------------------------------------ Dateien
 
-def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "") -> dict:
+def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "", automatisch: bool = False) -> dict:
+    """automatisch=True: Session nur vorläufig (z. B. Screenshot-Übernahme aus macOS) – „Alle auswerten“ darf sie
+    anhand der Aufnahmezeit neu zuordnen. Eine beim Ablegen gewählte Session gilt sonst als bewusst gesetzt."""
     import base64
     a = audits.get_audit(audit_id)
     if art not in ARTEN:
@@ -155,6 +157,10 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
         thema = Path(name).stem if art == "transkript" else ""
         d = {"art": art, "datei": f"{art}/{datei}", "name": name, "thema": thema,
              "session": "" if art == "transkript" else (session or _session_raten(Path(name).stem, ss)), "abgelegt": db.now()}
+        if art == "screenshot":
+            d["session_manuell"] = bool(session) and not automatisch
+            if f.get("aufnahme"):
+                d["aufnahme"] = str(f["aufnahme"])
         if art == "transkript":
             try:
                 d["text"] = transkript_text(name, roh)
@@ -273,6 +279,10 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     for k in ("thema", "session"):
         if k in daten:
             d[k] = str(daten[k] or "")
+    if "session" in daten:
+        d["session_manuell"] = True   # von Hand zugeordnet: „Alle auswerten“ ändert das nicht mehr
+        if d["session"] == ALLGEMEIN:
+            d["session"] = ""
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     if d.get("art") == "screenshot":
         _auditkopien(audit_id)
@@ -310,14 +320,42 @@ def vorschlag_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     return {"ok": True}
 
 
-def _transkript_teil_setzen(audit_id: str, session: str, quelle: int, name: str, text: str, doks: list[str]) -> None:
-    """Auswertung eines Transkripts für eine Session ablegen (ersetzt eine frühere Auswertung derselben Datei)."""
+def transkript_teile(n: dict) -> list[str]:
+    """Ältere Auswertungen, die noch getrennt neben der Notiz stehen (seit 14.12.2026 landen Auswertungen direkt
+    im Notizfeld; die Einträge mit in_notiz dienen nur noch dem Ersetzen bei erneuter Auswertung)."""
+    return [str(t.get("text") or "").strip() for t in (n.get("aus_transkripten") or [])
+            if isinstance(t, dict) and not t.get("in_notiz") and str(t.get("text") or "").strip()]
+
+
+def _text_raus(notiz: str, teil: str) -> tuple[str, bool]:
+    """Unveränderten Auswertungstext aus der Notiz nehmen. (neue Notiz, gefunden?)"""
+    if not teil or teil not in notiz:
+        return notiz, False
+    neu = notiz.replace(teil, "", 1)
+    return re.sub(r"\n{3,}", "\n\n", neu).strip(), True
+
+
+def _transkript_teil_setzen(audit_id: str, session: str, quelle: int, name: str, text: str, doks: list[str]) -> str:
+    """Auswertung eines Transkripts direkt in das Notizfeld der Session schreiben (Ben, 14.12.2026), damit sie dort
+    bearbeitet werden kann. Eigener Text bleibt stehen, die Auswertung wird angehängt. Eine frühere, unveränderte
+    Auswertung derselben Datei wird ersetzt; wurde sie bearbeitet, bleibt sie stehen. Rückgabe: Hinweis oder ''."""
     n = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == session), None)
     d = _ohne_id(n) if n else {"session": session, "notiz": "", "dokumente": ""}
-    teile = [t for t in (d.get("aus_transkripten") or []) if isinstance(t, dict) and str(t.get("quelle")) != str(quelle)]
-    if text.strip():
-        teile.append({"quelle": quelle, "name": name, "text": text.strip()})
-    d["aus_transkripten"] = teile
+    notiz, hinweis = str(d.get("notiz") or ""), ""
+    teile = []
+    for t in d.get("aus_transkripten") or []:
+        if not isinstance(t, dict) or str(t.get("quelle")) != str(quelle):
+            teile.append(t)
+            continue
+        if t.get("in_notiz"):
+            notiz, gefunden = _text_raus(notiz, str(t.get("text") or ""))
+            if not gefunden and text.strip():
+                hinweis = "frühere, von dir bearbeitete Auswertung bleibt stehen"
+    text = text.strip()
+    if text:
+        notiz = (notiz.rstrip() + "\n\n" + text) if notiz.strip() else text
+        teile.append({"quelle": quelle, "name": name, "text": text, "in_notiz": True})
+    d["notiz"], d["aus_transkripten"] = notiz, teile
     if doks:
         alt = [z.strip() for z in str(d.get("dokumente") or "").splitlines() if z.strip()]
         d["dokumente"] = "\n".join(alt + [x.strip() for x in doks if x.strip() and x.strip() not in alt])
@@ -325,16 +363,42 @@ def _transkript_teil_setzen(audit_id: str, session: str, quelle: int, name: str,
         _speichern(audit_id, n["_id"], d)
     else:
         _neu(audit_id, "eigennotiz", d)
+    return hinweis
 
 
-def _transkript_teile_entfernen(audit_id: str, quelle: int) -> None:
+def _transkript_teile_entfernen(audit_id: str, quelle: int, sessions_ausser: set | None = None) -> None:
+    """Auswertungen eines Transkripts entfernen (unveränderte Texte auch aus dem Notizfeld; bearbeitete bleiben)."""
     for n in _items(audit_id, "eigennotiz"):
+        if sessions_ausser and n.get("session") in sessions_ausser:
+            continue
         teile = n.get("aus_transkripten") or []
         rest = [t for t in teile if isinstance(t, dict) and str(t.get("quelle")) != str(quelle)]
         if len(rest) != len(teile):
             d = _ohne_id(n)
+            for t in teile:
+                if isinstance(t, dict) and str(t.get("quelle")) == str(quelle) and t.get("in_notiz"):
+                    d["notiz"], _ = _text_raus(str(d.get("notiz") or ""), str(t.get("text") or ""))
             d["aus_transkripten"] = rest
             _speichern(audit_id, n["_id"], d)
+
+
+def _session_finden(x: dict, ss: list[dict]) -> str:
+    """Session-ID aus einer KI-Antwort: id, sonst Session-Nr. (lokale Modelle liefern oft „1.3“), sonst Thema."""
+    gueltig = {s["id"] for s in ss}
+    for k in ("id", "session"):
+        v = str(x.get(k) or "").strip()
+        if v in gueltig:
+            return v
+        kurz = re.sub(r"(?i)^session\s*", "", v).strip()
+        treffer = next((s["id"] for s in ss if s.get("nr") and kurz.upper() == s["nr"].upper()), "") if v else ""
+        if treffer:
+            return treffer
+    thema = str(x.get("thema") or x.get("session") or x.get("id") or "").strip().lower()
+    if thema:
+        t = next((s["id"] for s in ss[1:] if (s.get("thema") or "").strip().lower() == thema), "")
+        if t:
+            return t
+    return ALLGEMEIN
 
 
 def analysieren(audit_id: str, iid: int) -> dict:
@@ -362,16 +426,26 @@ def analysieren(audit_id: str, iid: int) -> dict:
         except ki.KiFehler as e:
             raise audits.Fehler(str(e))
         fs = r.get("feststellungen") or []
-        _transkript_teile_entfernen(audit_id, iid)
+        neue = {}
         for x in r.get("sessions") or []:
             if not isinstance(x, dict):
                 continue
-            sid = x.get("id") if x.get("id") in gueltig else ALLGEMEIN
+            sid = _session_finden(x, ss)
             notiz = str(x.get("notiz") or "").strip()
             doks = [str(y) for y in (x.get("dokumente") or []) if str(y).strip()]
             if notiz or doks:
-                _transkript_teil_setzen(audit_id, sid, iid, d["name"], notiz, doks)
-                zugeordnet.append(sid)
+                alt = neue.setdefault(sid, ["", []])
+                alt[0] = (alt[0] + "\n\n" + notiz).strip()
+                alt[1] += doks
+        _transkript_teile_entfernen(audit_id, iid, sessions_ausser=set(neue))
+        for sid, (notiz, doks) in neue.items():
+            h = _transkript_teil_setzen(audit_id, sid, iid, d["name"], notiz, doks)
+            if h:
+                hinweise.append(f"Session {next((s.get('nr') or 'allgemein' for s in ss if s['id'] == sid), sid)}: {h}.")
+            zugeordnet.append(sid)
+        for f in fs:
+            if isinstance(f, dict):
+                f["session"] = _session_finden(f, ss) if str(f.get("session") or "").strip() else ""
         modus = st["anbieter"]
     else:
         fs = ki.stichwort_vorschlaege(text)
@@ -400,7 +474,9 @@ def analysieren(audit_id: str, iid: int) -> dict:
     d["modus"] = modus
     d["sessions"] = sorted(set(zugeordnet))
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
-    return {"ok": True, "modus": modus, "vorschlaege": n, "sessions": len(set(zugeordnet) - {ALLGEMEIN}), "hinweise": hinweise}
+    sc = screenshots_zuordnen(audit_id)
+    return {"ok": True, "modus": modus, "vorschlaege": n, "sessions": len(set(zugeordnet) - {ALLGEMEIN}), "hinweise": hinweise,
+            "screenshots": sc["zugeordnet"]}
 
 
 def validieren(h, audit_id: str, iid: int, post_item) -> dict:
@@ -426,6 +502,63 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
     return res
 
 
+# ------------------------------------------------------------------ Screenshots den Sessions zuordnen
+
+def aufnahmezeit(d: dict):
+    """Aufnahmezeitpunkt eines Screenshots: aus dem Dateinamen (macOS „Bildschirmfoto 2026-12-14 um 09.15.02“,
+    „Screenshot 2026-12-14-09-15-02“), sonst gemerkte Aufnahmezeit (Dateidatum), sonst Zeitpunkt der Ablage."""
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})\D{1,6}?(\d{1,2})[.:\-](\d{2})[.:\-](\d{2})", str(d.get("name") or ""))
+    try:
+        if m:
+            return datetime(*[int(x) for x in m.groups()])
+        for k in ("aufnahme", "abgelegt"):
+            if d.get(k):
+                return datetime.fromisoformat(str(d[k])[:19])
+    except ValueError:
+        pass
+    return None
+
+
+def _session_zur_zeit(zeit, ss: list[dict], mein: str = "") -> str:
+    if not zeit:
+        return ""
+    treffer = []
+    for s in ss[1:]:
+        t = wordsync.parse_date(str(s.get("datum") or ""))
+        m = re.match(r"(\d{1,2})[:.](\d{2})\s*[–-]\s*(\d{1,2})[:.](\d{2})", s.get("zeit") or "")
+        if not t or not m or (t.date() if hasattr(t, "hour") else t) != zeit.date():
+            continue
+        von = zeit.replace(hour=int(m[1]), minute=int(m[2]), second=0)
+        bis = zeit.replace(hour=int(m[3]), minute=int(m[4]), second=59)
+        if von <= zeit <= bis:
+            treffer.append(s)
+    if not treffer:
+        return ""
+    eigene = [s for s in treffer if mein and mein in s.get("kuerzel", [])]   # parallele Sessions: die eigene
+    return (eigene or treffer)[0]["id"]
+
+
+def screenshots_zuordnen(audit_id: str) -> dict:
+    """Screenshots ohne bewusst gewählte Session nach Aufnahmezeit (Auditplan) bzw. Thema den Sessions zuordnen."""
+    a = audits.get_audit(audit_id)
+    ss = sessions(audit_id, a["stammdaten"])
+    team = planung._auditoren_kz(a["stammdaten"])
+    ich = str(config.load().get("ich") or "").strip()
+    mein = next((k for n, k in team if n == ich), team[0][1] if team else "")
+    n = 0
+    for d in _items(audit_id, "eigendatei"):
+        if d.get("art") != "screenshot" or d.get("session_manuell"):
+            continue
+        sid = _session_zur_zeit(aufnahmezeit(d), ss, mein) or (_session_raten(d.get("thema") or "", ss) if d.get("thema") else "")
+        if sid and sid != d.get("session"):
+            d["session"] = sid
+            _speichern(audit_id, d["_id"], _ohne_id(d))
+            n += 1
+    if n:
+        _auditkopien(audit_id)
+    return {"zugeordnet": n}
+
+
 # ------------------------------------------------------------------ Konsolidieren
 
 def _aehnlich(a: str, b: str) -> float:
@@ -442,8 +575,8 @@ def konsolidieren(audit_id: str) -> dict:
     einst = config.load().get("listen", {}).get("einstufung", [])
     st = ki.status("notizen_konsolidieren")
     if st["bereit"]:
-        voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] + [
-            str(x.get("text") or "") for x in notizen.get(sid, {}).get("aus_transkripten") or []] if t)
+        voll = lambda sid: "\n\n".join(t for t in [notizen.get(sid, {}).get("notiz", "").strip()] +
+                                        transkript_teile(notizen.get(sid, {})) if t)
         eingabe_s = [{"id": s["id"], "session": s["label"], "notiz": voll(s["id"])} for s in ss if voll(s["id"]) or s["id"] != ALLGEMEIN]
         eingabe_f = [{"id": v["_id"], "sachverhalt": v.get("sachverhalt"), "einstufung": v.get("einstufung"),
                       "normbezug": v.get("normbezug"), "session": v.get("session")} for v in offen]

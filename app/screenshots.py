@@ -162,7 +162,7 @@ def _laufende_session(audit_id: str) -> str:
         for s in eigennotizen.sessions(audit_id, a["stammdaten"])[1:]:
             t = wordsync.parse_date(str(s.get("datum") or ""))
             m = re.match(r"(\d{1,2})[:.](\d{2})\s*[–-]\s*(\d{1,2})[:.](\d{2})", s.get("zeit") or "")
-            if not t or not m or t.date() != jetzt.date():
+            if not t or not m or (t.date() if hasattr(t, "hour") else t) != jetzt.date():
                 continue
             von = jetzt.replace(hour=int(m[1]), minute=int(m[2]), second=0)
             bis = jetzt.replace(hour=int(m[3]), minute=int(m[4]), second=59)
@@ -205,8 +205,9 @@ def pruefen(ordner: Path | None = None, jetzt: float | None = None) -> list[int]
         session = akt.get("session") or _laufende_session(akt["audit"])
         try:
             r = eigennotizen.dateien_ablegen(akt["audit"], "screenshot",
-                                             [{"name": p.name, "daten": base64.b64encode(p.read_bytes()).decode()}],
-                                             session=session if session != eigennotizen.ALLGEMEIN else "")
+                                             [{"name": p.name, "daten": base64.b64encode(p.read_bytes()).decode(),
+                                               "aufnahme": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")}],
+                                             session=session if session != eigennotizen.ALLGEMEIN else "", automatisch=True)
             ids += r["neu"]
             with db.tx() as con:
                 db.log(con, akt["audit"], "Screenshot übernommen", p.name)

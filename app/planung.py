@@ -563,8 +563,73 @@ def finde_sessions(wd):
     return None
 
 
+W_DRAWING, W_BR, W_R, W_T = qn("w:drawing"), qn("w:br"), qn("w:r"), qn("w:t")
+BILD_MARKE = "Screenshot: "
+
+
+def _session_zelltext(tc) -> str:
+    """Wie _cell_text, aber der Zeilenumbruch direkt hinter einem eingebetteten Screenshot zählt nicht mit
+    (so bleibt der Zellentext gleich dem geschriebenen Text, das Bild steht über seiner Bildunterschrift)."""
+    paras = []
+    for p in tc.iter(W_P):
+        s = ""
+        for r in p.iter(W_R):
+            bild = r.find(W_DRAWING) is not None
+            for el in r:
+                if el.tag == W_T:
+                    s += el.text or ""
+                elif el.tag == W_BR and not bild:
+                    s += "\n"
+                elif el.tag == qn("w:tab"):
+                    s += "\t"
+        paras.append(s)
+    return "\n".join(paras).strip()
+
+
+def _bilder_einsetzen(tc, bilder: dict, part) -> None:
+    """Zeilen „Screenshot: <Name>“ bekommen das Bild darüber (eingebettet, max. 8 cm breit)."""
+    from docx.oxml import OxmlElement
+    from docx.shared import Cm
+    p = next(tc.iter(W_P), None)
+    runs = p.findall(W_R) if p is not None else []
+    if len(runs) != 1:
+        return
+    r = runs[0]
+    rpr = r.find(qn("w:rPr"))
+    zeilen, i = [], 0
+    for el in r:
+        if el.tag == W_T:
+            zeilen.append(el.text or "")
+    if not any(z in bilder for z in zeilen):
+        return
+
+    def lauf():
+        x = OxmlElement("w:r")
+        if rpr is not None:
+            x.append(copy.deepcopy(rpr))
+        return x
+    neu = []
+    for i, z in enumerate(zeilen):
+        if i:
+            x = lauf(); x.append(OxmlElement("w:br")); neu.append(x)
+        if z in bilder:
+            try:
+                inline = part.new_pic_inline(str(bilder[z]), Cm(8), None)
+                x = lauf()
+                d = OxmlElement("w:drawing"); d.append(inline); x.append(d); x.append(OxmlElement("w:br"))
+                neu.append(x)
+            except Exception:
+                pass  # Format nicht einbettbar (z. B. HEIC): nur die Bildunterschrift
+        x = lauf()
+        t = OxmlElement("w:t"); t.text = z; t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve"); x.append(t)
+        neu.append(x)
+    for x in neu:
+        r.addprevious(x)
+    p.remove(r)
+
+
 def lies_sessions(tbl, start, kopf=None) -> list[list[str]]:
-    rows = [[_cell_text(tc).strip() for tc in tr.findall(W_TC)[:SESSION_SPALTEN]] for tr in tbl.findall(W_TR)[start:]]
+    rows = [[_session_zelltext(tc).strip() for tc in tr.findall(W_TC)[:SESSION_SPALTEN]] for tr in tbl.findall(W_TR)[start:]]
     while rows and not any(rows[-1]):
         rows.pop()
     return rows
@@ -592,7 +657,7 @@ def _breiten_angleichen(tbl, kopf) -> None:
                 tcw.set(qn("w:type"), "dxa")
 
 
-def schreibe_sessions(tbl, start, rows, kopf=None) -> None:
+def schreibe_sessions(tbl, start, rows, kopf=None, bilder: dict | None = None, part=None) -> None:
     trs = tbl.findall(W_TR)[start:]
     if not trs:
         return
@@ -608,6 +673,8 @@ def schreibe_sessions(tbl, start, rows, kopf=None) -> None:
         vals = rows[i] if i < len(rows) else [""] * SESSION_SPALTEN
         for tc, v in zip(tr.findall(W_TC)[:SESSION_SPALTEN], vals):
             _set_cell(tc, v)
+            if bilder and part is not None and BILD_MARKE in str(v or ""):
+                _bilder_einsetzen(tc, bilder, part)
             if "\n" in str(v or ""):  # Blocksatz würde Zeilen mit manuellem Umbruch auseinanderziehen
                 _linksbuendig(tc)
 
@@ -662,14 +729,47 @@ def notiz_texte(audit_id: str) -> dict:
     out = {}
     for n in _items(audit_id, "eigennotiz"):
         teile = [str(n.get("notiz") or "").strip()]
-        teile += [str(t.get("text") or "").strip() for t in (n.get("aus_transkripten") or []) if isinstance(t, dict)]
+        teile += [str(t.get("text") or "").strip() for t in (n.get("aus_transkripten") or []) if isinstance(t, dict) and not t.get("in_notiz")]
         doks = [d.strip() for d in str(n.get("dokumente") or "").splitlines() if d.strip()]
         if doks:
             teile.append("Eingesehene Dokumente: " + "; ".join(doks))
         text = "\n\n".join(t for t in teile if t)
         if text and n.get("session"):
             out[n["session"]] = text
+    # Screenshots an ihrer Session (Bild + Bildunterschrift im Notizen-Dokument, Ben 14.12.2026)
+    for sid, zeilen in screenshot_zeilen(audit_id).items():
+        block = "\n".join(zeilen)
+        out[sid] = (out[sid] + "\n\n" + block) if out.get(sid) else block
     return out
+
+
+def _screenshots(audit_id: str) -> list[tuple[str, str, object]]:
+    """(Session, Bildunterschrift, Pfad) aller Screenshots mit Session, nach Aufnahmezeit sortiert."""
+    from . import eigennotizen
+    out = []
+    for d in _items(audit_id, "eigendatei"):
+        if d.get("art") != "screenshot" or not d.get("session") or d.get("session") == eigennotizen.ALLGEMEIN:
+            continue
+        p = eigennotizen.ordner(audit_id) / d["datei"]
+        if not p.is_file():
+            continue
+        from pathlib import Path as _P
+        name = _P(d.get("auditkopie") or "").name or (d.get("thema") or d.get("name") or "")
+        zeit = eigennotizen.aufnahmezeit(d)
+        out.append((zeit.isoformat() if zeit else "", d["session"], BILD_MARKE + name, p))
+    out.sort(key=lambda x: x[0])
+    return [(s, z, p) for _, s, z, p in out]
+
+
+def screenshot_zeilen(audit_id: str) -> dict:
+    out: dict = {}
+    for sid, zeile, _ in _screenshots(audit_id):
+        out.setdefault(sid, []).append(zeile)
+    return out
+
+
+def screenshot_bilder(audit_id: str) -> dict:
+    return {zeile: p for _, zeile, p in _screenshots(audit_id)}
 
 
 def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None) -> list[list[str]] | None:
@@ -741,7 +841,7 @@ def planen(audit_id: str, rel_path: str, wd, lw: dict, new_pending: list, pend_f
     se = finde_sessions(wd)
     if se:
         kandidaten.append(("_tab:Audit-Sessions", lies_sessions(*se), session_zeilen(audit_id, rel_path),
-                           lambda rows, se=se: schreibe_sessions(se[0], se[1], rows, se[2])))
+                           lambda rows, se=se: schreibe_sessions(se[0], se[1], rows, se[2], screenshot_bilder(audit_id), wd.doc.part)))
     write, resolved = {}, []
     for field, cur, soll, fn in kandidaten:
         vkey = "_tabvorlage:" + field[5:]
