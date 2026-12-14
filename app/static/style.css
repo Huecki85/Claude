@@ -360,3 +360,12 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .pg-liste { margin: 4px 0; padding: 0; list-style: none; font-size: 12px; }
 .pg-liste li { display: flex; gap: 6px; align-items: center; }
 .pg-liste li span:first-child { flex: 1; }
+/* Auditzusammenfassung */
+.zf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+.zf-stelle textarea { width: 100%; margin-top: 6px; font: inherit; line-height: 1.45; }
+.zf-offen { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
+.zf-offen ul { margin: 2px 0 6px; padding-left: 18px; }
+.zf-offen details { margin: 3px 0; }
+.fortschritt { height: 6px; background: var(--rand); border-radius: 3px; margin: 6px 0; overflow: hidden; }
+.fortschritt div { height: 100%; background: var(--blau); transition: width .3s; }
+@media (max-width: 1100px) { .zf-layout { grid-template-columns: 1fr; } .zf-offen { position: static; } }

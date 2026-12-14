@@ -340,3 +340,16 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
   „Übernehmen“ speichert. Danach ist das Kürzel eine weitere Normspalte; die Themen erhalten die Anforderungen über gemeinsame
   ISO-27001-Controls. Anforderungen ohne Entsprechung werden eigene Controls – im gewählten Thema oder in einem neuen Thema
   „Kürzel – weitere Anforderungen“. Gespeichert werden nur Kennung, Kurztitel und Zuordnung (config `pruefgrundlagen`), nicht der Normtext.
+
+## Arbeitsblatt „Auditzusammenfassung“
+
+- Zeigt alle Freitextstellen der Auditdokumente, an denen eine Zusammenfassung geschrieben wird – z. B. im Auditbericht
+  „Firmenprofil“ und „Zusammenfassung“. Erkannt werden sie allgemein: nicht geschützte Formularabschnitte mit
+  ausgeblendeten Ausfüllhinweisen oder dem Platzhalter „<Beliebig bearbeitbarer Text>“ (neue Vorlagen mit diesem Aufbau
+  erscheinen automatisch). Die Ausfüllhinweise der Vorlage sind aufklappbar.
+- „✨ Mit KI formulieren“: Entwurf aus Stammdaten, Feststellungen, Notizen je Session und deinen Stichpunkten.
+  Prompt und KI je Stelle auf der Seite „Prompts“ (Gruppe „Auditzusammenfassung“). Erst „Ins Dokument übernehmen“
+  schreibt (Sicherung vorher; wurde der Text inzwischen in Word geändert, wird nichts überschrieben).
+- Rechts: offene Stellen – leere Texte, leere Felder je Dokument (mit Link zum Dokument) und offene Word-Abweichungen.
+- „Workflow-Doku erzeugen“: alle Dokumente außer den Freigabeprotokollen als PDF in den Ordner „<Jahr>_<Organisation>“
+  im Auditordner. Liegen dort schon PDFs gleichen Namens, fragt die App: überschreiben (alte gesichert) oder beide behalten.

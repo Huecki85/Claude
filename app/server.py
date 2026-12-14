@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, vorschau
+from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, vorschau, zusammenfassung
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -344,6 +344,37 @@ def post_normbezug(h, body, q, aid):
 def get_planung(h, body, q, aid):
     a = audits.get_audit(aid)
     return planung.info(aid, a["stammdaten"])
+
+
+# Arbeitsblatt Auditzusammenfassung
+@route("GET", r"/api/audits/(?P<aid>\w+)/zusammenfassung")
+def get_zusammenfassung(h, body, q, aid):
+    return {"stellen": zusammenfassung.stellen(aid), "workflow": zusammenfassung.workflow_plan(aid)}
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/zusammenfassung/offen")
+def get_zf_offen(h, body, q, aid):
+    return zusammenfassung.offene(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)")
+def put_zusammenfassung(h, body, q, aid, did, nr):
+    return zusammenfassung.speichern(aid, int(did), int(nr), str(body.get("text") or ""), str(body.get("stand") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/ki")
+def post_zusammenfassung_ki(h, body, q, aid, did, nr):
+    return zusammenfassung.ki_entwurf(aid, int(did), int(nr), str(body.get("text") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/workflow-doku")
+def post_workflow(h, body, q, aid):
+    return zusammenfassung.workflow_starten(aid, str(body.get("modus") or ""))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/workflow-doku/(?P<jid>\w+)")
+def get_workflow(h, body, q, aid, jid):
+    return zusammenfassung.workflow_status(aid, jid)
 
 
 # Themenleiste der Auditplanung (gilt für alle Audits) und Prüfgrundlagen

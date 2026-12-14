@@ -15,7 +15,10 @@
   die Tabellen VP/PA/Anm/IS im Auditbericht (`app/bericht.py`, `config` → `bericht_tabellen`) sowie die
   Plan-Tabellen „Audittag (Datum)“, die Teilnehmerliste und die Session-Tabelle der Notizen (`app/planung.py`). Außerdem die Übertragung von
   Vorjahresdokumenten im Reiter „BNetzA-Dokumente“ (`app/bnetza.py`): nur auf ausdrücklichen Knopfdruck, nach Vorschau
-  („Prüfen“), mit Sicherung vorher; Texte der neuen Vorlage werden nie überschrieben (nur leere Zellen/Platzhalter). Die übrigen Ausnahmen nur schreiben, wenn
+  („Prüfen“), mit Sicherung vorher; Texte der neuen Vorlage werden nie überschrieben (nur leere Zellen/Platzhalter). Außerdem die Freitextstellen im Reiter „Auditzusammenfassung“ (`app/zusammenfassung.py`): nur nicht
+  geschützte Formularabschnitte (`w:formProt` = 0) mit ausgeblendeten Ausfüllhinweisen oder Platzhalter
+  „<Beliebig bearbeitbarer Text>“, nur auf Knopfdruck, mit Sicherung, nur wenn der Text seit dem Laden unverändert ist
+  (sonst Meldung mit aktuellem Stand), nie bei Tabellen/Bildern im Bereich. Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).
 - Echte Vorlagen und Auditdaten gehören nicht ins Repository.

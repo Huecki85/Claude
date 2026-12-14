@@ -191,6 +191,8 @@ async function renderPrompts() {
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true]]],
     ["BNetzA-Dokumente", [["bnetza_zuordnung", "Zuordnung alt → neu (Assets 1b, Betriebsstätten 1b, 27019-Liste)", "„Prüfen“/„Übertragen“: Inhalte des Vorjahresdokuments, die nicht eindeutig zu Tabellen, Abschnitten oder Spalten der neuen Vorlage passen, ordnet die KI zu. Die Inhalte des Vorjahresdokuments gehen an die gewählte KI.", true],
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
+    ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
+      ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
@@ -257,7 +259,7 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 function reiterHtml(liste) {
@@ -281,14 +283,14 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza")))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, zusammenfassung: tabZusammenfassung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -1056,6 +1058,121 @@ async function tabBnetza(t) {
 /* ---------------------------------------------------------------- Arbeitsblatt Meine Notizen */
 // Eigene Auditnotizen je Session, eingesehene Dokumente, Screenshots und Transkripte; mögliche Feststellungen rechts.
 // Alles bleibt lokal (Datenordner der App). KI-Auswertung nur, wenn in den Einstellungen ein Anbieter gewählt ist.
+/* ---------------------------------------------------------------- Arbeitsblatt Auditzusammenfassung */
+// Freitextstellen der Dokumente (Firmenprofil, Zusammenfassung …) mit KI-Entwurf, offene Stellen, Workflow-Doku (PDF).
+async function tabZusammenfassung(t) {
+  const a = S.audit;
+  let D, KI = null;
+  try { D = await api("GET", `/api/audits/${a.id}/zusammenfassung`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  try { KI = await api("GET", "/api/ki"); } catch (e) { KI = null; }
+  const kiName = z => { const s = KI && KI.zwecke && KI.zwecke[z]; if (!s) return ""; if (s.wahl === "aus") return "keine KI gewählt";
+    return s.wahl === "claude" ? "Claude (Cloud)" : `lokale KI${s.modell ? " (" + s.modell + ")" : ""}${s.bereit ? "" : " – nicht bereit"}`; };
+  const wf = D.workflow;
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Auditzusammenfassung</h2><span class="spacer"></span>
+      <button type="button" id="wf-start">Workflow-Doku erzeugen</button></div>
+    <p class="muted klein">Workflow-Doku: alle ${wf.dokumente.length} Dokumente als PDF in den Ordner <b>${esc(wf.ordner)}</b> im Auditordner
+      – ohne Freigabeprotokolle${wf.ausgelassen.length ? ` (${esc(wf.ausgelassen.map(x => kurzName(x)).join(", "))})` : ""}.</p>
+    <div id="wf-status"></div>
+    <div class="zf-layout">
+      <div>
+        ${D.stellen.length ? D.stellen.map((s, i) => `
+        <div class="card zf-stelle" data-i="${i}">
+          <div class="row"><b>${esc(s.titel)}</b><span class="muted klein">${esc(kurzName(s.datei))}</span><span class="spacer"></span>
+            <span data-badge>${s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">ausgefüllt</span>`}</span></div>
+          ${s.hinweis ? `<details class="muted klein"><summary>Ausfüllhinweise der Vorlage</summary><div style="white-space:pre-line">${esc(s.hinweis)}</div></details>` : ""}
+          ${s.komplex ? `<div class="hinweis warn klein">In dieser Stelle stehen Tabellen oder Bilder – Bearbeiten bitte direkt in Word. Der Text unten ist nur zur Ansicht.</div>` : ""}
+          <textarea rows="9" data-text ${s.komplex ? "readonly" : ""} placeholder="Stichpunkte oder fertigen Text eingeben – „✨ Mit KI formulieren“ macht daraus einen Entwurf.">${esc(s.text)}</textarea>
+          <div class="row" style="margin-top:6px">
+            <button type="button" class="sekundaer" data-ki ${s.komplex ? "disabled" : ""}>✨ Mit KI formulieren</button>
+            <span class="badge" title="KI für diesen Einsatzfall – auf der Seite „Prompts“ änderbar">${esc(kiName(s.zweck))}</span>
+            <a href="#/prompts" class="klein">Prompt/KI ändern</a><span class="spacer"></span>
+            <span class="muted klein" data-info></span>
+            <button type="button" data-speichern ${s.komplex ? "disabled" : ""}>Ins Dokument übernehmen</button></div>
+        </div>`).join("") : `<div class="card muted">In den Dokumenten dieses Audits wurden keine Stellen für Zusammenfassungen gefunden
+          (gesucht werden freie Textbereiche mit Ausfüllhinweisen, z. B. „Firmenprofil“ und „Zusammenfassung“ im Auditbericht).</div>`}
+      </div>
+      <aside class="card zf-offen"><b>Offene Stellen</b><div id="zf-offen" class="klein muted">wird ermittelt …</div></aside>
+    </div>`;
+  $$(".zf-stelle", t).forEach(card => {
+    const s = D.stellen[+card.dataset.i], ta = $("[data-text]", card), info = $("[data-info]", card);
+    ta.oninput = () => { info.textContent = ta.value.trim() !== s.text.trim() ? "nicht übernommen" : ""; };
+    $("[data-ki]", card).onclick = async e => {
+      const b = e.target, alt = b.textContent;
+      b.disabled = true; b.textContent = "KI schreibt … (kann etwas dauern)";
+      try {
+        const r = await api("POST", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}/ki`, { text: ta.value });
+        ta.value = r.text; info.textContent = "KI-Entwurf – bitte prüfen, dann übernehmen";
+      } catch (err) { toast(err.message, true, 9000); }
+      finally { b.disabled = false; b.textContent = alt; }
+    };
+    $("[data-speichern]", card).onclick = async e => {
+      const b = e.target;
+      b.disabled = true;
+      try {
+        const r = await api("PUT", `/api/audits/${a.id}/zusammenfassung/${s.dok}/${s.nr}`, { text: ta.value, stand: s.stand });
+        s.text = ta.value.trim(); s.stand = r.stand; s.leer = !s.text;
+        $("[data-badge]", card).innerHTML = s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">ausgefüllt</span>`;
+        info.textContent = r.unveraendert ? "unverändert" : "ins Dokument übernommen (Sicherung angelegt)";
+        ladeOffen();
+      } catch (err) { toast(err.message, true, 10000); }
+      finally { b.disabled = false; }
+    };
+  });
+  async function ladeOffen() {
+    const box = $("#zf-offen", t);
+    if (!box) return;
+    let o;
+    try { o = await api("GET", `/api/audits/${a.id}/zusammenfassung/offen`); } catch (e) { box.textContent = e.message; return; }
+    const teile = [];
+    if (o.pruefungen) teile.push(`<div class="hinweis warn">${o.pruefungen} Abweichung(en) zwischen Word und App warten auf Entscheidung – <a href="#/audit/${a.id}/dokumente">prüfen</a></div>`);
+    if (o.texte.length) teile.push(`<div class="reihe-titel" style="margin-top:6px">Texte</div><ul>${o.texte.map(x => `<li>${esc(x.titel)} <span class="muted">(${esc(kurzName(x.datei))})</span></li>`).join("")}</ul>`);
+    if (o.dokumente.length) teile.push(`<div class="reihe-titel" style="margin-top:6px">Leere Felder je Dokument</div>` + o.dokumente.map(d => `
+      <details><summary><a href="#/audit/${a.id}/dok-${d.id}">${esc(reiterName(d.datei))}</a> <span class="muted">${d.gesamt - d.gefuellt} offen</span></summary>
+        <ul>${d.leer.slice(0, 40).map(f => `<li>${esc(f.label)}${f.abschnitt ? ` <span class="muted">– ${esc(f.abschnitt)}</span>` : ""}</li>`).join("")}${d.leer.length > 40 ? `<li class="muted">… und ${d.leer.length - 40} weitere</li>` : ""}</ul></details>`).join(""));
+    box.classList.remove("muted");
+    box.innerHTML = teile.length ? teile.join("") : `<span class="badge ok">Alles ausgefüllt</span>`;
+  }
+  ladeOffen();
+  $("#wf-start", t).onclick = () => workflowStarten(a.id, "", $("#wf-start", t), $("#wf-status", t));
+}
+
+async function workflowStarten(aid, modus, knopf, box) {
+  let r;
+  knopf.disabled = true;
+  try { r = await api("POST", `/api/audits/${aid}/workflow-doku`, { modus }); }
+  catch (e) { toast(e.message, true, 8000); knopf.disabled = false; return; }
+  if (r.nachfragen) {
+    knopf.disabled = false;
+    const dlg = $("#modal"), form = $("#modal-form");
+    form.innerHTML = `<h2 style="margin-top:0">PDFs existieren bereits</h2>
+      <p>Im Ordner <b>${esc(r.ordner)}</b> liegen schon ${r.vorhanden.length} PDF(s) mit denselben Namen:</p>
+      <p class="klein muted">${esc(r.vorhanden.join(", "))}</p>
+      <p class="muted klein">„Überschreiben“ sichert die alten PDFs vorher unter .auditmanager/sicherungen. „Beide behalten“ legt die neuen als „Name (2).pdf“ ab.</p>
+      <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button>
+        <button value="beide" class="sekundaer">Beide behalten</button><button value="ueberschreiben">Überschreiben</button></div>`;
+    dlg.returnValue = "";
+    dlg.onclose = () => { if (["beide", "ueberschreiben"].includes(dlg.returnValue)) workflowStarten(aid, dlg.returnValue, knopf, box); };
+    dlg.showModal();
+    return;
+  }
+  const alt = knopf.textContent;
+  knopf.textContent = "Workflow-Doku wird erzeugt …";
+  const tick = async () => {
+    let s;
+    try { s = await api("GET", `/api/audits/${aid}/workflow-doku/${r.job}`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; knopf.disabled = false; knopf.textContent = alt; return; }
+    const pz = s.gesamt ? Math.round(100 * s.erledigt / s.gesamt) : 100;
+    box.innerHTML = `<div class="card klein"><div class="row"><b>${s.fertig ? "Workflow-Doku fertig" : "Erzeuge PDFs …"}</b>
+        <span class="muted">${s.erledigt} von ${s.gesamt}${s.aktuell ? " – " + esc(kurzName(s.aktuell)) : ""}</span></div>
+      <div class="fortschritt"><div style="width:${pz}%"></div></div>
+      ${s.fertig ? `<div>Ordner: <b>${esc(s.ordner)}</b> im Auditordner – ${s.ergebnisse.length} PDF(s) erzeugt.</div>` : ""}
+      ${s.fehler.length ? `<div class="hinweis err"><b>Nicht erzeugt:</b><ul>${s.fehler.map(f => `<li>${esc(kurzName(f.datei))}: ${esc(f.fehler)}</li>`).join("")}</ul></div>` : ""}</div>`;
+    if (s.fertig) { knopf.disabled = false; knopf.textContent = alt; toast(`Workflow-Doku: ${s.ergebnisse.length} PDF(s) in „${s.ordner}“.`, !!s.fehler.length, 7000); }
+    else setTimeout(tick, 1500);
+  };
+  tick();
+}
+
 /* ---------------------------------------------------------------- Themenleiste: Themen pflegen, Prüfgrundlagen */
 // Gilt für alle Audits (config planung_themen / pruefgrundlagen). fertig() lädt die Auditplanung neu.
 function themaDialog(info, x, fertig) {

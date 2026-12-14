@@ -4,6 +4,7 @@ from pathlib import Path
 
 from docx import Document
 from docx.oxml import parse_xml
+from docx.oxml.ns import qn
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
@@ -300,3 +301,53 @@ def assets_1b(path: Path, alt: bool = False):
         t3.cell(1, 1).text = "01.01.2020"
         t3.cell(2, 1).text = "Vorgänger"
     doc.save(path)
+
+
+def _abschnittswechsel(doc, frei: bool):
+    """Absatz mit fortlaufendem Abschnittswechsel; frei=True: Abschnitt ist vom Formularschutz ausgenommen."""
+    from docx.oxml import OxmlElement
+    p = doc.add_paragraph()
+    ppr = p._p.get_or_add_pPr()
+    sp = OxmlElement("w:sectPr")
+    typ = OxmlElement("w:type")
+    typ.set(qn("w:val"), "continuous")
+    sp.append(typ)
+    if frei:
+        fp = OxmlElement("w:formProt")
+        fp.set(qn("w:val"), "0")
+        sp.append(fp)
+    ppr.append(sp)
+    return p
+
+
+def _versteckt(doc, text):
+    from docx.oxml import OxmlElement
+    p = doc.add_paragraph()
+    r = p.add_run(text)
+    rpr = r._r.get_or_add_rPr()
+    rpr.append(OxmlElement("w:vanish"))
+    return p
+
+
+def bericht_mit_freitext(path: Path):
+    """Wie A00F207: Freitextabschnitte (formProt 0) „Firmenprofil“ und „Zusammenfassung“ mit ausgeblendeten
+    Ausfüllhinweisen und Platzhalter; dazu ein freier Abschnitt unter einer Tabelle (keine Zusammenfassung)."""
+    doc = Document()
+    _para(doc, "Organisation", _formtext("Organisation"))
+    doc.add_paragraph("Firmenprofil")
+    _versteckt(doc, "Firmenprofil mit folgenden Angaben:")
+    _versteckt(doc, "Produktpalette")
+    _abschnittswechsel(doc, False)
+    doc.add_paragraph("")
+    doc.add_paragraph("<Beliebig bearbeitbarer Text>")
+    _abschnittswechsel(doc, True)
+    doc.add_paragraph("Zusammenfassung")
+    _versteckt(doc, "Hervorzuhebende Aspekte des Audits")
+    _abschnittswechsel(doc, False)
+    doc.add_paragraph("<Beliebig bearbeitbarer Text>")
+    _abschnittswechsel(doc, True)
+    t = doc.add_table(rows=1, cols=2)
+    t.rows[0].cells[0].text, t.rows[0].cells[1].text = "Nr.", "VP (Verbesserungspotenzial)"
+    _abschnittswechsel(doc, True)
+    doc.add_paragraph("Schluss")
+    doc.save(str(path))

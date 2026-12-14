@@ -1539,5 +1539,79 @@ Audit spätestens am: 19.08.2027
             pdfexport._umwandlung.release()
 
 
+    def test_47_auditzusammenfassung_und_workflow_doku(self):
+        import time as _t
+        from unittest import mock
+        from docx import Document
+        from app import ki, pdfexport, zusammenfassung as zf
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F208 - Bericht Freitext.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F208 - Bericht Freitext.docx", "A00F251 - Freigabeprotokoll.docx"))
+        audits.create_audit_folder(aid)
+        st = zf.stellen(aid)
+        self.assertEqual([(x["titel"], x["art"], x["leer"]) for x in st],
+                         [("Firmenprofil", "firmenprofil", True), ("Zusammenfassung", "audit", True)])
+        p = docpath(aid, "A00F208 - Bericht Freitext.docx")
+        r = zf.speichern(aid, st[0]["dok"], 1, "Die Muster GmbH stellt Teile her.\n\nZweiter Absatz.", st[0]["stand"])
+        self.assertTrue(r["sicherung"])
+        texte = [x.text for x in Document(str(p)).paragraphs]
+        self.assertIn("Die Muster GmbH stellt Teile her.", texte)
+        self.assertIn("Firmenprofil", texte)  # Überschrift bleibt
+        self.assertEqual(sum(1 for x in texte if "Beliebig" in x), 1)  # Platzhalter nur noch in der Zusammenfassung
+        self.assertIn("Organisation: Muster GmbH", "\n".join(texte))  # Formularfelder unberührt
+        st2 = zf.stellen(aid)
+        self.assertEqual(st2[0]["text"], "Die Muster GmbH stellt Teile her.\n\nZweiter Absatz.")
+        # alter Stand (inzwischen geändert) -> nichts überschreiben
+        with self.assertRaises(zf.Fehler) as cm:
+            zf.speichern(aid, st[0]["dok"], 1, "Anders", st[0]["stand"])
+        self.assertEqual(cm.exception.status, 409)
+        # KI-Entwurf: Einsatzfall je Stelle, schreibt nichts
+        gesehen = {}
+
+        def frage(system, prompt, zweck="", schema=None):
+            gesehen["zweck"], gesehen["prompt"] = zweck, prompt
+            return {"text": "Das Audit verlief planmäßig."}
+        vorher = p.read_bytes()
+        with mock.patch.object(ki, "frage", frage), \
+                mock.patch.object(ki, "status", lambda z="", a="": {"bereit": True, "anbieter": "ollama"}):
+            r = zf.ki_entwurf(aid, st[1]["dok"], 2, "Stichpunkt: gut")
+        self.assertEqual((gesehen["zweck"], r["text"]), ("zusammenfassung_audit", "Das Audit verlief planmäßig."))
+        self.assertIn("Stichpunkt: gut", gesehen["prompt"])
+        self.assertIn("Hervorzuhebende Aspekte", gesehen["prompt"])
+        self.assertEqual(p.read_bytes(), vorher)
+        # offene Stellen
+        o = zf.offene(aid)
+        self.assertEqual([x["titel"] for x in o["texte"]], ["Zusammenfassung"])
+        # Workflow-Doku: ohne Freigabeprotokoll, Ordner Jahr_Organisation, vorhandene PDFs -> nachfragen
+        plan = zf.workflow_plan(aid)
+        self.assertEqual(plan["ordner"], "2027_Muster GmbH")
+        self.assertFalse(any("Freigabe" in d["datei"] for d in plan["dokumente"]))
+        self.assertTrue(plan["ausgelassen"])
+
+        def konv(src, name, fmt, ext):
+            tmp = Path(tempfile.mkdtemp()) / name
+            tmp.write_bytes(b"%PDF-1.4 " + Path(src).name.encode())
+            return tmp, "Test"
+
+        def warten(j):
+            for _ in range(100):
+                s = zf.workflow_status(aid, j)
+                if s["fertig"]:
+                    return s
+                _t.sleep(0.05)
+            self.fail("Workflow nicht fertig")
+        with mock.patch.object(pdfexport, "_konvertieren", konv):
+            s = warten(zf.workflow_starten(aid)["job"])
+            self.assertEqual((len(s["ergebnisse"]), s["fehler"]), (len(plan["dokumente"]), []))
+            ordner = Path(audits.get_audit(aid)["folder"]) / "2027_Muster GmbH"
+            self.assertTrue((ordner / "A00F208 - Bericht Freitext.pdf").is_file())
+            self.assertFalse(any("Freigabe" in x.name for x in ordner.iterdir()))
+            r = zf.workflow_starten(aid)
+            self.assertTrue(r["nachfragen"])
+            s = warten(zf.workflow_starten(aid, "beide")["job"])
+            self.assertTrue((ordner / "A00F208 - Bericht Freitext (2).pdf").is_file())
+            s = warten(zf.workflow_starten(aid, "ueberschreiben")["job"])
+            self.assertFalse(s["fehler"])
+
+
 if __name__ == "__main__":
     unittest.main()
