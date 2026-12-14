@@ -264,6 +264,8 @@ async function route() {
     zeigeAktiv();
     if (h[0] === "transfer") {
       if (h[1]) await renderTransfer(h[1]); else await renderTransferListe();
+    } else if (h[0] === "einstellungen") {
+      renderEinstellungen();
     } else if (h[0] === "prompts") {
       await renderPrompts();
       if (h[1]) promptMarkieren(decodeURIComponent(h[1]));
@@ -350,7 +352,56 @@ async function renderUebersicht(filter = {}) {
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
   <a href="#/transfer" class="${aktiv === "transfer" ? "aktiv" : ""}">Transferaudits</a>
-  <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a></nav>`;
+  <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a>
+  <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a></nav>`;
+
+/* ================================================================ Startseite: Reiter „Einstellungen“ (Ben, 14.12.2026)
+   Zuerst: Reihenfolge der Reiter im Audit (obere Reihe „Arbeitsblätter“), gilt für alle Audits (config reiter_reihenfolge). */
+function tabsSortiert() {
+  const ord = (S.cfg && S.cfg.reiter_reihenfolge) || [];
+  const pos = k => { const i = ord.indexOf(k); return i < 0 ? 1000 + TABS.findIndex(t => t[0] === k) : i; };
+  return [...TABS].sort((a, b) => pos(a[0]) - pos(b[0]));
+}
+
+function renderEinstellungen() {
+  document.title = "Einstellungen – Auditmanager";
+  let liste = tabsSortiert();
+  app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}
+    <div class="card"><h2 style="margin-top:0">Reiter im Audit</h2>
+      <p class="muted klein" style="margin-top:0">Reihenfolge der Arbeitsblätter oben im Audit. Mit ⠿ ziehen oder mit ↑/↓ verschieben – gilt für alle Audits und wird sofort gespeichert.</p>
+      <ol class="reiter-ordnung" id="ro-liste"></ol>
+      <div class="zeile" style="gap:10px;margin-top:10px"><button type="button" class="ghost klein" id="ro-standard">Standardreihenfolge</button><span class="muted klein" id="gespeichert"></span></div>
+    </div>
+    <div class="card"><h2 style="margin-top:0">Weitere Einstellungen</h2>
+      <p class="muted klein" style="margin-top:0">Ordner, Vorlagen, KI und Abgleich.</p>
+      <button type="button" class="klein" id="ro-mehr">Allgemeine Einstellungen öffnen</button></div>`;
+  const el = $("#ro-liste");
+  const speichern = async () => {
+    const ord = liste.map(t => t[0]);
+    try { await api("PUT", "/api/config", { reiter_reihenfolge: ord }); S.cfg.reiter_reihenfolge = ord; const g = $("#gespeichert"); g.textContent = "gespeichert"; setTimeout(() => (g.textContent = ""), 1500); }
+    catch (e) { toast(e.message, true); }
+  };
+  const zeichnen = () => {
+    el.innerHTML = liste.map(([k, l], i) => `<li draggable="true" data-k="${k}"><span class="griff" title="Ziehen zum Verschieben">⠿</span>
+      <span class="ro-name">${esc(l)}</span>
+      <button type="button" class="klein ghost" data-hoch="${i}" ${i ? "" : "disabled"} title="nach oben">↑</button>
+      <button type="button" class="klein ghost" data-runter="${i}" ${i < liste.length - 1 ? "" : "disabled"} title="nach unten">↓</button></li>`).join("");
+    const schieben = (von, nach) => { const [x] = liste.splice(von, 1); liste.splice(nach, 0, x); zeichnen(); speichern(); };
+    $$("[data-hoch]", el).forEach(b => b.onclick = () => schieben(+b.dataset.hoch, +b.dataset.hoch - 1));
+    $$("[data-runter]", el).forEach(b => b.onclick = () => schieben(+b.dataset.runter, +b.dataset.runter + 1));
+    let zieh = null;
+    $$("li", el).forEach((li, i) => {
+      li.ondragstart = e => { zieh = i; li.classList.add("zieht"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", li.dataset.k); };
+      li.ondragend = () => li.classList.remove("zieht");
+      li.ondragover = e => { e.preventDefault(); li.classList.add("drueber"); };
+      li.ondragleave = () => li.classList.remove("drueber");
+      li.ondrop = e => { e.preventDefault(); li.classList.remove("drueber"); if (zieh != null && zieh !== i) schieben(zieh, i); zieh = null; };
+    });
+  };
+  zeichnen();
+  $("#ro-standard").onclick = () => { liste = [...TABS]; zeichnen(); speichern(); };
+  $("#ro-mehr").onclick = () => einstellungen();
+}
 
 /* ---------------------------------------------------------------- Sprung Prompt <-> Verwendung (Ben, 14.12.2026) */
 // Einsatzfall -> [Reiter, CSS-Auswahl der Stelle, Beschreibung, falls die Stelle erst in einem Dialog erscheint]
@@ -578,7 +629,7 @@ function renderAudit() {
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(TABS.filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;

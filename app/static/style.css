@@ -622,3 +622,11 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .ab-fr-zeile select{width:auto;display:inline-block}
 .ab-fr-hand summary{cursor:pointer;margin-top:4px;color:var(--muted,#666)}
 .rd-tausch{grid-column:1/-1;display:flex;justify-content:flex-start;margin:-4px 0}
+
+/* Einstellungen: Reihenfolge der Reiter */
+.reiter-ordnung{list-style:none;padding:0;margin:0;max-width:520px}
+.reiter-ordnung li{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--linie,#ddd);border-radius:8px;margin-bottom:6px;background:#fff}
+.reiter-ordnung li .griff{cursor:grab;color:#888}
+.reiter-ordnung li .ro-name{flex:1}
+.reiter-ordnung li.zieht{opacity:.4}
+.reiter-ordnung li.drueber{outline:2px dashed var(--blau,#2a5d8f)}
