@@ -58,6 +58,10 @@ class _Renderer:
         cls = "h" if style.lower().startswith(("berschrift", "heading", "überschrift", "titel", "title")) else ""
         num = ppr is not None and ppr.find(W("w:numPr")) is not None
         inner = self.inline(p)
+        mark = ppr.find(W("w:rPr")) if ppr is not None else None
+        mv = mark.find(W("w:vanish")) if mark is not None else None
+        if mv is not None and mv.get(W("w:val")) not in ("0", "false") and not inner.strip():
+            return ""   # ausgeblendeter Absatz (z. B. Ausfüllhinweise als Aufzählung): in Word unsichtbar, hier auch
         if num:
             inner = "• " + inner
         if not inner.strip():
