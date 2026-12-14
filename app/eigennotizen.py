@@ -172,6 +172,9 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             abgelehnt.append(name)
             continue
         roh = base64.b64decode(f.get("daten") or "")
+        if art == "screenshot":   # im E-Mail-Format (96 ppi) speichern – Ben, 14.12.2026
+            from . import bild96
+            roh = bild96.umrechnen(roh, ext) or roh
         datei = f"{uuid.uuid4().hex}{ext}"
         with open(ziel / datei, "xb") as fh:
             fh.write(roh)

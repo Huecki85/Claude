@@ -628,7 +628,9 @@ def _bilder_einsetzen(tc, bilder: dict, part) -> None:
             x = lauf(); x.append(OxmlElement("w:br")); neu.append(x)
         if z in bilder:
             try:
-                inline = part.new_pic_inline(str(bilder[z]), Cm(8), None)
+                from . import bild96   # E-Mail-Format: 96 ppi in der eingefügten Breite (max. 8 cm)
+                daten, cm = bild96.fuer_word(bilder[z])
+                inline = part.new_pic_inline(daten, Cm(cm), None)
                 for dp in inline.iter(qn("wp:docPr")):
                     dp.set("descr", z)
                 x = lauf()

@@ -2739,6 +2739,69 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             self.assertFalse(adobe_sign.info()["verbunden"])
 
 
+    def test_70_screenshots_email_format_96ppi(self):
+        import base64, io, zipfile
+        from unittest import mock
+        from PIL import Image
+        from app import bild96, eigennotizen, ki, screenshots
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+
+        def png(w, h, dpi):
+            b = io.BytesIO(); Image.new("RGB", (w, h), "red").save(b, "PNG", dpi=(dpi, dpi)); return b.getvalue()
+
+        def masse(daten):
+            with Image.open(io.BytesIO(daten)) as im:
+                return im.size, round(im.info["dpi"][0])
+        # Umrechnung: Retina (144 ppi) → 96 ppi, gleiche Darstellungsgröße; 96 ppi bleibt unverändert
+        self.assertEqual(masse(bild96.umrechnen(png(1200, 600, 144), ".png")), ((800, 400), 96))
+        self.assertIsNone(bild96.umrechnen(png(800, 400, 96), ".png"))
+        self.assertIsNone(bild96.umrechnen(b"keinbild", ".heic"))
+        # neue Ablage wird im E-Mail-Format gespeichert
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            r = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": base64.b64encode(png(1200, 600, 144)).decode()}],
+                                             session=ss[1]["id"])
+        d = eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")
+        self.assertEqual(masse((eigennotizen.ordner(aid) / d["datei"]).read_bytes()), ((800, 400), 96))
+        # Einfügen in Word: 8 cm bei 96 ppi = 302 px
+        audits.sync_all(aid)
+        doc = folder / "A00F213 - Notizen Sessions_BH.docx"
+        with zipfile.ZipFile(doc) as z:
+            media = [n for n in z.namelist() if n.startswith("word/media/")]
+            self.assertEqual(masse(z.read(media[-1]))[0][0], 302)
+        # Bestand: alte Screenshots (Ablage, Kopie im Auditordner, Bild im Word-Dokument) werden umgerechnet, Originale gesichert
+        alt = png(1600, 800, 144)
+        p = eigennotizen.ordner(aid) / d["datei"]
+        p.write_bytes(alt)
+        kopie = folder / d["auditkopie"]
+        kopie.write_bytes(alt)
+        with zipfile.ZipFile(doc) as z:
+            teile = {n: z.read(n) for n in z.namelist()}
+        teile[media[-1]] = alt
+        with zipfile.ZipFile(doc, "w") as z:
+            for n, b in teile.items():
+                z.writestr(n, b)
+        e = bild96.bestand_audit(aid)
+        self.assertEqual((e["screenshots"], e["kopien"], e["dokumente"], e["fehler"]), (1, 1, 1, []))
+        self.assertEqual(masse(p.read_bytes()), ((1067, 533), 96))
+        self.assertEqual((eigennotizen.ordner(aid) / "original" / p.name).read_bytes(), alt)
+        self.assertEqual(masse(kopie.read_bytes()), ((1067, 533), 96))
+        with zipfile.ZipFile(doc) as z:
+            self.assertEqual(masse(z.read(media[-1])), ((302, 151), 96))
+        gesichert = list((folder / audits.MANAGED_DIR / "sicherungen").rglob("*"))
+        self.assertTrue(any(x.name == doc.name for x in gesichert))
+        self.assertTrue(any(x.name == kopie.name and x.read_bytes() == alt for x in gesichert))
+        # zweiter Lauf ändert nichts mehr
+        self.assertEqual(bild96.bestand_audit(aid), {"screenshots": 0, "kopien": 0, "dokumente": 0, "fehler": []})
+        audits.sync_all(aid)   # das umgerechnete Dokument löst keine Prüfpunkte aus
+        self.assertEqual(db.conn().execute("SELECT COUNT(*) FROM pending WHERE audit_id=? AND resolved_at IS NULL", (aid,)).fetchone()[0], 0)
+
     def test_69_moegliche_feststellungen_zusammenfuehren_eigener_prompt(self):
         from unittest import mock
         from app import eigennotizen, ki
