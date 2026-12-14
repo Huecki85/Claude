@@ -563,7 +563,9 @@ def uebersicht(audit_id: str) -> dict:
             "ohne_kosten": ohne_kosten(audit_id), "ohne_kosten_bemerkung": ohne_kosten_bemerkung(audit_id, sd),
             "kuerzel": _kuerzel(sd), "auditordner": bool(_auditordner(audit_id)),
             "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"), "routendienst": _routendienst(),
-            "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {}}
+            "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {},
+            "vorlage_dauerhaft": bool(_app_kopie(audit_id)), "vorlage_zeit": einst.get("vorlage_zeit") or "",
+            "eigene_zellen": len(einst.get("zellen") or {})}
 
 
 def _einstellungen(audit_id: str) -> tuple[int | None, dict]:
@@ -1073,6 +1075,17 @@ def vorlage_pfad(audit_id: str | None = None) -> Path | None:
         f0 = _auditordner(audit_id)
         if e.get("vorlage") and f0 and (f0 / e["vorlage"]).is_file():   # in der Auditabrechnung abgelegt (Ben, 14.12.2026)
             kand.append(f0 / e["vorlage"])
+        kopie = _app_kopie(audit_id)
+        if kopie:   # dauerhaft in der App hinterlegt (Ben, 14.12.2026: Vorlage war im Auditordner nicht mehr da)
+            if e.get("vorlage") and f0 and not (f0 / e["vorlage"]).exists():
+                try:   # im Auditordner wiederherstellen (nur wenn dort nichts liegt)
+                    with open(f0 / e["vorlage"], "xb") as fh:
+                        fh.write(kopie.read_bytes())
+                    kand.append(f0 / e["vorlage"])
+                except OSError:
+                    kand.append(kopie)
+            else:
+                kand.append(kopie)
         folder = audits.audit_folder(audits.get_audit(audit_id))
         if folder and folder.is_dir():
             kand += [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
@@ -1108,6 +1121,18 @@ def vorlage_ablegen(datei: dict) -> dict:
     p = ziel / f"Auditabrechnung{Path(name).suffix.lower()}"
     p.write_bytes(roh)
     return {"vorlage": str(p)}
+
+
+def _app_ordner(audit_id: str) -> Path:
+    return config.data_dir() / "vorlagen-abrechnung" / "audits" / audit_id
+
+
+def _app_kopie(audit_id: str) -> Path | None:
+    d = _app_ordner(audit_id)
+    if not d.is_dir():
+        return None
+    l = sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm"))
+    return l[0] if l else None
 
 
 def _auditordner(audit_id: str) -> Path | None:
@@ -1151,8 +1176,18 @@ def vorlage_ablegen_audit(audit_id: str, datei: dict) -> dict:
         else:
             with open(ziel, "xb") as fh:
                 fh.write(roh)
+        # zusätzlich dauerhaft in der App (je Audit; und als allgemeine Vorlage, solange es keine gibt)
+        app = _app_ordner(audit_id)
+        app.mkdir(parents=True, exist_ok=True)
+        for alt in app.glob("*.xls*"):
+            alt.unlink()
+        (app / ziel.name).write_bytes(roh)
+        eigene = config.data_dir() / "vorlagen-abrechnung"
+        if not any(eigene.glob("*.xls*")):
+            (eigene / f"Auditabrechnung{ziel.suffix.lower()}").write_bytes(roh)
         _, e = _einstellungen(audit_id)
         e["vorlage"] = ziel.name
+        e["vorlage_zeit"] = db.now()
         _einstellungen_speichern(audit_id, e)
         with db.tx() as con:
             db.log(con, audit_id, "Vorlage Auditabrechnung abgelegt", ziel.name)
@@ -1337,12 +1372,10 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     return {"werte": werte, "kopf": {k: v for k, v in kopf.items() if v}, "km": km}
 
 
-def excel_erzeugen(audit_id: str) -> dict:
-    """Auditabrechnung (A00F208) ausfüllen: Kopie der Vorlage im Ordner „Abrechnung“; vorhandene Fassung vorher sichern.
-    Eingabezellen werden gesetzt, Formeln bleiben; Excel rechnet beim Öffnen neu."""
+def _excel_bytes(audit_id: str) -> tuple[bytes, Path, Path, dict]:
+    """Ausgefüllte Abrechnung im Speicher: (Datei-Inhalt, Vorlage, Zielpfad, gesetzte Zellen des Hauptblatts)."""
     import zipfile
     from lxml import etree
-    from . import wordsync
     a = audits.get_audit(audit_id)
     vorlage = vorlage_pfad(audit_id)
     if not vorlage:
@@ -1355,51 +1388,207 @@ def excel_erzeugen(audit_id: str) -> dict:
         blatt_km = None
     vorh = _kopfwerte(roh)
     w = excel_werte(audit_id, [vorh.get(f"C{10 + i}", "") for i in range(5)])
-    ziel_ordner = _ablage(audit_id)
-    ziel_ordner.mkdir(parents=True, exist_ok=True)
-    org = audits.safe_name(a["stammdaten"].get("Organisation") or "Audit")
-    ziel = ziel_ordner / f"Auditabrechnung - {org}{vorlage.suffix.lower()}"
-    with audits.audit_lock(audit_id):
-        with zipfile.ZipFile(io.BytesIO(roh)) as zin:
-            teile = {n: zin.read(n) for n in zin.namelist()}
-            infos = zin.infolist()
-        ws = etree.fromstring(teile[blatt])
-        for ref, v in w["kopf"].items():
-            if not vorh.get(ref):   # vorhandene Kopfdaten der Vorlage bleiben
-                _zelle_setzen(ws, ref, v)
-        for ref, v in w["werte"].items():
+    _, e = _einstellungen(audit_id)
+    eigene = {k: v for k, v in (e.get("zellen") or {}).items() if re.fullmatch(r"[A-Z]{1,3}\d{1,4}", k)}
+    gesetzt = {}
+    with zipfile.ZipFile(io.BytesIO(roh)) as zin:
+        teile = {n: zin.read(n) for n in zin.namelist()}
+        infos = zin.infolist()
+    ws = etree.fromstring(teile[blatt])
+    for ref, v in w["kopf"].items():
+        if not vorh.get(ref):   # vorhandene Kopfdaten der Vorlage bleiben
             _zelle_setzen(ws, ref, v)
-        teile[blatt] = etree.tostring(ws, xml_declaration=True, encoding="UTF-8", standalone=True)
-        if blatt_km:
-            ws2 = etree.fromstring(teile[blatt_km])
-            for ref, v in w["km"]:
-                _zelle_setzen(ws2, ref, v)
-            teile[blatt_km] = etree.tostring(ws2, xml_declaration=True, encoding="UTF-8", standalone=True)
-        wbx = etree.fromstring(teile["xl/workbook.xml"])
-        calc = wbx.find(NS + "calcPr")
-        if calc is None:
-            calc = etree.SubElement(wbx, NS + "calcPr")
-        calc.set("fullCalcOnLoad", "1")
-        teile["xl/workbook.xml"] = etree.tostring(wbx, xml_declaration=True, encoding="UTF-8", standalone=True)
-        teile.pop("xl/calcChain.xml", None)
+            gesetzt[ref] = "app"
+    for ref, v in w["werte"].items():
+        _zelle_setzen(ws, ref, v)
+        gesetzt[ref] = "app"
+    for ref, v in eigene.items():   # direkt im Dokument eingetragen (Ben, 14.12.2026) – hat Vorrang
+        _zelle_setzen(ws, ref, _als_zahl(v))
+        gesetzt[ref] = "eigen"
+    teile[blatt] = etree.tostring(ws, xml_declaration=True, encoding="UTF-8", standalone=True)
+    if blatt_km:
+        ws2 = etree.fromstring(teile[blatt_km])
+        for ref, v in w["km"]:
+            _zelle_setzen(ws2, ref, v)
+        teile[blatt_km] = etree.tostring(ws2, xml_declaration=True, encoding="UTF-8", standalone=True)
+    wbx = etree.fromstring(teile["xl/workbook.xml"])
+    calc = wbx.find(NS + "calcPr")
+    if calc is None:
+        calc = etree.SubElement(wbx, NS + "calcPr")
+    calc.set("fullCalcOnLoad", "1")
+    teile["xl/workbook.xml"] = etree.tostring(wbx, xml_declaration=True, encoding="UTF-8", standalone=True)
+    teile.pop("xl/calcChain.xml", None)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in infos:
+            if info.filename not in teile:
+                continue
+            daten = teile[info.filename]
+            if info.filename == "[Content_Types].xml":
+                daten = daten.replace(b'<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>', b"")
+            zout.writestr(info, daten)
+    org = audits.safe_name(a["stammdaten"].get("Organisation") or "Audit")
+    ziel = _ablage(audit_id) / f"Auditabrechnung - {org}{vorlage.suffix.lower()}"
+    return out.getvalue(), vorlage, ziel, gesetzt
+
+
+def _als_zahl(v):
+    t = str(v if v is not None else "").strip()
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})*(,\d+)?|-?\d+(,\d+)?", t):
+        return float(t.replace(".", "").replace(",", "."))
+    if re.fullmatch(r"-?\d+\.\d+", t):
+        return float(t)
+    m = re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", t)
+    if m:   # Datum → Excel-Datum
+        try:
+            return (datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))) - datetime(1899, 12, 30)).days
+        except ValueError:
+            return t
+    return t
+
+
+def excel_erzeugen(audit_id: str, still: bool = False) -> dict:
+    """Auditabrechnung (A00F208) ausfüllen: Kopie der Vorlage im Ordner „Abrechnung“; vorhandene Fassung vorher sichern.
+    Eingabezellen werden gesetzt, Formeln bleiben; Excel rechnet beim Öffnen neu.
+    still=True (nach einer Eingabe im Dokument): nur sichern, wenn die Datei außerhalb der App geändert wurde."""
+    from . import wordsync
+    with audits.audit_lock(audit_id):
+        daten, vorlage, ziel, _ = _excel_bytes(audit_id)
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        _, e = _einstellungen(audit_id)
         sicherung = ""
         if ziel.exists():
             if wordsync.lock_file(ziel):
                 raise Fehler(f"{ziel.name} ist geöffnet – bitte in Excel schließen und erneut versuchen.", 409)
-            sicherung = wordsync.backup_file(ziel, ziel_ordner / ".sicherungen", ziel.name).name
+            fremd = (e.get("ausgabe") or {}).get("mtime") != ziel.stat().st_mtime
+            if not still or fremd:
+                sicherung = wordsync.backup_file(ziel, ziel.parent / ".sicherungen", ziel.name).name
         tmp = ziel.with_name(".tmp-" + ziel.name)
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
-            for info in infos:
-                if info.filename not in teile:
-                    continue
-                daten = teile[info.filename]
-                if info.filename == "[Content_Types].xml":
-                    daten = daten.replace(b'<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/>', b"")
-                zout.writestr(info, daten)
+        tmp.write_bytes(daten)
         tmp.replace(ziel)
-        _, e = _einstellungen(audit_id)
-        e["ausgabe"] = {"datei": str(ziel), "name": ziel.name, "zeit": db.now()}
+        e["ausgabe"] = {"datei": str(ziel), "name": ziel.name, "zeit": db.now(), "mtime": ziel.stat().st_mtime}
         _einstellungen_speichern(audit_id, e)
         with db.tx() as con:
             db.log(con, audit_id, "Auditabrechnung ausgefüllt", ziel.name + (f" (alte Fassung gesichert: {sicherung})" if sicherung else ""))
     return {"ok": True, "datei": str(ziel), "name": ziel.name, **uebersicht(audit_id)}
+
+
+def zelle_aendern(audit_id: str, ref: str, wert, zuruecksetzen: bool = False) -> dict:
+    """Eingabe direkt in der Dokumentansicht: als eigener Zellwert merken; eine schon erstellte Abrechnung wird gleich
+    neu geschrieben (Ben, 14.12.2026)."""
+    ref = str(ref or "").upper()
+    if not re.fullmatch(r"[A-Z]{1,3}\d{1,4}", ref):
+        raise Fehler("Ungültige Zelle.")
+    if ref not in {z["ref"] for z in excel_ansicht(audit_id)["zellen"] if z.get("edit")}:
+        raise Fehler("Diese Zelle ist kein Eingabefeld der Auditabrechnung.")
+    _, e = _einstellungen(audit_id)
+    z = dict(e.get("zellen") or {})
+    if zuruecksetzen:
+        z.pop(ref, None)
+    else:
+        z[ref] = str(wert if wert is not None else "")
+    e["zellen"] = z
+    _einstellungen_speichern(audit_id, e)
+    aus = (e.get("ausgabe") or {}).get("datei")
+    hinweis = ""
+    if aus and Path(aus).exists():
+        try:
+            excel_erzeugen(audit_id, still=True)
+        except Fehler as ex:
+            hinweis = str(ex)
+    return {**uebersicht(audit_id), "ansicht": excel_ansicht(audit_id), "hinweis": hinweis}
+
+
+def _anzeige(c, wert) -> str:
+    if wert is None or wert == "":
+        return ""
+    if isinstance(wert, datetime):
+        return wert.strftime("%d.%m.%Y")
+    if isinstance(wert, bool):
+        return "WAHR" if wert else "FALSCH"
+    if isinstance(wert, (int, float)):
+        fmt = str(getattr(c, "number_format", "") or "")
+        if re.search(r"[dmy]{2}", fmt.lower()) and 20000 < float(wert) < 80000:
+            try:
+                from datetime import timedelta
+                return (datetime(1899, 12, 30) + timedelta(days=int(wert))).strftime("%d.%m.%Y")
+            except Exception:
+                pass
+        if "€" in fmt or "EUR" in fmt:
+            return f"{float(wert):,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+        if float(wert).is_integer():
+            return str(int(wert))
+        return f"{float(wert):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return str(wert)
+
+
+def excel_ansicht(audit_id: str) -> dict:
+    """Hauptblatt der Abrechnung, wie es ausgefüllt würde, als Raster für die Dokumentansicht.
+    Eingabefelder: in der Vorlage nicht gesperrte Zellen und alle Zellen, die die App füllt; Formeln nur zur Ansicht."""
+    import openpyxl
+    import warnings
+    from openpyxl.utils import get_column_letter
+    daten, vorlage, ziel, gesetzt = _excel_bytes(audit_id)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(daten))
+    ws = wb[BLATT]
+    _, e = _einstellungen(audit_id)
+    eigene = e.get("zellen") or {}
+    verbunden, versteckt = {}, set()
+    for r in ws.merged_cells.ranges:
+        verbunden[r.start_cell.coordinate] = (r.max_row - r.min_row + 1, r.max_col - r.min_col + 1)
+        for zeile in range(r.min_row, r.max_row + 1):
+            for sp in range(r.min_col, r.max_col + 1):
+                if (zeile, sp) != (r.min_row, r.min_col):
+                    versteckt.add(f"{get_column_letter(sp)}{zeile}")
+    max_r, max_c = min(ws.max_row, 60), min(ws.max_column, 17)
+    breiten = []
+    for sp in range(2, max_c + 1):
+        d = ws.column_dimensions.get(get_column_letter(sp))
+        breiten.append(round((d.width if d and d.width else 9) * 7))
+    zeilen, zellen = [], []
+    for zr in range(1, max_r + 1):
+        zeile = []
+        for sp in range(2, max_c + 1):
+            ref = f"{get_column_letter(sp)}{zr}"
+            if ref in versteckt:
+                continue
+            c = ws[ref]
+            formel = isinstance(c.value, str) and c.value.startswith("=")
+            gesperrt = not (c.protection is not None and c.protection.locked is False)
+            edit = not formel and (not gesperrt or ref in gesetzt)
+            wert = c.value
+            text = "" if formel else _anzeige(c, wert)   # Formeln rechnet Excel beim Öffnen
+            fill = None
+            try:
+                if c.fill is not None and c.fill.fill_type == "solid":
+                    rgb = str(c.fill.fgColor.rgb or "")
+                    if re.fullmatch(r"[0-9A-Fa-f]{8}", rgb) and rgb[2:].upper() not in ("FFFFFF", "000000"):
+                        fill = rgb[2:]
+            except Exception:
+                pass
+            d = {"ref": ref, "text": text, "edit": edit, "formel": formel, "quelle": "eigen" if ref in eigene else gesetzt.get(ref, ""),
+                 "fett": bool(c.font and c.font.b), "fill": fill}
+            if ref in verbunden:
+                d["rows"], d["cols"] = verbunden[ref]
+            zeile.append(d)
+            if edit:
+                zellen.append({"ref": ref, "edit": True})
+        zeilen.append({"nr": zr, "zellen": zeile})
+    leer_bis = max([z["nr"] for z in zeilen if any(x["text"] or x["edit"] for x in z["zellen"])] or [1])
+    return {"zeilen": [z for z in zeilen if z["nr"] <= leer_bis], "breiten": breiten, "zellen": zellen,
+            "vorlage": vorlage.name, "ausgabe": str(ziel) if ziel.exists() else ""}
+
+
+def datei_oeffnen(audit_id: str, was: str, finder: bool = False) -> dict:
+    """Vorlage oder erstellte Auditabrechnung öffnen bzw. im Finder zeigen."""
+    _, e = _einstellungen(audit_id)
+    if was == "vorlage":
+        p = vorlage_pfad(audit_id)
+    else:
+        aus = (e.get("ausgabe") or {}).get("datei")
+        p = Path(aus) if aus else None
+    if not p or not p.exists():
+        raise Fehler("Die Datei wurde nicht gefunden." + (" Bitte zuerst die Auditabrechnung ausfüllen." if was != "vorlage" else ""), 404)
+    return {"ergebnis": audits.open_path(p, reveal=finder)}

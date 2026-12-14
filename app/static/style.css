@@ -655,3 +655,17 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 /* Karteikarten der Zertifikatsbestellung: Zelle ganz ausfüllbar */
 .vorschau .ff.karte { display: block; }
 .vorschau .ff.karte .vs-in { width: 100%; box-sizing: border-box; }
+
+/* Auditabrechnung im Dokument (Excel-Hauptblatt) */
+.ab-blatt{overflow:auto;max-height:75vh;border:1px solid var(--rand);border-radius:6px;background:#fff}
+.ab-blatt table.xl{border-collapse:collapse;table-layout:fixed;font-size:12px;min-width:100%}
+.ab-blatt table.xl td{border:1px solid #e3e6ea;padding:2px 4px;vertical-align:top;overflow:hidden;white-space:pre-wrap;position:relative}
+.ab-blatt td.fett{font-weight:600}
+.ab-blatt td.formel{color:#8a94a0;font-style:italic;text-align:center}
+.ab-blatt td.ein{padding:1px;background:#f5f9ff}
+.ab-blatt td.ein input,.ab-blatt td.ein textarea{width:100%;box-sizing:border-box;border:1px solid #9db7e3;background:#eef4ff;font:inherit;padding:1px 3px;border-radius:2px;min-width:0}
+.ab-blatt td.q-app input,.ab-blatt td.q-app textarea{background:#eaf7ea;border-color:#9ccf9c}
+.ab-blatt td.q-eigen input,.ab-blatt td.q-eigen textarea{background:#fff1bf;border-color:#d9a400;padding-right:18px}
+.ab-blatt .xl-zurueck{position:absolute;right:2px;top:2px;border:0;background:none;cursor:pointer;font-size:11px;padding:0 2px}
+.ab-vorlage-info,.ab-ausgabe{gap:8px;margin:6px 0;flex-wrap:wrap}
+#ab-blatt-karte{margin-top:16px}

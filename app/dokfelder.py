@@ -172,12 +172,22 @@ def _section_for(anchor, body) -> str:
 def felder(path: Path) -> list[dict]:
     """Liste aller ausfüllbaren Felder (gecacht je Datei und Änderungszeit)."""
     st = path.stat()
-    key = (str(path), st.st_mtime, st.st_size)
+    muster = [str(m) for m in (config.load().get("fremde_abschnitte") or []) if str(m).strip()]
+    key = (str(path), st.st_mtime, st.st_size, tuple(muster))
     if key in _cache:
         return _cache[key]
     wd = wordsync.WordDoc(path)
     body = wd.doc.element.body
-    order = {id(e): i for i, e in enumerate(body.iter())}
+    alle = list(body.iter())   # Verweise halten: id() bleibt nur so eindeutig
+    order = {id(e): i for i, e in enumerate(alle)}
+    # Abschnitte für andere (z. B. Veto-Prüfer): ab der ersten passenden Zeile keine Felder mehr
+    grenze = None
+    if muster:
+        for p in body.iter(W("w:p")):
+            t = "".join(x.text or "" for x in p.iter(W("w:t"))).strip()
+            if t and any(re.search(m, t) for m in muster):
+                grenze = order.get(id(p))
+                break
     out: dict[str, dict] = {}
     for name, ffs in wd.formfields.items():
         ff = ffs[0]
@@ -191,6 +201,8 @@ def felder(path: Path) -> list[dict]:
         pos = order.get(id(ff.begin_run))
         if pos is None:
             continue  # Kopf-/Fußzeile
+        if grenze is not None and pos > grenze:
+            continue  # Feld des Veto-Prüfers o. Ä.
         kind = ff.kind
         d = {"name": name, "pos": pos, "anzahl": len(ffs)}
         if kind == "checkbox":
@@ -218,7 +230,7 @@ def felder(path: Path) -> list[dict]:
         if name in out:
             continue
         pos = order.get(id(sdts[0]))
-        if pos is None:
+        if pos is None or (grenze is not None and pos > grenze):
             continue
         cb = wordsync._sdt_checkbox(sdts[0])
         d = {"name": name, "pos": pos, "anzahl": len(sdts), "typ": "checkbox" if cb is not None else "text",

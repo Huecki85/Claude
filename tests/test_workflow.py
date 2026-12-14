@@ -3427,6 +3427,51 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with mock.patch.object(ki, "wahl", return_value="aus"):
             self.assertFalse(zf_wachsen._noetig(aid))
 
+    def test_79_abrechnung_vorlage_dauerhaft_und_im_dokument(self):
+        import base64, io
+        import openpyxl
+        from openpyxl.styles import Protection
+        from app import abrechnung, dokfelder
+        vals = {**VALS, "Auditleiter": "Anna Leit"}
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = abrechnung.BLATT
+        ws["B6"] = "Unternehmen"
+        ws["F2"] = ""
+        ws["F2"].protection = Protection(locked=False)
+        ws["E29"] = "=SUM(J7:N10)"
+        wb.create_sheet(abrechnung.BLATT_KM)
+        buf = io.BytesIO(); wb.save(buf)
+        abrechnung.vorlage_ablegen_audit(aid, {"name": "Vorlage.xlsx", "daten": base64.b64encode(buf.getvalue()).decode()})
+        # Vorlage verschwindet aus dem Auditordner → aus der App-Kopie wiederhergestellt
+        (folder / "A00F208 - Auditabrechnung.xlsx").unlink()
+        self.assertTrue(abrechnung.uebersicht(aid)["vorlage_dauerhaft"])
+        self.assertEqual(abrechnung.vorlage_pfad(aid), folder / "A00F208 - Auditabrechnung.xlsx")
+        self.assertTrue((folder / "A00F208 - Auditabrechnung.xlsx").exists())
+        # Ansicht: Eingabefelder = nicht gesperrte Zellen und App-Zellen; Formeln nur zur Ansicht
+        v = abrechnung.excel_ansicht(aid)
+        zellen = {c["ref"]: c for z in v["zeilen"] for c in z["zellen"]}
+        self.assertTrue(zellen["F2"]["edit"])
+        self.assertTrue(zellen["C6"]["edit"] and zellen["C6"]["quelle"] == "app")
+        self.assertFalse(zellen["B6"]["edit"])
+        self.assertTrue(zellen["E29"]["formel"] and not zellen["E29"]["edit"])
+        with self.assertRaises(audits.Fehler):
+            abrechnung.zelle_aendern(aid, "B6", "x")
+        abrechnung.excel_erzeugen(aid)
+        r = abrechnung.zelle_aendern(aid, "F2", "1.234,50")
+        self.assertEqual(r["hinweis"], "")
+        aus = Path(r["ausgabe"]["datei"])
+        self.assertEqual(openpyxl.load_workbook(aus)[abrechnung.BLATT]["F2"].value, 1234.5)
+        self.assertEqual(len(list((aus.parent / ".sicherungen").rglob("*.xlsx"))), 0)   # eigene Änderung: keine Sicherung je Eingabe
+        abrechnung.zelle_aendern(aid, "C6", "Andere GmbH")
+        self.assertEqual(openpyxl.load_workbook(aus)[abrechnung.BLATT]["C6"].value, "Andere GmbH")
+        abrechnung.zelle_aendern(aid, "C6", None, zuruecksetzen=True)
+        self.assertNotEqual(openpyxl.load_workbook(aus)[abrechnung.BLATT]["C6"].value, "Andere GmbH")
+        # Freigabeprotokoll-Muster: Felder ab „Veto-Vorprüfung“ gehören dem Veto-Prüfer
+        self.assertIn("^Veto-Vorprüfung", config.load()["fremde_abschnitte"])
+
 
 if __name__ == "__main__":
     unittest.main()

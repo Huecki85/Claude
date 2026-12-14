@@ -2572,7 +2572,7 @@ async function tabDokument(t, did) {
       const fm = Object.fromEntries(v.felder.map(f => [f.name, f]));
       $$(".vs-body .ff[data-n]", vs).forEach(sp => {
         const f = fm[sp.dataset.n];
-        if (!f) return;
+        if (!f) { sp.classList.remove("leer"); sp.classList.add("fremd"); return; }   // z. B. Felder des Veto-Prüfers
         const el = vsControl(f);
         sp.textContent = "";
         sp.appendChild(el);
@@ -4089,6 +4089,39 @@ async function abrechnungBereich(el, aid) {
   try { D = await api("GET", `/api/audits/${aid}/abrechnung`); } catch (e) { el.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const sd = (S.audit && S.audit.id === aid) ? S.audit.stammdaten : null;
   const neu = r => { if (r && r.belege) { D = r; zeichnen(); zuordnenFragen(); } };
+  // Auditabrechnung direkt im Dokument (Ben, 14.12.2026): Hauptblatt als Raster, Eingabefelder wie in Excel
+  let blattNr = 0;
+  const blattZeichnen = (box, B) => {
+    const spalten = B.breiten.map(w => `<col style="width:${Math.max(30, w)}px">`).join("");
+    box.innerHTML = `<table class="xl"><colgroup>${spalten}</colgroup><tbody>${B.zeilen.map(z => `<tr>${z.zellen.map(c => {
+      const at = (c.rows > 1 ? ` rowspan="${c.rows}"` : "") + (c.cols > 1 ? ` colspan="${c.cols}"` : "");
+      const dunkel = c.fill && (() => { const n = parseInt(c.fill, 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 110; })();
+      const st = c.fill ? ` style="background:#${esc(c.fill)}${dunkel ? ";color:#fff" : ""}"` : "";
+      const kl = [c.fett ? "fett" : "", c.formel ? "formel" : "", c.quelle ? "q-" + c.quelle : ""].join(" ");
+      if (c.formel) return `<td${at}${st} class="${kl}" title="${esc(c.ref)}: Formel – Excel rechnet beim Öffnen">ƒx</td>`;
+      if (!c.edit) return `<td${at}${st} class="${kl}">${esc(c.text).replace(/\n/g, "<br>")}</td>`;
+      const lang = c.text.length > 40 || c.text.includes("\n") || c.cols > 3;
+      return `<td${at} class="${kl} ein" title="${esc(c.ref)}">${lang ? `<textarea data-xl="${c.ref}" rows="${Math.min(6, Math.max(2, c.rows || 1))}">${esc(c.text)}</textarea>`
+        : `<input data-xl="${c.ref}" value="${esc(c.text)}">`}${c.quelle === "eigen" ? `<button type="button" class="xl-zurueck" data-xlzurueck="${c.ref}" title="Eigenen Wert verwerfen">↺</button>` : ""}</td>`;
+    }).join("")}</tr>`).join("")}</tbody></table>`;
+    const senden = async (ref, body) => {
+      const r = await tryApi("PUT", `/api/audits/${aid}/abrechnung/zelle`, { ref, ...body });
+      if (!r) return;
+      if (r.hinweis) toast(r.hinweis, true, 7000); else toast(D.ausgabe && D.ausgabe.name ? "In die Auditabrechnung geschrieben." : "Gespeichert.");
+      blattZeichnen(box, r.ansicht);
+    };
+    $$("[data-xl]", box).forEach(i => i.onchange = () => senden(i.dataset.xl, { wert: i.value }));
+    $$("[data-xlzurueck]", box).forEach(b => b.onclick = () => senden(b.dataset.xlzurueck, { zuruecksetzen: true }));
+  };
+  const blattLaden = async () => {
+    const box = $("#ab-blatt", el);
+    if (!box) return;
+    const nr = ++blattNr;
+    try {
+      const B = await api("GET", `/api/audits/${aid}/abrechnung/ansicht`);
+      if (nr === blattNr && document.body.contains(box)) blattZeichnen(box, B);
+    } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+  };
   const h = v => (typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: 2 }) : "–");
   const audSel = (attr, wert, leer) => `<select ${attr}>${leer ? `<option value="">– bitte wählen –</option>` : ""}${D.auditoren.map(n => `<option ${n === wert ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
   // Hotelrechnung: Originalbeträge, herausgerechnetes Frühstück, Prüfstatus, Frühstücksanteil von Hand (Ben, 14.12.2026)
@@ -4112,9 +4145,13 @@ async function abrechnungBereich(el, aid) {
     el.innerHTML = `<div class="ab-grid">
       <div class="ab-links">
         <div class="card"><h2 style="margin-top:0">Vorlage und Auditorenteam</h2>
+          ${D.vorlage ? `<div class="ab-vorlage-info row"><span>📄 Vorlage: <b>${esc(D.vorlage.split("/").pop())}</b>
+              ${D.vorlage_dauerhaft ? `<span class="badge ok" title="Auch in der App gespeichert – fehlt sie im Auditordner, wird sie von dort wiederhergestellt">dauerhaft hinterlegt</span>` : ""}
+              ${D.vorlage_zeit ? `<span class="klein muted">abgelegt ${deZeit(D.vorlage_zeit)}</span>` : ""}</span><span class="spacer"></span>
+              <button type="button" class="klein ghost" data-aboffen="vorlage">Öffnen</button><button type="button" class="klein ghost" data-aboffen="vorlage" data-finder>Im Finder</button></div>` : ""}
           <div class="dropzone" id="ab-vorlage" tabindex="0"><input type="file" accept=".xlsx,.xlsm" hidden><span class="dz-text">${D.vorlage
-            ? `Excel-Vorlage: <b>${esc(D.vorlage.split("/").pop())}</b> – zum Ersetzen eine andere hier ablegen`
-            : "Excel-Vorlage der Auditabrechnung hierher ziehen oder klicken"} – sie wird im Auditordner abgelegt${D.auditordner ? "" : " (erst nach dem Anlegen des Auditordners)"}.</span></div>
+            ? "Zum Ersetzen eine andere Vorlage hier ablegen oder klicken"
+            : "Excel-Vorlage der Auditabrechnung hierher ziehen oder klicken"} – sie wird im Auditordner abgelegt und dauerhaft in der App hinterlegt${D.auditordner ? "" : " (erst nach dem Anlegen des Auditordners)"}.</span></div>
           ${D.auditoren.length ? `<table class="ab-tab ab-team"><thead><tr><th>Auditor</th><th>Kürzel</th><th>Keine Reisekosten angefallen</th></tr></thead><tbody>
             ${D.auditoren.map(n => { const an = Object.prototype.hasOwnProperty.call(D.ohne_kosten || {}, n); return `<tr data-team="${esc(n)}"><td>${esc(n)}</td><td>${esc((D.kuerzel || {})[n] || "")}</td>
               <td><label class="nowrap"><input type="checkbox" data-ohne ${an ? "checked" : ""}> keine Reisekosten</label>
@@ -4148,6 +4185,8 @@ async function abrechnungBereich(el, aid) {
           ${D.bemerkung !== D.bemerkung_vorschlag ? `<button type="button" class="klein sekundaer" id="ab-bem-vorschlag" title="${esc(D.bemerkung_vorschlag)}">Aufteilung der Auditzeit neu übernehmen</button>` : ""}
           <div class="row" style="margin-top:12px"><button type="button" id="ab-excel">📊 Auditabrechnung (Excel) ausfüllen</button>
             ${D.ausgabe && D.ausgabe.name ? `<span class="klein muted">zuletzt: ${esc(D.ausgabe.name)} · ${deZeit(D.ausgabe.zeit)}</span>` : ""}</div>
+          ${D.ausgabe && D.ausgabe.name ? `<div class="row ab-ausgabe"><span>📊 <a href="#" data-aboffen="ausgabe" title="${esc(D.ausgabe.datei || "")}">${esc(D.ausgabe.name)}</a> – zum nachträglichen Anpassen in Excel öffnen</span>
+            <span class="spacer"></span><button type="button" class="klein ghost" data-aboffen="ausgabe" data-finder>Im Finder zeigen</button></div>` : ""}
           ${D.vorlage ? `<p class="klein muted">Vorlage: ${esc(D.vorlage)}</p>` : `<p class="klein fehlertext">Keine Excel-Vorlage gefunden – bitte oben unter „Vorlage und Auditorenteam“ ablegen.</p>`}
         </div>
         <div class="card"><h2 style="margin-top:0">Co-Auditoren</h2>
@@ -4191,7 +4230,12 @@ async function abrechnungBereich(el, aid) {
           <tr><td>Reisezeit</td><td class="zahl">${h(D.reise_h)} h</td></tr></tbody></table>
         ${D.ohne_betrag ? `<div class="hinweis warn klein">${D.ohne_betrag} Beleg(e) ohne Nettobetrag – bitte in der Liste ergänzen.</div>` : ""}
         ${D.offen_zuordnen.length ? `<div class="hinweis warn klein">${D.offen_zuordnen.length} Datei(en) noch keinem Auditor zugeordnet. <a href="#" id="ab-zuordnen">Jetzt zuordnen</a></div>` : ""}
-      </div></div>`;
+      </div></div>
+        <div class="card" id="ab-blatt-karte"><div class="row"><h2 style="margin:0">Im Dokument bearbeiten</h2><span class="spacer"></span>
+          <span class="klein muted">${D.ausgabe && D.ausgabe.name ? "Änderungen gehen sofort in die Auditabrechnung" : "Änderungen werden beim Ausfüllen übernommen"}</span></div>
+          <p class="klein muted">Blau = Eingabefeld. Hellgrün = von der App gefüllt, gelb = von dir überschrieben (↺ nimmt wieder den App-Wert). Formeln (ƒx) rechnet Excel beim Öffnen.</p>
+          <div id="ab-blatt" class="ab-blatt">wird geladen …</div></div>
+`;
     ablageEinrichten($("#ab-zone", el), async files => {
       toast(`${files.length} Beleg(e) werden ausgelesen …`);
       neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege`, { dateien: await dateienAlsBase64(files) }));
@@ -4252,6 +4296,11 @@ async function abrechnungBereich(el, aid) {
     $("#ab-bemerkung", el).onchange = async e => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: e.target.value }));
     if ($("#ab-bem-vorschlag", el)) $("#ab-bem-vorschlag", el).onclick = async () => neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/bemerkung`, { text: null }));
     if ($("#ab-zuordnen", el)) $("#ab-zuordnen", el).onclick = e => { e.preventDefault(); zuordnenFragen(true); };
+    $$("[data-aboffen]", el).forEach(b => b.onclick = async ev => {
+      ev.preventDefault();
+      await tryApi("POST", `/api/audits/${aid}/abrechnung/oeffnen`, { was: b.dataset.aboffen, finder: b.hasAttribute("data-finder") });
+    });
+    blattLaden();
     $("#ab-excel", el).onclick = async () => {
       const b = $("#ab-excel", el); b.disabled = true;
       const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/excel`);

@@ -1312,6 +1312,21 @@ def post_abrechnung_vorlage_audit(h, body, q, aid):
     return abrechnung.vorlage_ablegen_audit(aid, d)
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/abrechnung/ansicht")
+def get_abrechnung_ansicht(h, body, q, aid):
+    return abrechnung.excel_ansicht(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/zelle")
+def put_abrechnung_zelle(h, body, q, aid):
+    return abrechnung.zelle_aendern(aid, str(body.get("ref") or ""), body.get("wert"), bool(body.get("zuruecksetzen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/oeffnen")
+def post_abrechnung_datei_oeffnen(h, body, q, aid):
+    return abrechnung.datei_oeffnen(aid, str(body.get("was") or "ausgabe"), bool(body.get("finder")))
+
+
 @route("PUT", r"/api/audits/(?P<aid>\w+)/abrechnung/ohne-kosten")
 def put_abrechnung_ohne_kosten(h, body, q, aid):
     return abrechnung.ohne_kosten_setzen(aid, str(body.get("auditor") or ""), bool(body.get("aktiv")), str(body.get("kommentar") or ""))

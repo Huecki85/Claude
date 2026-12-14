@@ -1466,6 +1466,8 @@
   ],
   "ich": "",
   "screenshots_uebernehmen": true,
+  "_fremde_abschnitte_hinweis": "Ab einer Zeile, die auf eines dieser Muster passt, gehören die Felder eines Dokuments anderen (z. B. dem Veto-Prüfer im Freigabeprotokoll): sie erscheinen nicht in der App und zählen nicht zum Füllstand; im Word-Dokument bleiben sie unverändert (Ben, 14.12.2026).",
+  "fremde_abschnitte": ["^Veto-Vorprüfung"],
   "auto_na_dokumente": [
     "Auditplan"
   ],
