@@ -51,19 +51,40 @@ def _n(t) -> str:
 SITZ = {"name": "Organisation", "strasse": "Strasse", "plz": "PLZ", "ort": "Ort", "land": "Land"}
 
 
+def _hat_adresse(x) -> bool:
+    return any(str(x.get(k) or "").strip() for k in ("name", "strasse", "plz", "ort"))
+
+
 def ordnen(st: list[dict], sd: dict) -> list[dict]:
     """Ben, 14.12.2026: Die Liste im Stammdatenblatt enthält die zusätzlichen Standorte; der Sitz der Organisation
     (Abschnitt „Stammdaten der Organisation“) steht immer vorn als Zentrale – Firmierung und Anschrift kommen von dort,
-    Zeiten/Personen bleiben in der Liste. Ein Eintrag mit gleicher Firmierung oder Anschrift wie der Sitz gilt als Sitz."""
+    Zeiten/Personen bleiben in der Liste. Als Sitz gilt ein Eintrag mit der Anschrift des Sitzes, sonst einer mit gleicher
+    Firmierung ohne abweichenden Ort, sonst ein als Zentrale markierter Eintrag ohne eigene abweichende Anschrift. Ein
+    früher als Zentrale markierter Standort mit anderer Anschrift (z. B. Hamburg statt Rendsburg) bleibt als zusätzlicher
+    Standort erhalten – seine Anschrift wird nicht durch die des Sitzes ersetzt."""
     if not st:
         return []
     org = {k: str(sd.get(f) or "").strip() for k, f in SITZ.items()}
-    def ist_sitz(x):
-        return x.get("zentrale") or (org["name"] and _n(x.get("name")) == _n(org["name"])) or (
-            org["strasse"] and _n(x.get("strasse")) == _n(org["strasse"]) and _n(x.get("plz") or x.get("ort")) == _n(org["plz"] or org["ort"]))
-    i = next((j for j, x in enumerate(st) if x.get("zentrale")), None)
-    if i is None:
-        i = next((j for j, x in enumerate(st) if ist_sitz(x)), None)
+    org_ort = _n(org["plz"] or org["ort"])
+
+    def gleiche_adresse(x):
+        return bool(org["strasse"]) and _n(x.get("strasse")) == _n(org["strasse"]) and _n(x.get("plz") or x.get("ort")) == org_ort
+
+    def ort_passt(x):  # kein eigener oder derselbe Ort wie der Sitz
+        eigen = _n(x.get("plz") or x.get("ort"))
+        return not eigen or not org_ort or eigen == org_ort or _n(x.get("ort")) == _n(org["ort"])
+
+    def gleicher_name(x):
+        return bool(org["name"]) and _n(x.get("name")) == _n(org["name"]) and ort_passt(x)
+
+    def zentrale_ohne_eigene_adresse(x):  # markierte Zentrale am Ort des Sitzes (oder ohne Ort)
+        return bool(x.get("zentrale")) and ort_passt(x)
+
+    i = None
+    for pruefung in (gleiche_adresse, gleicher_name, zentrale_ohne_eigene_adresse):
+        i = next((j for j, x in enumerate(st) if pruefung(x)), None)
+        if i is not None:
+            break
     sitz = dict(st[i]) if i is not None else {k: (False if k in BOOL else "") for k in ATTRS}
     rest = [dict(x, zentrale=False) for j, x in enumerate(st) if j != i]
     sitz["zentrale"] = True
@@ -77,9 +98,15 @@ def liste(sd: dict) -> list[dict]:
     return ordnen(bereinigen(sd.get("Standorte")), sd)
 
 
+def fuer_dokumente(sd: dict) -> list[dict]:
+    """Standorte für die Dokumente: Sitz + zusätzliche Standorte mit Angaben (leere, nur angelegte Zeilen der Liste
+    erzeugen keine leere Zeile/Karteikarte)."""
+    return [s for s in liste(sd) if s.get("zentrale") or _hat_adresse(s)]
+
+
 def ableitungen(sd: dict) -> dict:
     """Werte in Stammdatenfeldern, die aus der Standortliste entstehen (nur bei vorhandener Liste)."""
-    st = liste(sd)
+    st = fuer_dokumente(sd)
     if not st:
         return {}
     return {"Standort": anzeige(st[0]), "Vorgabe_nStandorte": str(len(st))}
@@ -137,7 +164,7 @@ def zeitwerte(sd: dict) -> dict:
     out["DauerStufe1"] = out["Dauer_Stufe1"] = fmt(s_s1)
     out["DauerVorOrt"] = fmt(s_audit)
     out["DauerGesamt"] = fmt(s_s1 + s_audit + s_vn)
-    st = liste(sd)
+    st = fuer_dokumente(sd)
     verteilt = any(_num(x.get(f"dauer{i}")) is not None for x in st for i in range(1, 5)) or (
         len(st) > 1 and any(_num(x.get("dauer")) is not None for x in st))
     if len(st) <= 1 and not verteilt:
@@ -159,6 +186,10 @@ def zeitwerte(sd: dict) -> dict:
             out[f"StandortDauer{suf}"] = fmt(sum(v or 0.0 for v in teile.values()))
         elif _num(x.get("dauer")) is not None:
             out[f"StandortDauer{suf}"] = fmt(_num(x.get("dauer")))
+        elif verteilt:  # Standort ohne verteilte Zeit: 0 statt leerer Felder
+            for i in range(1, 5):
+                out[f"StandortDauer{i}{suf}"] = fmt(0.0)
+            out[f"StandortDauer{suf}"] = fmt(0.0)
         if str(x.get("personen") or "").strip():
             out[f"StandortPersonen{suf}"] = str(x["personen"]).strip()
     return out
@@ -173,7 +204,7 @@ def feldwerte(sd: dict, c: dict) -> dict:
 
 
 def _feldwerte(sd: dict, c: dict) -> dict:
-    st = liste(sd)
+    st = fuer_dokumente(sd)
     if not st:
         # Ohne Standortliste: nur die Organisation selbst (statt „### Undefined“ aus der Vorlage)
         if sd.get("Standort"):
@@ -188,9 +219,9 @@ def _feldwerte(sd: dict, c: dict) -> dict:
                 continue  # Feld „Standort“ selbst ist ein Stammdatenfeld (wird abgeleitet)
             v = anzeige(s) if attr == "anzeige" else s.get(attr, "")
             if attr == "von" and not v:
-                v = sd.get("Von", "") if i == 1 else ""
+                v = sd.get("Von", "")  # ohne eigenes Datum: Zeitraum des Audits
             if attr == "bis" and not v:
-                v = sd.get("Bis", "") if i == 1 else ""
+                v = sd.get("Bis", "")
             vals[feld if i == 1 else f"{feld}_{i}"] = v
     return vals
 
@@ -410,4 +441,4 @@ def karten_ergaenzen(wd, anzahl: int) -> int:
 
 def weitere(sd: dict) -> list[dict]:
     """Standorte für die Karteikarten: alle außer der Zentrale."""
-    return [s for s in liste(sd) if not s.get("zentrale")]
+    return [s for s in fuer_dokumente(sd) if not s.get("zentrale")]

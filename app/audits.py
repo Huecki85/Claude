@@ -121,9 +121,10 @@ def apply_prefill(old: dict, sd: dict) -> list[str]:
             sd[f"Stand{i}"] = v.lstrip().lstrip(":").strip()
             changed.append(f"Stand{i}")
     # Aus der Standortliste: erster Standort und Anzahl (nur, wenn leer oder noch automatisch gesetzt)
+    # Ben, 14.12.2026: „Auditierte(r) Standort(e)“ ist bei vorhandener Liste immer der Sitz der Organisation
     alt_abl = standorte.ableitungen(old)
     for k, v in standorte.ableitungen(sd).items():
-        if k in fmap and (is_empty(fmap[k], sd.get(k)) or str(sd.get(k, "")) == str(alt_abl.get(k, ""))) \
+        if k in fmap and (k == "Standort" or is_empty(fmap[k], sd.get(k)) or str(sd.get(k, "")) == str(alt_abl.get(k, ""))) \
                 and str(sd.get(k, "")) != v:
             sd[k] = v
             changed.append(k)
@@ -1198,6 +1199,9 @@ def doc_values(a: dict) -> tuple[dict, dict]:
     c = cfg()
     sd = dict(a["stammdaten"])
     vals = dict(sd)
+    abl = standorte.ableitungen(sd)
+    if abl.get("Standort"):  # erste Zeile der Standorttabelle = Sitz der Organisation (nicht ein alter Freitext)
+        vals["Standort"] = abl["Standort"]
     for docfield, src in {**c.get("abgeleitete_felder", {}), **team_ableitung(sd)}.items():
         vals.setdefault(docfield, sd.get(src, ""))
         if docfield not in sd:
@@ -1304,7 +1308,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         except Exception as e:
             return finish("Fehler", f"Dokument konnte nicht gelesen werden: {e}")
         # Standorte: Zeilen (A00F200) und Karteikarten (A00F261) an die Liste anpassen
-        st_liste = standorte.liste(a["stammdaten"])
+        st_liste = standorte.fuer_dokumente(a["stammdaten"])
         struktur = []
         if standorte.zeilen_cfg(c)["anker"] in wd.formfields:  # auch ohne Liste: Felder der Musterzeile benennen
             m_ = standorte.zeilen_anpassen(wd, max(1, len(st_liste)), c)

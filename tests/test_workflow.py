@@ -2592,6 +2592,44 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual([(s["name"], s["zentrale"]) for s in x], [("Neu AG", True), ("B", False)])
 
 
+    def test_67_standorttabelle_a00f200_sitz_leere_zeilen_datum(self):
+        # Ben, 14.12.2026: Zeile 1 zeigte alten Freitext „Hamburg“, Zeile 2 war leer, Zeile 3 ohne Datum/Zeiten
+        aid = new_confirmed(("Standorte.docx",))
+        audits.create_audit_folder(aid)
+        audits.update_stammdaten(aid, {"Standort": "Hamburg", "Beauftragt_Audit1": "23"})
+        roh = [{"name": "Muster GmbH", "strasse": "Elbweg 5", "plz": "20457", "ort": "Hamburg", "personen": "37",
+                "dauer1": "23", "zentrale": True},
+               {"land": "Deutschland"},  # per „+“ angelegt, nie ausgefüllt
+               {"name": "Partner Europe GmbH", "strasse": "Kai 2", "plz": "20457", "ort": "Hamburg", "personen": "16"}]
+        a = audits.update_stammdaten(aid, {"Standorte": roh})
+        sd = a["stammdaten"]
+        st = standorte.liste(sd)
+        # früher als Zentrale markierter Standort mit anderer Anschrift bleibt erhalten, der Sitz kommt aus den Stammdaten
+        self.assertEqual([(x["ort"], x["zentrale"]) for x in st][:2], [("Musterstadt", True), ("Hamburg", False)])
+        self.assertEqual(st[1]["strasse"], "Elbweg 5")
+        doc = standorte.fuer_dokumente(sd)
+        self.assertEqual(len(doc), 3)  # leere Zeile erzeugt keine Zeile im Dokument
+        self.assertEqual(sd["Vorgabe_nStandorte"], "3")
+        sitz = standorte.anzeige(doc[0])
+        self.assertEqual(sd["Standort"], sitz)
+        self.assertEqual(audits.doc_values(a)[0]["Standort"], sitz)
+        fw = standorte.feldwerte(sd, config.load())
+        self.assertEqual(fw["Standort_2"], "Muster GmbH, Elbweg 5, 20457 Hamburg")
+        self.assertEqual(fw["Standort_3"], "Partner Europe GmbH, Kai 2, 20457 Hamburg")
+        self.assertEqual(fw["TextDate1_3"], sd["Von"])
+        self.assertEqual(fw["TextDate2_3"], sd["Bis"])
+        self.assertEqual(fw["StandortPersonen_3"], "16")
+        self.assertEqual(fw["StandortDauer1_3"], "0,00")  # keine Zeit verteilt -> 0 statt leer
+        # alter Freitext im Feld „Standort“ wird beim Speichern durch den Sitz ersetzt
+        a = audits.update_stammdaten(aid, {"Standort": "Hamburg"})
+        self.assertEqual(a["stammdaten"]["Standort"], sitz)
+        audits.sync_all(aid)
+        wd = wordsync.WordDoc(docpath(aid, "Standorte.docx"))
+        names = list(wd.formfields)
+        self.assertIn("Standort_3", names)
+        self.assertNotIn("Standort_4", names)
+
+
     def test_65_feststellungen_validieren_und_zusammenfuehren(self):
         from unittest import mock
         from app import fs_validieren, ki, report
