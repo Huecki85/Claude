@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung
+from . import audits, bericht, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -373,6 +373,29 @@ def put_zusammenfassung(h, body, q, aid, did, nr):
                                      body.get("sicherung", True) is not False)
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/zusammenfassung/dashboard")
+def get_zf_dashboard(h, body, q, aid):
+    return {"stellen": zf_wachsen.dashboard(aid), "laeuft": zf_wachsen.laeuft(aid)}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/aktualisieren")
+def post_zf_aktualisieren(h, body, q, aid):
+    audits.get_audit(aid)
+    zf_wachsen.anstossen(aid, sofort=True)
+    return {"gestartet": True}
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/na")
+def put_zf_na(h, body, q, aid, did, nr):
+    r = zf_wachsen.na_setzen(aid, int(did), int(nr), int(body.get("punkt") or 0), bool(body.get("na")))
+    return r
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/vorschlag")
+def post_zf_vorschlag(h, body, q, aid, did, nr):
+    return zf_wachsen.vorschlag_uebernehmen(aid, int(did), int(nr), bool(body.get("uebernehmen")))
+
+
 @route("PUT", r"/api/audits/(?P<aid>\w+)/zusammenfassung/(?P<did>\d+)/(?P<nr>\d+)/entwurf")
 def put_zusammenfassung_entwurf(h, body, q, aid, did, nr):
     return zusammenfassung.entwurf_speichern(aid, int(did), int(nr), str(body.get("text") or ""))
@@ -437,6 +460,8 @@ def get_items(h, body, q, aid):
 def post_item(h, body, q, aid):
     audits.get_audit(aid)
     kind = body.get("art")
+    if kind == "feststellung":
+        zf_wachsen.anstossen(aid)
     if kind not in ITEM_KINDS:
         raise audits.Fehler("Unbekannte Art.")
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
@@ -460,6 +485,8 @@ def _item(aid, iid):
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
 def put_item(h, body, q, aid, iid):
     old = db.pj(_item(aid, int(iid))["data"], {})
+    if _item(aid, int(iid))["kind"] == "feststellung":
+        zf_wachsen.anstossen(aid)
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
     for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
         if k in old:
@@ -489,6 +516,8 @@ def put_item(h, body, q, aid, iid):
 @route("DELETE", r"/api/audits/(?P<aid>\w+)/eintraege/(?P<iid>\d+)")
 def delete_item(h, body, q, aid, iid):
     r = _item(aid, int(iid))
+    if r["kind"] == "feststellung":
+        zf_wachsen.anstossen(aid)
     data = db.pj(r["data"], {})
     nk_doc = _nk_dokument(aid, data) if r["kind"] == "feststellung" else None
     if nk_doc:  # vorher prüfen: in Word geöffnet -> nichts löschen

@@ -123,8 +123,18 @@ def uebersicht(audit_id: str) -> dict:
             "team": [{"name": n, "kuerzel": k} for n, k in planung._auditoren_kz(sd)], "ich": c.get("ich") or ""}
 
 
+def _wachsen(audit_id: str) -> None:
+    """Auditzusammenfassung wächst mit (nach Ruhezeit im Hintergrund, app/zf_wachsen.py)."""
+    try:
+        from . import zf_wachsen
+        zf_wachsen.anstossen(audit_id)
+    except Exception as e:
+        print(f"Auditzusammenfassung nicht angestoßen: {e}")
+
+
 def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
     audits.get_audit(audit_id)
+    _wachsen(audit_id)
     vorhanden = next((n for n in _items(audit_id, "eigennotiz") if n.get("session") == session), None)
     felder = {k: str(daten.get(k) or "") for k in ("notiz", "dokumente") if k in daten}
     if vorhanden:
@@ -551,6 +561,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
     d["sessions"] = sorted(set(zugeordnet))
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     sc = screenshots_zuordnen(audit_id)
+    _wachsen(audit_id)
     return {"ok": True, "modus": modus, "vorschlaege": n, "sessions": len(set(zugeordnet) - {ALLGEMEIN}), "hinweise": hinweise,
             "screenshots": sc["zugeordnet"]}
 

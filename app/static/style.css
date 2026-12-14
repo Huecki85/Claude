@@ -379,12 +379,13 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 /* Auditzusammenfassung */
 .zf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 14px; align-items: start; }
 .zf-stelle textarea { width: 100%; margin-top: 6px; font: inherit; line-height: 1.45; }
-.zf-offen { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; }
+.zf-seite { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.zf-seite > .card { margin: 0; }
 .zf-offen ul { margin: 2px 0 6px; padding-left: 18px; }
 .zf-offen details { margin: 3px 0; }
 .fortschritt { height: 6px; background: var(--rand); border-radius: 3px; margin: 6px 0; overflow: hidden; }
 .fortschritt div { height: 100%; background: var(--blau); transition: width .3s; }
-@media (max-width: 1100px) { .zf-layout { grid-template-columns: 1fr; } .zf-offen { position: static; } }
+@media (max-width: 1100px) { .zf-layout { grid-template-columns: 1fr; } .zf-seite { position: static; max-height: none; } }
 
 .nb-felder .nb-feld{display:grid;grid-template-columns:200px 1fr;gap:8px;align-items:center;margin-top:4px}
 .nb-felder .nb-std-wahl{display:flex;gap:6px;align-items:center;font-weight:600;margin:0}
@@ -420,3 +421,16 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .kal-tage button.gewaehlt { background: #2c4f78; color: #fff; }
 .kal-fuss { display: flex; justify-content: space-between; margin-top: 6px; border-top: 1px solid #eee; padding-top: 6px; }
 .kal-fuss button { padding: 3px 8px; border-radius: 5px; color: #2c4f78; }
+
+/* Dashboard Abdeckung der Punkte */
+.zf-dash { border: 2px solid #2c4f78; border-left-width: 6px; font-size: 14px; }
+.zf-punkte { list-style: none; margin: 6px 0 0; padding: 0; }
+.zf-punkte li { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; border-bottom: 1px solid #f0f0f0; }
+.zf-punkte li .zf-ptext { flex: 1; }
+.zf-punkte li.st-entfaellt, .zf-punkte li.st-na { color: #9aa3ad; }
+.zf-punkte li.st-entfaellt .zf-ptext, .zf-punkte li.st-na .zf-ptext { text-decoration: line-through; }
+.zf-punkte li.st-fehlt .zf-ptext { font-weight: 600; }
+.zf-sym { width: 26px; flex: none; text-align: center; font-weight: 700; }
+.zf-sym.ok { color: #2e8b57; } .zf-sym.err { color: #c0392b; }
+.zf-punkte button { padding: 0 5px; font-size: 11px; }
+.zf-vorschlag { margin: 6px 0; }

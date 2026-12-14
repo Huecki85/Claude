@@ -17,7 +17,7 @@
   Vorjahresdokumenten im Reiter „BNetzA-Dokumente“ (`app/bnetza.py`): nur auf ausdrücklichen Knopfdruck, nach Vorschau
   („Prüfen“), mit Sicherung vorher; Texte der neuen Vorlage werden nie überschrieben (nur leere Zellen/Platzhalter). Außerdem die Freitextstellen im Reiter „Auditzusammenfassung“ (`app/zusammenfassung.py`): nur nicht
   geschützte Formularabschnitte (`w:formProt` = 0) mit ausgeblendeten Ausfüllhinweisen oder Platzhalter
-  „<Beliebig bearbeitbarer Text>“, nur auf Knopfdruck, mit Sicherung, nur wenn der Text seit dem Laden unverändert ist
+  „<Beliebig bearbeitbarer Text>“, automatisch nach Eingabe bzw. aus den Notizen (`app/zf_wachsen.py`, Wunsch Ben 14.12.2026; Bens eigene Änderungen werden nie automatisch überschrieben, sondern nur als Vorschlag angeboten), mit Sicherung, nur wenn der Text seit dem Laden unverändert ist
   (sonst Meldung mit aktuellem Stand), nie bei Tabellen/Bildern im Bereich. Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).

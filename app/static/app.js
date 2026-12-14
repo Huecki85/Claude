@@ -1208,6 +1208,7 @@ async function tabZusammenfassung(t) {
             <span data-badge>${s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">ausgefüllt</span>`}</span></div>
           ${s.hinweis ? `<details class="muted klein"><summary>Ausfüllhinweise der Vorlage</summary><div style="white-space:pre-line">${esc(s.hinweis)}</div></details>` : ""}
           ${s.komplex ? `<div class="hinweis warn klein">In dieser Stelle stehen Tabellen oder Bilder – Bearbeiten bitte direkt in Word. Der Text unten ist nur zur Ansicht.</div>` : ""}
+          <div data-vorschlag></div>
           <textarea rows="9" data-text ${s.komplex ? "readonly" : ""} placeholder="Stichpunkte oder fertigen Text eingeben – „✨ Mit KI formulieren“ macht daraus einen Entwurf.">${esc(s.text)}</textarea>
           <div class="row" style="margin-top:6px">
             <button type="button" class="sekundaer" data-ki ${s.komplex ? "disabled" : ""}>✨ Mit KI formulieren</button>
@@ -1218,8 +1219,9 @@ async function tabZusammenfassung(t) {
         </div>`).join("") : `<div class="card muted">In den Dokumenten dieses Audits wurden keine Stellen für Zusammenfassungen gefunden
           (gesucht werden freie Textbereiche mit Ausfüllhinweisen, z. B. „Firmenprofil“ und „Zusammenfassung“ im Auditbericht).</div>`}
       </div>
-      <aside class="card zf-offen"><div class="zf-offen-kopf"><h3>Offene Stellen</h3><span class="badge" id="zf-offen-zahl">…</span></div>
-        <div id="zf-offen" class="muted">wird ermittelt …</div></aside>
+      <aside class="zf-seite"><div class="card zf-dash" id="zf-dash"><h3 style="margin:0">Abdeckung der Punkte</h3><div class="muted klein">wird ermittelt …</div></div>
+      <div class="card zf-offen"><div class="zf-offen-kopf"><h3>Offene Stellen</h3><span class="badge" id="zf-offen-zahl">…</span></div>
+        <div id="zf-offen" class="muted">wird ermittelt …</div></div></aside>
     </div>`;
   $$(".zf-stelle", t).forEach(card => {
     const s = D.stellen[+card.dataset.i], ta = $("[data-text]", card), info = $("[data-info]", card);
@@ -1236,7 +1238,7 @@ async function tabZusammenfassung(t) {
         s.text = ta.value.trim(); s.stand = r.stand; s.leer = !s.text;
         $("[data-badge]", card).innerHTML = s.leer ? `<span class="badge warn">noch leer</span>` : `<span class="badge ok">im Dokument</span>`;
         info.textContent = ta.value.trim() === s.text ? `im Dokument gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : "nicht übernommen";
-        ladeOffen();
+        ladeOffen(); ladeDash();
       } catch (err) { info.textContent = "nicht übernommen"; toast(err.message, true, 10000); }
     }));
     card._uebernehmen = () => (tm || ta.value.trim() !== s.text.trim()) ? uebernehmen() : Promise.resolve();
@@ -1298,7 +1300,54 @@ async function tabZusammenfassung(t) {
       if (ziel) { ziel.scrollIntoView({ behavior: "smooth", block: "start" }); const ta = $("textarea", ziel); if (ta) ta.focus({ preventScroll: true }); }
     });
   }
-  ladeOffen();
+  // Dashboard: Abdeckung der Punkte aus den Ausfüllhinweisen; Zusammenfassung wächst mit den Notizen (Ben, 14.12.2026)
+  let dashTm = null;
+  async function ladeDash() {
+    const box = $("#zf-dash", t);
+    if (!box || !document.body.contains(box)) return;
+    let d;
+    try { d = await api("GET", `/api/audits/${a.id}/zusammenfassung/dashboard`); } catch (e) { return; }
+    const sym = { ok: ["✓", "ok", "im Text"], erkannt: ["≈", "ok", "im Text erkannt (Stichworte)"], fehlt: ["✗", "err", "fehlt noch"],
+      na: ["n.A.", "", "von dir auf n.A. gesetzt"], entfaellt: ["–", "", "entfällt"], optional: ["○", "", "nur bei Bedarf"] };
+    box.innerHTML = `<div class="row"><h3 style="margin:0">Abdeckung der Punkte</h3><span class="spacer"></span>
+        <button type="button" class="klein sekundaer" id="zf-akt" ${d.laeuft ? "disabled" : ""} title="Zusammenfassung jetzt aus Notizen, Transkripten und Feststellungen neu erzeugen">${d.laeuft ? "aktualisiert …" : "↻ Aktualisieren"}</button></div>
+      ${d.stellen.filter(x => x.punkte.length).map(x => `<div class="zf-dash-stelle" data-dok="${x.dok}" data-nr="${x.nr}">
+        <div class="row" style="gap:6px;margin-top:8px"><b>${esc(x.titel)}</b><span class="spacer"></span>
+          <span class="badge ${x.offen ? "err" : "ok"}">${x.offen ? x.offen + " fehlt" : "vollständig"}</span></div>
+        ${x.wachsend ? `<div class="muted klein">wächst mit deinen Notizen${x.zeit ? ` · zuletzt ${esc(deZeit(x.zeit))}` : ""}${x.aktuell ? "" : " · neue Notizen – wird aktualisiert"}</div>` : ""}
+        ${x.fehler ? `<div class="hinweis warn klein">${esc(x.fehler)}</div>` : ""}
+        <ul class="zf-punkte">${x.punkte.map(p => { const [z, c, t2] = sym[p.status] || ["?", "", ""];
+          return `<li class="st-${p.status}" title="${esc(t2 + (p.grund ? " – " + p.grund : ""))}"><span class="zf-sym ${c}">${z}</span><span class="zf-ptext">${esc(p.punkt)}</span>
+            ${p.status === "entfaellt" ? "" : `<button type="button" class="klein ghost" data-zfna="${p.nr}" data-na="${p.status === "na" ? 0 : 1}" title="${p.status === "na" ? "wieder berücksichtigen" : "trifft nicht zu (n.A.)"}">${p.status === "na" ? "↺" : "n.A."}</button>`}</li>`; }).join("")}</ul></div>`).join("")
+        || `<p class="muted klein">Die Textstellen haben keine Ausfüllhinweise mit Punkten.</p>`}`;
+    $$("[data-zfna]", box).forEach(b => b.onclick = async () => {
+      const st = b.closest(".zf-dash-stelle");
+      await tryApi("PUT", `/api/audits/${a.id}/zusammenfassung/${st.dataset.dok}/${st.dataset.nr}/na`, { punkt: +b.dataset.zfna, na: b.dataset.na === "1" });
+      ladeDash();
+    });
+    const akt = $("#zf-akt", box);
+    if (akt) akt.onclick = async () => { akt.disabled = true; await tryApi("POST", `/api/audits/${a.id}/zusammenfassung/aktualisieren`, {}); setTimeout(ladeDash, 800); };
+    // Vorschlag (neue Fassung, weil du den Text geändert hast) in der Textstelle anzeigen
+    d.stellen.forEach(x => {
+      const card = $$(".zf-stelle", t).find(c => { const s0 = D.stellen[+c.dataset.i]; return s0.dok === x.dok && s0.nr === x.nr; });
+      const v = card && $("[data-vorschlag]", card);
+      if (!v) return;
+      v.innerHTML = x.vorschlag ? `<div class="hinweis info klein zf-vorschlag"><b>Neue Fassung aus deinen Notizen</b> – du hattest den Text selbst geändert, deshalb nicht automatisch übernommen.
+          <details><summary>ansehen</summary><div style="white-space:pre-line;margin-top:4px">${esc(x.vorschlag)}</div></details>
+          <div class="row" style="margin-top:4px"><button type="button" class="klein" data-vuebern="1">Übernehmen</button><button type="button" class="klein ghost" data-vuebern="0">Verwerfen</button></div></div>` : "";
+      $$("[data-vuebern]", v).forEach(b => b.onclick = async () => {
+        const r = await tryApi("POST", `/api/audits/${a.id}/zusammenfassung/${x.dok}/${x.nr}/vorschlag`, { uebernehmen: b.dataset.vuebern === "1" });
+        if (r) tabZusammenfassung(t);
+      });
+    });
+    clearTimeout(dashTm);
+    if (d.laeuft) dashTm = setTimeout(async () => {
+      if (!document.body.contains(box)) return;
+      const st = await api("GET", `/api/audits/${a.id}/zusammenfassung/dashboard`).catch(() => null);
+      if (st && !st.laeuft) tabZusammenfassung(t); else ladeDash();
+    }, 4000);
+  }
+  ladeOffen(); ladeDash();
   $("#wf-start", t).onclick = () => workflowStarten(a.id, "", $("#wf-start", t), $("#wf-status", t));
 }
 

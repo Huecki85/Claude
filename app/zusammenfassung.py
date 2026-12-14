@@ -7,7 +7,8 @@
    Platzhalter „<Beliebig bearbeitbarer Text>“ enthält. Freie Abschnitte unter Tabellen (zum Ergänzen von Zeilen)
    zählen nicht dazu.
 2. KI-Entwurf je Stelle (Einsatzfälle zusammenfassung_firmenprofil / zusammenfassung_audit, Prompt + KI-Wahl auf
-   der Seite „Prompts“). Der Entwurf wird nur angezeigt; ins Dokument geht erst, was Ben speichert.
+   der Seite „Prompts“). Seit 14.12.2026 (Ben) gehen Text und Entwurf automatisch ins Dokument; die Zusammenfassung
+   wächst mit den Notizen (app/zf_wachsen.py, nie über Bens eigene Änderungen hinweg).
 3. Übersicht offener Stellen in allen Dokumenten.
 4. „Workflow-Doku erzeugen“: alle Dokumente außer den Freigabeprotokollen als PDF in den Ordner „<Jahr>_<Organisation>“.
 
@@ -281,7 +282,7 @@ def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicher
 
 # ------------------------------------------------------------------ KI-Entwurf
 
-def _kontext(audit_id: str, a: dict) -> str:
+def _kontext(audit_id: str, a: dict, mit_transkripten: bool = False) -> str:
     from . import bericht, eigennotizen, planung
     sd = a["stammdaten"]
     teile = []
@@ -312,6 +313,12 @@ def _kontext(audit_id: str, a: dict) -> str:
             notizen.append(f"- {s.get('label') or s.get('thema') or n.get('session')}: {txt}")
     if notizen:
         teile.append("AUDITNOTIZEN JE SESSION\n" + "\n".join(notizen))
+    if mit_transkripten:   # Transkripte als Hintergrund (nie zitieren, keine Zeitstempel – siehe NEUTRAL in ki.py)
+        tr = [f"[{d.get('name')}]\n{str(d.get('text') or '').strip()}" for d in bericht._items(audit_id, "eigendatei")
+              if d.get("art") == "transkript" and str(d.get("text") or "").strip()]
+        if tr:
+            teile.append("TRANSKRIPTE (nur als Hintergrund; nichts wörtlich übernehmen, keine Zeitangaben, nicht erwähnen, "
+                         "dass es Transkripte gibt)\n" + "\n\n".join(tr)[:30000])
     else:
         themen = []
         for t in planung.tage(audit_id):
@@ -338,14 +345,21 @@ def ki_entwurf(audit_id: str, doc_id: int, nr: int, eigener_text: str = "") -> d
               + f"\nMATERIAL AUS DEM AUDIT:\n{_kontext(audit_id, a)}\n\n"
               "Schreibe nur den fertigen Text für diese Stelle (Absätze durch Leerzeilen, keine Überschrift, kein Markdown). "
               'Erfinde nichts; was im Material fehlt, lässt du weg. JSON-Format: {"text": "..."}')
+    from . import zf_wachsen
     try:
-        r = ki.frage(ki.system(), prompt, zweck, ki.SCHEMA_TEXT)
+        if st["hinweis"]:   # Absatz je Punkt der Ausfüllhinweise (Dashboard)
+            erg = zf_wachsen.schreiben_lassen(audit_id, st, eigener_text)
+            text, abschnitte = erg["text"], erg["abschnitte"]
+        else:
+            r = ki.frage(ki.system(), prompt, zweck, ki.SCHEMA_TEXT)
+            text, abschnitte = str(r.get("text") or "").strip(), []
     except ki.KiFehler as e:
         raise Fehler(f"KI: {e}")
-    text = str(r.get("text") or "").strip()
     if not text:
         raise Fehler("Die KI hat keinen Text geliefert.")
-    entwurf_speichern(audit_id, doc_id, nr, text, "ki")   # sofort gesichert, auch wenn die Seite verlassen wird
+    entwurf_speichern(audit_id, doc_id, nr, text, "ki")
+    if abschnitte:
+        zf_wachsen.ki_ergebnis_merken(audit_id, doc_id, nr, text, abschnitte)   # sofort gesichert, auch wenn die Seite verlassen wird
     return {"text": text, "anbieter": status.get("anbieter"), "zweck": zweck}
 
 

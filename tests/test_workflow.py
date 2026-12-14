@@ -1947,6 +1947,57 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             self.assertEqual(eigennotizen.benennen_im_hintergrund(aid, [r["neu"][0]]), 0)
         finally:
             srv.shutdown()
+    def test_55_auditzusammenfassung_waechst_mit_den_notizen(self):
+        from unittest import mock
+        from app import eigennotizen, ki, zf_wachsen, zusammenfassung as zf
+        hinweis = ("Zusammenfassung:\nHervorzuhebende Aspekte, z.B. Nichtkonformitäten für die Geschäftsführung.\n"
+                   "ISO 9001/ISO 14001 - Aussage zur Umsetzung der Normanforderungen\nRisikobasierter Ansatz\n"
+                   "Erfüllung bindender Verpflichtungen\nMessung der Umweltleistung\nu. a.\nFür SCC/SCP-Verfahren\n"
+                   "Angaben zu Baustellenbesuchen\nBei Bedarf: Erläuterungen von Einzelbefunden")
+        pk = zf_wachsen.punkte(hinweis, ["ISO 27001"])
+        self.assertEqual([p["punkt"] for p in pk if p["gilt"]],
+                         ["Hervorzuhebende Aspekte, z.B. Nichtkonformitäten für die Geschäftsführung.",
+                          "Aussage zur Umsetzung der Normanforderungen", "Risikobasierter Ansatz",
+                          "Bei Bedarf: Erläuterungen von Einzelbefunden"])
+        self.assertEqual([p["punkt"] for p in pk if not p["gilt"]],
+                         ["Erfüllung bindender Verpflichtungen", "Messung der Umweltleistung", "Angaben zu Baustellenbesuchen"])
+        self.assertTrue(all(p["gilt"] for p in zf_wachsen.punkte(hinweis, ["ISO 14001", "SCC"])))
+        # Wachsen: Notizen -> KI -> Dokument (solange Ben den Text nicht selbst geändert hat)
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F208 - Bericht Freitext.docx")
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F208 - Bericht Freitext.docx"))
+        audits.create_audit_folder(aid)
+        eigennotizen.notiz_speichern(aid, eigennotizen.ALLGEMEIN, {"notiz": "Managementbewertung vollständig."})
+        antworten = [{"abschnitte": [{"nr": 1, "text": "Die Managementbewertung lag vollständig vor."}]},
+                     {"abschnitte": [{"nr": 1, "text": "Die Managementbewertung lag vollständig vor. Interne Audits waren geplant."}]}]
+        gesehen = []
+
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            gesehen.append(prompt)
+            return antworten[min(len(gesehen), len(antworten)) - 1]
+        with mock.patch.object(ki, "frage", frage):
+            erg = zf_wachsen.aktualisieren(aid)
+            self.assertEqual(erg, [{"stelle": "Zusammenfassung", "geschrieben": True}])
+            self.assertIn("Hervorzuhebende Aspekte des Audits", gesehen[0])
+            self.assertIn("Managementbewertung vollständig", gesehen[0])
+            st = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
+            self.assertEqual(st["text"], "Die Managementbewertung lag vollständig vor.")
+            d = [x for x in zf_wachsen.dashboard(aid) if x["titel"] == "Zusammenfassung"][0]
+            self.assertEqual([p["status"] for p in d["punkte"]], ["ok"])
+            self.assertTrue(d["aktuell"])
+            self.assertEqual(zf_wachsen.aktualisieren(aid), [])   # nichts geändert -> keine neue Anfrage
+            self.assertEqual(len(gesehen), 1)
+            # Ben ändert den Text selbst -> neue Fassung nur als Vorschlag
+            zf.speichern(aid, st["dok"], st["nr"], "Mein eigener Text.", st["stand"])
+            eigennotizen.notiz_speichern(aid, eigennotizen.ALLGEMEIN, {"notiz": "Managementbewertung vollständig. Interne Audits geplant."})
+            self.assertEqual(zf_wachsen.aktualisieren(aid), [{"stelle": "Zusammenfassung", "vorschlag": True}])
+            self.assertIn("Mein eigener Text.", gesehen[1])          # baut auf Bens Text auf
+            st = [x for x in zf.stellen(aid) if x["art"] == "audit"][0]
+            self.assertEqual(st["text"], "Mein eigener Text.")      # nicht still überschrieben
+            self.assertEqual([p["status"] for p in zf_wachsen.dashboard(aid)[1]["punkte"]], ["fehlt"])
+            zf_wachsen.vorschlag_uebernehmen(aid, st["dok"], st["nr"], True)
+            self.assertIn("Interne Audits waren geplant.", [x for x in zf.stellen(aid) if x["art"] == "audit"][0]["text"])
+            zf_wachsen.na_setzen(aid, st["dok"], st["nr"], 1, True)
+            self.assertEqual([p["status"] for p in zf_wachsen.dashboard(aid)[1]["punkte"]], ["na"])
 
 
 if __name__ == "__main__":
