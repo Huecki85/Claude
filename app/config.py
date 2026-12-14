@@ -50,6 +50,9 @@ EDITABLE_KEYS = {
 }
 
 
+# Frühere Standardtexte von Prompts: wurden sie unverändert mitgespeichert, gilt der neue Standard
+VERALTETE_PROMPTS = {"belege_auslesen": ["Lies den Beleg (Rechnung, Quittung, Ticket) einer Dienstreise aus: Kategorie (Hotel, Taxi, Bahn, Flug, Mietwagen, Kraftstoff, Parken, ÖPNV, Verpflegung oder Sonstiges), Belegdatum, Nettobetrag, Mehrwertsteuer und Bruttobetrag in Euro sowie eine kurze Beschreibung (Anbieter, Ort). Übernimm nur Beträge, die auf dem Beleg stehen; ist der Nettobetrag nicht ausgewiesen, berechne ihn aus Brutto und ausgewiesenem Steuersatz. Nichts erfinden."]}
+
 _ZUSAMMENFUEHREN = {"ki_prompts", "ki_auswahl", "ki_internet", "dokument_standardwerte", "ergebnis_kapitel", "standard_ausgaben", "bericht_tabellen", "vorausfuellen", "abgeleitete_felder"}
 
 
@@ -97,7 +100,8 @@ def load() -> dict:
                     elif k == "je_standard_vorlagen" and isinstance(v, list):
                         cfg[k] = list(v) + [x for x in cfg[k] if x not in v]  # neue Voreinstellungen ergänzen
                     elif k == "ki_prompts" and isinstance(v, dict):
-                        cfg[k] = {**cfg.get(k, {}), **{a: b for a, b in v.items() if str(b or "").strip()}}  # leer = Voreinstellung
+                        cfg[k] = {**cfg.get(k, {}), **{a: b for a, b in v.items() if str(b or "").strip()
+                                                       and str(b).strip() not in VERALTETE_PROMPTS.get(a, ())}}  # leer/alter Standard = Voreinstellung
                     elif k in _ZUSAMMENFUEHREN and isinstance(v, dict) and isinstance(cfg.get(k), dict):
                         cfg[k] = {**cfg[k], **v}  # neue Voreinstellungen (z. B. weitere Standards) bleiben erhalten
                     else:

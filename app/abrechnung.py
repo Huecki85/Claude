@@ -34,7 +34,7 @@ _MUSTER = [
     ("Verpflegung", r"restaurant|bewirtung|gaststätte|gaststaette|café|cafe|bistro|speisen|getränke|imbiss|bäckerei|frühstück|mittagessen|abendessen"),
 ]
 
-_ZAHL = r"(\d{1,3}(?:[.  ]\d{3})*,\d{2}|\d+,\d{2}|\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})"
+_ZAHL = r"(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})(?![\d,]|\.\d)"
 
 
 def _betrag(s: str) -> float | None:
@@ -113,6 +113,124 @@ def auslesen_text(text: str, name: str = "") -> dict:
     return d
 
 
+# ------------------------------------------------------------------ Hotelrechnungen: Frühstück herausrechnen (Ben, 14.12.2026)
+
+FRUEHSTUECK = r"fr(?:ü|ue|u)hst(?:ü|ue|u)ck|breakfast|petit[ -]?d(?:é|e)jeuner|desayuno|colazione|ontbijt"
+PAUSCHALE = (r"business[- ]?(?:package|pauschale)|service[- ]?pauschale|inkl(?:\.|usive)?\s*fr(?:ü|ue)hst|"
+             r"arrangement|bed\s*(?:&|and|&amp;)\s*breakfast|\bb\s?&\s?b\b|incl(?:\.|uding)?\s*breakfast")
+_KEINE_POSITION = (r"^\s*(?:vat\d*|mwst|mw\.?st|ust\b|umsatzsteuer|netto|net\b|brutto|gross|total|summe|gesamt|"
+                   r"zwischensumme|subtotal|balance|saldo|offen|betrag|zahlung|bezahlt|payment|eurocard|mastercard|visa|"
+                   r"amex|american express|maestro|ec[- ]?karte|girocard|kreditkarte|bar\b|cash|anzahlung|deposit)")
+PRUEFEN = "Manuelle Prüfung erforderlich"
+
+
+def _netto(brutto: float, satz: float) -> float:
+    return round(brutto / (1 + satz / 100), 2)
+
+
+def _ist_fruehstueck(bez: str, ki: bool = False) -> bool:
+    """Eigene Frühstücksposition. Pauschalen („inkl. Frühstück“, Business Package, B&B) sind keine – deren Anteil ist
+    unbekannt und wird von Hand geprüft."""
+    if re.search(PAUSCHALE, bez or "", re.I):
+        return False
+    return ki or bool(re.search(FRUEHSTUECK, bez or "", re.I))
+
+
+def positionen_lokal(text: str) -> list[dict]:
+    """Rechnungspositionen mit eigenem Steuersatz (z. B. „13.12.26 19% Restaurant Mysa Breakfast 1 8,70“).
+    Summen-, Steuer- und Zahlungszeilen zählen nicht."""
+    out = []
+    for z in (text or "").splitlines():
+        if re.search(_KEINE_POSITION, re.sub(r"^\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*", "", z), re.I):
+            continue
+        saetze = re.findall(r"(?<![\d,.])(\d{1,2}(?:[,.]\d{1,2})?)\s?%", z)
+        betr = list(re.finditer(_ZAHL, z))
+        if len(saetze) != 1 or not betr:
+            continue
+        m = betr[-1]
+        b = _betrag(m.group(1))
+        if b is None:
+            continue
+        if re.search(r"-\s*$", z[:m.start()]) or re.search(r"\bgutschrift|rabatt|discount|credit\b", z, re.I):
+            b = -abs(b)
+        bez = re.sub(r"\s+", " ", re.sub(_ZAHL + r"|\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}(?:[,.]\d{1,2})?\s?%", " ", z)).strip(" -")
+        bez = re.sub(r"\s+\d{1,3}$", "", bez)   # Mengenspalte
+        out.append({"bezeichnung": bez, "satz": float(saetze[0].replace(",", ".")), "brutto": b,
+                    "fruehstueck": _ist_fruehstueck(z)})
+    return out
+
+
+def steuer_details(text: str) -> list[dict]:
+    """Steueraufstellung (z. B. „VAT2 - 7% 122,83 8,60 131.43“ bzw. „7 % 122,83 8,60 131,43“): Satz, Netto, Steuer, Brutto."""
+    out = []
+    for z in (text or "").splitlines():
+        m = re.search(r"(\d{1,2}(?:[,.]\d{1,2})?)\s?%\s*:?\s*" + _ZAHL + r"\s+" + _ZAHL + r"\s+" + _ZAHL, z)
+        if not m:
+            continue
+        n, st, b = (_betrag(m.group(i)) for i in (2, 3, 4))
+        if None not in (n, st, b) and abs(n + st - b) <= 0.02:
+            out.append({"satz": float(m.group(1).replace(",", ".")), "netto": n, "mwst": st, "brutto": b})
+    return out
+
+
+def hotel_rechnen(positionen: list[dict], original: dict, details: list[dict] | None = None, status: str = "",
+                  hinweis: str = "") -> dict:
+    """Abrechenbare Beträge = Original − Frühstück (je Position mit ihrem Steuersatz). Originalbeträge bleiben erhalten."""
+    details = details or []
+    o_brutto = original.get("brutto")
+    if details:
+        o_netto = round(sum(x["netto"] for x in details), 2)
+        o_brutto = round(sum(x["brutto"] for x in details), 2)
+    elif positionen:
+        o_netto = round(sum(_netto(p["brutto"], p["satz"]) for p in positionen), 2)
+        o_brutto = round(sum(p["brutto"] for p in positionen), 2) if o_brutto is None else o_brutto
+    else:
+        o_netto = original.get("netto")
+    fr = [p for p in positionen if p.get("fruehstueck")]
+    pausch = [p for p in positionen if re.search(PAUSCHALE, p.get("bezeichnung") or "", re.I)]
+    if pausch and not fr and not status:
+        status = PRUEFEN
+        hinweis = hinweis or f"Frühstück steckt vermutlich in „{pausch[0]['bezeichnung']}“ – Anteil bitte von Hand eintragen."
+    ab_b = round(sum(p["brutto"] for p in fr), 2)
+    ab_n = round(sum(_netto(p["brutto"], p["satz"]) for p in fr), 2)
+    d = {"original_netto": o_netto, "original_brutto": o_brutto,
+         "original_mwst": round(o_brutto - o_netto, 2) if None not in (o_netto, o_brutto) else None,
+         "abzug": [{"bezeichnung": p["bezeichnung"], "satz": p["satz"], "brutto": p["brutto"],
+                    "netto": _netto(p["brutto"], p["satz"])} for p in fr],
+         "abzug_netto": ab_n, "abzug_brutto": ab_b, "positionen": positionen}
+    if None in (o_netto, o_brutto):
+        status, hinweis = PRUEFEN, hinweis or "Gesamtbeträge nicht sicher erkannt."
+    else:
+        d["netto"] = round(o_netto - ab_n, 2)
+        d["brutto"] = round(o_brutto - ab_b, 2)
+        d["mwst"] = round(d["brutto"] - d["netto"], 2)
+    d["status"] = status or ("Frühstück herausgerechnet" if fr else "ohne Frühstück")
+    d["pruefen"] = d["status"] == PRUEFEN
+    d["hinweis"] = hinweis
+    return d
+
+
+def hotel_lokal(text: str, d: dict) -> dict | None:
+    """Hotelrechnung ohne KI: nur wenn die Positionen zusammen genau den Rechnungsbetrag ergeben (Plausibilität)."""
+    pos = positionen_lokal(text)
+    if not pos:
+        return None
+    det = steuer_details(text)
+    summe = round(sum(p["brutto"] for p in pos), 2)
+    ziel = round(sum(x["brutto"] for x in det), 2) if det else d.get("brutto")
+    if ziel is None or abs(summe - ziel) > 0.02:
+        return None
+    if det:   # Steuersätze der Positionen müssen zur Steueraufstellung passen
+        for x in det:
+            if abs(sum(p["brutto"] for p in pos if p["satz"] == x["satz"]) - x["brutto"]) > 0.02:
+                return None
+    pausch = [p for p in pos if re.search(PAUSCHALE, p["bezeichnung"], re.I) and not p["fruehstueck"]]
+    if pausch and not any(p["fruehstueck"] for p in pos):
+        return hotel_rechnen(pos, {"brutto": ziel}, det, PRUEFEN,
+                             f"Frühstück steckt vermutlich in „{pausch[0]['bezeichnung']}“ – Anteil bitte von Hand eintragen.")
+    return {**hotel_rechnen(pos, {"brutto": ziel}, det), "quelle": "lokal"}
+
+
 SCHEMA_BELEG = {"type": "object", "additionalProperties": False,
                 "required": ["kategorie", "datum", "netto", "mwst", "brutto", "beschreibung"],
                 "properties": {"kategorie": {"type": "string", "enum": KATEGORIEN}, "datum": {"type": "string"},
@@ -120,14 +238,38 @@ SCHEMA_BELEG = {"type": "object", "additionalProperties": False,
                                "brutto": {"type": ["number", "null"]}, "beschreibung": {"type": "string"}}}
 
 
+_N = {"type": ["number", "null"]}
+SCHEMA_BELEG2 = {"type": "object", "additionalProperties": False,
+                 "required": ["kategorie", "datum", "aussteller", "rechnungsnummer", "leistungszeitraum", "waehrung",
+                              "netto", "mwst", "brutto", "positionen", "abrechenbar_netto", "abrechenbar_mwst",
+                              "abrechenbar_brutto", "status", "hinweis", "beschreibung"],
+                 "properties": {"kategorie": {"type": "string", "enum": KATEGORIEN}, "datum": {"type": "string"},
+                                "aussteller": {"type": "string"}, "rechnungsnummer": {"type": "string"},
+                                "leistungszeitraum": {"type": "string"}, "waehrung": {"type": "string"},
+                                "netto": _N, "mwst": _N, "brutto": _N,
+                                "positionen": {"type": "array", "items": {
+                                    "type": "object", "additionalProperties": False,
+                                    "required": ["bezeichnung", "anzahl", "steuersatz", "brutto", "fruehstueck"],
+                                    "properties": {"bezeichnung": {"type": "string"}, "anzahl": _N, "steuersatz": _N,
+                                                   "brutto": _N, "fruehstueck": {"type": "boolean"}}}},
+                                "abrechenbar_netto": _N, "abrechenbar_mwst": _N, "abrechenbar_brutto": _N,
+                                "status": {"type": "string"}, "hinweis": {"type": "string"}, "beschreibung": {"type": "string"}}}
+JSON_HINWEIS = ("\n\nTECHNISCHE AUSGABE: Liefere die Angaben aus dem Ausgabeformat als JSON: kategorie (eine aus der Liste), "
+                "datum (Rechnungsdatum JJJJ-MM-TT), aussteller, rechnungsnummer, leistungszeitraum, waehrung, netto/mwst/brutto "
+                "(Originalrechnung gesamt), positionen (jede Rechnungsposition mit bezeichnung, anzahl, steuersatz in %, brutto "
+                "der Position gesamt, fruehstueck true/false; keine Zahlungen, Summen oder Steuerzeilen), abrechenbar_netto, "
+                "abrechenbar_mwst, abrechenbar_brutto, status („ok“ oder „Manuelle Prüfung erforderlich“), hinweis (was "
+                "geprüft werden muss) und beschreibung (Aussteller, Ort, Zeitraum).")
+
+
 def _ki_auslesen(text: str, name: str) -> dict | None:
     if ki.wahl("belege_auslesen") == "aus" or not text.strip() or not ki.status("belege_auslesen").get("bereit"):
         return None
     p = ((ki.prompt("belege_auslesen") or "Lies aus dem Beleg Kategorie, Datum, Netto, MwSt und Brutto.")
          + f"\nKategorien: {', '.join(KATEGORIEN)}. Datum als JJJJ-MM-TT. Beträge in Euro als Zahl, unbekannt = null."
-         + f"\n\nDateiname: {name}\nBelegtext:\n{text[:12000]}")
+         + JSON_HINWEIS + f"\n\nDateiname: {name}\nBelegtext:\n{text[:12000]}")
     try:
-        r = ki.frage(ki.system(), p, "belege_auslesen", SCHEMA_BELEG)
+        r = ki.frage(ki.system(), p, "belege_auslesen", SCHEMA_BELEG2)
     except Exception as e:
         print(f"Beleg per KI auslesen: {e}")
         return None
@@ -143,7 +285,41 @@ def _ki_auslesen(text: str, name: str) -> dict | None:
     out["datum"] = str(r.get("datum") or "") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("datum") or "")) else ""
     if out["netto"] is None and out["brutto"] is not None and out["mwst"] is not None:
         out["netto"] = round(out["brutto"] - out["mwst"], 2)
+    for k in ("aussteller", "rechnungsnummer", "leistungszeitraum"):
+        if str(r.get(k) or "").strip():
+            out[k] = str(r[k]).strip()
+    out["_ki"] = r
     return out
+
+
+def _hotel_aus_ki(k: dict) -> dict:
+    """Ergebnis der KI für eine Hotelrechnung: die App rechnet das Frühstück selbst aus den Positionen heraus und prüft,
+    ob die Positionen den Rechnungsbetrag ergeben; sonst „Manuelle Prüfung erforderlich“."""
+    r = k.get("_ki") or {}
+    pos = []
+    for x in r.get("positionen") or []:
+        try:
+            b, satz = round(float(x.get("brutto")), 2), float(x.get("steuersatz") or 0)
+        except (TypeError, ValueError):
+            continue
+        pos.append({"bezeichnung": str(x.get("bezeichnung") or ""), "satz": satz, "brutto": b,
+                    "fruehstueck": _ist_fruehstueck(str(x.get("bezeichnung") or ""), bool(x.get("fruehstueck")))})
+    orig = {"netto": k.get("netto"), "brutto": k.get("brutto")}
+    ki_status = str(r.get("status") or "")
+    hinweis = str(r.get("hinweis") or "")
+    if pos and orig["brutto"] is not None and abs(sum(p["brutto"] for p in pos) - orig["brutto"]) <= 0.02:
+        status = PRUEFEN if PRUEFEN.lower() in ki_status.lower() else ""
+        d = hotel_rechnen(pos, orig, status=status, hinweis=hinweis if status else "")
+        if orig["netto"] is not None:   # Original-Netto der Rechnung vorrangig
+            d["original_netto"] = orig["netto"]
+            d["original_mwst"] = round(orig["brutto"] - orig["netto"], 2)
+            if d.get("netto") is not None:
+                d["netto"] = round(orig["netto"] - d["abzug_netto"], 2)
+                d["mwst"] = round(d["brutto"] - d["netto"], 2)
+        return d
+    return {**hotel_rechnen([], orig, status=PRUEFEN,
+                            hinweis=hinweis or "Die Positionen ergeben nicht den Rechnungsbetrag – Frühstücksanteil bitte prüfen."),
+            "netto": None, "brutto": None, "mwst": None}
 
 
 def text_von(p: Path) -> str:
@@ -383,9 +559,27 @@ def _auswerten(p: Path) -> dict:
         return {"kategorie": kategorie_raten("", p.name), "fehler": f"Text nicht lesbar: {e}", "netto": None,
                 "mwst": None, "brutto": None, "datum": "", "quelle": "lokal", "_text": ""}
     d = auslesen_text(t, p.name)
-    if d["netto"] is None:
+    if d["kategorie"] == "Hotel":
+        h = hotel_lokal(t, d)
+        if h and not h.get("pruefen"):
+            d.update(h)
+        else:
+            k = _ki_auslesen(t, p.name)
+            if k:
+                d.update({x: v for x, v in k.items() if v not in (None, "") and x != "_ki"})
+                d.update(_hotel_aus_ki(k))
+            elif h:
+                d.update(h)
+            else:   # weder Positionen noch KI: Gesamtbetrag stehen lassen, aber zur Prüfung kennzeichnen
+                d.update(hotel_rechnen([], {"netto": d.get("netto"), "brutto": d.get("brutto")}, status=PRUEFEN,
+                                       hinweis="Rechnungspositionen nicht erkannt – Frühstück bitte prüfen."))
+                if d.get("netto") is None:
+                    d["netto"] = d.get("original_netto")
+        d["naechte"] = d.get("naechte") or naechte(t)
+    elif d["netto"] is None:
         k = _ki_auslesen(t, p.name)
         if k:
+            k.pop("_ki", None)
             d = {**d, **{x: v for x, v in k.items() if v not in (None, "")}}
             if k.get("kategorie") and k["kategorie"] != "Sonstiges":
                 d["kategorie"] = k["kategorie"]
@@ -459,6 +653,28 @@ def aendern(audit_id: str, iid: int, werte: dict) -> dict:
     for k in ("datum", "beschreibung"):
         if k in werte:
             d[k] = str(werte[k] or "")
+    if "fruehstueck_brutto" in werte:   # Frühstücksanteil von Hand (z. B. bei „Manuelle Prüfung erforderlich“)
+        v = werte["fruehstueck_brutto"]
+        fb = 0.0 if v in (None, "") else (_betrag(str(v)) if isinstance(v, str) else round(float(v), 2))
+        if fb is None:
+            raise Fehler("Frühstücksanteil: bitte einen Betrag wie 29,00 eingeben.")
+        try:
+            satz = float(str(werte.get("fruehstueck_satz") or d.get("fruehstueck_satz") or 19).replace(",", "."))
+        except ValueError:
+            satz = 19.0
+        if d.get("original_brutto") is None:
+            d["original_brutto"] = d.get("brutto")
+            d["original_netto"] = d.get("netto")
+            d["original_mwst"] = d.get("mwst")
+        if d.get("original_brutto") is None or d.get("original_netto") is None:
+            raise Fehler("Bitte zuerst Netto und Brutto der Originalrechnung eintragen.")
+        d["fruehstueck_satz"] = satz
+        d["abzug"] = [{"bezeichnung": "Frühstück (von Hand)", "satz": satz, "brutto": fb, "netto": _netto(fb, satz)}] if fb else []
+        d["abzug_brutto"], d["abzug_netto"] = fb, _netto(fb, satz)
+        d["brutto"] = round(d["original_brutto"] - fb, 2)
+        d["netto"] = round(d["original_netto"] - d["abzug_netto"], 2)
+        d["mwst"] = round(d["brutto"] - d["netto"], 2)
+        d["status"], d["pruefen"], d["hinweis"] = "Frühstück von Hand geprüft", False, ""
     if "geprueft" in werte:
         d["geprueft"] = bool(werte["geprueft"])
     if "auditor" in werte:

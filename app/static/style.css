@@ -612,3 +612,12 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .rd-ergebnis input { font-weight: 600; }
 .rd-summe { margin-top: 4px; font-size: 15px; }
 .rd-dienste { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; margin-top: 8px; }
+
+/* Hotelrechnung: Original, Frühstücksabzug, Prüfung (Auditabrechnung) */
+.ab-hotel td{background:#fafafa;padding-top:4px;padding-bottom:8px;border-top:0}
+.ab-hotel .badge{margin-right:6px}
+.ab-fr-zeile{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
+.ab-fr-zeile .ab-fr{display:inline-flex;align-items:center;gap:6px}
+.ab-fr-zeile input{width:90px}
+.ab-fr-zeile select{width:auto;display:inline-block}
+.ab-fr-hand summary{cursor:pointer;margin-top:4px;color:var(--muted,#666)}

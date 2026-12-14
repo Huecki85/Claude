@@ -3203,6 +3203,58 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         aid4 = audits.create_draft()["id"]
         self.assertEqual(audits.loeschen(aid4)["ordner"], "")
 
+    def test_74_hotelbeleg_fruehstueck_und_remote_anteil(self):
+        import base64
+        from unittest import mock
+        from app import abrechnung, bericht, ki
+        # Leerzeichen sind kein Tausendertrenner („Mastercard 1 131,00“ ist nicht 1131,00)
+        self.assertEqual([m.group(1) for m in __import__("re").finditer(abrechnung._ZAHL, "Mastercard 1 131,00")], ["131,00"])
+        text = ("Hotel Testhaus\nRechnung 13.12.2026\n12.12.26 7% Übernachtung 1 102,00\n13.12.26 19% Frühstück 1 8,70\n"
+                "13.12.26 7% Breakfast Buffet 1 20,30\nMastercard 1 131,00\nGesamt 131,00\n"
+                "MwSt 7% 114,30 8,00 122,30\nMwSt 19% 7,31 1,39 8,70\n")
+        d = abrechnung.auslesen_text(text, "hotel.pdf")
+        h = abrechnung.hotel_lokal(text, d)
+        self.assertEqual((h["original_netto"], h["original_brutto"]), (121.61, 131.0))
+        self.assertEqual((h["abzug_brutto"], h["abzug_netto"]), (29.0, 26.28))
+        self.assertEqual((h["netto"], h["mwst"], h["brutto"], h["status"], h["pruefen"]), (95.33, 6.67, 102.0, "Frühstück herausgerechnet", False))
+        # Pauschale mit Frühstück ohne eigene Position → manuelle Prüfung, Anteil von Hand
+        paket = "Hotel Testhaus\n12.12.26 7% Übernachtung inkl. Frühstück 1 120,00\nGesamt 120,00\nMwSt 7% 112,15 7,85 120,00\n"
+        h2 = abrechnung.hotel_lokal(paket, abrechnung.auslesen_text(paket))
+        self.assertTrue(h2["pruefen"])
+        self.assertEqual(h2["abzug_brutto"], 0)
+        aid = new_confirmed()
+        texte = {"hotel.pdf": text, "paket.pdf": paket}
+        with mock.patch.object(abrechnung, "text_von", lambda p: texte[p.name]), mock.patch.object(ki, "wahl", return_value="aus"):
+            u = abrechnung.ablegen(aid, [{"name": n, "daten": base64.b64encode(b"%PDF").decode()} for n in texte])
+        b = {x["name"]: x for x in u["belege"]}
+        self.assertEqual((b["hotel.pdf"]["netto"], b["hotel.pdf"]["brutto"]), (95.33, 102.0))
+        self.assertTrue(b["paket.pdf"]["pruefen"])
+        u = abrechnung.aendern(aid, b["paket.pdf"]["id"], {"fruehstueck_brutto": "15,00", "fruehstueck_satz": "19"})
+        p = next(x for x in u["belege"] if x["name"] == "paket.pdf")
+        self.assertEqual((p["brutto"], p["netto"], p["status"], p["pruefen"]), (105.0, 99.54, "Frühstück von Hand geprüft", False))
+        self.assertEqual(p["original_brutto"], 120.0)
+        # Alter Standard-Prompt gilt als nicht angepasst → Bens Prompt ist Voreinstellung
+        from app import config as cfgmod
+        alt = cfgmod.VERALTETE_PROMPTS["belege_auslesen"][0]
+        self.assertNotEqual(cfgmod.load()["ki_prompts"]["belege_auslesen"].strip(), alt)
+        # Remote-Anteil aus der Auditplanung → Auditbericht; > 0 % hakt die Eignungspunkte an
+        vals = {**VALS, "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid2 = new_confirmed(vals=vals)
+        sd = audits.get_audit(aid2)["stammdaten"]
+        self.assertEqual(bericht.remote_werte(aid2, sd), {})
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid2, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Eröffnung", "dauer": 30, "auditor": "BH, SH"},
+                            {"prozess": "Risiko", "dauer": 90, "auditor": "BH"},
+                            {"prozess": "Pause", "dauer": 30},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH", "remote": True}]}), 1, db.now(), db.now()))
+        w = bericht.remote_werte(aid2, sd)
+        self.assertEqual(w["RemotePercentage"], "29")       # 60 von 210 Auditorminuten
+        self.assertTrue(all(w[k] for k in bericht.REMOTE_PUNKTE))
+        vals_, fdefs = bericht.extra_felder(aid2, sd, "A00F207 - Auditbericht.docx")
+        self.assertEqual((vals_["RemotePercentage"], vals_["RemotePoint07"]), ("29", True))
+
 
 if __name__ == "__main__":
     unittest.main()

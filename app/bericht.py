@@ -268,6 +268,13 @@ def extra_felder(audit_id: str, sd: dict, rel_path: str) -> tuple[dict, dict]:
     for k, v in sv.items():
         vals[k] = v
         fdefs[k] = {"key": k, "typ": standorte.feldtyp(k), "label": f"Standort: {k}", "herkunft": "standorte"}
+    rv = remote_werte(audit_id, sd)
+    for k, v in rv.items():
+        vals[k] = v
+        fdefs[k] = ({"key": k, "typ": "text", "label": "Remote-Anteil in % (aus der Auditplanung)", "herkunft": "auditplanung",
+                     "leerwerte": ["0", ""]} if k == "RemotePercentage" else
+                    {"key": k, "typ": "checkbox", "label": f"Remote-Audit: Eignung, Punkt {k[-2:].lstrip('0')} (angehakt, wenn Remote-Anteil > 0 %)",
+                     "herkunft": "auditplanung"})
     nk = nk_werte(audit_id, rel_path)
     if nk:
         vals.update(nk)
@@ -278,6 +285,35 @@ def extra_felder(audit_id: str, sd: dict, rel_path: str) -> tuple[dict, dict]:
         fdefs["Frist01"]["typ"] = "datum"
         fdefs["Ausgestellt"]["typ"] = "datum"
     return vals, fdefs
+
+
+REMOTE_PUNKTE = [f"RemotePoint{i:02d}" for i in range(1, 8)]
+
+
+def remote_anteil(audit_id: str, sd: dict) -> int | None:
+    """Remote-Anteil der Auditzeit in % wie in der Auditplanung (Kachel „Remote-Anteil“): je Session Dauer × Anzahl der
+    eingeplanten Auditoren, davon die als remote markierten. None = noch keine Planung."""
+    from . import planung
+    team = planung._auditoren_kz(sd)
+    kz = {k for _, k in team}
+    gesamt = remote = 0
+    for t in planung.tage(audit_id):
+        for z in t.get("zeilen") or []:
+            d = planung.dauer(z) or 0
+            n = len([k for k in planung._session_kuerzel(z, team) if k in kz])
+            gesamt += d * n
+            if z.get("remote"):
+                remote += d * n
+    return round(remote / gesamt * 100) if gesamt else None
+
+
+def remote_werte(audit_id: str, sd: dict) -> dict:
+    """Auditbericht „Einzelheiten zum Remote-Audit“ (Ben, 14.12.2026): Anteil aus der Auditplanung; ist er größer 0 %,
+    werden die Punkte zur Eignung des Remote-Audits angehakt."""
+    pz = remote_anteil(audit_id, sd)
+    if pz is None:
+        return {}
+    return {"RemotePercentage": str(pz), **{k: pz > 0 for k in REMOTE_PUNKTE}}
 
 
 def _label(k: str, vals: dict, sd: dict) -> str:

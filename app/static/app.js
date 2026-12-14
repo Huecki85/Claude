@@ -467,7 +467,7 @@ async function renderPrompts() {
       ["bnetza_27019", "27019-Fragebogen einer älteren Fassung auf ISO/IEC 27019:2024 abbilden", "Wird genutzt, wenn der alte Fragebogen eine ältere Nummerierung hat (z. B. A.9.2.1): Die Maßnahmen werden inhaltlich auf die neue Liste abgebildet.", true]]],
     ["Auditzusammenfassung", [["zusammenfassung_firmenprofil", "Firmenprofil (Unternehmensprofil)", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei Textstellen zum Firmen-/Unternehmensprofil (z. B. im Auditbericht). Grundlage: Stammdaten, Notizen, deine Stichpunkte.", true],
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
-    ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Nur wenn sie keinen Nettobetrag sicher findet, geht der erkannte Text an die gewählte KI. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
+    ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Hotelrechnungen: Ergeben die erkannten Positionen genau den Rechnungsbetrag, rechnet die App das Frühstück selbst heraus (je Position mit ihrem Steuersatz); sonst geht der Text an die gewählte KI, und die App prüft deren Positionen nach. Andere Belege gehen nur an die KI, wenn kein Nettobetrag sicher erkannt wird. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
       ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
     ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
@@ -2294,6 +2294,7 @@ const QUELLE = {
   abgeleitet: ["", "vorausgefüllt", "Aus dem Stammdatenblatt vorausgefüllt – eine Änderung hier gilt nur für dieses Dokument"],
   feststellungen: ["", "aus Feststellungen", "Wird aus den Feststellungen berechnet"],
   standorte: ["info", "Standorte", "Aus der Standortliste im Stammdatenblatt"],
+  auditplanung: ["info", "Auditplanung", "Aus der Auditplanung berechnet (Remote-Anteil) – eine Änderung hier gilt nur für dieses Dokument"],
   dokument: ["", "", ""],
 };
 
@@ -3960,6 +3961,22 @@ async function abrechnungBereich(el, aid) {
   const neu = r => { if (r && r.belege) { D = r; zeichnen(); zuordnenFragen(); } };
   const h = v => (typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: 2 }) : "–");
   const audSel = (attr, wert, leer) => `<select ${attr}>${leer ? `<option value="">– bitte wählen –</option>` : ""}${D.auditoren.map(n => `<option ${n === wert ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
+  // Hotelrechnung: Originalbeträge, herausgerechnetes Frühstück, Prüfstatus, Frühstücksanteil von Hand (Ben, 14.12.2026)
+  const hotelZeile = b => {
+    if (b.kategorie !== "Hotel") return "";
+    const fb = b.abzug_brutto != null ? b.abzug_brutto : "";
+    const satz = b.fruehstueck_satz || ((b.abzug || [])[0] || {}).satz || 19;
+    const felder = `<label class="klein nowrap ab-fr">Frühstück brutto <input data-fr="betrag" inputmode="decimal" value="${betragEin(fb)}" placeholder="0,00"></label>
+      <label class="klein nowrap ab-fr">USt <select data-fr="satz">${[7, 19, 0].map(x => `<option value="${x}" ${Number(satz) === x ? "selected" : ""}>${x} %</option>`).join("")}</select></label>`;
+    const offen = b.pruefen || !(b.abzug || []).length || b.status === "Frühstück von Hand geprüft";
+    return `<tr class="ab-hotel${b.pruefen ? " ab-pruefen" : ""}" data-beleg="${b.id}"><td colspan="10">
+      <div>${b.pruefen ? `<span class="badge err">Manuelle Prüfung erforderlich</span>` : b.status ? `<span class="badge ok">${esc(b.status)}</span>` : ""}
+      ${b.original_brutto != null ? `<span class="klein">Originalrechnung: ${euro(b.original_netto)} netto · ${euro(b.original_mwst)} USt · ${euro(b.original_brutto)} brutto</span>` : ""}
+      ${(b.abzug || []).length ? `<span class="klein"> · nicht abrechenbar: ${(b.abzug || []).map(x => `${esc(x.bezeichnung)} ${euro(x.brutto)} (${String(x.satz).replace(".", ",")} %, netto ${euro(x.netto)})`).join(", ")}</span>` : ""}</div>
+      ${b.hinweis ? `<div class="klein fehlertext">${esc(b.hinweis)}</div>` : ""}
+      ${offen ? `<div class="ab-fr-zeile">${felder}<span class="klein muted">abgerechnet werden Netto/Brutto oben (ohne Frühstück)</span></div>`
+        : `<details class="ab-fr-hand"><summary class="klein">Frühstück von Hand ändern</summary><div class="ab-fr-zeile">${felder}</div></details>`}</td></tr>`;
+  };
   const zeichnen = () => {
     const je = D.je_auditor, g = D.gesamt;
     el.innerHTML = `<div class="ab-grid">
@@ -4019,7 +4036,7 @@ async function abrechnungBereich(el, aid) {
             <td><input data-f="beschreibung" value="${esc(b.beschreibung || "")}"></td>
             <td><input type="checkbox" data-f="geprueft" ${b.geprueft ? "checked" : ""}></td>
             <td class="nowrap"><button type="button" class="klein ghost" data-abneu="${b.id}" title="Neu auslesen">↻</button>
-              <button type="button" class="klein ghost" data-abweg="${b.id}" title="Aus der Abrechnung nehmen (Datei wird nach „entfernt“ verschoben)">✕</button></td></tr>`).join("")}
+              <button type="button" class="klein ghost" data-abweg="${b.id}" title="Aus der Abrechnung nehmen (Datei wird nach „entfernt“ verschoben)">✕</button></td></tr>${hotelZeile(b)}`).join("")}
           </tbody></table>` : `<div class="leer">Noch keine Belege.</div>`}
         <p class="muted klein">Ablage: ${esc(D.ablage)} (je Auditor ein Unterordner)</p></div>
       </div>
@@ -4054,6 +4071,11 @@ async function abrechnungBereich(el, aid) {
     $$("tr[data-beleg] [data-f]", el).forEach(inp => inp.onchange = async () => {
       const iid = inp.closest("tr").dataset.beleg, f = inp.dataset.f;
       neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${iid}`, { [f]: inp.type === "checkbox" ? inp.checked : inp.value }));
+    });
+    $$("tr.ab-hotel [data-fr]", el).forEach(inp => inp.onchange = async () => {
+      const tr = inp.closest("tr");
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${tr.dataset.beleg}`,
+        { fruehstueck_brutto: $("[data-fr=betrag]", tr).value, fruehstueck_satz: $("[data-fr=satz]", tr).value }));
     });
     $$("tr[data-co] [data-cof]", el).forEach(inp => inp.onchange = async () => {
       neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/co/${inp.closest("tr").dataset.co}`, { [inp.dataset.cof]: inp.value }));
