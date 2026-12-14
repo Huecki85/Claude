@@ -4137,7 +4137,9 @@ async function abrechnungBereich(el, aid) {
   const DIENSTE = { apple: "Apple Karten", osm: "OpenStreetMap", ki: "nur KI-Schätzung" };
   const reiseDialog = r => {
     const ziel = sd ? [sd.Strasse, [sd.PLZ, sd.Ort].filter(Boolean).join(" ")].filter(Boolean).join(", ") : "";
-    const v = r || { datum: (sd && sd.Von) || "", start: localStorage.getItem("abStart") || "", ziel, auditor: D.ich, hin_rueck: true };
+    // Ben (14.12.2026): Hin- und Rückfahrt standardmäßig aus; neuer Eintrag startet am Ziel der letzten Reise (erste: Start leer)
+    const letzte = [...D.reisen].sort((a, b) => b.id - a.id)[0];
+    const v = r || { datum: (sd && sd.Von) || "", start: letzte ? letzte.ziel || "" : "", ziel: letzte ? "" : ziel, auditor: D.ich, hin_rueck: false };
     const dez = x => (x == null || x === "" ? "" : String(x).replace(".", ","));
     const dlg = document.createElement("dialog");
     dlg.className = "ab-reise";
@@ -4146,6 +4148,7 @@ async function abrechnungBereich(el, aid) {
         <label>Datum<input type="date" name="datum" value="${esc(v.datum || "")}"></label>
         <label>Auditor${audSel('name="auditor"', v.auditor || D.ich, false)}</label>
         <label>Start<input name="start" placeholder="z. B. Musterstraße 1, 20095 Hamburg" value="${esc(v.start || "")}"></label>
+        <div class="rd-tausch"><button type="button" class="klein ghost" id="rd-tausch" title="Start und Ziel tauschen">⇅ tauschen</button></div>
         <label>Ziel<input name="ziel" value="${esc(v.ziel || "")}"></label>
         <label class="rd-haken"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (Werte × 2)</label>
         <div class="row" style="flex-wrap:wrap;gap:8px"><button type="button" id="rd-rechnen">🗺 Entfernung und Reisezeit berechnen</button>
@@ -4183,6 +4186,7 @@ async function abrechnungBereich(el, aid) {
       summe();
     };
     ["km", "aufschlag_km_prozent", "fahrzeit_min", "aufschlag_prozent"].forEach(n => (f(n).oninput = neuRechnen));
+    $("#rd-tausch", dlg).onclick = () => { const a = f("start").value; f("start").value = f("ziel").value; f("ziel").value = a; };
     f("strecke_km").oninput = summe; f("reisezeit_h").oninput = summe; f("hin_rueck").onchange = summe;
     const dienstZeigen = () => {
       $("#rd-dienst", dlg).innerHTML = D.routendienst ? `Routenplaner: ${esc(DIENSTE[D.routendienst])} · <a href="#" data-rdwechsel>ändern</a>` : "";
@@ -4225,7 +4229,6 @@ async function abrechnungBereich(el, aid) {
         hin_rueck: f("hin_rueck").checked, km: f("km").value, fahrzeit_min: f("fahrzeit_min").value, aufschlag_prozent: f("aufschlag_prozent").value,
         aufschlag_km_prozent: f("aufschlag_km_prozent").value, strecke_km: f("strecke_km").value, reisezeit_h: f("reisezeit_h").value, verkehr: f("verkehr").value };
       if (dlg.dataset.quelle) { body.quelle = dlg.dataset.quelle; body.begruendung = dlg.dataset.begruendung; }
-      if (body.start) localStorage.setItem("abStart", body.start);
       const res = await tryApi(r ? "PUT" : "POST", `/api/audits/${aid}/abrechnung/reisen${r ? "/" + r.id : ""}`, body);
       if (res) { zu(); neu(res); }
     };
