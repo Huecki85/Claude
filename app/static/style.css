@@ -491,3 +491,8 @@ dialog:has(.pg-vorschau) { width: min(1150px, 96vw); }
 .vj-haken input { width: 18px; height: 18px; margin-top: 1px; }
 .vj-sig { max-width: 100%; max-height: 70px; display: block; margin: 4px 0; }
 @media (max-width: 1000px) { .vj-zwei, .vj-form { grid-template-columns: 1fr; } }
+
+.sc-weitere { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-top:4px; }
+.sc-weitere .badge a { text-decoration:none; margin-left:2px; }
+.sc-weitere select { max-width:100%; font-size:11px; }
+.vorschau .vs-bild { display:block; height:auto; margin:4px 0; border:1px solid #ddd; }

@@ -756,7 +756,9 @@ def _screenshots(audit_id: str) -> list[tuple[str, str, object]]:
         from pathlib import Path as _P
         name = _P(d.get("auditkopie") or "").name or (d.get("thema") or d.get("name") or "")
         zeit = eigennotizen.aufnahmezeit(d)
-        out.append((zeit.isoformat() if zeit else "", d["session"], BILD_MARKE + name, p))
+        for sid in eigennotizen.screenshot_sessions(d):   # auch mehreren Sessions zugeordnet (Ben, 14.12.2026)
+            if sid != eigennotizen.ALLGEMEIN:
+                out.append((zeit.isoformat() if zeit else "", sid, BILD_MARKE + name, p))
     out.sort(key=lambda x: x[0])
     return [(s, z, p) for _, s, z, p in out]
 

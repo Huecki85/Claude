@@ -1573,7 +1573,10 @@ async function tabMeineNotizen(t) {
     S.mnSession = (sessions.find(s => s.id !== "allgemein" && (!meinKz || s.kuerzel.includes(meinKz))) || sessions[0]).id;
   }
   const notizVon = sid => D.notizen.find(n => n.session === sid) || { notiz: "", dokumente: "" };
-  const dateienVon = (sid, art) => D.dateien.filter(d => d.art === art && (d.session || "allgemein") === sid);
+  // Screenshots können mehreren Sessions zugeordnet sein (Ben, 14.12.): erste = Haupt-Session
+  const scSess = d => { const l = (d.sessionen || []).filter(Boolean); if (d.session && !l.includes(d.session)) l.unshift(d.session); return l.length ? l : ["allgemein"]; };
+  const dateienVon = (sid, art) => D.dateien.filter(d => d.art === art && (art === "screenshot" ? scSess(d).includes(sid) : (d.session || "allgemein") === sid));
+  const offenBenennen = D.dateien.filter(d => d.art === "screenshot" && ((!(d.thema || "").trim() && !d.thema_manuell) || (!d.ki_geprueft && d.session_quelle !== "hand"))).length;
   const vorschlaegeVon = sid => D.vorschlaege.filter(v => (v.session || "allgemein") === sid);
   const sLabel = sid => (sessions.find(s => s.id === sid) || {}).label || "nicht zugeordnet";
   const zaehler = s => {
@@ -1634,10 +1637,10 @@ async function tabMeineNotizen(t) {
       </section>
       <aside class="card mn-bildleiste" id="mn-bildleiste">
         <div class="row"><h3 style="margin:0">Screenshots</h3><span class="spacer"></span><span class="badge info">${D.dateien.filter(d => d.art === "screenshot").length}</span></div>
-        ${laeuft ? `<div class="muted klein" style="margin-top:4px">✨ KI benennt ${laeuft} Screenshot(s) …</div>` : ""}
+        ${laeuft ? `<div class="muted klein" style="margin-top:4px">✨ KI benennt ${laeuft} Screenshot(s) und ordnet sie den passenden Sessions zu …</div>` : ""}
         <button type="button" id="mn-sc-aufnehmen" style="width:100%;margin-top:6px" title="Bereich auswählen wie mit ⌘⇧4 (Esc bricht ab). Das Bild landet direkt hier und im Auditordner unter „Screenshots“, nicht auf dem Schreibtisch.">📷 Screenshot aufnehmen</button>
         <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
-          <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – zu ${esc(cur.id === "allgemein" ? "„allgemein“" : "Session " + cur.nr)}</span></div>
+          <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – die KI benennt und ordnet den passenden Sessions zu</span></div>
         ${sessions.filter(s => dateienVon(s.id, "screenshot").length).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
           <a href="#" class="mn-bkopf" data-sess="${esc(s.id)}">${esc(s.id === "allgemein" ? "Nicht zugeordnet" : `${s.nr} ${s.thema || ""}`)}</a>
           ${dateienVon(s.id, "screenshot").map(d => `<figure data-datei="${d._id}">
@@ -1645,7 +1648,11 @@ async function tabMeineNotizen(t) {
             <figcaption><input data-dk="thema" value="${esc(d.thema || "")}" placeholder="${laeuft ? "KI vergibt Namen …" : "Thema"}" title="${d.thema_ki ? "Name von der KI – überschreiben, wenn er nicht passt" : "Thema / Name"}">
               ${D.ki_benennen !== "aus" ? `<button type="button" class="klein ghost" data-dki="${d._id}" title="Namen von der KI vergeben lassen (${D.ki_benennen === "claude" ? "Claude" : "lokale KI"})">✨</button>` : ""}
               <button type="button" class="klein ghost" data-dweg="${d._id}" title="Screenshot löschen (wird in den Papierkorb der App verschoben)">✕</button>
-              <select data-dk="session" title="Session${d.session_manuell ? " (von dir gewählt)" : " (automatisch)"}">${sessOptions(d.session)}</select></figcaption></figure>`).join("")}</div>`).join("")
+              <select data-dk="session" title="Haupt-Session${d.session_quelle === "hand" ? " (von dir gewählt)" : d.session_quelle === "ki" ? " (von der KI nach Inhalt)" : " (vorläufig nach Aufnahmezeit)"}">${sessOptions(d.session)}</select>
+              <div class="sc-weitere">${scSess(d).slice(1).map(x => `<span class="badge info">${esc((sessions.find(z => z.id === x) || {}).nr || x)}
+                <a href="#" data-scweg="${d._id}" data-sid="${esc(x)}" title="Aus dieser Session entfernen">✕</a></span>`).join(" ")}
+                <select data-scplus="${d._id}" class="klein" title="Screenshot zusätzlich einer weiteren Session zuordnen"><option value="">+ weitere Session</option>
+                  ${sessions.filter(z => z.id !== "allgemein" && !scSess(d).includes(z.id)).map(z => `<option value="${esc(z.id)}">${esc(z.label)}</option>`).join("")}</select></div></figcaption></figure>`).join("")}</div>`).join("")
           || `<p class="muted klein">Noch keine Screenshots.</p>`}
       </aside>
       <aside class="card mn-fs">
@@ -1682,6 +1689,21 @@ async function tabMeineNotizen(t) {
     };
     _mnBenennTimer = setTimeout(pruefe, 2500);
   }
+  // Ben (14.12.): Benennen/Zuordnen per KI automatisch – auch für ältere Screenshots, ohne Knopfdruck
+  if (offenBenennen && !laeuft && D.ki_benennen !== "aus" && S.mnBenennt !== a.id) {
+    S.mnBenennt = a.id;
+    api("POST", `/api/audits/${a.id}/eigene/screenshots-benennen`, {}).then(r => { if (r && r.gestartet) setTimeout(neu, 800); }).catch(() => {});
+  }
+  const scSetzen = async (id, liste) => { await tryApi("PUT", `/api/audits/${a.id}/eigene/datei/${id}`, { sessionen: liste }); neu(); planSync(); };
+  $$("[data-scplus]", t).forEach(sel => sel.onchange = () => {
+    const d = D.dateien.find(x => String(x._id) === sel.dataset.scplus);
+    if (d && sel.value) scSetzen(d._id, scSess(d).filter(x => x !== "allgemein").concat(sel.value));
+  });
+  $$("[data-scweg]", t).forEach(l => l.onclick = e => {
+    e.preventDefault();
+    const d = D.dateien.find(x => String(x._id) === l.dataset.scweg);
+    if (d) scSetzen(d._id, scSess(d).filter(x => x !== l.dataset.sid && x !== "allgemein"));
+  });
   $$("[data-dki]", t).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "…";
     try { const r = await api("POST", `/api/audits/${a.id}/eigene/screenshots-benennen`, { id: b.dataset.dki }); toast(`Benannt: ${r.name}`); neu(); planSync(); }

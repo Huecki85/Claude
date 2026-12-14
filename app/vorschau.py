@@ -3,7 +3,8 @@
 Rein lokal, ohne Zusatzprogramme: Absätze, Tabellen (mit verbundenen Zellen und Schattierung),
 Schriftauszeichnung und die Kopfzeile. Formularfelder werden als markierte Stellen mit ihrem Namen
 (data-n) ausgegeben, damit die App zwischen Vorschau und Eingabefeld springen kann.
-Bilder, Seitenumbrüche und exakte Abstände werden nicht nachgebildet.
+Eingebettete Bilder (z. B. Screenshots in den Notizen) werden verkleinert angezeigt; Seitenumbrüche und exakte
+Abstände werden nicht nachgebildet.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ def _val(el, tag, attr="w:val"):
 
 class _Renderer:
     def __init__(self, wd: wordsync.WordDoc):
+        self.part = wd.doc.part
         self.ff = {}
         for name, lst in wd.formfields.items():
             for cf in lst:
@@ -172,10 +174,30 @@ class _Renderer:
                 txt.append("<br>")
             elif e.tag == W("w:sym"):
                 txt.append("☐")
+            elif e.tag == W("w:drawing"):
+                txt.append(self.bild(e))
         s = "".join(txt).replace(" ", " ")
         if not s:
             return ""
         return self.fmt(rpr, s)
+
+    def bild(self, drawing) -> str:
+        import base64
+        A = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+        R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+        blip = next(drawing.iter(A), None)
+        rid = blip.get(R) if blip is not None else None
+        try:
+            teil = self.part.related_parts[rid]
+        except Exception:
+            return ""
+        ext = next(drawing.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"), None)
+        breite = round(int(ext.get("cx")) / 9525) if ext is not None and str(ext.get("cx") or "").isdigit() else 300
+        typ = getattr(teil, "content_type", "") or "image/png"
+        if not typ.startswith("image/") or len(teil.blob) > 15_000_000:
+            return ""
+        return (f'<img class="vs-bild" style="max-width:min({breite}px,100%)" alt="" '
+                f'src="data:{escape(typ)};base64,{base64.b64encode(teil.blob).decode()}">')
 
     def fmt(self, rpr, s: str) -> str:
         if rpr is None:
@@ -220,7 +242,9 @@ def html(path: Path) -> str:
     try:
         sec = wd.doc.sections[0]
         if not sec.header.is_linked_to_previous:
+            r.part = sec.header.part
             head = r.blocks(sec.header._element)
+            r.part = wd.doc.part
     except Exception:
         head = ""
     r.stack, r.skip_until = [], None

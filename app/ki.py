@@ -656,20 +656,38 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
 
 SCHEMA_NAME = _obj({"name": _S})
 _UNERLAUBT = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions"],
+                     "properties": {"name": {"type": "string"}, "sessions": {"type": "array", "items": {"type": "string"}}}}
 
 
 def screenshot_name(pfad, kontext: str = "") -> str:
     """Sprechender Name für einen Screenshot (Einsatzfall screenshot_benennen, Voreinstellung lokal)."""
+    return screenshot_analyse(pfad, [], kontext)["name"]
+
+
+def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
+    """Name + passende Sessions (Nummern aus `sitzungen` = [(nr, thema)]) für einen Screenshot – ein Bildaufruf.
+    Ein Screenshot kann zu mehreren Sessions passen (Ben, 14.12.2026)."""
     anweisung = prompt("screenshot_benennen") or ("Sieh dir den Screenshot an und gib ihm einen kurzen, sprechenden Namen "
                                                   "(3–6 Wörter, Deutsch), der sagt, was zu sehen ist.")
-    p = (f"{anweisung}\n\n" + (f"KONTEXT (Audit-Session): {kontext}\n\n" if kontext else "")
-         + 'Nur der Name, ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "..."}')
-    r = frage(system(), p, "screenshot_benennen", SCHEMA_NAME, [bild_vorbereiten(pfad)])
-    name = _UNERLAUBT.sub(" ", ohne_transkript(str((r or {}).get("name") or ""))).strip(" .-_")
+    liste = "\n".join(f"- {nr}: {thema}" for nr, thema in sitzungen if nr)
+    p = (f"{anweisung}\n\n" + (f"KONTEXT: {kontext}\n\n" if kontext else "")
+         + (f"SESSIONS DES AUDITPLANS (Nummer: Thema):\n{liste}\n\nOrdne den Screenshot inhaltlich den Sessions zu, zu deren "
+            "Thema er gehört (Nummern aus der Liste; mehrere möglich, wenn er zu mehreren Themen passt; leer, wenn keine passt). "
+            "Maßgeblich ist, was zu sehen ist – nicht, wann er aufgenommen wurde.\n\n" if liste else "")
+         + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"]}')
+    r = frage(system(), p, "screenshot_benennen", SCHEMA_SCREENSHOT, [bild_vorbereiten(pfad)]) or {}
+    name = _UNERLAUBT.sub(" ", ohne_transkript(str(r.get("name") or ""))).strip(" .-_")
     name = re.sub(r"\s+", " ", name)[:60].strip()
     if not name:
         raise KiFehler("Die KI hat keinen Namen geliefert.")
-    return name
+    gueltig = {str(nr) for nr, _ in sitzungen}
+    nrn = []
+    for x in r.get("sessions") or []:
+        x = str(x).strip().split(" ")[0].rstrip(":.")
+        if x in gueltig and x not in nrn:
+            nrn.append(x)
+    return {"name": name, "sessions": nrn}
 
 
 def abschnitt_groesse(zweck: str = "notizen_transkript") -> int:

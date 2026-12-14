@@ -171,7 +171,9 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
         d = {"art": art, "datei": f"{art}/{datei}", "name": name, "thema": thema,
              "session": "" if art == "transkript" else (session or _session_raten(Path(name).stem, ss)), "abgelegt": db.now()}
         if art == "screenshot":
-            d["session_manuell"] = bool(session) and not automatisch
+            # Ben (14.12.): nicht einfach die gerade gewählte Session – die KI ordnet nach Inhalt zu (auch mehreren);
+            # bis dahin vorläufig nach Aufnahmezeit, sonst die gewählte
+            d["session_manuell"], d["session_quelle"] = False, "vorlaeufig"
             if f.get("aufnahme"):
                 d["aufnahme"] = str(f["aufnahme"])
         if art == "transkript":
@@ -179,6 +181,11 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
                 d["text"] = transkript_text(name, roh)
             except Exception as e:  # Datei bleibt erhalten, Text kann fehlen
                 d["text"], d["fehler"] = "", f"Text konnte nicht gelesen werden: {e}"
+        if art == "screenshot":
+            team = planung._auditoren_kz(a["stammdaten"])
+            ich = str(config.load().get("ich") or "").strip()
+            mein = next((k for n_, k in team if n_ == ich), team[0][1] if team else "")
+            d["session"] = _session_zur_zeit(aufnahmezeit(d), ss, mein) or d["session"]
         neu.append(_neu(audit_id, "eigendatei", d))
     if art == "screenshot" and neu:
         _auditkopien(audit_id)
@@ -193,11 +200,29 @@ _benennung_lock = threading.Lock()
 
 
 def _benennbar(d: dict) -> bool:
-    return d.get("art") == "screenshot" and not str(d.get("thema") or "").strip() and not d.get("thema_manuell")
+    """Noch von der KI anzusehen: ohne eigenes Thema, oder Session(s) noch nicht nach Inhalt zugeordnet."""
+    if d.get("art") != "screenshot":
+        return False
+    ohne_name = not str(d.get("thema") or "").strip() and not d.get("thema_manuell")
+    return ohne_name or (not d.get("ki_geprueft") and not _session_von_hand(d))
+
+
+def _session_von_hand(d: dict) -> bool:
+    # früher galt auch die beim Ablegen gerade gewählte Session als „von Hand“; jetzt nur noch eine bewusst gewählte
+    return d.get("session_quelle") == "hand"
+
+
+def screenshot_sessions(d: dict) -> list[str]:
+    """Alle Sessions eines Screenshots (ein Screenshot kann mehreren zugeordnet sein)."""
+    ids = [x for x in (d.get("sessionen") or []) if x]
+    if d.get("session") and d["session"] not in ids:
+        ids.insert(0, d["session"])
+    return ids
 
 
 def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) -> dict:
-    """Bild an die KI (Einsatzfall screenshot_benennen, Voreinstellung lokal) → Thema = sprechender Name.
+    """Bild an die KI (Einsatzfall screenshot_benennen, Voreinstellung lokal) → Thema = sprechender Name und –
+    sofern nicht von Hand gewählt – die inhaltlich passenden Sessions (auch mehrere).
     Die Kopie im Auditordner („Screenshots/JJJJ_MM_TT_Name“) wird umbenannt."""
     d = _eintrag(audit_id, iid, "eigendatei")
     if d.get("art") != "screenshot":
@@ -206,15 +231,21 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
         return {"name": d.get("thema") or "", "uebersprungen": True}
     pfad, _ = datei_pfad(audit_id, iid)
     a = audits.get_audit(audit_id)
-    s = next((x for x in sessions(audit_id, a["stammdaten"]) if x["id"] == d.get("session")), None)
-    name = ki.screenshot_name(pfad, f"{s['nr']} {s.get('thema') or ''}".strip() if s and s["id"] != ALLGEMEIN else "")
-    d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen: Ben kann inzwischen selbst ein Thema eingetragen haben
-    if nur_wenn_leer and not _benennbar(d):
-        return {"name": d.get("thema") or "", "uebersprungen": True}
-    d["thema"], d["thema_ki"], d["thema_manuell"] = name, True, False
+    ss = [x for x in sessions(audit_id, a["stammdaten"]) if x["id"] != ALLGEMEIN]
+    r = ki.screenshot_analyse(pfad, [(x.get("nr"), x.get("thema") or "") for x in ss if x.get("nr")])
+    d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen: Ben kann inzwischen selbst etwas geändert haben
+    name_neu = not nur_wenn_leer or (not str(d.get("thema") or "").strip() and not d.get("thema_manuell"))
+    if name_neu:
+        d["thema"], d["thema_ki"], d["thema_manuell"] = r["name"], True, False
+    if not _session_von_hand(d) and r["sessions"]:
+        nr_id = {x.get("nr"): x["id"] for x in ss}
+        ids = [nr_id[n] for n in r["sessions"] if n in nr_id]
+        if ids:
+            d["session"], d["sessionen"], d["session_quelle"], d["session_manuell"] = ids[0], ids, "ki", False
+    d["ki_geprueft"] = True
     _speichern(audit_id, iid, _ohne_id(d))
     _auditkopien(audit_id)
-    return {"name": name}
+    return {"name": d.get("thema") or "", "sessions": screenshot_sessions(d)}
 
 
 def benennen_im_hintergrund(audit_id: str, ids: list | None = None) -> int:
@@ -362,9 +393,19 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     if "thema" in daten:
         d["thema_manuell"], d["thema_ki"] = bool(d["thema"].strip()), False   # eigener Name: KI benennt nicht mehr um
     if "session" in daten:
-        d["session_manuell"] = True   # von Hand zugeordnet: „Alle auswerten“ ändert das nicht mehr
+        d["session_manuell"], d["session_quelle"] = True, "hand"   # von Hand: weder „Alle auswerten“ noch KI ändern das
         if d["session"] == ALLGEMEIN:
             d["session"] = ""
+        rest = [x for x in (d.get("sessionen") or []) if x and x != d["session"]]
+        d["sessionen"] = ([d["session"]] if d["session"] else []) + rest
+    if "sessionen" in daten:   # mehrere Sessions (Liste von ids); erste = Haupt-Session
+        gueltig = {x["id"] for x in sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])} - {ALLGEMEIN}
+        ids = []
+        for x in daten["sessionen"] or []:
+            if x in gueltig and x not in ids:
+                ids.append(x)
+        d["sessionen"], d["session"] = ids, (ids[0] if ids else "")
+        d["session_manuell"], d["session_quelle"] = True, "hand"
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     if d.get("art") == "screenshot":
         _auditkopien(audit_id)
@@ -717,11 +758,11 @@ def screenshots_zuordnen(audit_id: str) -> dict:
     mein = next((k for n, k in team if n == ich), team[0][1] if team else "")
     n = 0
     for d in _items(audit_id, "eigendatei"):
-        if d.get("art") != "screenshot" or d.get("session_manuell"):
+        if d.get("art") != "screenshot" or _session_von_hand(d) or d.get("session_quelle") == "ki":
             continue
         sid = _session_zur_zeit(aufnahmezeit(d), ss, mein) or (_session_raten(d.get("thema") or "", ss) if d.get("thema") else "")
         if sid and sid != d.get("session"):
-            d["session"] = sid
+            d["session"], d["sessionen"] = sid, [sid]
             _speichern(audit_id, d["_id"], _ohne_id(d))
             n += 1
     if n:

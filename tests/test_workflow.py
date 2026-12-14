@@ -1767,6 +1767,11 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                                           session=ss[1]["id"], automatisch=True)
         r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-05-00.png", "daten": png}], session=ss[2]["id"])
         r3 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+        # Ben (14.12.): nicht die gerade gewählte Session, sondern vorläufig nach Aufnahmezeit (danach KI nach Inhalt)
+        sc0 = {d["_id"]: d for d in eigennotizen.uebersicht(aid)["dateien"] if d["art"] == "screenshot"}
+        self.assertEqual(sc0[r1["neu"][0]]["session"], ss[2]["id"])
+        self.assertEqual(sc0[r2["neu"][0]]["session"], ss[1]["id"])
+        eigennotizen.datei_aendern(aid, r2["neu"][0], {"session": ss[2]["id"]})   # bewusst gewählt
         tr = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "t.txt", "daten": base64.b64encode(b"Rollen.").decode()}])
         # lokale KI liefert Session-Nummer statt id
         antwort = {"sessions": [{"id": "1.1", "notiz": "Rollenkonzept erläutert.", "dokumente": []}], "feststellungen": []}
@@ -1775,7 +1780,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                 mock.patch.object(ki, "transkript_auswerten", return_value=antwort):
             res = eigennotizen.analysieren(aid, tr["neu"][0])
         self.assertEqual(res["sessions"], 1)
-        self.assertEqual(res["screenshots"], 1)
+        self.assertEqual(res["screenshots"], 0)
         u = eigennotizen.uebersicht(aid)
         n = {x["session"]: x for x in u["notizen"]}
         self.assertEqual(n[ss[1]["id"]]["notiz"], "Eigene Stichpunkte.\n\nRollenkonzept erläutert.")
@@ -2442,6 +2447,53 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             with self.assertRaises(audits.Fehler):
                 vorjahr.auswerten(aid, r2["neu"][0])
         self.assertIn("keine Texterkennung", eigennotizen._eintrag(aid, r2["neu"][0], "vj_datei")["fehler"])
+
+    def test_62_screenshot_nach_inhalt_mehreren_sessions_und_bild_in_vorschau(self):
+        import base64, io
+        from unittest import mock
+        from PIL import Image
+        from app import eigennotizen, ki, vorschau
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Risikomanagement", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+        buf = io.BytesIO(); Image.new("RGB", (40, 20), "red").save(buf, "PNG")
+        png = base64.b64encode(buf.getvalue()).decode()
+        gesehen = []
+        def analyse(pfad, sitzungen, kontext=""):
+            gesehen.append(sitzungen)
+            return {"name": "Lieferantenliste mit Risikobewertung", "sessions": [ss[2]["nr"], ss[3]["nr"]]}
+        with mock.patch.object(ki, "wahl", return_value="aus"):   # kein Hintergrundlauf
+            r = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}], session=ss[1]["id"])
+        iid = r["neu"][0]
+        d = eigennotizen._eintrag(aid, iid, "eigendatei")
+        self.assertNotEqual(d.get("session_quelle"), "hand")             # gerade gewählte Session ist nicht „von Hand“
+        self.assertTrue(eigennotizen._benennbar(d))
+        with mock.patch.object(ki, "screenshot_analyse", analyse):
+            eigennotizen.screenshot_benennen(aid, iid, nur_wenn_leer=True)
+        self.assertEqual([n for n, _ in gesehen[0]], [ss[1]["nr"], ss[2]["nr"], ss[3]["nr"]])
+        d = eigennotizen._eintrag(aid, iid, "eigendatei")
+        self.assertEqual((d["thema"], d["session"], d["sessionen"]), ("Lieferantenliste mit Risikobewertung", ss[2]["id"], [ss[2]["id"], ss[3]["id"]]))
+        self.assertFalse(eigennotizen._benennbar(d))
+        zeilen = planung.screenshot_zeilen(aid)
+        self.assertEqual(set(zeilen), {ss[2]["id"], ss[3]["id"]})              # Bild in beiden Sessions
+        # Notizen-Dokument: Bild eingebettet und in der Vorschau sichtbar
+        audits.sync_all(aid)
+        p = folder / "A00F213 - Notizen Sessions_BH.docx"
+        self.assertEqual(vorschau.html(p).count('<img class="vs-bild"'), 2)
+        # von Hand: weitere Session dazu / Haupt-Session ändern – KI ändert das danach nicht mehr
+        eigennotizen.datei_aendern(aid, iid, {"sessionen": [ss[3]["id"], ss[1]["id"], "unsinn"]})
+        d = eigennotizen._eintrag(aid, iid, "eigendatei")
+        self.assertEqual((d["session"], d["sessionen"], d["session_quelle"]), (ss[3]["id"], [ss[3]["id"], ss[1]["id"]], "hand"))
+        with mock.patch.object(ki, "screenshot_analyse", analyse):
+            eigennotizen.screenshot_benennen(aid, iid)
+        self.assertEqual(eigennotizen._eintrag(aid, iid, "eigendatei")["sessionen"], [ss[3]["id"], ss[1]["id"]])
 
 if __name__ == "__main__":
     unittest.main()
