@@ -213,7 +213,7 @@ async function renderPrompts() {
     const w = ["lokal", "claude", "aus"].includes(wahl[k]) ? wahl[k] : "lokal";
     return `<select data-wahl="${esc(k)}" class="klein" style="width:auto">
       <option value="lokal" ${w === "lokal" ? "selected" : ""}>Lokale KI (Ollama, nichts verlässt den Mac)</option>
-      <option value="claude" ${w === "claude" ? "selected" : ""}>Claude (Anthropic-API, Cloud)</option>
+      <option value="claude" ${w === "claude" ? "selected" : ""}>Claude (Cloud)</option>
       <option value="aus" ${w === "aus" ? "selected" : ""}>Keine KI</option></select>`;
   };
   const k = c.ki || {};
@@ -222,16 +222,21 @@ async function renderPrompts() {
   ${startReiter("prompts")}
   <div class="card"><h2 style="margin-top:0">KI-Einstellungen</h2>
     <div class="klein">Lokal: ${KI ? `<span class="badge ${KI.lokal.bereit ? "ok" : "err"}">${esc(KI.lokal.text)}</span>` : "–"}</div>
-    <div class="klein" style="margin-top:4px">Claude: ${KI ? `<span class="badge ${KI.claude.bereit ? "ok" : "info"}">${KI.claude.bereit ? "bereit" : esc(KI.claude.text)}</span>` : "–"}</div>
+    <div class="klein" style="margin-top:4px">Claude: ${KI ? `<span class="badge ${KI.claude.bereit ? "ok" : "info"}">${KI.claude.bereit ? "bereit – " + esc(KI.claude.weg === "api" ? "Anthropic-API (Schlüssel)" : "über dein Claude-Abo") : esc(KI.claude.text)}</span>` : "–"}</div>
     <div class="row" style="margin-top:10px;gap:16px;align-items:flex-end">
       <label style="flex:1">Lokales Modell (Ollama)<input id="ki-mod" value="${esc((k.stand >= 2 && k.ollama_modell) || "gemma4:26b")}" list="ki-modelle" placeholder="gemma4:26b"></label>
-      <label style="flex:1">Claude-API-Schlüssel ${KI && KI.schluessel ? `<span class="badge ok">hinterlegt</span>` : `<span class="badge info">nicht hinterlegt</span>`}
+      <label style="flex:1">Claude nutzen über
+        <select id="ki-weg"><option value="abo" ${k.claude_weg !== "api" ? "selected" : ""}>mein Claude-Abo (Claude Code, keine Zusatzkosten)</option>
+          <option value="api" ${k.claude_weg === "api" ? "selected" : ""}>API-Schlüssel (separat abgerechnet)</option></select></label>
+      <label style="flex:1" id="ki-key-feld" ${k.claude_weg === "api" ? "" : "hidden"}>Claude-API-Schlüssel ${KI && KI.schluessel ? `<span class="badge ok">hinterlegt</span>` : `<span class="badge info">nicht hinterlegt</span>`}
         <input id="ki-key" type="password" autocomplete="off" placeholder="${KI && KI.schluessel ? "unverändert lassen" : "sk-ant-…"}"></label>
       <button class="sekundaer" id="ki-speichern">Speichern</button>
     </div>
     <datalist id="ki-modelle">${((KI && KI.lokal.modelle) || []).map(m => `<option value="${esc(m)}">`).join("")}</datalist>
-    <p class="muted klein">Ollama: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.
-      Der Claude-Schlüssel wird nur im Datenordner der App auf diesem Mac gespeichert (nur für dich lesbar) und nie angezeigt; alternativ im Terminal <span class="pfad">ant auth login</span>.</p>
+    <p class="muted klein">Ollama: von ollama.com installieren, dann im Terminal <span class="pfad">ollama pull gemma4:26b</span>.<br>
+      Claude-Abo: Claude Code einmal installieren – im Terminal <span class="pfad">curl -fsSL https://claude.ai/install.sh | bash</span> –, dann <span class="pfad">claude</span> starten und mit deinem Claude-Konto (Pro/Max) anmelden.
+      Die Anfragen zählen dann auf das Nutzungskontingent deines Abos. Der API-Schlüssel (nur bei „API-Schlüssel“) wird nur im Datenordner der App gespeichert und nie angezeigt.
+      <button type="button" class="klein ghost" id="ki-neu-pruefen">Status neu prüfen</button></p>
   </div>
   <div class="card"><div class="row"><h2 style="margin:0">Prompts für die KI</h2><span class="muted klein" id="gespeichert"></span></div>
     <p class="muted klein">Gelten für alle Audits. Hier steht nur die fachliche Anweisung – Datenformat und Inhalte ergänzt die App selbst. Je Prompt wählst du,
@@ -251,16 +256,19 @@ async function renderPrompts() {
     }, 600);
   });
   $$("select[data-wahl]").forEach(sel => sel.onchange = async () => {
-    if (sel.value === "claude" && !confirm("Für diesen Einsatzfall Claude (Anthropic-API) verwenden?\n\nDie Inhalte dieses Einsatzfalls (z. B. Transkripte, Notizen oder Vorjahresdokumente) werden dann an Anthropic übertragen.")) {
+    if (sel.value === "claude" && !confirm("Für diesen Einsatzfall Claude verwenden?\n\nDie Inhalte dieses Einsatzfalls (z. B. Transkripte, Notizen oder Vorjahresdokumente) werden dann an Anthropic übertragen.")) {
       sel.value = wahl[sel.dataset.wahl] || "lokal"; return;
     }
     const neu = {}; $$("select[data-wahl]").forEach(x => neu[x.dataset.wahl] = x.value);
     try { await api("PUT", "/api/config", { ki_auswahl: neu }); Object.assign(wahl, neu); const g = $("#gespeichert"); if (g) g.textContent = "gespeichert"; }
     catch (e) { toast(e.message, true); }
   });
+  $("#ki-weg").onchange = () => { $("#ki-key-feld").hidden = $("#ki-weg").value !== "api"; };
+  $("#ki-neu-pruefen").onclick = async () => { await tryApi("PUT", "/api/ki", { neu_pruefen: true }); renderPrompts(); };
   $("#ki-speichern").onclick = async () => {
     const cc = await api("GET", "/api/config");
-    await tryApi("PUT", "/api/config", { ki: { ...(cc.ki || {}), anbieter: "ollama", ollama_modell: $("#ki-mod").value.trim() || "gemma4:26b", stand: 2 } });
+    await tryApi("PUT", "/api/config", { ki: { ...(cc.ki || {}), anbieter: "ollama", ollama_modell: $("#ki-mod").value.trim() || "gemma4:26b", stand: 2, claude_weg: $("#ki-weg").value } });
+    await tryApi("PUT", "/api/ki", { neu_pruefen: true });
     if ($("#ki-key").value.trim()) await tryApi("PUT", "/api/ki", { schluessel: $("#ki-key").value.trim() });
     toast("Gespeichert."); renderPrompts();
   };

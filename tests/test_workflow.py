@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1074,7 +1075,7 @@ Audit spätestens am: 19.08.2027
         a1 = new_confirmed()
         a2 = new_confirmed()
         with mock.patch.object(ki, "_sdk", return_value=fake):
-            config.save({"ki": {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:9"}})
+            config.save({"ki": {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:9", "claude_weg": "api"}})
             self.assertFalse(ki.status("notizen_transkript")["claude"])
             with self.assertRaises(ki.KiFehler):  # ohne Auswahl „Claude“ und ohne lokale KI: nichts wird gesendet
                 ki.transkript_auswerten("Text", "", [], [], a1)
@@ -1664,6 +1665,56 @@ Audit spätestens am: 19.08.2027
         config.save({"screenshots_uebernehmen": True})
         # inaktiv nach Ablauf
         self.assertEqual(screenshots.pruefen(quelle, jetzt=_t.time() + 10000), [])
+
+    def test_49_claude_ueber_abo_cli(self):
+        import json as _j, stat
+        from app import ki
+        fake = TMP / "fake_claude"
+        log = TMP / "fake_claude.log"
+        fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+if a[:2] == ["auth", "status"]:
+    m = open(os.environ["FAKE_AUTH"]).read().strip()
+    print(json.dumps({"loggedIn": m != "none", "authMethod": m})); sys.exit(0 if m != "none" else 1)
+eingabe = sys.stdin.read()
+open(os.environ["FAKE_LOG"], "w").write(json.dumps({"args": a, "key": "ANTHROPIC_API_KEY" in os.environ, "cwd": os.getcwd(), "eingabe": eingabe}))
+print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text": "Neutral formuliert."}'}))
+""")
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+        auth = TMP / "fake_auth"
+        auth.write_text("none")
+        os.environ.update({"FAKE_AUTH": str(auth), "FAKE_LOG": str(log), "ANTHROPIC_API_KEY": "sk-test"})
+        try:
+            config.save({"ki": {**(config.load().get("ki") or {}), "stand": 2, "claude_cli": str(fake)},
+                         "ki_auswahl": {"notiz_formulieren": "claude"}})
+            ki._cli_cache.clear()
+            st = ki.status("notiz_formulieren")
+            self.assertFalse(st["bereit"]); self.assertIn("nicht angemeldet", st["text"])
+            auth.write_text("claude.ai"); ki._cli_cache.clear()
+            self.assertTrue(ki.status("notiz_formulieren")["bereit"])
+            self.assertEqual(ki.formulieren("notiz", "stichpunkte"), "Neutral formuliert.")
+            aufruf = _j.loads(log.read_text())
+            self.assertFalse(aufruf["key"])                       # Abo, nicht API-Abrechnung
+            i = aufruf["args"].index("--tools"); self.assertEqual(aufruf["args"][i + 1], "")
+            self.assertIn("--no-session-persistence", aufruf["args"])
+            self.assertIn("auditmanager-ki-", aufruf["cwd"])
+            self.assertIn("stichpunkte", aufruf["eingabe"])
+            # nicht installiert
+            config.save({"ki": {**config.load()["ki"], "claude_cli": str(TMP / "gibtsnicht")}})
+            with mock.patch.object(ki, "claude_cli", return_value=""):
+                ki._cli_cache.clear()
+                self.assertIn("nicht installiert", ki.status("notiz_formulieren")["text"])
+                with self.assertRaises(ki.KiFehler):
+                    ki.formulieren("notiz", "x")
+            # API-Weg weiterhin wählbar
+            config.save({"ki": {**config.load()["ki"], "claude_weg": "api"}})
+            self.assertEqual(ki.status("notiz_formulieren").get("weg"), "api")
+        finally:
+            for k in ("FAKE_AUTH", "FAKE_LOG", "ANTHROPIC_API_KEY"):
+                os.environ.pop(k, None)
+            config.save({"ki": {**config.load()["ki"], "claude_weg": "abo", "claude_cli": ""}, "ki_auswahl": {}})
+            ki._cli_cache.clear()
 
 
 if __name__ == "__main__":

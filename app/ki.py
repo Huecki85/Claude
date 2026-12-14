@@ -4,10 +4,13 @@ Anbieter (Einstellung „ki“ → „anbieter“):
 - „aus“ (Voreinstellung): keine KI. Mögliche Feststellungen werden per Stichwortsuche vorgeschlagen,
   eine neutrale Notiz entsteht nicht automatisch. Nichts verlässt den Rechner.
 - „ollama“: lokales Modell über Ollama (http://127.0.0.1:11434). Nichts verlässt den Rechner.
-- „claude“ (Anthropic-API): nur für Einsatzfälle (Prompts), bei denen es auf der Seite „Prompts“ ausdrücklich
+- „claude“: nur für Einsatzfälle (Prompts), bei denen es auf der Seite „Prompts“ ausdrücklich
   gewählt wurde (Entscheidung Ben, 14.12.2026: KI je Einsatzfall wählbar, Voreinstellung lokal). Dann werden die
-  Texte dieses Einsatzfalls an Anthropic übertragen. Der API-Schlüssel liegt nur im Datenordner (Datei anthropic_api_key, nur für den Benutzer lesbar)
-  oder kommt aus ANTHROPIC_API_KEY bzw. `ant auth login`.
+  Texte dieses Einsatzfalls an Anthropic übertragen. Zwei Wege (Einstellung ki.claude_weg):
+  - „abo“ (Voreinstellung, Ben 14.12.): über die lokal installierte Claude-Code-CLI (`claude -p`), angemeldet mit
+    Bens Claude-Abo (Pro/Max) – keine separaten API-Kosten. Ohne Werkzeuge, ohne Sitzungsspeicherung, in leerem Ordner.
+  - „api“ (Rückfall): Anthropic-API mit Schlüssel im Datenordner (Datei anthropic_api_key, nur für den Benutzer lesbar),
+    ANTHROPIC_API_KEY oder `ant auth login` – wird separat abgerechnet.
 """
 from __future__ import annotations
 
@@ -17,12 +20,17 @@ import urllib.error
 import urllib.request
 
 import os
+import shutil
+import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 from . import config, db
 
 STANDARD = {"stand": 2, "anbieter": "ollama", "ollama_url": "http://127.0.0.1:11434", "ollama_modell": "gemma4:26b", "zeitlimit": 900,
-            "claude_modell": "claude-opus-5-5", "claude_effort": "high"}
+            "claude_modell": "claude-opus-5-5", "claude_effort": "high", "claude_weg": "abo", "claude_abo_modell": "",
+            "claude_cli": ""}
 
 
 def einstellungen() -> dict:
@@ -79,7 +87,115 @@ def wahl(zweck: str) -> str:
     return v if v in WAHL else "lokal"
 
 
+# ------------------------------------------------------------------ Claude über das Abo (Claude-Code-CLI)
+
+ANLEITUNG_CLI = ("Claude Code installieren: im Terminal  curl -fsSL https://claude.ai/install.sh | bash  "
+                 "– danach einmal  claude  starten und mit deinem Claude-Konto (Pro/Max) anmelden.")
+_cli_cache: dict = {}
+
+
+def claude_cli() -> str:
+    """Pfad der Claude-Code-CLI. Die App läuft ohne Terminal-PATH, daher auch die üblichen Installationsorte prüfen."""
+    eigen = str(einstellungen().get("claude_cli") or "").strip()
+    if eigen and os.access(os.path.expanduser(eigen), os.X_OK):
+        return os.path.expanduser(eigen)
+    gefunden = shutil.which("claude")
+    if gefunden:
+        return gefunden
+    h = Path.home()
+    for p in (h / ".local/bin/claude", h / ".claude/local/claude", Path("/opt/homebrew/bin/claude"),
+              Path("/usr/local/bin/claude"), h / ".npm-global/bin/claude", h / ".bun/bin/claude"):
+        if p.is_file() and os.access(str(p), os.X_OK):
+            return str(p)
+    return ""
+
+
+def _cli_env() -> dict:
+    """Umgebung für die CLI: ohne API-Schlüssel, damit sicher das Abo genutzt wird (nicht die API-Abrechnung)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+                                                            "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_BASE_URL")}
+    env["PATH"] = env.get("PATH", "/usr/bin:/bin") + os.pathsep + os.pathsep.join(
+        [str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    env["CLAUDE_CODE_SKIP_PROMPT_HISTORY"] = "1"
+    return env
+
+
+def _abo_status(cache_sek: float = 60) -> dict:
+    jetzt = time.time()
+    if _cli_cache.get("zeit", 0) > jetzt - cache_sek:
+        return _cli_cache["status"]
+    cli = claude_cli()
+    if not cli:
+        st = {"anbieter": "claude", "weg": "abo", "bereit": False, "claude": True, "installiert": False,
+              "text": "Claude Code ist nicht installiert. " + ANLEITUNG_CLI}
+    else:
+        try:
+            r = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, timeout=20, env=_cli_env(),
+                               cwd=tempfile.gettempdir())
+            try:
+                info = json.loads(r.stdout or "{}")
+            except json.JSONDecodeError:
+                info = {}
+            methode = str(info.get("authMethod") or ("none" if r.returncode else "")).strip()
+            if r.returncode != 0 or methode == "none":
+                st = {"anbieter": "claude", "weg": "abo", "bereit": False, "claude": True, "installiert": True,
+                      "text": "Claude Code ist installiert, aber nicht angemeldet – im Terminal  claude  starten und mit deinem Claude-Konto anmelden."}
+            elif methode in ("claude.ai", "oauth_token", ""):
+                st = {"anbieter": "claude", "weg": "abo", "bereit": True, "claude": True, "installiert": True,
+                      "text": "Claude über dein Claude-Abo (Claude Code) – die Texte dieses Einsatzfalls werden an Anthropic übertragen."}
+            else:
+                st = {"anbieter": "claude", "weg": "abo", "bereit": False, "claude": True, "installiert": True,
+                      "text": f"Claude Code ist mit „{methode}“ angemeldet, nicht mit dem Claude-Abo – im Terminal  claude auth login  ausführen."}
+        except Exception as ex:
+            st = {"anbieter": "claude", "weg": "abo", "bereit": False, "claude": True, "installiert": True,
+                  "text": f"Claude Code antwortet nicht ({ex})."}
+    _cli_cache.update({"zeit": jetzt, "status": st})
+    return st
+
+
+def _claude_abo(system: str, prompt: str, schema: dict | None) -> str:
+    cli = claude_cli()
+    if not cli:
+        raise KiFehler("Claude Code ist nicht installiert. " + ANLEITUNG_CLI)
+    e = einstellungen()
+    if schema:
+        prompt = (prompt + "\n\nAntworte ausschließlich mit einem JSON-Objekt nach diesem JSON-Schema, ohne Text davor oder danach:\n"
+                  + json.dumps(schema, ensure_ascii=False))
+    befehl = [cli, "-p", "--output-format", "json", "--tools", "", "--system-prompt", system,
+              "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--max-turns", "2"]
+    if str(e.get("claude_abo_modell") or "").strip():
+        befehl += ["--model", str(e["claude_abo_modell"]).strip()]
+    with tempfile.TemporaryDirectory(prefix="auditmanager-ki-") as leer:   # leerer Arbeitsordner: keine Projektdateien sichtbar
+        try:
+            r = subprocess.run(befehl, input=prompt, capture_output=True, text=True, timeout=int(e["zeitlimit"]),
+                               cwd=leer, env=_cli_env())
+        except subprocess.TimeoutExpired:
+            raise KiFehler(f"Claude (Abo): keine Antwort nach {int(e['zeitlimit'])} s.")
+        except OSError as ex:
+            raise KiFehler(f"Claude Code konnte nicht gestartet werden: {ex}")
+    try:
+        out = json.loads(r.stdout or "{}")
+    except json.JSONDecodeError:
+        out = {}
+    text = str(out.get("result") or "")
+    if r.returncode != 0 or out.get("is_error") or not text:
+        grund = (text or r.stderr or r.stdout or "").strip()[:400]
+        _cli_cache.clear()
+        if re.search(r"log ?in|auth|credential|unauthori", grund, re.I):
+            raise KiFehler("Claude (Abo): nicht angemeldet – im Terminal  claude  starten und anmelden. " + grund)
+        if re.search(r"limit|usage|quota|rate", grund, re.I):
+            raise KiFehler("Claude (Abo): Nutzungslimit deines Abos erreicht – später erneut versuchen. " + grund)
+        raise KiFehler("Claude (Abo): " + (grund or f"Fehler (Code {r.returncode})."))
+    return text
+
+
 def _claude_status(e: dict) -> dict:
+    if e.get("claude_weg") != "api":
+        return _abo_status()
+    return {**_api_status(e), "weg": "api"}
+
+
+def _api_status(e: dict) -> dict:
     if _sdk() is None:
         return {"anbieter": "claude", "bereit": False, "claude": True,
                 "text": "Das Paket „anthropic“ fehlt – bitte das Installationsskript erneut ausführen."}
@@ -87,7 +203,7 @@ def _claude_status(e: dict) -> dict:
         return {"anbieter": "claude", "bereit": False, "claude": True,
                 "text": "Kein API-Schlüssel hinterlegt (Seite „Prompts“ → KI-Einstellungen) bzw. keine Anmeldung per ant auth login."}
     return {"anbieter": "claude", "bereit": True, "claude": True, "modell": e["claude_modell"],
-            "text": f"Claude ({e['claude_modell']}) über die Anthropic-API – die Texte dieses Einsatzfalls werden an Anthropic übertragen."}
+            "weg": "api", "text": f"Claude ({e['claude_modell']}) über die Anthropic-API (separat abgerechnet) – die Texte dieses Einsatzfalls werden an Anthropic übertragen."}
 
 
 def status(zweck: str = "", audit_id: str = "") -> dict:
@@ -115,7 +231,8 @@ def alle_status(zwecke: list[str]) -> dict:
         w = wahl(z)
         out[z] = {"wahl": w, **(claude if w == "claude" else lokal if w == "lokal" else
                                 {"anbieter": "aus", "bereit": False, "text": "keine KI"})}
-    return {"zwecke": out, "lokal": lokal, "claude": claude, "schluessel": schluessel_vorhanden()}
+    return {"zwecke": out, "lokal": lokal, "claude": claude, "schluessel": schluessel_vorhanden(),
+            "claude_weg": "api" if e.get("claude_weg") == "api" else "abo", "anleitung_cli": ANLEITUNG_CLI}
 
 
 def _lokal_status(e: dict) -> dict:
@@ -231,6 +348,8 @@ def _claude(system: str, prompt: str, schema: dict | None) -> str:
 def frage(system: str, prompt: str, zweck: str = "", schema: dict | None = None) -> dict:
     w = wahl(zweck) if zweck else "lokal"
     if w == "claude":
+        if einstellungen().get("claude_weg") != "api":
+            return _json(_claude_abo(system, prompt, schema))
         return _json(_claude(system, prompt, schema))
     if w == "lokal":
         return _json(_ollama(system, prompt, schema))

@@ -612,6 +612,8 @@ def get_ki(h, body, q):
 def put_ki(h, body, q):
     if "schluessel" in body:
         ki.schluessel_speichern(str(body.get("schluessel") or ""))
+    if body.get("neu_pruefen"):
+        ki._cli_cache.clear()
     return {"ok": True, "schluessel": ki.schluessel_vorhanden()}
 
 

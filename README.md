@@ -364,3 +364,15 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
 - Rechts: offene Stellen – leere Texte, leere Felder je Dokument (mit Link zum Dokument) und offene Word-Abweichungen.
 - „Workflow-Doku erzeugen“: alle Dokumente außer den Freigabeprotokollen als PDF in den Ordner „<Jahr>_<Organisation>“
   im Auditordner. Liegen dort schon PDFs gleichen Namens, fragt die App: überschreiben (alte gesichert) oder beide behalten.
+
+
+## Claude über das Claude-Abo
+
+Auf der Seite „Prompts“ wählst du je Einsatzfall „Lokale KI“, „Claude“ oder „Keine KI“. „Claude“ läuft standardmäßig über
+die lokal installierte Claude-Code-CLI (`claude -p`) mit deinem Claude-Abo (Pro/Max) – keine separaten API-Kosten:
+
+1. Claude Code installieren: `curl -fsSL https://claude.ai/install.sh | bash`
+2. Einmal `claude` im Terminal starten und mit dem Claude-Konto anmelden.
+
+Die App ruft die CLI ohne Werkzeuge, ohne Sitzungsspeicherung und in einem leeren Ordner auf und entfernt einen evtl.
+gesetzten `ANTHROPIC_API_KEY`, damit sicher das Abo genutzt wird. Rückfall: „API-Schlüssel“ (separat abgerechnet).
