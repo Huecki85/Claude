@@ -488,7 +488,7 @@ def auswerten(audit_id: str, iid: int) -> dict:
     abgleich(audit_id)
     _formulieren(audit_id, c["name"])
     d = eigennotizen._eintrag(audit_id, iid, "codatei")
-    d.update(analysiert_am=db.now(), modus=modus, sessions=sorted(set(je) - {ALLGEMEIN}))
+    d.update(analysiert_am=db.now(), modus=modus, sessions=sorted(set(je) - {ALLGEMEIN}), version=AUSWERTUNG_VERSION)
     eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     offen = len([s for s in ss if s["id"] not in set(texte(audit_id, c["name"]))])
     return {"ok": True, "modus": modus, "sessions": len(set(je) - {ALLGEMEIN}), "allgemein": len(je.get(ALLGEMEIN, [])),
@@ -603,9 +603,38 @@ def texte(audit_id: str, auditor: str | None) -> dict:
     return out
 
 
+AUSWERTUNG_VERSION = 2   # 2: eigene Session-Tabelle des Co-Auditors (Ben, 15.12.2026)
+
+
+def _nachauswerten(audit_id: str, sd: dict) -> list[str]:
+    """Früher ausgewertete Dateien mit eigener Session-Tabelle einmal neu zuordnen (alte Zuordnung war falsch,
+    Ben 15.12.2026). Nur wenn dafür keine KI nötig ist – sonst bleibt es beim Knopf „Auswerten“."""
+    erledigt = []
+    for d in planung._items(audit_id, "codatei"):
+        if not d.get("analysiert_am") or int(d.get("version") or 1) >= AUSWERTUNG_VERSION or d.get("verbunden"):
+            continue
+        try:
+            c, _ = _co(audit_id, d.get("auditor"))
+            alle = eigennotizen.sessions(audit_id, sd)[1:]
+            ss = [x for x in alle if c["kuerzel"] in x.get("kuerzel", [])]
+            roh = (eigennotizen.ordner(audit_id) / d["datei"]).read_bytes()
+            bl = absaetze(bloecke(d["name"], roh))
+            st = struktur_zuordnen(bl, ss, alle, bericht.einstufungen(sd))
+            if st and "" not in st[0]:
+                auswerten(audit_id, d["_id"])
+                erledigt.append(d["name"])
+            else:
+                eigennotizen._speichern(audit_id, d["_id"], {**{k: v for k, v in d.items() if not k.startswith("_")},
+                                                            "version": AUSWERTUNG_VERSION})
+        except Exception as e:
+            print(f"Co-Auditoren: {d.get('name')} nicht neu zugeordnet: {e}")
+    return erledigt
+
+
 def uebersicht(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
+    neu_zugeordnet = _nachauswerten(audit_id, sd)
     alle = eigennotizen.sessions(audit_id, sd)
     notizen = planung._items(audit_id, "conotiz")
     dateien = planung._items(audit_id, "codatei")
@@ -619,7 +648,7 @@ def uebersicht(audit_id: str) -> dict:
                     "notizen": ns, "dateien": [{k: v for k, v in x.items() if k != "text"} for x in dateien if x.get("auditor") == c["name"]],
                     "vorschlaege": {st: len([v for v in vs if v.get("auditor") == c["name"] and v.get("status") == st])
                                     for st in ("offen", "doppelt", "uebernommen")}})
-    return {"coauditoren": out, "sessions": alle, "ki": ki.status(EINSATZ),
+    return {"coauditoren": out, "sessions": alle, "ki": ki.status(EINSATZ), "neu_zugeordnet": neu_zugeordnet,
             "hinweis": "" if out else "Im Stammdatenblatt sind keine Co-Auditoren eingetragen (Auditteam 1–6)."}
 
 

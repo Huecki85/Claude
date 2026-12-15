@@ -3708,6 +3708,7 @@ async function tabCoAuditoren(t) {
   const a = S.audit;
   let d;
   try { d = await api("GET", `/api/audits/${a.id}/co`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  if ((d.neu_zugeordnet || []).length) toast(`Neu den Sessions zugeordnet: ${d.neu_zugeordnet.join(", ")}`, false, 7000);
   if (S.tab !== "coauditoren" || !S.audit || S.audit.id !== a.id) return;
   const neu = () => (S.tab === "coauditoren" && S.audit && S.audit.id === a.id) ? tabCoAuditoren(t) : Promise.resolve();
   const sOpt = (liste, wert) => `<option value="allgemein" ${wert === "allgemein" ? "selected" : ""}>Allgemein / nicht zugeordnet</option>` +

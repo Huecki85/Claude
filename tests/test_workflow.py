@@ -4050,6 +4050,15 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(v["OFI: The risk method could be more detailed."]["einstufung"].startswith("Verbesserung"))
         self.assertEqual(v["Stakeholder list is complete."]["session"], ss["1.2"])
         self.assertTrue(v["Stakeholder list is complete."]["einstufung"].startswith("Positiv"))
+        # Auswertung mit der alten Version: beim Öffnen des Reiters einmal neu zugeordnet
+        dd = eigennotizen._eintrag(aid, r["neu"][0], "codatei")
+        eigennotizen._speichern(aid, r["neu"][0], {**{k: x for k, x in dd.items() if not k.startswith("_")}, "version": 1})
+        with db.tx() as con:
+            con.execute("DELETE FROM items WHERE audit_id=? AND kind='conotiz'", (aid,))
+        u = coauditoren.uebersicht(aid)
+        self.assertEqual(u["neu_zugeordnet"], ["Nord Zusammenfassung SH.docx"])
+        self.assertTrue(all(x["notizen"] for x in u["coauditoren"][0]["sessions"]))
+        self.assertEqual(coauditoren.uebersicht(aid)["neu_zugeordnet"], [])
 
 if __name__ == "__main__":
     unittest.main()
