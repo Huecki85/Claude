@@ -32,6 +32,9 @@ KOPF = ["Nr.", "Prozess", "Neu", "Standard", "Referenz", "Eigner/Verantwortliche
         "Referenzdokumente (Verfahren, Prozesse, Beschreibungen usw.)",
         "Relevante gesetzliche oder sonstige Anforderungen (falls zutreffend), Genehmigungen usw."]
 HAKEN = ("iso27001", "1a", "1b")
+# Ben (15.12.2026): Kennungen aus den DQS-Tabellen bleiben (K1–K4, P1–P18); selbst ergänzte Prozesse bekommen eine
+# eigene Kennung „E.01“, „E.02“ … (ergänzt)
+EIGEN = "E."
 STANDARD_NAME = {"iso27001": "ISO/IEC 27001:2022", "1a": planung.SPALTEN_TITEL["ITSiKat 1a"],
                  "1b": planung.SPALTEN_TITEL["ITSiKat 1b"]}
 HAKEN_TEXT = {"iso27001": "ISO/IEC 27001:2022", "1a": "§ 11 Abs. 1a EnWG", "1b": "§ 11 Abs. 1b EnWG"}
@@ -299,9 +302,9 @@ def aufbauen(audit_id: str) -> dict:
         if not p.get("nr"):
             while True:
                 n += 1
-                if f"P.{n:02d}" not in belegt:
+                if f"{EIGEN}{n:02d}" not in belegt:
                     break
-            p["nr"] = f"P.{n:02d}"
+            p["nr"] = f"{EIGEN}{n:02d}"
             belegt.add(p["nr"])
         p["referenz"] = p.get("referenz_eigen") or referenz(p, haken)
     for e in st.get("neue") or []:   # von Ben ergänzte Prozesse
@@ -312,10 +315,10 @@ def aufbauen(audit_id: str) -> dict:
              "itsikat": [], "thema": "", "quelle": "eigen", "referenz_eigen": e.get("referenz_eigen", "")}
         if not p["nr"]:
             n += 1
-            p["nr"] = f"P.{n:02d}"
+            p["nr"] = f"{EIGEN}{n:02d}"
         p["referenz"] = p["referenz_eigen"]
         prozesse.append(p)
-    prozesse.sort(key=lambda p: p["nr"])
+    prozesse.sort(key=_nr_schluessel)
     fehlend = {}
     for feld, liste in benoetigt:
         da = {c for p in prozesse for c in p[feld]}
@@ -326,6 +329,15 @@ def aufbauen(audit_id: str) -> dict:
             "standard": standard_name(haken, dateien), "ergaenzt": len(ergaenzt), "fehlend": fehlend,
             "abdeckung": {"iso27001": len(alle27001), "iso27019": len(kat27019) if sikat else 0,
                           "itsikat": len(katsikat) if sikat else 0}}
+
+
+def _nr_schluessel(p: dict):
+    nr = str(p.get("nr") or "")
+    m = re.match(r"([A-Za-z]+)\.?\s*(\d+)", nr)
+    if not m:
+        return (3, nr, 0)
+    rang = {"K": 0, "P": 1}.get(m.group(1).upper(), 4 if nr.startswith(EIGEN) else 2)
+    return (rang, m.group(1).upper(), int(m.group(2)))
 
 
 def referenz(p: dict, haken: dict) -> str:

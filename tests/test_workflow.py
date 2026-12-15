@@ -4727,6 +4727,11 @@ Auditsprache: Deutsch
         alle = {c for p in D["prozesse"] for c in p["iso27001"]}
         self.assertTrue({"4.1", "8.2", "10.2", "A.8.34"} <= alle)
         self.assertEqual(len(D["prozesse"]), len(set(namen)))
+        nrn = [p["nr"] for p in D["prozesse"]]
+        self.assertEqual(nrn[:2], ["P.01", "P.02"])   # Kennungen der DQS bleiben, ergänzte bekommen „E.“
+        self.assertTrue(all(n.startswith("E.") for n in nrn[2:]), nrn)
+        self.assertEqual(sorted([{"nr": "E.01"}, {"nr": "P10"}, {"nr": "K2"}, {"nr": "P2"}], key=dqs_prozesse._nr_schluessel),
+                         [{"nr": "K2"}, {"nr": "P2"}, {"nr": "P10"}, {"nr": "E.01"}])
         zeilen = f["referenz"].split("\n")
         self.assertGreaterEqual(len(zeilen), 2)
         # nur 27001: eine Zeile, Standard ISO 27001
