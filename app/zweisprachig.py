@@ -210,7 +210,8 @@ def anstossen(audit_id: str, sd: dict | None = None) -> None:
                 if n:
                     audits.sync_all(audit_id)
                 _zuletzt[audit_id] = (aktiv(audits.get_audit(audit_id)["stammdaten"]), stand())
-                print(f"Zweisprachig: {n} Text(e) übersetzt, Freitextstellen angepasst in {len(geaendert)} Dokument(en).")
+                if n or geaendert:
+                    print(f"Zweisprachig: {n} Text(e) übersetzt, Freitextstellen angepasst in {len(geaendert)} Dokument(en).")
             if aktiv(sd):
                 fortschritt.als_job("Zweisprachige Texte übersetzen", audit_id, f"#/audit/{audit_id}", f"uebersetzen-{audit_id}", arbeit)
             else:

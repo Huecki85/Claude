@@ -88,19 +88,22 @@ def bloecke(name: str, roh: bytes) -> list[dict]:
             for x in p.iter(qn("w:t"), qn("w:br"), qn("w:cr"), qn("w:tab")):
                 teile.append(x.text or "" if x.tag == qn("w:t") else "\t" if x.tag == qn("w:tab") else "\n")
             return "".join(teile)
-        out = []
+        out, tabellen = [], [0]
         for el in doc.element.body.iterchildren():
             if el.tag == qn("w:p"):
                 for zeile in ptext(el).split("\n"):
                     out.append({"text": zeile})
             elif el.tag == qn("w:tbl"):
+                tabellen[0] += 1
+                tab, erste = tabellen[0], True
                 for tr in el.iter(qn("w:tr")):
                     zellen = []
                     for tc in tr.iterchildren(qn("w:tc")):
                         absaetze = [ptext(p) for p in tc.iterchildren(qn("w:p"))]
                         zellen.append("\n".join(absaetze).strip())
                     if any(zellen):
-                        out.append({"text": " | ".join(z for z in zellen if z), "zellen": zellen})
+                        out.append({"text": " | ".join(z for z in zellen if z), "zellen": zellen, "tab": tab, "erste": erste})
+                        erste = False
         return out
     if ext == ".xlsx":
         import openpyxl
@@ -224,6 +227,133 @@ def fest_zuordnen(bl: list[dict], ss: list[dict], alle: list[dict], koepfe: dict
     return out
 
 
+# ------------------------------------------------------------------ eigene Session-Tabelle des Co-Auditors
+# Ben (15.12.2026): Der Co-Auditor schreibt in sein eigenes Exemplar mit eigener Nummerierung (1, 2, 3 …) und einem
+# Abschnitt „Feststellungen OFI / Anmerkung / Positiv“ (Zeilen „4/1“ = Feststellung 1 zu seiner Zeile 4). Ziel: Der
+# Text jeder Zeile (Spalte Beschreibung, Wortlaut unverändert) landet bei der passenden Session dieses Audits.
+_FS_KOPF = re.compile(r"^(fe?st?stellungen?\b.*|ofis?|vps?|verbesserungspotenzial\w*|anmerkung(en)?|hinweis(e)?|positiv\w*"
+                      r"|positive feststellung(en)?|nc\s*[ab]?\b.*|nichtkonformit\w*|abweichung(en)?)$", re.I)
+_OHNE_SESSION = re.compile(r"^(pause|mittagspause|ende des audittages|ende des audits)$", re.I)
+_FS_NR = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
+
+
+def _thema_zeile(text: str, kuerzel: set) -> str:
+    """Erste aussagekräftige Zeile (eine Zeile nur mit dem Kürzel eines anderen Auditors zählt nicht)."""
+    for z in str(text or "").split("\n"):
+        z = z.strip(" :-–/")
+        if z and z.upper() not in kuerzel:
+            return z
+    return ""
+
+
+def _nur_kuerzel(text: str, kuerzel: set) -> bool:
+    zs = [z.strip(" :-–/") for z in str(text or "").split("\n") if z.strip(" :-–/")]
+    return bool(zs) and all(z.upper() in kuerzel for z in zs)
+
+
+def _aehnlichkeit(text: str, thema: str) -> float:
+    t, th = re.sub(r"\W+", " ", text.lower()).strip(), re.sub(r"\W+", " ", (thema or "").lower()).strip()
+    if not t or not th:
+        return 0.0
+    if len(t) >= 6 and (t in th or th in t):
+        return 0.95
+    return eigennotizen._aehnlich(t, th)
+
+
+def _ausrichten(zeilen: list[str], themen: list[str], schwelle: float = 0.6) -> dict:
+    """Zeilen des Co-Auditors und Sessions des Plans in gleicher Reihenfolge einander zuordnen (größte Summe der
+    Ähnlichkeiten, ohne Überkreuzungen). Rückgabe: Zeilenindex -> Sessionindex."""
+    n, m = len(zeilen), len(themen)
+    sim = [[_aehnlichkeit(z, t) if z else 0.0 for t in themen] for z in zeilen]
+    best = [[0.0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            w = sim[i][j] if sim[i][j] >= schwelle else -1.0
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], (w + best[i + 1][j + 1]) if w > 0 else -1.0)
+    out, i, j = {}, 0, 0
+    while i < n and j < m:
+        w = sim[i][j]
+        if w >= schwelle and abs(best[i][j] - (w + best[i + 1][j + 1])) < 1e-9:
+            out[i] = j
+            i, j = i + 1, j + 1
+        elif best[i][j] == best[i + 1][j]:
+            i += 1
+        else:
+            j += 1
+    # Lücken: gleich viele offene Zeilen wie Sessions dazwischen -> der Reihe nach
+    paare = [(-1, -1)] + sorted(out.items()) + [(n, m)]
+    for (i0, j0), (i1, j1) in zip(paare, paare[1:]):
+        offen_z = [i for i in range(i0 + 1, i1)]
+        offen_s = list(range(j0 + 1, j1))
+        if offen_z and len(offen_z) == len(offen_s):
+            for i, j in zip(offen_z, offen_s):
+                out[i] = j
+    return out
+
+
+def struktur_zuordnen(bl: list[dict], ss: list[dict], alle: list[dict], einst: list[str]) -> tuple | None:
+    """Notizen in einer eigenen Session-Tabelle (Spalte 1 = laufende Nummer des Co-Auditors). Rückgabe
+    (Zuordnung je Block, Feststellungen) oder None, wenn das Dokument keine solche Tabelle hat."""
+    zeilen_idx = [i for i, b in enumerate(bl) if b.get("zellen") and len(b["zellen"]) >= 2
+                  and re.fullmatch(r"\d{1,2}", b["zellen"][0].strip())]
+    if len(zeilen_idx) < 3:
+        return None
+    tab = bl[zeilen_idx[0]].get("tab")
+    kuerzel = {str(k).upper() for s in alle for k in (s.get("kuerzel") or [])}
+    eigene = {s["id"] for s in ss}
+    zu = ["-"] * len(bl)
+    nr_zu_zeile, texte_ = {}, []
+    for i in zeilen_idx:
+        if bl[i].get("tab") != tab:
+            continue
+        # nur Spalte „Beschreibung“, Wortlaut unverändert (mehrere Leerzeilen hintereinander werden zu einer)
+        bl[i]["text"] = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", bl[i]["zellen"][1].strip())
+        nr_zu_zeile[bl[i]["zellen"][0].strip()] = i
+        texte_.append(i)
+    themen = [_thema_zeile(bl[i]["text"], kuerzel) for i in texte_]
+    # Pausen und „Ende des Audittages“ haben keine Session: aus der Ausrichtung herausnehmen
+    mit = [k for k, t in enumerate(themen) if not _OHNE_SESSION.match(t)]
+    roh = _ausrichten([themen[k] for k in mit], [s.get("thema") or "" for s in alle])
+    zuordnung = {mit[k]: j for k, j in roh.items()}
+    for k, i in enumerate(texte_):
+        text = bl[i]["text"]
+        if not text or _nur_kuerzel(text, kuerzel) or _OHNE_SESSION.match(themen[k]):
+            continue                                  # „BH“ (Session eines anderen Auditors), Pause, Ende des Audittages
+        j = zuordnung.get(k)
+        if j is None:
+            zu[i] = ""                                # offen -> KI
+            continue
+        # auch eine Zeile nur mit dem Thema bleibt stehen (Ben: zu jeder seiner Sessions soll etwas stehen)
+        zu[i] = alle[j]["id"] if alle[j]["id"] in eigene else ALLGEMEIN
+    # Feststellungen-Abschnitt („4/1 | OFI: …“)
+    funde, kopf = [], ""
+    for i, b in enumerate(bl):
+        if b.get("tab") != tab or i in nr_zu_zeile.values():
+            continue
+        z = [x.strip() for x in b.get("zellen") or [] if x.strip()]
+        if not z:
+            continue
+        m = _FS_NR.match(b["zellen"][0])
+        if m and len(z) >= 2:
+            j = nr_zu_zeile.get(m[1])
+            sid = zu[j] if j is not None and zu[j] not in ("-", "", ALLGEMEIN) else ""
+            if not sid and j is not None:
+                k = texte_.index(j)
+                if zuordnung.get(k) is not None and alle[zuordnung[k]]["id"] in eigene:
+                    sid = alle[zuordnung[k]]["id"]
+            text = z[-1]
+            if "ofi" in kopf.lower() or re.match(r"^\s*ofi\b", text, re.I):
+                e = "Verbesserungspotenzial"
+            elif "positiv" in kopf.lower():
+                e = "Positive Feststellung"
+            else:
+                e = kopf or "Anmerkung"
+            funde.append({"rohtext": text, "einstufung": eigennotizen._einstufung(e, einst), "normbezug": "", "session": sid})
+        elif len(z) == 1 and _FS_KOPF.match(z[0]):
+            kopf = z[0]
+    return zu, funde
+
+
 def _vorlagentext(audit_id: str, name: str) -> set:
     """Feste Texte des Notizen-Exemplars des Co-Auditors (Überschriften, Hinweise) – schickt er das ausgefüllte
     App-Exemplar zurück, gehören diese Zeilen nicht zu seinen Notizen."""
@@ -257,16 +387,23 @@ def auswerten(audit_id: str, iid: int) -> dict:
     bl = [b for b in absaetze(bloecke(d["name"], roh)) if b.get("zellen") or b["text"].strip() not in _vorlagentext(audit_id, c["name"])]
     if not bl:
         raise audits.Fehler(f"In „{d['name']}“ wurde kein Text gefunden (Scan ohne Text?).")
-    zu = fest_zuordnen(bl, ss, alle, _koepfe(audit_id, sd, c["name"]))
+    einst = bericht.einstufungen(sd)
+    struktur = struktur_zuordnen(bl, ss, alle, einst)
+    feste_funde = []
+    if struktur:
+        zu, feste_funde = struktur
+    else:
+        zu = fest_zuordnen(bl, ss, alle, _koepfe(audit_id, sd, c["name"]))
     gueltig = {s["id"] for s in alle}
     st = ki.status(EINSATZ)
-    einst = bericht.einstufungen(sd)
     standards = planung.standards(sd)
     funde, hinweise = [], []
     modus = st["anbieter"] if st["bereit"] else "ohne KI"
-    if st["bereit"]:
+    if struktur:
+        modus = "Session-Tabelle" + (" + " + st["anbieter"] if st["bereit"] and "" in zu else "")
+    if st["bereit"] and (not struktur or "" in zu):
         liste = [{"id": s["id"], "session": s.get("nr"), "thema": s["thema"], "datum": s.get("datum"), "zeit": s.get("zeit")} for s in ss]
-        nummeriert = [(i + 1, b["text"]) for i, b in enumerate(bl) if zu[i] != "-"]
+        nummeriert = [(i + 1, b["text"]) for i, b in enumerate(bl) if zu[i] != "-" and (not struktur or zu[i] == "")]
         groesse = ki.abschnitt_groesse(EINSATZ)
         teile, akt, laenge = [], [], 0
         for n, t in nummeriert:
@@ -327,7 +464,9 @@ def auswerten(audit_id: str, iid: int) -> dict:
         eigennotizen._neu(audit_id, "conotiz", {"auditor": c["name"], "kuerzel": c["kuerzel"], "session": sid, "quelle": iid,
                                                  "quelle_name": d["name"], "text": "\n".join(zeilen)})
     # mögliche Feststellungen: Wortlaut des Co-Auditors
-    vorschlaege = []
+    vorschlaege = list(feste_funde)
+    if feste_funde:
+        funde = []    # eigener Feststellungen-Abschnitt des Co-Auditors hat Vorrang (keine Doppelten durch die KI)
     for f in funde:
         zitat = str(f.get("zitat") or "").strip()
         nrn = [n for n in (f.get("absaetze") or []) if isinstance(n, int) and 1 <= n <= len(bl)]
@@ -339,7 +478,7 @@ def auswerten(audit_id: str, iid: int) -> dict:
         sid = next((s["id"] for s in alle if sid in (s["id"], s.get("nr"))), "") or (zu[nrn[0] - 1] if nrn and zu[nrn[0] - 1] not in ("-", "") else "")
         vorschlaege.append({"rohtext": roh.strip(), "einstufung": eigennotizen._einstufung(f.get("einstufung"), einst),
                             "normbezug": str(f.get("normbezug") or "").strip(), "session": sid if sid in gueltig else ""})
-    if not st["bereit"]:
+    if not st["bereit"] and not feste_funde:
         for i, b in enumerate(bl):
             for v in ki.stichwort_vorschlaege(b["text"]):
                 vorschlaege.append({"rohtext": v["beleg"], "einstufung": eigennotizen._einstufung(v.get("einstufung"), einst),

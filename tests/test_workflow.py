@@ -3999,5 +3999,57 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(audits.create_draft("DQS")["zertstelle"], "DQS")
         self.assertEqual(audits.create_draft("Quatsch")["zertstelle"], "TNC")
 
+    def test_93_co_auditor_eigene_session_tabelle(self):
+        import base64, io
+        import docx as _docx
+        from app import coauditoren, eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "08:00", "zeilen": [
+                            {"prozess": "Vorgespräch", "dauer": 30, "auditor": "BH, SH"},
+                            {"prozess": "Kontext und ISMS", "dauer": 60, "auditor": "BH, SH"},
+                            {"prozess": "Pause", "dauer": 30, "auditor": ""},
+                            {"prozess": "Verwaltung der Werte", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Risikomanagement", "dauer": 60, "auditor": "SH"},
+                            {"prozess": "Sichere Konfiguration", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Auditorenzeit", "dauer": 30, "auditor": "BH, SH"}]}), 1, db.now(), db.now()))
+        d = _docx.Document()
+        kopf = d.add_table(rows=2, cols=2)
+        kopf.rows[0].cells[0].text, kopf.rows[0].cells[1].text = "Name der Organisation:", "Muster GmbH"
+        kopf.rows[1].cells[0].text, kopf.rows[1].cells[1].text = "Auditor:", "Stefan Herz"
+        zeilen = [("1", "Abstimmung des Auditplans", ""), ("2", "Veränderungen:\n\n\n\nOFI2 from 2025 is improved.", "Kap 4.1"),
+                  ("3", "Pause", ""), ("4", "BH", ""), ("5", "Risikomanagement\nOFI: The risk method could be more detailed.", "Kap 6.1"),
+                  ("6", "BH\nSCADA replacement planned.", ""), ("7", "Auditorenzeit", ""), ("8", "Ende des Audittages", ""),
+                  ("", "Feststellungen OFI", ""), ("5/1", "OFI: The risk method could be more detailed.", ""),
+                  ("", "Positiv", ""), ("2/1", "Stakeholder list is complete.", "")]
+        tb = d.add_table(rows=len(zeilen), cols=3)
+        for r, (a, b, c) in zip(tb.rows, zeilen):
+            r.cells[0].text, r.cells[1].text, r.cells[2].text = a, b, c
+        buf = io.BytesIO(); d.save(buf)
+        r = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "Nord Zusammenfassung SH.docx", "daten": base64.b64encode(buf.getvalue()).decode()}])
+        with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
+                mock.patch.object(ki, "co_auswerten") as kiaufruf:
+            res = coauditoren.auswerten(aid, r["neu"][0])
+        kiaufruf.assert_not_called()    # alles über die Session-Tabelle zugeordnet
+        self.assertEqual(res["ohne_notizen"], 0)
+        ss = {s["nr"]: s["id"] for s in eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])[1:]}
+        tx = coauditoren.texte(aid, "Stefan Herz")
+        self.assertEqual(tx[ss["1.1"]], "Abstimmung des Auditplans")
+        self.assertEqual(tx[ss["1.2"]], "Veränderungen:\n\nOFI2 from 2025 is improved.")   # ohne Spalte 3, Wortlaut
+        self.assertEqual(tx[ss["1.5"]], "Risikomanagement\nOFI: The risk method could be more detailed.")
+        self.assertEqual(tx[ss["1.7"]], "Auditorenzeit")
+        self.assertNotIn(ss["1.6"], tx)
+        allg = [n["text"] for n in coauditoren.uebersicht(aid)["coauditoren"][0]["notizen"] if n["session"] == "allgemein"]
+        self.assertEqual(allg, ["BH\nSCADA replacement planned."])
+        v = {x["rohtext"]: x for x in coauditoren.vorschlaege(aid)["coauditoren"][0]["vorschlaege"]}
+        self.assertEqual(set(v), {"OFI: The risk method could be more detailed.", "Stakeholder list is complete."})
+        self.assertEqual(v["OFI: The risk method could be more detailed."]["session"], ss["1.5"])
+        self.assertTrue(v["OFI: The risk method could be more detailed."]["einstufung"].startswith("Verbesserung"))
+        self.assertEqual(v["Stakeholder list is complete."]["session"], ss["1.2"])
+        self.assertTrue(v["Stakeholder list is complete."]["einstufung"].startswith("Positiv"))
+
 if __name__ == "__main__":
     unittest.main()
