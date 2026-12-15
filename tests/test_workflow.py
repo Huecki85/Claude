@@ -4236,6 +4236,17 @@ Auditsprache: Deutsch
         db_.speichern(aid, "B100001DQS-1.pdf", b"%PDF-1.4 test", d)
         self.assertEqual(len(db_.liste(aid)), 1)
         self.assertFalse((Path(r["ordner"]) / "B100001DQS-1 (2).pdf").exists())
+        # Dokumentenübersicht (Ben, 15.12.2026): nicht „nicht unterstützt“, sondern als eingelesene Quelle
+        (Path(r["ordner"]) / "Sonstiges.pdf").write_bytes(b"%PDF-1.4 x")
+        with db.tx() as con:  # Altbestand aus der vorigen Version
+            con.execute("INSERT INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
+                        (aid, "Sonstiges.pdf", "extern", 0, "nicht unterstützt", "Neu im Auditordner erkannt"))
+            con.execute("UPDATE documents SET origin='extern', sync_status='nicht unterstützt' WHERE audit_id=? AND rel_path=?",
+                        (aid, "B100001DQS-1.pdf"))
+        docs = {x["rel_path"]: x for x in audits.scan_audit_folder(aid)}
+        self.assertEqual((docs["B100001DQS-1.pdf"]["origin"], docs["B100001DQS-1.pdf"]["sync_status"]), ("quelle", "eingelesen"))
+        self.assertIn("B100001", docs["B100001DQS-1.pdf"]["sync_message"])
+        self.assertEqual(docs["Sonstiges.pdf"]["sync_status"], "abgelegt")
 
     def test_98_dqs_jat_abgleich(self):
         """JAT (Ben, 15.12.2026): Auditzeit der JAT gegen die Gesamtauditzeit der Bestellung."""

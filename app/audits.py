@@ -1416,21 +1416,53 @@ def scan_audit_folder(audit_id: str) -> list[dict]:
             continue
         found.add(rel.as_posix())
     known = {r["rel_path"]: r for r in db.conn().execute("SELECT * FROM documents WHERE audit_id=?", (audit_id,))}
+    quellen = _eingelesene_quellen(audit_id)
     with db.tx() as con:
         for rel in sorted(found - set(known)):
             is_evidence = bool(nachweis) and rel.split("/")[0] == nachweis
             sfx = Path(rel).suffix.lower()
-            status = "nicht verwaltet" if sfx in wordsync.EDITABLE_SUFFIXES else "nicht unterstützt"
+            if rel in quellen:
+                con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
+                            (audit_id, rel, "quelle", 0, "eingelesen", quellen[rel]))
+                continue
+            status = ("nicht verwaltet" if sfx in wordsync.EDITABLE_SUFFIXES
+                      else "nicht unterstützt" if sfx in (".doc", ".dot") else "abgelegt")
             con.execute("INSERT OR IGNORE INTO documents(audit_id, rel_path, origin, managed, sync_status, sync_message) VALUES (?,?,?,?,?,?)",
                         (audit_id, rel, "nachweis" if is_evidence else "extern", 0, status,
-                         "Neu im Auditordner erkannt"))
+                         "Neu im Auditordner erkannt" if status != "abgelegt" else "Neu im Auditordner erkannt – wird nur abgelegt, nicht bearbeitet"))
             db.log(con, audit_id, "Neue Datei im Auditordner erkannt", rel)
+        for rel, r in known.items():
+            # Ben (15.12.2026): eingelesene Bestellung/JAT nicht als „nicht unterstützt“ zeigen; PDFs u. Ä. sind nur abgelegt
+            if r["managed"] or rel not in found:
+                continue
+            if rel in quellen and (r["origin"] != "quelle" or r["sync_message"] != quellen[rel]):
+                con.execute("UPDATE documents SET origin='quelle', sync_status='eingelesen', sync_message=? WHERE id=?",
+                            (quellen[rel], r["id"]))
+            elif rel not in quellen and r["sync_status"] == "nicht unterstützt" \
+                    and Path(rel).suffix.lower() not in (".doc", ".dot"):
+                con.execute("UPDATE documents SET sync_status='abgelegt', sync_message=? WHERE id=?",
+                            ("Wird nur abgelegt, nicht bearbeitet", r["id"]))
         for rel, r in known.items():
             if rel not in found and r["sync_status"] != "fehlt":
                 con.execute("UPDATE documents SET sync_status='fehlt', sync_message='Datei nicht mehr im Auditordner' WHERE id=?", (r["id"],))
             elif rel in found and r["sync_status"] == "fehlt":
                 con.execute("UPDATE documents SET sync_status='neu', sync_message=NULL, file_mtime=NULL WHERE id=?", (r["id"],))
     return list_documents(audit_id)
+
+
+def _eingelesene_quellen(audit_id: str) -> dict[str, str]:
+    """Im Auditordner abgelegte, von der App ausgewertete Unterlagen (DQS-Bestellung, JAT): rel_path -> Hinweis."""
+    from . import dqs_bestellung, dqs_jat
+    out = {}
+    for d in dqs_bestellung.liste(audit_id):
+        if d.get("ablage"):
+            out[d["ablage"]] = (f"DQS-Bestellung {d.get('bestellnummer') or ''}".strip()
+                                + " – ausgewertet, Angaben im Stammdatenblatt")
+    for d in dqs_jat.liste(audit_id):
+        if d.get("ablage"):
+            out[d["ablage"]] = (f"JAT {d.get('calc_nr') or ''}".strip()
+                                + " – ausgewertet, Auditzeit im Stammdatenblatt abgeglichen")
+    return out
 
 
 def list_documents(audit_id: str) -> list[dict]:

@@ -3544,12 +3544,12 @@ function zeigeKopierErgebnis(r) {
 }
 
 /* ---------------------------------------------------------------- Dokumente & Sync */
-const SYNC_BADGE = { "aktuell": "ok", "Prüfung erforderlich": "err", "nicht verwaltet": "", "nicht unterstützt": "warn", "fehlt": "err", "Fehler": "err", "neu": "info" };
+const SYNC_BADGE = { "aktuell": "ok", "Prüfung erforderlich": "err", "nicht verwaltet": "", "nicht unterstützt": "warn", "abgelegt": "", "eingelesen": "ok", "fehlt": "err", "Fehler": "err", "neu": "info" };
 
 async function tabDokumente(t) {
   const a = S.audit;
   const d = await api("GET", `/api/audits/${a.id}/dokumente`);
-  const origin = { vorlage: "aus Vorlage", extern: "im Ordner abgelegt", nachweis: "Nachweis", arbeitsfassung: "Arbeitsfassung", bericht: "Auditdokumentation", "nk-formular": "NK-Formular" };
+  const origin = { vorlage: "aus Vorlage", extern: "im Ordner abgelegt", nachweis: "Nachweis", arbeitsfassung: "Arbeitsfassung", bericht: "Auditdokumentation", "nk-formular": "NK-Formular", quelle: "Quelldokument (eingelesen)" };
   t.innerHTML = `
     <div class="card"><div class="row"><div>Auditordner: <span class="pfad">${esc(d.ordner)}</span></div><span class="spacer"></span>
       <a href="#/audit/${a.id}/protokoll" class="klein">Änderungsprotokoll</a>
