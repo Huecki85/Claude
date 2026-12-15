@@ -611,7 +611,7 @@ def auswerten(audit_id: str, iid: int) -> dict:
                 sid = next((s["id"] for s in alle if sid in (s["id"], s.get("nr"))), "")
                 if 0 <= i < len(zu) and not zu[i] and sid:   # feste Zuordnung hat Vorrang
                     zu[i] = sid
-            funde += [f for f in r.get("feststellungen") or [] if isinstance(f, dict)]
+            funde += ki.positiv_filtern([f for f in r.get("feststellungen") or [] if isinstance(f, dict)], ("zitat",))
     else:
         hinweise.append("Ohne KI: Zuordnung nur über Session-Nummern und Themen-Überschriften, mögliche Feststellungen per Stichwortsuche.")
     # Bilder ohne eigenen Text gehören zum Text davor (gleiche Session wie der Absatz, unter dem sie stehen)

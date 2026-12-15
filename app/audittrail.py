@@ -1,0 +1,644 @@
+"""Audittrail (Ben, 15.12.2026) – Reiter für TNC und DQS.
+
+- Fragen je Session des Auditplans, so viele, dass sie die Dauer der Session tragen (etwa eine Frage je 6 Minuten).
+  Mit KI (Einsatzfall „audittrail_fragen“) aus Thema, Inhalten, Normbezug, Stammdaten und Recherche; ohne KI aus den
+  Inhalten des Themas und den Titeln der verknüpften Controls.
+- KI-Recherche zum Unternehmen (Einsatzfall „audittrail_recherche“, Internet nur mit Claude und Haken 🌐): Anlässe
+  werden zu Fragen in der passenden Session (Kennzeichen 🔎).
+- Dokumente (vor oder während des Audits) werden geprüft (Einsatzfall „audittrail_dokumente“): Feststellungen,
+  Inkonsistenzen, offene Prüfpunkte – jeweils mit Fundstelle (Seite/Absatz, wörtliches Zitat). Offene Prüfpunkte
+  erscheinen farblich hervorgehoben im Trail der Session. Ein Klick auf die Fundstelle öffnet das Dokument dort.
+- Jeder Eintrag lässt sich abhaken (besprochen), löschen (ausgeblendet, kommt beim Neuerstellen nicht wieder) oder in
+  eine Feststellung umwandeln (über einen validierten Vorschlag wie bei „Meine Notizen“).
+
+Items: atfrage, atdokument, atbefund, atrecherche (alle je audit_id).
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import re
+import shutil
+import uuid
+from datetime import date, datetime
+from pathlib import Path
+
+from . import audits, bericht, config, db, eigennotizen, fortschritt, ki, normkatalog, planung
+
+ENDUNGEN = (".pdf", ".docx", ".xlsx", ".txt", ".md", ".csv", ".rtf", ".odt", ".pages", ".doc", ".html", ".htm", ".json")
+MIN_JE_FRAGE = 6
+ARTEN = {"feststellung": "Feststellung", "inkonsistenz": "Inkonsistenz", "offen": "Offener Prüfpunkt"}
+Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE = "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente"
+ALLGEMEIN = eigennotizen.ALLGEMEIN
+
+
+def _items(audit_id: str, kind: str) -> list[dict]:
+    return planung._items(audit_id, kind)
+
+
+def _ohne_id(d: dict) -> dict:
+    return {k: v for k, v in d.items() if not k.startswith("_")}
+
+
+def ordner(audit_id: str) -> Path:
+    p = eigennotizen.ordner(audit_id) / "audittrail"
+    p.mkdir(exist_ok=True)
+    return p
+
+
+# ------------------------------------------------------------------ Sessions
+
+def _minuten(zeit: str) -> int:
+    m = re.findall(r"(\d{1,2})[:.](\d{2})", str(zeit or ""))
+    if len(m) >= 2:
+        a, b = int(m[0][0]) * 60 + int(m[0][1]), int(m[1][0]) * 60 + int(m[1][1])
+        if b > a:
+            return b - a
+    return 0
+
+
+def anzahl(dauer: int) -> int:
+    return max(3, min(25, round((dauer or 60) / MIN_JE_FRAGE)))
+
+
+def sessions(audit_id: str, sd: dict) -> list[dict]:
+    """Fachliche Sessions (ohne Ablauf-Themen wie Pause, Eröffnung, Abschluss) mit Dauer, Inhalten und Normbezug."""
+    kat = {t["thema"].lower(): t for t in planung.themen()}
+    spalten = planung.spalten_auswahl(audit_id, sd)
+    zeilen = {z.get("uid"): z for t in planung.tage(audit_id) for z in t.get("zeilen") or [] if z.get("uid")}
+    out = []
+    for s in eigennotizen.sessions(audit_id, sd):
+        if s["id"] == ALLGEMEIN or s.get("ablauf") or s.get("vorlage"):
+            continue
+        th = kat.get(str(s.get("thema") or "").lower()) or {}
+        z = zeilen.get(s["id"]) or {}
+        dauer = _minuten(s.get("zeit"))
+        norm_roh = th.get("norm") or planung._norm_lesen(z.get("norm_dqs") or z.get("norm") or "")   # DQS-Plan: Normangabe der Zeile
+        norm = planung.norm_text(th, sd, spalten) if th else str(z.get("norm_dqs") or z.get("norm") or "").strip()
+        out.append({**s, "dauer": dauer, "anzahl": anzahl(dauer), "inhalt": list(th.get("inhalt") or []),
+                    "norm": norm, "norm_roh": norm_roh})
+    return out
+
+
+# ------------------------------------------------------------------ Fragen ohne KI
+
+_VORLAGEN = ["Wie ist „{t}“ geregelt, und wo ist das dokumentiert?",
+             "Welche Nachweise gibt es zu „{t}“ (letzte Durchführung, Ergebnis, Freigabe)?",
+             "Wer ist für „{t}“ verantwortlich, und wie wird die Wirksamkeit überprüft?",
+             "Was hat sich seit dem letzten Audit bei „{t}“ geändert, und wie wurden die Änderungen gesteuert?",
+             "Wie werden Abweichungen oder Vorfälle zu „{t}“ erkannt und behandelt? Bitte ein Beispiel zeigen."]
+
+
+def _control_titel(code: str) -> str:
+    c = str(code).strip()
+    if c in normkatalog.HS:
+        return normkatalog.HS[c][0]
+    k = c if c.startswith("A.") else f"A.{c}"
+    if k in normkatalog.ANHANG_A:
+        return normkatalog.ANHANG_A[k][0]
+    return ""
+
+
+def fragen_lokal(s: dict) -> list[dict]:
+    punkte = [(t, "") for t in s.get("inhalt") or []]
+    for code in (s.get("norm_roh") or {}).get("ISO 27001") or []:
+        t = _control_titel(code)
+        if t:
+            punkte.append((t, f"ISO 27001 {code}"))
+    if not punkte:   # Thema ohne Inhalte/Controls: Teile des Themas („Kontext, Scope; ISMS“)
+        punkte = [(t.strip(), "") for t in re.split(r"[,;/]| und ", s.get("thema") or "") if len(t.strip()) > 3] \
+            or [(s.get("thema") or "das Thema", "")]
+    out, i = [], 0
+    while len(out) < s["anzahl"] and i < len(punkte) * len(_VORLAGEN):
+        t, bezug = punkte[i % len(punkte)]
+        out.append({"frage": _VORLAGEN[(i // len(punkte)) % len(_VORLAGEN)].format(t=t), "bezug": bezug})
+        i += 1
+    return out
+
+
+# ------------------------------------------------------------------ KI: Fragen und Recherche
+
+SCHEMA_FRAGEN = ki._obj({"fragen": {"type": "array", "items": ki._obj({"session": ki._S, "frage": ki._S, "bezug": ki._S})}})
+SCHEMA_RECHERCHE = ki._obj({"profil": ki._S, "anlaesse": {"type": "array", "items": ki._obj({
+    "thema": ki._S, "sachverhalt": ki._S, "quelle": ki._S, "frage": ki._S, "session": ki._S})}})
+SCHEMA_DOK = ki._obj({"befunde": {"type": "array", "items": ki._obj({
+    "art": ki._S, "titel": ki._S, "beschreibung": ki._S, "stellen": {"type": "array", "items": {"type": "integer"}},
+    "zitat": ki._S, "einstufung": ki._S, "normbezug": ki._S, "session": ki._S, "frage": ki._S})}})
+
+FRAGEN_STANDARD = ("Erstelle für jede Session einen Audittrail: konkrete, offene Auditfragen in sinnvoller Reihenfolge "
+                   "(vom Überblick zu Nachweisen und Stichproben), die die Anforderungen der verknüpften Normkapitel und "
+                   "Controls abdecken und die Dauer der Session tragen. Jede Frage verlangt nach Regelung, Umsetzung oder "
+                   "Nachweis; keine Ja/Nein-Fragen, keine Beratung, keine Suggestivfragen. Berücksichtige Branche, "
+                   "Geltungsbereich und Anlässe aus der Recherche.")
+RECHERCHE_STANDARD = ("Recherchiere zum auditierten Unternehmen (Tätigkeit, Standorte, Konzernstruktur, aktuelle Ereignisse "
+                      "wie Sicherheitsvorfälle, Datenschutzvorfälle, Übernahmen, Umstrukturierungen, neue Produkte oder "
+                      "Dienstleistungen, Outsourcing, regulatorische Pflichten, Presseberichte). Nenne nur Anlässe, die für "
+                      "das Audit relevant sind, und formuliere je Anlass eine neutrale Auditfrage für die passende Session.")
+DOKUMENTE_STANDARD = ("Prüfe das Dokument, das die Organisation für das Audit bereitgestellt hat, gegen die auditierten "
+                      "Standards. Finde 1) mögliche Feststellungen (Abweichungen, Verbesserungspotenziale), 2) Inkonsistenzen "
+                      "(Widersprüche im Dokument oder zu den Stammdaten: Versionen, Daten, Rollen, Geltungsbereich, Zahlen) und "
+                      "3) offene Prüfpunkte (Aussagen, die im Audit nachgewiesen oder hinterfragt werden müssen, Lücken, "
+                      "„in Bearbeitung“, abgelaufene Prüftermine). Jeder Befund braucht die Fundstelle.")
+
+
+def _kontext(sd: dict) -> str:
+    felder = ["Organisation", "Konzern", "Strasse", "PLZ", "Ort", "Mitarbeiter", "Besonderheiten", "Webseite"]
+    for i in range(1, 5):
+        if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---"):
+            felder += [f"Standard{i}", f"Auditart{i}", f"Geltungsbereich{i}", f"EAC{i}"]
+    for k in ("Geltungsbereich", "Auditart", "Standard"):
+        if k not in felder:
+            felder.append(k)
+    return "\n".join(f"{k}: {sd.get(k)}" for k in felder if str(sd.get(k) or "").strip() not in ("", "---"))
+
+
+def _recherche_text(audit_id: str) -> str:
+    r = next(iter(_items(audit_id, "atrecherche")), None)
+    if not r:
+        return ""
+    teile = [str(r.get("profil") or "")] + [f"- {x.get('thema')}: {x.get('sachverhalt')}" for x in r.get("anlaesse") or []]
+    return "\n".join(t for t in teile if t.strip())[:6000]
+
+
+def recherche(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    st = ki.status(Z_RECHERCHE)
+    if not st["bereit"]:
+        raise audits.Fehler(f"Für die Recherche ist keine KI bereit ({st.get('text') or 'Seite „Prompts“'}).")
+    ss = sessions(audit_id, sd)
+    liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema")} for s in ss]
+    p = ("STAMMDATEN DES AUDITS\n" + _kontext(sd) + "\n\nSessions (id, Nr., Thema):\n" + json.dumps(liste, ensure_ascii=False)
+         + "\n\nAufgabe: " + (ki.prompt(Z_RECHERCHE) or RECHERCHE_STANDARD) + "\n"
+         "Feld profil: kurzes Unternehmensprofil (3–6 Sätze). Feld anlaesse: je Anlass Thema, Sachverhalt (sachlich, "
+         "mit Zeitangabe), Quelle (Name der Quelle bzw. Webseite, ohne Erfindung; ohne Internet: „Stammdaten“), Frage, "
+         "session = id aus der Liste (ohne passende Session: „allgemein“). Keine Vermutungen als Tatsachen ausgeben; "
+         "findest du nichts Belastbares, bleibt die Liste leer.\n"
+         'JSON-Format: {"profil": "...", "anlaesse": [{"thema": "...", "sachverhalt": "...", "quelle": "...", "frage": "...", "session": "..."}]}')
+    fortschritt.melden("Recherche zum Unternehmen läuft …")
+    try:
+        r = ki.frage(ki.system(), p, Z_RECHERCHE, SCHEMA_RECHERCHE) or {}
+    except ki.KiFehler as e:
+        raise audits.Fehler(f"KI: {e}")
+    gueltig = {s["id"] for s in ss}
+    nr = {s.get("nr"): s["id"] for s in ss}
+    anl = []
+    for x in r.get("anlaesse") or []:
+        if not isinstance(x, dict) or not str(x.get("frage") or x.get("sachverhalt") or "").strip():
+            continue
+        sid = str(x.get("session") or "")
+        sid = sid if sid in gueltig else nr.get(sid, ALLGEMEIN)
+        anl.append({k: str(x.get(k) or "").strip() for k in ("thema", "sachverhalt", "quelle", "frage")} | {"session": sid})
+    daten = {"profil": str(r.get("profil") or "").strip(), "anlaesse": anl, "am": db.now(), "modus": st["anbieter"],
+             "internet": bool(st["anbieter"] == "claude" and ki.internet(Z_RECHERCHE))}
+    alt = _items(audit_id, "atrecherche")
+    if alt:
+        eigennotizen._speichern(audit_id, alt[0]["_id"], daten)
+    else:
+        eigennotizen._neu(audit_id, "atrecherche", daten)
+    # Fragen aus der Recherche ersetzen (bearbeitete bleiben)
+    _fragen_ersetzen(audit_id, None, "recherche", [{"session": x["session"], "frage": x["frage"] or x["sachverhalt"],
+                                                     "bezug": "", "hinweis": f"{x['thema']}: {x['sachverhalt']}"
+                                                     + (f" (Quelle: {x['quelle']})" if x["quelle"] else "")} for x in anl])
+    return {"anlaesse": len(anl), "modus": st["anbieter"], "internet": daten["internet"]}
+
+
+def _fragen_ersetzen(audit_id: str, session_ids: set | None, quelle: str, neue: list[dict]) -> int:
+    """Unbearbeitete Fragen dieser Quelle (und Sessions) ersetzen; abgehakte, gelöschte, umgewandelte und eigene bleiben."""
+    with db.tx() as con:
+        for f in _items(audit_id, "atfrage"):
+            if f.get("quelle") == quelle and f.get("status", "offen") == "offen" and not f.get("bearbeitet") \
+                    and (session_ids is None or f.get("session") in session_ids):
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (f["_id"], audit_id))
+    weg = {(f.get("session"), _k(f.get("frage"))) for f in _items(audit_id, "atfrage")}
+    n = 0
+    for x in neue:
+        t = str(x.get("frage") or "").strip()
+        if not t or (x.get("session"), _k(t)) in weg:
+            continue
+        eigennotizen._neu(audit_id, "atfrage", {"session": x.get("session") or ALLGEMEIN, "frage": t,
+                                                 "bezug": str(x.get("bezug") or "").strip(), "hinweis": str(x.get("hinweis") or ""),
+                                                 "quelle": quelle, "status": "offen", "am": db.now()})
+        n += 1
+    return n
+
+
+def _k(t) -> str:
+    return re.sub(r"\W+", " ", str(t or "").lower()).strip()
+
+
+def erstellen(audit_id: str, session_ids: list | None = None, mit_recherche: bool = True) -> dict:
+    """Audittrail (neu) erstellen: erst die Recherche (falls eine KI gewählt ist), dann die Fragen je Session."""
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    ss = sessions(audit_id, sd)
+    if session_ids:
+        ss = [s for s in ss if s["id"] in set(session_ids)]
+    if not ss:
+        raise audits.Fehler("Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor.")
+    hinweise = []
+    if mit_recherche and not session_ids and ki.wahl(Z_RECHERCHE) != "aus":
+        try:
+            r = recherche(audit_id)
+            hinweise.append(f"Recherche: {r['anlaesse']} Anlass/Anlässe"
+                            + ("" if r["internet"] else " (ohne Internet – nur aus den Stammdaten; für eine echte Recherche "
+                                                         "auf der Seite „Prompts“ Claude mit 🌐 wählen)") + ".")
+        except audits.Fehler as e:
+            hinweise.append(f"Recherche nicht möglich: {e}")
+    st = ki.status(Z_FRAGEN)
+    neue, modus = [], "vorlage"
+    if st["bereit"]:
+        modus = st["anbieter"]
+        rech = _recherche_text(audit_id)
+        einst = bericht.einstufungen(sd)
+        gruppen = [ss[i:i + 5] for i in range(0, len(ss), 5)]
+        for k, g in enumerate(gruppen, 1):
+            fortschritt.melden(f"Fragen für Sessions {g[0].get('nr')}–{g[-1].get('nr')} …", k - 1, len(gruppen))
+            liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema"), "dauer_min": s["dauer"],
+                      "anzahl_fragen": s["anzahl"], "inhalte": s["inhalt"], "normbezug": s["norm"],
+                      "gespraechspartner": s.get("partner"), "bereich": s.get("ort")} for s in g]
+            p = ("STAMMDATEN\n" + _kontext(sd) + (f"\n\nRECHERCHE ZUM UNTERNEHMEN\n{rech}" if rech else "")
+                 + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
+                 + "Sessions (id, Nr., Thema, Dauer in Minuten, gewünschte Anzahl Fragen, Inhalte, Normbezug):\n"
+                 + json.dumps(liste, ensure_ascii=False) + "\n\nAufgabe: " + (ki.prompt(Z_FRAGEN) or FRAGEN_STANDARD) + "\n"
+                 "Je Session genau so viele Fragen wie in anzahl_fragen angegeben. Feld session = id aus der Liste, Feld "
+                 "bezug = Norm und Kapitel/Control der Frage (z. B. „ISO 27001 A.5.15“), sonst leer.\n"
+                 'JSON-Format: {"fragen": [{"session": "...", "frage": "...", "bezug": "..."}]}')
+            try:
+                r = ki.frage(ki.system(), p, Z_FRAGEN, SCHEMA_FRAGEN) or {}
+            except ki.KiFehler as e:
+                raise audits.Fehler(f"KI: {e}")
+            ids = {s["id"]: s for s in g}
+            nrn = {s.get("nr"): s["id"] for s in g}
+            je = {}
+            for x in r.get("fragen") or []:
+                sid = str((x or {}).get("session") or "")
+                sid = sid if sid in ids else nrn.get(sid, "")
+                if sid and str(x.get("frage") or "").strip():
+                    je.setdefault(sid, []).append({"session": sid, "frage": x["frage"], "bezug": x.get("bezug") or ""})
+            for s in g:   # Session ohne Antwort der KI: Vorlage
+                neue += je.get(s["id"]) or [{**f, "session": s["id"], "quelle": "vorlage"} for f in fragen_lokal(s)]
+    else:
+        for s in ss:
+            neue += [{**f, "session": s["id"], "quelle": "vorlage"} for f in fragen_lokal(s)]
+        hinweise.append("Ohne KI: Fragen aus den Inhalten der Themen und den Titeln der Controls.")
+    ids = {s["id"] for s in ss}
+    _fragen_ersetzen(audit_id, ids, "vorlage", [])   # alte unbearbeitete Fragen beider Quellen ersetzen
+    n = _fragen_ersetzen(audit_id, ids, "ki", [f for f in neue if f.get("quelle") != "vorlage"])
+    weg = {(f.get("session"), _k(f.get("frage"))) for f in _items(audit_id, "atfrage")}
+    for f in neue:
+        if f.get("quelle") == "vorlage" and (f["session"], _k(f["frage"])) not in weg:
+            eigennotizen._neu(audit_id, "atfrage", {"session": f["session"], "frage": f["frage"], "bezug": f.get("bezug") or "",
+                                                     "hinweis": "", "quelle": "vorlage", "status": "offen", "am": db.now()})
+            n += 1
+    return {"fragen": n, "sessions": len(ss), "modus": modus, "hinweise": hinweise}
+
+
+# ------------------------------------------------------------------ Dokumente: Text mit Fundstellen
+
+def _pdf_stellen(roh: bytes) -> list[dict]:
+    import pdfplumber
+    out = []
+    with pdfplumber.open(io.BytesIO(roh)) as pdf:
+        for sn, page in enumerate(pdf.pages, 1):
+            try:
+                zeilen = page.extract_text_lines(strip=True)
+            except Exception:
+                zeilen = [{"text": t, "x0": 0, "x1": page.width, "top": 0, "bottom": 0} for t in (page.extract_text() or "").splitlines()]
+            akt = None
+            for z in zeilen:
+                t = str(z.get("text") or "").strip()
+                if not t:
+                    continue
+                hoehe = max(float(z["bottom"]) - float(z["top"]), 6)
+                neu = akt is None or float(z["top"]) - akt["bbox"][3] > hoehe * 0.9 or len(akt["text"]) > 900 \
+                    or re.match(r"^(\d+(\.\d+)*\.?|[•\-–▪]|[a-z]\))\s", t)
+                if neu:
+                    if akt:
+                        out.append(akt)
+                    akt = {"seite": sn, "text": t, "bbox": [float(z["x0"]), float(z["top"]), float(z["x1"]), float(z["bottom"])]}
+                else:
+                    akt["text"] += ("" if akt["text"].endswith("-") else " ") + t
+                    b = akt["bbox"]
+                    akt["bbox"] = [min(b[0], float(z["x0"])), b[1], max(b[2], float(z["x1"])), float(z["bottom"])]
+            if akt:
+                out.append(akt)
+    return out
+
+
+def _xlsx_stellen(roh: bytes) -> list[dict]:
+    import openpyxl
+    out = []
+    wb = openpyxl.load_workbook(io.BytesIO(roh), read_only=True, data_only=True)
+    for ws in wb.worksheets:
+        for i, row in enumerate(ws.iter_rows(values_only=True), 1):
+            werte = [str(v).strip() for v in row if v is not None and str(v).strip()]
+            if werte:
+                out.append({"blatt": ws.title, "zeile": i, "text": " | ".join(werte)[:1500]})
+    return out
+
+
+def stellen_lesen(name: str, roh: bytes) -> list[dict]:
+    ext = Path(name).suffix.lower()
+    if ext == ".pdf":
+        st = _pdf_stellen(roh)
+    elif ext == ".xlsx":
+        st = _xlsx_stellen(roh)
+    else:
+        from . import coauditoren
+        st = [{"text": b["text"]} for b in coauditoren.absaetze(coauditoren.bloecke(name, roh))]
+    for i, s in enumerate(st, 1):
+        s["nr"] = i
+        s["ort"] = (f"S. {s['seite']}" if s.get("seite") else f"{s['blatt']}, Zeile {s['zeile']}" if s.get("blatt") else f"Abs. {i}")
+    return st
+
+
+def _stellen_datei(audit_id: str, d: dict) -> Path:
+    return ordner(audit_id) / (Path(d["datei"]).stem + ".json")
+
+
+def stellen(audit_id: str, iid: int) -> list[dict]:
+    d = eigennotizen._eintrag(audit_id, iid, "atdokument")
+    p = _stellen_datei(audit_id, d)
+    if p.is_file():
+        return json.loads(p.read_text(encoding="utf-8"))
+    st = stellen_lesen(d["name"], (ordner(audit_id) / d["datei"]).read_bytes())
+    p.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+    return st
+
+
+def ablegen(audit_id: str, dateien: list[dict], phase: str = "") -> dict:
+    neu, abgelehnt = [], []
+    for f in dateien:
+        name = Path(str(f.get("name") or "dokument")).name
+        ext = Path(name).suffix.lower()
+        if ext not in ENDUNGEN:
+            abgelehnt.append(name)
+            continue
+        roh = base64.b64decode(f.get("daten") or "")
+        datei = f"{uuid.uuid4().hex}{ext}"
+        with open(ordner(audit_id) / datei, "xb") as fh:
+            fh.write(roh)
+        neu.append(eigennotizen._neu(audit_id, "atdokument", {"name": name, "datei": datei, "abgelegt": db.now(),
+                                                               "phase": phase or "vorab", "status": "neu"}))
+    return {"neu": neu, "abgelehnt": abgelehnt}
+
+
+def dokument_loeschen(audit_id: str, iid: int) -> dict:
+    """Datei in „entfernt“ verschieben (wiederherstellbar), Befunde des Dokuments entfernen (umgewandelte bleiben)."""
+    d = eigennotizen._eintrag(audit_id, iid, "atdokument")
+    ziel = eigennotizen.ordner(audit_id) / "entfernt" / datetime.now().strftime("%Y%m%d-%H%M%S")
+    for p in (ordner(audit_id) / d["datei"], _stellen_datei(audit_id, d)):
+        if p.is_file():
+            ziel.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), str(ziel / (f"{p.stem}_{d['name']}" if p.suffix != ".json" else p.name)))
+    with db.tx() as con:
+        for b in _items(audit_id, "atbefund"):
+            if str(b.get("dokument")) == str(iid) and b.get("status") != "feststellung":
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (b["_id"], audit_id))
+        con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (iid, audit_id))
+        db.log(con, audit_id, "Audittrail: Dokument entfernt", d.get("name", ""))
+    return {"ok": True}
+
+
+def datei_pfad(audit_id: str, iid: int) -> tuple[Path, str]:
+    d = eigennotizen._eintrag(audit_id, iid, "atdokument")
+    return ordner(audit_id) / d["datei"], d["name"]
+
+
+def seite_bild(audit_id: str, iid: int, seite: int, nr: int | None = None) -> bytes:
+    """PDF-Seite als PNG, die Fundstelle (Absatz nr) gelb markiert."""
+    import pdfplumber
+    p, name = datei_pfad(audit_id, iid)
+    if Path(name).suffix.lower() != ".pdf":
+        raise audits.Fehler("Seitenansicht gibt es nur für PDF-Dokumente.")
+    bbox = None
+    if nr:
+        bbox = next((s.get("bbox") for s in stellen(audit_id, iid) if s.get("nr") == nr), None)
+    with pdfplumber.open(str(p)) as pdf:
+        if not 1 <= seite <= len(pdf.pages):
+            raise audits.Fehler("Seite nicht gefunden.", 404)
+        im = pdf.pages[seite - 1].to_image(resolution=110)
+        if bbox:
+            x0, top, x1, bottom = bbox
+            im.draw_rect((x0 - 3, top - 3, x1 + 3, bottom + 3), fill=(255, 220, 0, 70), stroke=(230, 150, 0), stroke_width=2)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return buf.getvalue()
+
+
+# ------------------------------------------------------------------ Dokumente prüfen
+
+_OFFEN = re.compile(r"\b(tbd|todo|in bearbeitung|in arbeit|entwurf|noch (offen|festzulegen|zu klären|zu definieren|nicht|festgelegt|erstellt|ausstehend)|wird noch \w+|"
+                    r"wird (noch|derzeit) (erstellt|erarbeitet|überarbeitet)|xx+|\?\?+|geplant (für|bis|ab))\b", re.I)
+_VERSION = re.compile(r"\b(?:Version|Vers\.|Rev\.?|Revision)\s*:?\s*(\d+(?:\.\d+)*)", re.I)
+_PRUEF = re.compile(r"(nächste (überprüfung|prüfung|review|revision)|gültig bis|review[- ]?datum)\D{0,20}(\d{1,2}\.\d{1,2}\.\d{2,4})", re.I)
+
+
+def pruefen_lokal(st: list[dict]) -> list[dict]:
+    out = []
+    for s in st:
+        m = _OFFEN.search(s["text"])
+        if m:
+            out.append({"art": "offen", "titel": f"Offener Punkt im Dokument („{m.group(0)}“)", "beschreibung":
+                        "Die Textstelle ist als offen bzw. in Bearbeitung gekennzeichnet. Stand im Audit hinterfragen.",
+                        "stellen": [s["nr"]], "zitat": s["text"][:300], "frage": "Wie ist der aktuelle Stand zu diesem Punkt?"})
+        m = _PRUEF.search(s["text"])
+        if m:
+            try:
+                tag, mon, jahr = [int(x) for x in m.group(3).split(".")]
+                d = date(jahr + 2000 if jahr < 100 else jahr, mon, tag)
+            except ValueError:
+                d = None
+            if d and d < date.today():
+                out.append({"art": "offen", "titel": f"Prüftermin abgelaufen ({m.group(3)})", "beschreibung":
+                            "Der angegebene Überprüfungs- bzw. Gültigkeitstermin liegt in der Vergangenheit.",
+                            "stellen": [s["nr"]], "zitat": m.group(0), "frage": "Wurde das Dokument fristgerecht überprüft? Nachweis?"})
+    versionen = {}
+    for s in st:
+        for v in _VERSION.findall(s["text"]):
+            versionen.setdefault(v, s)
+    if len(versionen) > 1:
+        vs = list(versionen.items())
+        out.append({"art": "inkonsistenz", "titel": "Unterschiedliche Versionsangaben im Dokument",
+                    "beschreibung": "Im Dokument stehen verschiedene Versionsnummern: " + ", ".join(v for v, _ in vs[:6]) + ".",
+                    "stellen": [x["nr"] for _, x in vs[:6]], "zitat": "", "frage": "Welche Version ist gültig und freigegeben?"})
+    return out
+
+
+def _stelle_finden(st: list[dict], nummern: list, zitat: str) -> tuple[int | None, bool]:
+    """Fundstelle prüfen: das Zitat muss in einem der genannten Absätze stehen, sonst wird es im ganzen Dokument gesucht."""
+    z = _k(zitat)
+    nach_nr = {s["nr"]: s for s in st}
+    kandidaten = [nach_nr[n] for n in nummern if n in nach_nr]
+    if z:
+        for s in kandidaten + st:
+            if z[:120] in _k(s["text"]):
+                return s["nr"], True
+    return (kandidaten[0]["nr"] if kandidaten else None), False
+
+
+def pruefen(audit_id: str, iid: int) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    d = eigennotizen._eintrag(audit_id, iid, "atdokument")
+    fortschritt.melden(f"{d['name']}: Text wird gelesen …")
+    st = stellen(audit_id, iid)
+    if not st:
+        raise audits.Fehler("Im Dokument wurde kein Text gefunden (gescanntes PDF?).")
+    ss = sessions(audit_id, sd)
+    einst = [e for e in bericht.einstufungen(sd) if not ki.ist_positiv(e)]
+    status = ki.status(Z_DOKUMENTE)
+    befunde, modus = [], "stichwort"
+    if status["bereit"]:
+        modus = status["anbieter"]
+        groesse = ki.abschnitt_groesse(Z_DOKUMENTE)
+        teile, akt, laenge = [], [], 0
+        for s in st:
+            zeile = f"[{s['nr']}] ({s['ort']}) {s['text']}"
+            if akt and laenge + len(zeile) > groesse:
+                teile.append(akt); akt, laenge = [], 0
+            akt.append(zeile); laenge += len(zeile) + 1
+        if akt:
+            teile.append(akt)
+        liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema")} for s in ss]
+        for k, teil in enumerate(teile, 1):
+            fortschritt.melden(f"{d['name']}: Abschnitt {k} von {len(teile)} wird geprüft …", k - 1, len(teile))
+            p = ("STAMMDATEN\n" + _kontext(sd) + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
+                 f"Mögliche Einstufungen für Feststellungen: {', '.join(einst)}\n"
+                 "Sessions (id, Nr., Thema):\n" + json.dumps(liste, ensure_ascii=False) + "\n\n"
+                 "Aufgabe: " + (ki.prompt(Z_DOKUMENTE) or DOKUMENTE_STANDARD) + "\n"
+                 "Feld art: „feststellung“, „inkonsistenz“ oder „offen“ (offener Prüfpunkt). Feld stellen: Nummern der "
+                 "Absätze in eckigen Klammern. Feld zitat: die Textstelle WÖRTLICH aus dem Dokument (höchstens 2 Sätze). "
+                 "Feld einstufung nur bei art feststellung (aus der Liste), sonst leer. Feld normbezug: Standard + Kapitel/"
+                 "Control. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte (sonst "
+                 "„allgemein“). Feld frage: Auditfrage, mit der der Punkt im Audit geklärt wird. Keine positiven "
+                 "Feststellungen. Nichts erfinden; findest du nichts, bleibt die Liste leer.\n"
+                 'JSON-Format: {"befunde": [{"art": "...", "titel": "...", "beschreibung": "...", "stellen": [1], "zitat": "...", '
+                 '"einstufung": "...", "normbezug": "...", "session": "...", "frage": "..."}]}\n'
+                 + (f"Dies ist Abschnitt {k} von {len(teile)} des Dokuments.\n" if len(teile) > 1 else "")
+                 + f"\nDOKUMENT „{d['name']}“:\n" + "\n".join(teil))
+            try:
+                r = ki.frage(ki.system(), p, Z_DOKUMENTE, SCHEMA_DOK) or {}
+            except ki.KiFehler as e:
+                raise audits.Fehler(f"KI: {e}")
+            befunde += [b for b in r.get("befunde") or [] if isinstance(b, dict)]
+    else:
+        befunde = pruefen_lokal(st)
+    gueltig = {s["id"] for s in ss}
+    nrn = {s.get("nr"): s["id"] for s in ss}
+    nach_nr = {s["nr"]: s for s in st}
+    with db.tx() as con:   # frühere, unbearbeitete Befunde dieses Dokuments ersetzen
+        for b in _items(audit_id, "atbefund"):
+            if str(b.get("dokument")) == str(iid) and b.get("status", "offen") == "offen":
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (b["_id"], audit_id))
+    bleiben = {_k(b.get("titel")) for b in _items(audit_id, "atbefund") if str(b.get("dokument")) == str(iid)}
+    n = 0
+    for b in befunde:
+        art = str(b.get("art") or "").lower().strip()
+        art = "offen" if art.startswith("offen") or "prüfpunkt" in art else "inkonsistenz" if art.startswith("inkons") else \
+            "feststellung" if art.startswith("festst") else ""
+        titel = str(b.get("titel") or "").strip() or str(b.get("beschreibung") or "").strip()[:80]
+        if not art or not titel or _k(titel) in bleiben:
+            continue
+        if art == "feststellung" and ki.ist_positiv(b.get("einstufung")):
+            continue
+        nummern = []
+        for x in b.get("stellen") or []:
+            try:
+                nummern.append(int(x))
+            except (TypeError, ValueError):
+                pass
+        nr, belegt = _stelle_finden(st, nummern, str(b.get("zitat") or ""))
+        s = nach_nr.get(nr) or {}
+        sid = str(b.get("session") or "")
+        sid = sid if sid in gueltig else nrn.get(sid, ALLGEMEIN)
+        eigennotizen._neu(audit_id, "atbefund", {
+            "dokument": iid, "dokument_name": d["name"], "art": art, "titel": titel,
+            "beschreibung": str(b.get("beschreibung") or "").strip(), "zitat": str(b.get("zitat") or "").strip(),
+            "zitat_belegt": belegt, "nr": nr, "weitere": [x for x in nummern if x != nr and x in nach_nr],
+            "seite": s.get("seite"), "ort": s.get("ort") or "",
+            "einstufung": eigennotizen._einstufung(b.get("einstufung"), einst) if art == "feststellung" else "",
+            "normbezug": str(b.get("normbezug") or "").strip(), "session": sid,
+            "frage": str(b.get("frage") or "").strip(), "status": "offen", "modus": modus, "am": db.now()})
+        bleiben.add(_k(titel))
+        n += 1
+    d = eigennotizen._eintrag(audit_id, iid, "atdokument")
+    d.update(status="geprueft", geprueft_am=db.now(), modus=modus, stellen=len(st), befunde=n)
+    eigennotizen._speichern(audit_id, iid, _ohne_id(d))
+    return {"befunde": n, "modus": modus}
+
+
+# ------------------------------------------------------------------ Übersicht und Bearbeiten
+
+def uebersicht(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    ss = sessions(audit_id, sd)
+    mein = eigennotizen._mein_kuerzel(sd)
+    fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
+    befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    dokumente = _items(audit_id, "atdokument")
+    rech = next(iter(_items(audit_id, "atrecherche")), None)
+    return {"sessions": [{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
+                                                 "dauer", "anzahl", "norm", "label")} for s in ss],
+            "fragen": fragen, "befunde": befunde, "dokumente": dokumente, "recherche": rech, "mein": mein,
+            "einstufungen": bericht.einstufungen(sd),
+            "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE)},
+            "internet": ki.internet(Z_RECHERCHE)}
+
+
+def _kind(art: str) -> str:
+    if art not in ("frage", "befund"):
+        raise audits.Fehler("Unbekannte Art.")
+    return "atfrage" if art == "frage" else "atbefund"
+
+
+def aendern(audit_id: str, art: str, iid: int, daten: dict) -> dict:
+    kind = _kind(art)
+    x = eigennotizen._eintrag(audit_id, iid, kind)
+    erlaubt = ("status", "frage", "notiz", "session", "bezug") if kind == "atfrage" else ("status", "notiz", "session")
+    for k in erlaubt:
+        if k in daten:
+            v = daten[k]
+            if k == "status" and v not in ("offen", "besprochen", "geloescht"):
+                raise audits.Fehler("Ungültiger Status.")
+            x[k] = str(v or "") if k != "status" else v
+            if k == "frage":
+                x["bearbeitet"] = True
+    if daten.get("status") == "besprochen":
+        x["besprochen_am"] = db.now()
+    eigennotizen._speichern(audit_id, iid, _ohne_id(x))
+    return {"ok": True}
+
+
+def frage_neu(audit_id: str, session: str, frage: str) -> dict:
+    if not frage.strip():
+        raise audits.Fehler("Bitte eine Frage eingeben.")
+    iid = eigennotizen._neu(audit_id, "atfrage", {"session": session or ALLGEMEIN, "frage": frage.strip(), "bezug": "",
+                                                   "quelle": "eigen", "status": "offen", "am": db.now(), "bearbeitet": True})
+    return {"id": iid}
+
+
+def in_feststellung(h, audit_id: str, art: str, iid: int, daten: dict, post_item) -> dict:
+    """Eintrag in eine Feststellung umwandeln: als Vorschlag anlegen und sofort validieren (wie in „Meine Notizen“)."""
+    kind = _kind(art)
+    x = eigennotizen._eintrag(audit_id, iid, kind)
+    if x.get("status") == "feststellung":
+        raise audits.Fehler("Dieser Eintrag ist bereits eine Feststellung.")
+    sv = str(daten.get("sachverhalt") or "").strip()
+    if not sv:
+        raise audits.Fehler("Bitte den Sachverhalt eingeben.")
+    nachweis = str(daten.get("nachweis") or "").strip()
+    if not nachweis and kind == "atbefund":
+        nachweis = f"Eingesehen: {x.get('dokument_name')}" + (f", {x['ort']}" if x.get("ort") else "")
+    vid = eigennotizen._neu(audit_id, "vorschlag", {
+        "sachverhalt": sv, "einstufung": str(daten.get("einstufung") or ""), "nachweis": nachweis,
+        "normbezug": str(daten.get("normbezug") or x.get("normbezug") or x.get("bezug") or ""),
+        "beleg": x.get("zitat") or x.get("frage") or "", "session": x.get("session") if x.get("session") != ALLGEMEIN else "",
+        "quelle": f"audittrail-{art}-{iid}", "quelle_name": "Audittrail", "status": "offen", "modus": "audittrail"})
+    res = eigennotizen.validieren(h, audit_id, vid, post_item)
+    x["status"], x["feststellung_id"] = "feststellung", res.get("id")
+    eigennotizen._speichern(audit_id, iid, _ohne_id(x))
+    return {"ok": True, "feststellung_id": res.get("id")}

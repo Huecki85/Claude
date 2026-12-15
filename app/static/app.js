@@ -678,6 +678,9 @@ const PROMPT_ORTE = {
   transfer_begruendung: ["@transfer", "#tr-begr"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
   planung_pruefgrundlage: ["@einstellungen", "#pg-zone"],
+  audittrail_fragen: ["audittrail", "#at-erstellen"],
+  audittrail_recherche: ["audittrail", "#at-recherche"],
+  audittrail_dokumente: ["audittrail", "#at-zone"],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
 };
 const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT_ORTE.feststellung : null);
@@ -779,6 +782,9 @@ async function renderPrompts() {
       ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
     ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Zweisprachige Dokumente", [["uebersetzen", "Texte ins Englische übersetzen", "Haken „Dokumente zweisprachig (Deutsch/Englisch)“ im Stammdatenblatt (Auditprofil): Feststellungen, Zusammenfassung, Unternehmensprofil und der Geltungsbereich (Zertifikatsbestellung) werden im Hintergrund übersetzt und im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung nach dem deutschen Text eingefügt.", true]]],
+    ["Audittrail", [["audittrail_fragen", "Fragen je Session erstellen", "Reiter „Audittrail“, Knopf „✨ Audittrail erstellen“ bzw. ↻ an einer Session: Thema, Inhalte, Normbezug, Dauer, Stammdaten und Recherche gehen an die gewählte KI; etwa eine Frage je 6 Minuten. Ohne KI entstehen Fragen aus den Inhalten des Themas und den Titeln der Controls.", true],
+      ["audittrail_recherche", "Recherche zum Unternehmen", "Reiter „Audittrail“, Knopf „🔎 Recherche“ (läuft auch bei „Audittrail erstellen“): Unternehmensprofil und Anlässe (Vorfälle, Übernahmen, neue Dienstleistungen …) werden zu Fragen in der passenden Session. Eine echte Internetrecherche gibt es nur mit Claude und Haken 🌐; dabei gehen Organisation, Anschrift und Geltungsbereich an Claude.", true],
+      ["audittrail_dokumente", "Dokumente der Organisation prüfen", "Reiter „Audittrail“, Ablagefeld im Dashboard: Das Dokument wird mit nummerierten Absätzen an die gewählte KI gegeben; sie nennt Feststellungen, Inkonsistenzen und offene Prüfpunkte mit Fundstelle und wörtlichem Zitat (die App prüft das Zitat nach). Ohne KI: Stichwortsuche (in Bearbeitung, TBD, abgelaufene Prüftermine, abweichende Versionen).", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ unter Einstellungen → Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
@@ -863,11 +869,11 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", meinenotizen: "Meine Notizen", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", meinenotizen: "Meine Notizen", audittrail: "Audittrail", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
@@ -898,7 +904,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -5202,4 +5208,220 @@ async function renderTransfer(aid) {
       .observe(z, { childList: true });
   });
   window.addEventListener("hashchange", speichern, { once: true });
+}
+
+/* ================================================================ Audittrail (Ben, 15.12.2026) */
+// Links der Trail je Session (Fragen passend zur Dauer, offene Prüfpunkte hervorgehoben), rechts das Dashboard
+// (maximierbar) mit Dokumentprüfung, Recherche und Befunden. Jeder Eintrag: abhaken, löschen, in Feststellung umwandeln.
+const AT_ART = { feststellung: "Feststellung", inkonsistenz: "Inkonsistenz", offen: "Offener Prüfpunkt" };
+async function tabAudittrail(t) {
+  const a = S.audit;
+  let D;
+  try { D = await api("GET", `/api/audits/${a.id}/audittrail`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const neu = () => tabAudittrail(t);
+  const F = S.at || (S.at = { meine: false, stufe: "", erledigte: true, max: false });
+  const hatS1 = D.sessions.some(s => s.stufe1);
+  if (hatS1 && !F.stufe) F.stufe = "s1";
+  const sicht = D.sessions.filter(s => (!F.meine || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
+  const fragen = D.fragen, befunde = D.befunde;
+  const sessText = sid => { const s = D.sessions.find(x => x.id === sid); return s ? `${s.nr} ${s.thema}` : "Allgemein"; };
+  const kiTxt = z => { const k = D.ki[z] || {}; return k.bereit ? (k.anbieter === "claude" ? "Claude" : "lokale KI") : "ohne KI"; };
+  const sprung = b => b.nr ? `<a href="#" class="at-sprung" data-atsprung="${b.dokument},${b.nr},${b.seite || ""}" title="Zur Textstelle im Dokument springen">📄 ${esc(b.dokument_name)} · ${esc(b.ort || "")}</a>` : `<span class="muted klein">📄 ${esc(b.dokument_name)}</span>`;
+  const aktionen = (art, x) => x.status === "feststellung" ? `<span class="badge ok" title="In eine Feststellung umgewandelt">⚑ Feststellung</span>` : `
+      <button type="button" class="mini sekundaer" data-atfs="${art},${x._id}" title="In eine Feststellung umwandeln">⚑</button>
+      <button type="button" class="mini at-weg" data-atweg="${art},${x._id}" title="Löschen (kommt beim Neuerstellen nicht wieder)">🗑</button>`;
+  const haken = (art, x) => `<input type="checkbox" data-athaken="${art},${x._id}" ${x.status === "besprochen" ? "checked" : ""} ${x.status === "feststellung" ? "disabled checked" : ""} title="Besprochen">`;
+  const befundHtml = (b, kurz) => `<div class="at-befund at-${b.art} ${b.status !== "offen" ? "erledigt" : ""}">
+      <div class="row" style="gap:6px;align-items:flex-start">${haken("befund", b)}
+        <div style="flex:1"><span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${AT_ART[b.art]}${b.einstufung ? " · " + esc(b.einstufung) : ""}</span>
+          <b>${esc(b.titel)}</b>
+          ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
+          ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
+          ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
+          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}</div></div>
+        <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
+  const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
+      <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
+      ${f.quelle === "recherche" ? `<span class="badge info" title="${esc(f.hinweis || "")}">🔎 Recherche</span>` : ""}${f.quelle === "eigen" ? `<span class="badge grau">eigene</span>` : ""}
+      ${f.bezug ? `<span class="muted klein">${esc(f.bezug)}</span>` : ""}
+      ${f.hinweis && f.quelle === "recherche" ? `<div class="klein muted">${esc(f.hinweis)}</div>` : ""}
+      <span class="at-akt">${aktionen("frage", f)}</span></li>`;
+  const sichtbar = x => F.erledigte || x.status === "offen";
+  const sessBlock = (sid, kopf, meta) => {
+    const fr = fragen.filter(f => f.session === sid && sichtbar(f));
+    const op = befunde.filter(b => b.art === "offen" && b.session === sid && sichtbar(b));
+    const alle = fragen.filter(f => f.session === sid);
+    if (sid === "allgemein" && !fr.length && !op.length) return "";
+    return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
+        <span class="muted klein">${alle.filter(f => f.status !== "offen").length}/${alle.length} besprochen</span>
+        ${sid !== "allgemein" ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
+      ${meta || ""}
+      ${op.map(b => befundHtml(b, true)).join("")}
+      <ol class="at-fragen">${fr.map(frageHtml).join("")}</ol>
+      <div class="row" style="gap:6px"><input class="klein" data-ateigen="${sid}" placeholder="Eigene Frage ergänzen und Enter drücken"></div></div>`;
+  };
+  const zaehl = (l, art) => l.filter(x => !art || x.art === art);
+  const offenN = l => l.filter(x => x.status === "offen").length;
+  const rech = D.recherche;
+  const doks = D.dokumente.map(d => `<li><a href="/api/audits/${a.id}/audittrail/dokumente/${d._id}/datei" target="_blank">${esc(d.name)}</a>
+      <span class="badge grau">${d.phase === "audit" ? "während des Audits" : "vorab"}</span>
+      ${d.status === "geprueft" ? `<span class="badge ok" title="${esc(d.geprueft_am || "")}">geprüft · ${d.befunde || 0} Befund(e)</span>` : `<span class="badge warn">noch nicht geprüft</span>`}
+      <button type="button" class="mini" data-atpruef="${d._id}">${d.status === "geprueft" ? "Erneut prüfen" : "Prüfen"}</button>
+      <button type="button" class="mini sekundaer" data-attext="${d._id}">Ansehen</button>
+      <button type="button" class="mini at-weg" data-atdokweg="${d._id}" title="Dokument entfernen (wiederherstellbar)">🗑</button></li>`).join("");
+  const gruppe = art => {
+    const l = befunde.filter(b => b.art === art && sichtbar(b));
+    return `<h3>${{ offen: "Offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "Mögliche Feststellungen" }[art]} <span class="badge ${offenN(zaehl(befunde, art)) ? "warn" : "grau"}">${offenN(zaehl(befunde, art))} offen</span></h3>
+      ${l.length ? l.map(b => befundHtml(b, false)).join("") : `<p class="muted klein">Keine.</p>`}`;
+  };
+  t.innerHTML = `
+  <div class="at-layout ${F.max ? "at-dash-max" : ""}">
+    <div class="at-trail">
+      <div class="card"><div class="row" style="gap:8px;flex-wrap:wrap">
+        <button type="button" id="at-erstellen">✨ Audittrail ${fragen.length ? "neu erstellen" : "erstellen"}</button>
+        <button type="button" class="sekundaer" id="at-recherche">🔎 Recherche zum Unternehmen</button>
+        <span class="spacer"></span>
+        ${hatS1 ? `<span class="row" style="gap:4px">${[["s1", "Stufe 1"], ["s2", "Stufe 2"], ["alle", "Alle"]].map(([k, l]) => `<button type="button" class="mini ${F.stufe === k ? "" : "sekundaer"}" data-atstufe="${k}">${l}</button>`).join("")}</span>` : ""}
+        <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-meine" ${F.meine ? "checked" : ""}> nur meine Sessions</label>
+        <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "checked" : ""}> Besprochene zeigen</label></div>
+        <p class="muted klein" style="margin:8px 0 0">Fragen: ${kiTxt("audittrail_fragen")} · Recherche: ${kiTxt("audittrail_recherche")}${D.ki.audittrail_recherche && D.ki.audittrail_recherche.anbieter === "claude" && D.internet ? " mit Internet" : " ohne Internet"} · Dokumente: ${kiTxt("audittrail_dokumente")} (Auswahl auf der Seite „Prompts“). Etwa eine Frage je ${6} Minuten Sessiondauer. Abgehakte, eigene und bearbeitete Fragen bleiben beim Neuerstellen erhalten.</p></div>
+      ${!D.sessions.length ? `<div class="hinweis">Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor. Bitte zuerst die Auditplanung füllen.</div>` : ""}
+      ${sessBlock("allgemein", "Allgemein / ohne Session")}
+      ${sicht.map(s => sessBlock(s.id, `${esc(s.nr)} · ${esc(s.thema || "–")}`,
+        `<div class="muted klein">${esc(s.datum ? s.datum.split("-").reverse().join(".") : "")} ${esc(s.zeit || "")} · ${s.dauer || "?"} min · ${(s.kuerzel || []).map(esc).join(", ")}${s.partner ? " · " + esc(s.partner) : ""}${s.norm ? `<br>${esc(s.norm)}` : ""}</div>`)).join("")}
+    </div>
+    <aside class="at-dash card" id="at-dash">
+      <div class="row"><h2 style="margin:0">Dashboard</h2><span class="spacer"></span>
+        <button type="button" class="mini sekundaer" id="at-max" title="${F.max ? "Verkleinern" : "Maximieren"}">${F.max ? "⤡ Verkleinern" : "⤢ Maximieren"}</button></div>
+      <div class="at-kpi">
+        <div><b>${fragen.filter(f => f.status !== "offen").length}/${fragen.length}</b><span>Fragen besprochen</span></div>
+        <div class="${offenN(zaehl(befunde, "offen")) ? "warn" : ""}"><b>${offenN(zaehl(befunde, "offen"))}</b><span>offene Prüfpunkte</span></div>
+        <div class="${offenN(zaehl(befunde, "inkonsistenz")) ? "warn" : ""}"><b>${offenN(zaehl(befunde, "inkonsistenz"))}</b><span>Inkonsistenzen</span></div>
+        <div class="${offenN(zaehl(befunde, "feststellung")) ? "err" : ""}"><b>${offenN(zaehl(befunde, "feststellung"))}</b><span>mögliche Feststellungen</span></div></div>
+      <h3>Dokumente der Organisation</h3>
+      <div class="row klein" style="gap:8px">Ablage für: <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="vorab" ${(F.phase || "vorab") === "vorab" ? "checked" : ""}> vor dem Audit</label>
+        <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="audit" ${F.phase === "audit" ? "checked" : ""}> während des Audits</label></div>
+      <div class="dropzone" tabindex="0" id="at-zone"><input type="file" multiple hidden accept=".pdf,.docx,.xlsx,.txt,.md,.csv,.rtf,.odt,.pages,.doc,.html,.htm">
+        <span class="dz-text">Dokumente (PDF, Word, Excel …) hierher ziehen oder klicken – sie werden auf Feststellungen, Inkonsistenzen und offene Prüfpunkte geprüft, jeweils mit Fundstelle.</span></div>
+      <ul class="at-doks">${doks || `<li class="muted klein">Noch keine Dokumente.</li>`}</ul>
+      ${rech ? `<details class="at-rech"><summary><b>🔎 Recherche</b> <span class="muted klein">(${esc(rech.am || "")}, ${rech.modus === "claude" ? "Claude" : "lokale KI"}${rech.internet ? ", mit Internet" : ", ohne Internet"}) – ${(rech.anlaesse || []).length} Anlass/Anlässe</span></summary>
+        <p class="klein">${esc(rech.profil || "")}</p>
+        <ul class="klein">${(rech.anlaesse || []).map(x => `<li><b>${esc(x.thema)}</b>: ${esc(x.sachverhalt)}${x.quelle ? ` <span class="muted">(${esc(x.quelle)})</span>` : ""} → ${esc(sessText(x.session))}</li>`).join("")}</ul></details>` : ""}
+      ${gruppe("offen")}${gruppe("inkonsistenz")}${gruppe("feststellung")}
+    </aside>
+  </div>`;
+  // Bedienung
+  const put = async (art, id, daten) => { try { await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, daten); } catch (e) { toast(e.message, true); } };
+  $$("[data-athaken]", t).forEach(cb => cb.onchange = async () => { const [art, id] = cb.dataset.athaken.split(","); await put(art, id, { status: cb.checked ? "besprochen" : "offen" }); neu(); });
+  $$("[data-atweg]", t).forEach(b => b.onclick = async () => { const [art, id] = b.dataset.atweg.split(","); await put(art, id, { status: "geloescht" }); toast("Gelöscht."); neu(); });
+  $$("[data-atfs]", t).forEach(b => b.onclick = () => {
+    const [art, id] = b.dataset.atfs.split(",");
+    const x = (art === "frage" ? fragen : befunde).find(y => String(y._id) === id);
+    atFeststellungDialog(art, x, D, neu);
+  });
+  $$("[data-atedit]", t).forEach(sp => sp.onclick = () => {
+    const f = fragen.find(y => String(y._id) === sp.dataset.atedit);
+    const inp = document.createElement("textarea"); inp.value = f.frage; inp.rows = 2; inp.className = "klein"; inp.style.width = "100%";
+    sp.replaceWith(inp); inp.focus();
+    inp.onblur = async () => { if (inp.value.trim() && inp.value.trim() !== f.frage) await put("frage", f._id, { frage: inp.value.trim() }); neu(); };
+    inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); inp.blur(); } if (e.key === "Escape") neu(); };
+  });
+  $$("[data-ateigen]", t).forEach(inp => inp.onkeydown = async e => {
+    if (e.key !== "Enter" || !inp.value.trim()) return;
+    if (await tryApi("POST", `/api/audits/${a.id}/audittrail/fragen`, { session: inp.dataset.ateigen, frage: inp.value.trim() })) neu();
+  });
+  $$("[data-atstufe]", t).forEach(b => b.onclick = () => { F.stufe = b.dataset.atstufe; neu(); });
+  $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
+  $("#at-erl", t).onchange = e => { F.erledigte = e.target.checked; neu(); };
+  $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
+  $$("input[name=at-phase]", t).forEach(r => r.onchange = () => { F.phase = r.value; });
+  const lauf = async (btn, fn) => { btn.disabled = true; const alt = btn.textContent; btn.textContent = "läuft …"; try { await fn(); } catch (e) { toast(e.message, true, 10000); } finally { btn.disabled = false; btn.textContent = alt; } neu(); };
+  $("#at-erstellen", t).onclick = e => lauf(e.target, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/erstellen`, {}, "Audittrail erstellen", `at-${a.id}`);
+    toast(`${r.fragen} Fragen für ${r.sessions} Sessions erstellt (${r.modus === "claude" ? "Claude" : r.modus === "lokal" ? "lokale KI" : "ohne KI"}). ${(r.hinweise || []).join(" ")}`, false, 10000);
+  });
+  $("#at-recherche", t).onclick = e => lauf(e.target, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/recherche`, {}, "Recherche zum Unternehmen", `atr-${a.id}`);
+    toast(`Recherche fertig: ${r.anlaesse} Anlass/Anlässe${r.internet ? "" : " (ohne Internet – für eine echte Recherche auf der Seite „Prompts“ Claude mit 🌐 wählen)"}.`, false, 9000);
+  });
+  $$("[data-atneu]", t).forEach(b => b.onclick = () => lauf(b, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/erstellen`, { sessions: [b.dataset.atneu], recherche: false }, "Audittrail: Session neu", `at-${a.id}`);
+    toast(`${r.fragen} Fragen neu erstellt.`);
+  }));
+  $$("[data-atpruef]", t).forEach(b => b.onclick = () => lauf(b, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/dokumente/${b.dataset.atpruef}/pruefen`, {}, "Dokument prüfen", `atd-${b.dataset.atpruef}`);
+    toast(`${r.befunde} Befund(e) gefunden (${r.modus === "claude" ? "Claude" : r.modus === "lokal" ? "lokale KI" : "Stichwortsuche ohne KI"}).`, false, 7000);
+  }));
+  $$("[data-atdokweg]", t).forEach(b => b.onclick = async () => {
+    if (!confirm("Dokument aus dem Audittrail entfernen? Die Datei wird in den Ordner „entfernt“ verschoben (wiederherstellbar); offene Befunde dieses Dokuments entfallen.")) return;
+    if (await tryApi("DELETE", `/api/audits/${a.id}/audittrail/dokumente/${b.dataset.atdokweg}`)) neu();
+  });
+  $$("[data-attext]", t).forEach(b => b.onclick = () => { const d = D.dokumente.find(x => String(x._id) === b.dataset.attext); atDokument(d, null, null); });
+  $$("[data-atsprung]", t).forEach(l => l.onclick = e => {
+    e.preventDefault();
+    const [id, nr, seite] = l.dataset.atsprung.split(",");
+    atDokument(D.dokumente.find(x => String(x._id) === id) || { _id: id, name: "" }, +nr, seite ? +seite : null);
+  });
+  ablageEinrichten($("#at-zone", t), async files => {
+    const zone = $("#at-zone", t); zone.classList.add("laeuft");
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/audittrail/dokumente`, { phase: F.phase || "vorab", dateien: await dateienAlsBase64(files) }); }
+    catch (e) { toast(e.message, true); zone.classList.remove("laeuft"); return; }
+    if (r.abgelehnt.length) toast(`Nicht unterstützt: ${r.abgelehnt.join(", ")}`, true, 7000);
+    neu();
+    for (const id of r.neu) {   // gleich prüfen
+      try { const p = await apiJob("POST", `/api/audits/${a.id}/audittrail/dokumente/${id}/pruefen`, {}, "Dokument prüfen", `atd-${id}`); toast(`${p.befunde} Befund(e) gefunden.`); }
+      catch (e) { toast(e.message, true, 10000); }
+      neu();
+    }
+  });
+}
+
+// Dokument an der Fundstelle öffnen: Textansicht (alle Formate) mit markierter Stelle, bei PDF auch die Seite mit Markierung
+async function atDokument(d, nr, seite) {
+  const a = S.audit;
+  const dlg = $("#modal"), form = $("#modal-form");
+  let st;
+  try { st = (await api("GET", `/api/audits/${a.id}/audittrail/dokumente/${d._id}/text`)).stellen; } catch (e) { return toast(e.message, true); }
+  const pdf = /\.pdf$/i.test(d.name || "") || st.some(s => s.seite);
+  let ansicht = pdf && seite ? "seite" : "text", akt = seite || (st[0] && st[0].seite) || 1;
+  const maxSeite = Math.max(1, ...st.map(s => s.seite || 1));
+  const zeichnen = () => {
+    form.innerHTML = `<div class="at-viewer"><div class="row"><h2 style="margin:0">${esc(d.name)}</h2><span class="spacer"></span>
+      ${pdf ? `<button type="button" class="mini ${ansicht === "text" ? "" : "sekundaer"}" data-av="text">Text</button><button type="button" class="mini ${ansicht === "seite" ? "" : "sekundaer"}" data-av="seite">Seite</button>` : ""}
+      <a class="btn mini sekundaer" href="/api/audits/${a.id}/audittrail/dokumente/${d._id}/datei${pdf ? "#page=" + akt : ""}" target="_blank">Original öffnen</a>
+      <button value="zu" class="mini">Schließen</button></div>
+      ${ansicht === "seite" ? `<div class="row" style="margin:6px 0"><button type="button" class="mini sekundaer" data-as="-1" ${akt <= 1 ? "disabled" : ""}>◀</button>
+          <span class="klein">Seite ${akt} von ${maxSeite}</span><button type="button" class="mini sekundaer" data-as="1" ${akt >= maxSeite ? "disabled" : ""}>▶</button></div>
+        <div class="at-seite"><img src="/api/audits/${a.id}/audittrail/dokumente/${d._id}/seite/${akt}${nr && (st.find(s => s.nr === nr) || {}).seite === akt ? "?nr=" + nr : ""}" alt="Seite ${akt}"></div>`
+      : `<div class="at-text-ansicht">${st.map(s => `<p id="at-st-${s.nr}" class="${s.nr === nr ? "treffer" : ""}"><span class="muted klein">${esc(s.ort)}</span> ${esc(s.text)}</p>`).join("")}</div>`}</div>`;
+    $$("[data-av]", form).forEach(b => b.onclick = () => { ansicht = b.dataset.av; zeichnen(); });
+    $$("[data-as]", form).forEach(b => b.onclick = () => { akt += +b.dataset.as; zeichnen(); });
+    if (ansicht === "text" && nr) { const p = $(`#at-st-${nr}`, form); if (p) setTimeout(() => p.scrollIntoView({ block: "center" }), 30); }
+  };
+  zeichnen();
+  dlg.returnValue = ""; dlg.onclose = null;
+  if (!dlg.open) dlg.showModal();
+}
+
+function atFeststellungDialog(art, x, D, fertig) {
+  const a = S.audit;
+  const dlg = $("#modal"), form = $("#modal-form");
+  const einst = D.einstufungen || [];
+  const vor = x.einstufung || einst.find(e => /verbesser/i.test(e)) || einst[0] || "";
+  const sv = art === "befund" ? [x.beschreibung || x.titel, x.zitat ? `Im Dokument „${x.dokument_name}“ (${x.ort}): „${x.zitat}“` : ""].filter(Boolean).join("\n") : x.frage;
+  form.innerHTML = `<h2 style="margin-top:0">In eine Feststellung umwandeln</h2>
+    <label>Einstufung<select id="atf-e">${einst.map(e => `<option ${e === vor ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label>
+    <label>Sachverhalt<textarea id="atf-sv" rows="6">${esc(sv)}</textarea></label>
+    <label>Normbezug<input id="atf-nb" value="${esc(x.normbezug || x.bezug || "")}"></label>
+    <label>Objektiver Nachweis <span class="muted klein">(leer = Dokument und Fundstelle bzw. Session)</span><input id="atf-nw" value=""></label>
+    <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="ok">Als Feststellung übernehmen</button></div>`;
+  dlg.returnValue = "";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const daten = { einstufung: $("#atf-e", form).value, sachverhalt: $("#atf-sv", form).value.trim(), normbezug: $("#atf-nb", form).value.trim(), nachweis: $("#atf-nw", form).value.trim() };
+    try { await api("POST", `/api/audits/${a.id}/audittrail/${art}/${x._id}/feststellung`, daten); toast("Als Feststellung übernommen (Reiter Feststellungen)."); planSync(); fertig(); }
+    catch (e) { toast(e.message, true, 8000); }
+  };
+  dlg.showModal();
 }

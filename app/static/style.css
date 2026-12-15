@@ -683,3 +683,34 @@ table.plan tr.nicht-anrechenbar td { background: #f6f7f9; color: var(--muted, #6
 ol.einst-themen { max-width: 900px; }
 .ampel.grau { background: #c4c9d0; }
 table.plan textarea[data-k=norm_dqs] { min-width: 320px; font-size: 13px; }
+
+/* Audittrail (Ben, 15.12.2026) */
+.at-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 44%); gap: 14px; align-items: start; }
+.at-dash { position: sticky; top: 60px; max-height: calc(100vh - 80px); overflow: auto; }
+.at-layout.at-dash-max .at-dash { position: fixed; inset: 56px 16px 16px 16px; max-height: none; z-index: 20; box-shadow: 0 8px 40px rgba(0,0,0,.25); }
+.at-kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.at-kpi > div { border: 1px solid var(--rand); border-radius: 8px; padding: 8px; text-align: center; background: #fafbfc; }
+.at-kpi b { display: block; font-size: 20px; } .at-kpi span { font-size: 12px; color: var(--grau); }
+.at-kpi .warn { background: var(--gelb-hell); } .at-kpi .err { background: var(--rot-hell); }
+.at-fragen { margin: 8px 0; padding-left: 22px; }
+.at-frage { margin: 4px 0; padding: 3px 4px; border-radius: 6px; }
+.at-frage:hover { background: #f4f7fb; }
+.at-frage > input[type=checkbox] { margin-right: 6px; vertical-align: middle; }
+.at-text { cursor: text; }
+.at-akt { float: right; display: inline-flex; gap: 4px; }
+.at-frage.erledigt .at-text, .at-befund.erledigt b { text-decoration: line-through; color: var(--grau); }
+.at-befund { border: 1px solid var(--rand); border-left-width: 4px; border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: #fff; }
+.at-befund.at-offen { border-left-color: #e0a100; background: #fffaeb; }
+.at-befund.at-inkonsistenz { border-left-color: #d9730d; background: #fff6ee; }
+.at-befund.at-feststellung { border-left-color: var(--rot); }
+.at-befund.erledigt { opacity: .65; }
+.at-zitat { font-style: italic; margin: 3px 0; color: #3b4652; }
+.at-doks { list-style: none; padding: 0; margin: 8px 0; } .at-doks li { margin: 5px 0; }
+.at-text-ansicht { max-height: 70vh; overflow: auto; margin-top: 8px; }
+.at-text-ansicht p { margin: 4px 0; padding: 3px 6px; border-radius: 4px; }
+.at-text-ansicht p.treffer { background: #fff1a8; outline: 2px solid #e0a100; }
+.at-seite { max-height: 72vh; overflow: auto; text-align: center; } .at-seite img { max-width: 100%; border: 1px solid var(--rand); }
+dialog:has(.at-viewer) { width: min(1000px, 94vw); }
+@media (max-width: 1000px) { .at-layout { grid-template-columns: 1fr; } .at-dash { position: static; max-height: none; } }
+button.mini, .btn.mini { padding: 2px 8px; font-size: 12px; }
+button.at-weg { background: #fff; color: var(--rot); border-color: #e3b4ae; }

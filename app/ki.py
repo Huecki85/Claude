@@ -76,11 +76,11 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme", "uebersetzen"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente"]
 WAHL = ("lokal", "claude", "aus")
 
 
-INTERNET_STANDARD = {"zusammenfassung_firmenprofil": True, "reise_berechnen": True}
+INTERNET_STANDARD = {"zusammenfassung_firmenprofil": True, "reise_berechnen": True, "audittrail_recherche": True}
 OHNE_INTERNET = ("Du hast in dieser Anfrage keinen Internetzugriff. Verlangt die Anweisung eine Recherche im Internet, "
                  "nutze stattdessen nur das mitgegebene Material (und allgemein bekanntes Wissen, nur wenn sicher). "
                  "Schreibe trotzdem den vollständigen Text und erwähne die fehlende Recherche nicht im Text.")
@@ -638,6 +638,41 @@ PRIVAT_REGEL = ("Private Kommunikation ohne erkennbaren Auditbezug (z. B. Gespr�
                 "sind Auditinhalt.")
 
 
+# Ben (15.12.2026): zu viele positive Aspekte. Positive Feststellungen nur, wenn im Material ausdrücklich jemand einen
+# positiven Aspekt benennt („hierfür positiver Aspekt“, „das ist eine Stärke“ …) oder etwas klar erkennbar besonders gut ist.
+# Die Regel hängt an allen Feststellungs-Prompts und ist nicht abschaltbar; dazu filtert positiv_filtern das Ergebnis.
+POSITIV_REGEL = ("Positive Feststellungen (positive Aspekte, Stärken, Good Practice) nur aufnehmen, wenn im Material ausdrücklich "
+                 "ein positiver Aspekt benannt wird (z. B. „hierfür positiver Aspekt“, „das nehmen wir als Stärke auf“, "
+                 "„Good Practice“) oder wenn klar ersichtlich ist, dass etwas weit über das Übliche hinaus besonders gut "
+                 "umgesetzt ist. Normale Erfüllung der Anforderungen, ordentliche Dokumentation oder ein funktionierender "
+                 "Prozess sind kein positiver Aspekt. Im Zweifel keine positive Feststellung.")
+POSITIV_MARKER = re.compile(r"positiv|stärke|staerke|good[ -]?practice|best[ -]?practice|vorbildlich|beispielhaft|hervorragend|"
+                            r"herausragend|ausgezeichnet|exzellent|lobenswert|besonders gut|überdurchschnittlich|"
+                            r"weit über|sehr ausgereift|benchmark", re.I)
+
+
+def ist_positiv(einstufung) -> bool:
+    return bool(re.match(r"\s*(positiv|pa\b|stärke)", str(einstufung or ""), re.I))
+
+
+def positiv_erlaubt(*belege) -> bool:
+    """Darf eine positive Feststellung bleiben? Nur bei ausdrücklicher Nennung oder klar Besonderem im Beleg."""
+    return any(POSITIV_MARKER.search(str(b or "")) for b in belege)
+
+
+def positiv_filtern(liste: list, felder=("beleg", "zitat", "rohtext")) -> list:
+    """Positive Feststellungen ohne ausdrückliche Nennung bzw. klar Besonderes im Beleg entfernen. Ohne Belegfeld
+    zählt der Sachverhalt selbst."""
+    out = []
+    for f in liste or []:
+        if isinstance(f, dict) and ist_positiv(f.get("einstufung")):
+            belege = [f.get(k) for k in felder if str(f.get(k) or "").strip()]
+            if not positiv_erlaubt(*(belege or [f.get("sachverhalt")])):
+                continue
+        out.append(f)
+    return out
+
+
 def system(json_antwort: bool = True) -> str:
     basis = prompt("allgemein") or SYSTEM.replace(" Antworte ausschließlich mit JSON.", "")
     return basis + " " + PRIVAT_REGEL + (" Antworte ausschließlich mit JSON." if json_antwort else "")
@@ -791,7 +826,7 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Das Transkript ist keiner bestimmten Session zugeordnet; es kann Inhalte mehrerer Sessions enthalten.\n"
               "Aufgabe: " + (prompt("notizen_transkript") or "Ordne die Inhalte den Sessions zu, schreibe neutrale Auditnotizen und liste mögliche Feststellungen.") + "\n"
               "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“).\n"
-              + NEUTRAL + "\n" + PRIVAT_REGEL + " Feld privat_ausgelassen: je weggelassenem privaten Gesprächsteil nur ein "
+              + NEUTRAL + "\n" + POSITIV_REGEL + "\n" + PRIVAT_REGEL + " Feld privat_ausgelassen: je weggelassenem privaten Gesprächsteil nur ein "
               "allgemeines Stichwort (z. B. „Urlaub“, „Familie“), ohne Inhalte, Namen oder Details; sonst leere Liste.\n"
               "Feld nachweis: objektiver Nachweis, neutral beschrieben (z. B. „Im Interview mit dem ISB erläutert; eingesehen: "
               "Organigramm, Stand 03/2026“). Feld beleg: kurze Textstelle aus dem Transkript nur zur internen Kontrolle.\n"
@@ -883,7 +918,7 @@ def co_auswerten(absaetze: list[tuple[int, str]], sessions: list[dict], standard
          f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
          "Aufgabe: " + (prompt("conotizen_auswerten") or "Ordne die Absätze den Sessions zu und nenne mögliche Feststellungen.") + "\n"
          "Feld session = id aus der Sessionliste (ohne passende Session: „allgemein“). Feld absatz/absaetze = Nummern in eckigen Klammern. "
-         "Feld zitat = die Textstelle wörtlich aus den Notizen (nicht umformulieren). Absätze nicht verändern oder zusammenfassen.\n"
+         "Feld zitat = die Textstelle wörtlich aus den Notizen (nicht umformulieren). Absätze nicht verändern oder zusammenfassen. " + POSITIV_REGEL + "\n"
          'JSON-Format: {"zuordnung": [{"absatz": 1, "session": "..."}], "feststellungen": [{"absaetze": [1], "zitat": "...", '
          '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n'
          + (f"Dies ist {abschnitt} der Notizen.\n" if abschnitt else "")
@@ -903,7 +938,7 @@ def co_abgleich(neue: list[dict], eigene: list[dict]) -> dict:
 
 def konsolidieren(sessions: list[dict], vorschlaege: list[dict], einstufungen: list[str], audit_id: str = "") -> dict:
     prompt_ = ((prompt("notizen_konsolidieren") or "Konsolidiere die Auditnotizen und möglichen Feststellungen eines Audits.") + "\n"
-              "Bei zusammengefassten Feststellungen die Liste der zusammengefassten IDs angeben.\n"
+              "Bei zusammengefassten Feststellungen die Liste der zusammengefassten IDs angeben. " + POSITIV_REGEL + " Eine Zusammenfassung macht aus Abweichungen, Verbesserungspotenzialen oder Hinweisen nie eine positive Feststellung.\n"
               f"Mögliche Einstufungen: {', '.join(einstufungen)}\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "..."}], "feststellungen": [{"ids": [1, 2], "sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "session": "..."}]}\n\n'
@@ -923,7 +958,7 @@ def vorschlaege_konsolidieren(vorschlaege: list[dict], einstufungen: list[str], 
     p = ((prompt("vorschlaege_konsolidieren") or "Konsolidiere die möglichen Feststellungen eines Audits und führe gleiche "
           "oder überlappende zusammen.") + "\n"
          "Gib jede Feststellung des Ergebnisses mit der Liste der IDs an, aus denen sie entsteht (eine ID allein = "
-         "unverändert oder nur neu formuliert). Jede ID höchstens einmal.\n"
+         "unverändert oder nur neu formuliert). Jede ID höchstens einmal. " + POSITIV_REGEL + " Eine Zusammenführung macht aus Abweichungen, Verbesserungspotenzialen oder Hinweisen nie eine positive Feststellung.\n"
          f"Mögliche Einstufungen: {', '.join(einstufungen)}\n"
          'JSON-Format: {"feststellungen": [{"ids": [1, 2], "sachverhalt": "...", "einstufung": "...", "normbezug": "...", '
          '"session": "..."}]}\n\n'

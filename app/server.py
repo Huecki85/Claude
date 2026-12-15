@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, audittrail, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1061,6 +1061,70 @@ def put_co_vorschlag(h, body, q, aid, iid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/co/vorschlaege/(?P<iid>\d+)/uebernehmen")
 def post_co_uebernehmen(h, body, q, aid, iid):
     return coauditoren.uebernehmen(h, aid, int(iid), post_item)
+
+
+# ------------------------------------------------------------------ Audittrail (Ben, 15.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/audittrail")
+def get_audittrail(h, body, q, aid):
+    return audittrail.uebersicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/erstellen")
+def post_audittrail_erstellen(h, body, q, aid):
+    return audittrail.erstellen(aid, body.get("sessions") or None, bool(body.get("recherche", True)))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/recherche")
+def post_audittrail_recherche(h, body, q, aid):
+    return audittrail.recherche(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/fragen")
+def post_audittrail_frage(h, body, q, aid):
+    return audittrail.frage_neu(aid, str(body.get("session") or ""), str(body.get("frage") or ""))
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/audittrail/(?P<art>frage|befund)/(?P<iid>\d+)")
+def put_audittrail_eintrag(h, body, q, aid, art, iid):
+    return audittrail.aendern(aid, art, int(iid), body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/(?P<art>frage|befund)/(?P<iid>\d+)/feststellung")
+def post_audittrail_feststellung(h, body, q, aid, art, iid):
+    return audittrail.in_feststellung(h, aid, art, int(iid), body, post_item)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente")
+def post_audittrail_dokumente(h, body, q, aid):
+    return audittrail.ablegen(aid, body.get("dateien") or [], str(body.get("phase") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)/pruefen")
+def post_audittrail_pruefen(h, body, q, aid, iid):
+    return audittrail.pruefen(aid, int(iid))
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)")
+def delete_audittrail_dokument(h, body, q, aid, iid):
+    return audittrail.dokument_loeschen(aid, int(iid))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)/text")
+def get_audittrail_text(h, body, q, aid, iid):
+    return {"stellen": [{k: v for k, v in s.items() if k != "bbox"} for s in audittrail.stellen(aid, int(iid))]}
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)/datei")
+def get_audittrail_datei(h, body, q, aid, iid):
+    p, name = audittrail.datei_pfad(aid, int(iid))
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)/seite/(?P<seite>\d+)")
+def get_audittrail_seite(h, body, q, aid, iid, seite):
+    nr = (q.get("nr") or [""])[0]
+    return ("__datei__", audittrail.seite_bild(aid, int(iid), int(seite), int(nr) if nr.isdigit() else None), "image/png")
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)/validieren")

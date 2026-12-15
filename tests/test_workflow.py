@@ -4552,6 +4552,122 @@ Auditsprache: Deutsch
         finally:
             cfgm.save({"notiz_vorlagen": {}})
 
+    def test_104_positive_aspekte_nur_ausdruecklich(self):
+        """Ben (15.12.2026): positive Aspekte nur bei ausdrücklicher Nennung oder klar Besonderem."""
+        from app import eigennotizen, ki
+        liste = [{"einstufung": "Positive Feststellung", "sachverhalt": "Die Backups laufen.", "beleg": "Die Sicherung läuft jede Nacht."},
+                 {"einstufung": "Positive Feststellung", "sachverhalt": "Awareness", "beleg": "Das nehmen wir als positiven Aspekt auf."},
+                 {"einstufung": "Hinweis", "sachverhalt": "x", "beleg": "y"}]
+        r = ki.positiv_filtern(liste)
+        self.assertEqual([x["sachverhalt"] for x in r], ["Awareness", "x"])
+        self.assertIn("ausdrücklich", ki.POSITIV_REGEL)
+        einst = ["NC A (major)", "Verbesserungspotenzial (VP)", "Positive Feststellung", "Hinweis"]
+        self.assertEqual(eigennotizen._keine_neue_positive("Positive Feststellung", [{"einstufung": "Hinweis"}, {"einstufung": "Verbesserungspotenzial (VP)"}], einst),
+                         "Verbesserungspotenzial (VP)")
+        self.assertEqual(eigennotizen._keine_neue_positive("Positive Feststellung", [{"einstufung": "Positive Feststellung"}], einst), "Positive Feststellung")
+        gesehen = {}
+        with mock.patch.object(ki, "frage", lambda s, p, z="", sc=None, b=None: (gesehen.update(p=p), {})[1]):
+            ki.transkript_auswerten("Text", [], ["ISO 27001"], einst)
+        self.assertIn(ki.POSITIV_REGEL, gesehen["p"])
+
+    def test_105_audittrail(self):
+        """Ben (15.12.2026): Reiter Audittrail – Fragen je Session nach Dauer, Recherche, Dokumentprüfung mit Fundstelle,
+        abhaken/löschen/in Feststellung umwandeln."""
+        from app import eigennotizen, audittrail, ki
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Trail GmbH", "Standard1": "ISO 27001", "Auditart1": "Überwachungsaudit",
+                                       "Auditleiter": "Max Prüfer", "Von": "2027-05-03", "Bis": "2027-05-03"})
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-05-03", "stufe1": False, "beginn": "09:00", "zeilen": [
+            {"prozess": "Eröffnungsgespräch", "dauer": 30, "auditor": "MP"},
+            {"prozess": "Kontext und ISMS", "dauer": 90, "auditor": "MP"},
+            {"prozess": "Pause", "dauer": 30},
+            {"prozess": "Führungs- und Steuerungsprozess", "dauer": 60, "auditor": "MP"}]})
+        sd = audits.get_audit(aid)["stammdaten"]
+        ss = audittrail.sessions(aid, sd)
+        self.assertEqual([s["thema"] for s in ss], ["Kontext und ISMS", "Führungs- und Steuerungsprozess"])
+        self.assertEqual([s["anzahl"] for s in ss], [15, 10])
+        aus = {"bereit": False, "anbieter": "", "text": "aus"}
+        with mock.patch.object(ki, "status", return_value=aus), mock.patch.object(ki, "wahl", return_value="aus"):
+            r = audittrail.erstellen(aid)
+        self.assertEqual(r["fragen"], 25)
+        D = audittrail.uebersicht(aid)
+        f0 = D["fragen"][0]
+        self.assertIn("Verstehen der Organisation", f0["frage"])
+        audittrail.aendern(aid, "frage", f0["_id"], {"status": "besprochen"})
+        audittrail.aendern(aid, "frage", D["fragen"][1]["_id"], {"status": "geloescht"})
+        audittrail.frage_neu(aid, ss[0]["id"], "Eigene Frage?")
+        with mock.patch.object(ki, "status", return_value=aus), mock.patch.object(ki, "wahl", return_value="aus"):
+            audittrail.erstellen(aid)   # besprochene, gelöschte und eigene bleiben
+        D = audittrail.uebersicht(aid)
+        self.assertEqual(sum(1 for f in D["fragen"] if f["status"] == "besprochen"), 1)
+        self.assertTrue(any(f["frage"] == "Eigene Frage?" for f in D["fragen"]))
+        self.assertFalse(any(f["_id"] == D["fragen"][0]["_id"] and f["status"] == "geloescht" for f in D["fragen"]))
+        # KI-Fragen und Recherche (Mock)
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            if zweck == "audittrail_recherche":
+                return {"profil": "Netzbetreiber.", "anlaesse": [{"thema": "Vorfall", "sachverhalt": "Ransomware 2026", "quelle": "Presse",
+                                                                   "frage": "Wie wurde der Vorfall aufgearbeitet?", "session": ss[0]["nr"]}]}
+            if zweck == "audittrail_fragen":
+                self.assertIn("Ransomware", prompt)
+                return {"fragen": [{"session": ss[0]["id"], "frage": "KI-Frage 1?", "bezug": "ISO 27001 4.1"}]}
+            if zweck == "audittrail_dokumente":
+                self.assertIn("[2] (S. 1)", prompt)
+                self.assertIn("Notfallübung", prompt)
+                return {"befunde": [
+                    {"art": "offen", "titel": "Notfallübung offen", "beschreibung": "Übung geplant", "stellen": [9], "zitat": "Die Notfallübung ist für 2027 geplant",
+                     "einstufung": "", "normbezug": "ISO 27001 A.5.30", "session": ss[1]["id"], "frage": "Wann findet die Übung statt?"},
+                    {"art": "feststellung", "titel": "Positiv", "beschreibung": "", "stellen": [1], "zitat": "", "einstufung": "Positive Feststellung",
+                     "normbezug": "", "session": "", "frage": ""},
+                    {"art": "inkonsistenz", "titel": "Version", "beschreibung": "1.0 vs 2.0", "stellen": [1], "zitat": "Version 2.0",
+                     "einstufung": "", "normbezug": "", "session": "allgemein", "frage": ""}]}
+            return {}
+        an = {"bereit": True, "anbieter": "lokal", "text": ""}
+        with mock.patch.object(ki, "frage", frage), mock.patch.object(ki, "status", return_value=an), mock.patch.object(ki, "wahl", return_value="lokal"):
+            r = audittrail.erstellen(aid)
+            D = audittrail.uebersicht(aid)
+            self.assertTrue(any(f["quelle"] == "recherche" and "Ransomware" in f["hinweis"] for f in D["fragen"]))
+            self.assertTrue(any(f["frage"] == "KI-Frage 1?" for f in D["fragen"]))
+            # Session 2 hatte keine KI-Antwort: Fragen aus der Vorlage
+            self.assertTrue(any(f["session"] == ss[1]["id"] for f in D["fragen"]))
+            # Dokument (PDF, synthetisch)
+            import io, base64
+            from pypdf import PdfWriter
+            from app import vorjahr
+            w = PdfWriter(); seite = w.add_blank_page(width=595, height=842); o = vorjahr._Ueberlagerung()
+            y = 800
+            for zeile in ["Informationssicherheitsleitlinie Version 1.0", "Geltungsbereich: Netzbetrieb",
+                          "Die Notfallübung ist für 2027 geplant und wird noch festgelegt.", "Version 2.0 freigegeben"]:
+                o.text(50, y, zeile, 10); y -= 40
+            vorjahr._seite_anwenden(w, seite, o, None)
+            buf = io.BytesIO(); w.write(buf)
+            neu = audittrail.ablegen(aid, [{"name": "Leitlinie.pdf", "daten": base64.b64encode(buf.getvalue()).decode()}])["neu"]
+            r = audittrail.pruefen(aid, neu[0])
+        self.assertEqual(r["befunde"], 2)   # positive Feststellung fällt weg
+        bs = {b["art"]: b for b in audittrail.uebersicht(aid)["befunde"]}
+        self.assertEqual(bs["offen"]["seite"], 1)
+        self.assertTrue(bs["offen"]["zitat_belegt"])
+        st = audittrail.stellen(aid, neu[0])
+        self.assertIn("Notfallübung", next(s["text"] for s in st if s["nr"] == bs["offen"]["nr"]))
+        self.assertTrue(audittrail.seite_bild(aid, neu[0], 1, bs["offen"]["nr"]).startswith(b"\x89PNG"))
+        # ohne KI: Stichwortsuche
+        with mock.patch.object(ki, "status", return_value=aus):
+            audittrail.aendern(aid, "befund", bs["inkonsistenz"]["_id"], {"status": "besprochen"})
+            r = audittrail.pruefen(aid, neu[0])
+        arten = [b["art"] for b in audittrail.uebersicht(aid)["befunde"]]
+        self.assertIn("inkonsistenz", arten)   # Versionen 1.0/2.0 (abgehakte bleibt, neue lokale kommt dazu)
+        self.assertIn("offen", arten)
+        # in Feststellung umwandeln
+        b = next(x for x in audittrail.uebersicht(aid)["befunde"] if x["art"] == "offen")
+        res = audittrail.in_feststellung(None, aid, "befund", b["_id"], {"einstufung": "Verbesserungspotenzial (VP)",
+                                                                       "sachverhalt": "Notfallübung nicht durchgeführt."}, server.post_item)
+        fs = [x for x in planung._items(aid, "feststellung") if x["_id"] == res["feststellung_id"]]
+        self.assertEqual(fs[0]["sachverhalt"], "Notfallübung nicht durchgeführt.")
+        self.assertIn("Leitlinie.pdf", fs[0]["nachweis"])
+        with self.assertRaises(audits.Fehler):
+            audittrail.in_feststellung(None, aid, "befund", b["_id"], {"sachverhalt": "x"}, server.post_item)
+        audittrail.dokument_loeschen(aid, neu[0])
+        self.assertFalse(audittrail.uebersicht(aid)["dokumente"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -772,6 +772,7 @@ def analysieren(audit_id: str, iid: int) -> dict:
         r = _abschnittsweise(audit_id, iid, d, text, liste, planung.standards(sd), einst)
         fs = [f for f in r.get("feststellungen") or []
               if not (isinstance(f, dict) and privat_entfernen(str(f.get("sachverhalt") or ""), r.get("privat_ausgelassen"))[1])]
+        fs = ki.positiv_filtern(fs)   # Ben (15.12.2026): positive Aspekte nur bei ausdrücklicher Nennung
         neue, privat_saetze = {}, 0
         for x in r.get("sessions") or []:
             if not isinstance(x, dict):
@@ -981,6 +982,16 @@ def _aehnlich(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, re.sub(r"\W+", " ", a.lower()), re.sub(r"\W+", " ", b.lower())).ratio()
 
 
+def _keine_neue_positive(e: str, quellen: list[dict], einst: list[str]) -> str:
+    """Zusammenführen darf keine positive Feststellung erzeugen, wenn nicht alle Quellen positiv waren (Ben, 15.12.2026):
+    dann gilt die schwerste Einstufung der Quellen."""
+    if not ki.ist_positiv(e) or all(ki.ist_positiv(q.get("einstufung")) for q in quellen):
+        return e
+    rang = {x: i for i, x in enumerate(einst)}
+    andere = [q.get("einstufung") for q in quellen if not ki.ist_positiv(q.get("einstufung"))]
+    return min(andere, key=lambda x: rang.get(x, 99)) if andere else e
+
+
 def konsolidieren(audit_id: str, nur_feststellungen: bool = False) -> dict:
     """Vorschlag zur Konsolidierung (wird erst nach Bestätigung übernommen). Mit `nur_feststellungen` (Ben, 14.12.2026):
     nur die nicht validierten möglichen Feststellungen zusammenführen – eigener Prompt „vorschlaege_konsolidieren“."""
@@ -1015,7 +1026,7 @@ def konsolidieren(audit_id: str, nur_feststellungen: bool = False) -> dict:
                 if len(ids) == 1 and text == str(nach_id[ids[0]].get("sachverhalt") or "").strip():
                     continue   # unverändert
                 sess = x.get("session") if x.get("session") in gueltig else nach_id[ids[0]].get("session", "")
-                f_neu.append({"ids": ids, "sachverhalt": text, "einstufung": _einstufung(x.get("einstufung"), einst),
+                f_neu.append({"ids": ids, "sachverhalt": text, "einstufung": _keine_neue_positive(_einstufung(x.get("einstufung"), einst), [nach_id[i] for i in ids], einst),
                               "normbezug": str(x.get("normbezug") or ""), "session": sess})
             return {"modus": st["anbieter"], "sessions": [], "feststellungen": f_neu}
     st = ki.status("notizen_konsolidieren")
@@ -1044,7 +1055,8 @@ def konsolidieren(audit_id: str, nur_feststellungen: bool = False) -> dict:
             ids = [int(i) for i in (x.get("ids") or []) if str(i).isdigit() and int(i) in ids_ok]
             if not ids or not str(x.get("sachverhalt") or "").strip():
                 continue
-            f_neu.append({"ids": ids, "sachverhalt": str(x["sachverhalt"]).strip(), "einstufung": _einstufung(x.get("einstufung"), einst),
+            f_neu.append({"ids": ids, "sachverhalt": str(x["sachverhalt"]).strip(),
+                          "einstufung": _keine_neue_positive(_einstufung(x.get("einstufung"), einst), [v for v in offen if v["_id"] in ids], einst),
                           "normbezug": str(x.get("normbezug") or ""), "session": x.get("session") if x.get("session") in gueltig else ""})
         return {"modus": st["anbieter"], "sessions": s_neu, "feststellungen": f_neu}
     # ohne KI: doppelte/ähnliche Feststellungen zusammenfassen
