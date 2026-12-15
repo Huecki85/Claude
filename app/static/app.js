@@ -874,7 +874,8 @@ async function tabPlanung(t) {
     api("GET", `/api/audits/${a.id}/eintraege?art=planungsinfo`)]);
   let pi = pinfo[0] || null;
   const noetig = info.stufe1.noetig;
-  if (!["uebersicht", "stufe1", "audit"].includes(S.planStufe) || (!noetig && S.planStufe === "stufe1")) S.planStufe = "uebersicht";
+  // Ben (15.12.2026): oben Reiter je Stufe – eine Maske für Stufe 1, eine für Stufe 2 (Gesamtübersicht als eigener Reiter)
+  if (!["uebersicht", "stufe1", "audit"].includes(S.planStufe) || (!noetig && S.planStufe === "stufe1")) S.planStufe = noetig ? "stufe1" : "audit";
   const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
   const team = info.team;
   const orte = (sd.Standorte || []).map(x => x.name).filter(Boolean);
@@ -982,6 +983,10 @@ async function tabPlanung(t) {
       const b = $("#vollbild"); if (b) b.textContent = "⛶ Vollbild";
     });
   }
+  const ueZone = () => `
+    <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
+      <span class="dz-text">${dqsS ? "DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
+        : "Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt."}</span></div>`;
   function renderUebersicht(navHtml, probleme) {
     const tageVon = st => alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig));
     const stufen = noetig ? ["stufe1", "audit"] : ["audit"];
@@ -1008,10 +1013,8 @@ async function tabPlanung(t) {
       <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
     <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
-    <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
-      <span class="dz-text">${dqsS ? "DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
-        : "Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt."}</span></div>
     ${navHtml}
+    ${ueZone()}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
     <div class="kacheln">
       ${kachel("Auditzeit (geplant / beauftragt)", `${hDe(g.summe)} h <span class="muted">/ ${s.audit != null ? hDe(s.audit * 60) + " h" : "–"}</span>`,
@@ -1111,9 +1114,10 @@ async function tabPlanung(t) {
     const zr = st => { const [v, b] = info.zeitraum[st]; return v ? (v === b ? deDatum(v) : `${deDatum(v)} – ${deDatum(b)}`) : "Zeitraum fehlt"; };
     const genutzt = {};
     tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (z.prozess) genutzt[z.prozess] = (genutzt[z.prozess] || 0) + 1; }));
-    const navHtml = `<nav class="tabs unterreiter"><a href="#" data-stufe="uebersicht" class="${stufe === "uebersicht" ? "aktiv" : ""}">Übersicht</a>
+    const navHtml = `<nav class="tabs unterreiter stufenreiter">
       ${(noetig ? ["stufe1", "audit"] : ["audit"]).map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${noetig ? STUFEN_NAME[k] : "Auditplan"}
-      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>`;
+      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}
+      <a href="#" data-stufe="uebersicht" class="gesamt ${stufe === "uebersicht" ? "aktiv" : ""}">Gesamtübersicht${noetig ? " (Stufe 1 + 2)" : ""}</a></nav>`;
     if (stufe === "uebersicht") return renderUebersicht(navHtml, probleme);
     const { ist, unbekannt, summe: istSumme, remoteSumme } = auswertung(tage);
     const sollH = sollStufe(stufe);
@@ -1163,11 +1167,12 @@ async function tabPlanung(t) {
       <span class="spacer"></span>
       ${true ? `<button type="button" class="klein sekundaer" id="themen-umschalten">${S.planThemenAus ? "Themenleiste einblenden" : "Themenleiste ausblenden"}</button>` : ""}
       <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
+    ${navHtml}
+    ${ueZone()}
     <details class="muted klein planinfo"><summary>${esc(info.stufe1.grund)} – Hinweise zur Planung</summary>${noetig ? " Deshalb gibt es je einen Plan für Stufe 1 und Stufe 2." : ""}
       Themen aus der rechten Leiste in die Audittage ziehen. Beginn und Ende rechnen sich wie in deiner Excel aus der Dauer; die Normforderungen
       kommen aus der Themenliste (nur für die auditierten Standards: ${esc(info.standards.join(", ") || "–")}) und lassen sich überschreiben.
       Alles wird sofort in die Auditpläne übertragen.</details>
-    ${navHtml}
     ${!von ? `<div class="hinweis warn">Im Stammdatenblatt ist für ${noetig ? STUFEN_NAME[stufe] : "das Audit"} noch kein Zeitraum eingetragen
       (${s1 ? "„Termin Stufe 1 von/bis“" : "„Audit von/bis“"}). Ohne Zeitraum kann nicht geprüft werden, ob die Audittage passen.</div>` : ""}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
