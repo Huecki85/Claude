@@ -75,19 +75,50 @@ def _textutil(roh: bytes, ext: str) -> str:
     return r.stdout.decode("utf-8", errors="replace")
 
 
-def bloecke(name: str, roh: bytes) -> list[dict]:
-    """Inhalt als Folge von Blöcken {text, zellen?} in Dokumentreihenfolge (Absätze und Tabellenzeilen)."""
+BILD_ENDUNGEN = {".png", ".jpg", ".jpeg", ".gif", ".bmp"}
+
+
+def bloecke(name: str, roh: bytes, bild_ablage: Path | None = None) -> list[dict]:
+    """Inhalt als Folge von Blöcken {text, zellen?} in Dokumentreihenfolge (Absätze und Tabellenzeilen).
+    Mit bild_ablage (Ben, 15.12.2026): eingebettete Bilder (Screenshots des Co-Auditors) werden dort gespeichert und
+    stehen an ihrer Stelle im Text als Zeile „Bild: <Datei>“ – beim Schreiben des Exemplars wird daraus wieder das Bild."""
     ext = Path(name).suffix.lower()
     if ext == ".docx":
         import docx
         from docx.oxml.ns import qn
         doc = docx.Document(io.BytesIO(roh))
+        A_BLIP, R_EMBED, WP_DOCPR = qn("a:blip"), qn("r:embed"), qn("wp:docPr")
+        bilder_n = [0]
 
-        def ptext(p) -> str:   # Text eines Absatzes mit Zeilenumbrüchen und Tabs
+        def bild(blip) -> str:
+            if bild_ablage is None:
+                return ""
+            zeichnung = next((a for a in blip.iterancestors() if a.tag == qn("w:drawing")), None)
+            if zeichnung is not None and any(str(d.get("descr") or "").startswith(planung.BILD_MARKE)
+                                             for d in zeichnung.iter(WP_DOCPR)):
+                return ""   # von der App eingesetztes Bild (zurückgeschicktes Exemplar): nicht noch einmal übernehmen
+            try:
+                teil = doc.part.related_parts[blip.get(R_EMBED)]
+            except KeyError:
+                return ""
+            endung = Path(str(teil.partname)).suffix.lower()
+            if endung not in BILD_ENDUNGEN:
+                return ""
+            bilder_n[0] += 1
+            datei = f"{bild_ablage.name}_{Path(name).stem}_Bild{bilder_n[0]:02d}{endung}"
+            bild_ablage.mkdir(parents=True, exist_ok=True)
+            (bild_ablage / datei).write_bytes(teil.blob)
+            return "\n" + planung.BILD_MARKE + datei + "\n"
+
+        def ptext(p) -> str:   # Text eines Absatzes mit Zeilenumbrüchen, Tabs und Bildern
             teile = []
-            for x in p.iter(qn("w:t"), qn("w:br"), qn("w:cr"), qn("w:tab")):
-                teile.append(x.text or "" if x.tag == qn("w:t") else "\t" if x.tag == qn("w:tab") else "\n")
-            return "".join(teile)
+            for x in p.iter(qn("w:t"), qn("w:br"), qn("w:cr"), qn("w:tab"), A_BLIP):
+                if x.tag == A_BLIP:
+                    teile.append(bild(x))
+                else:
+                    teile.append(x.text or "" if x.tag == qn("w:t") else "\t" if x.tag == qn("w:tab") else "\n")
+            t = "".join(teile)
+            return re.sub(r"\n{2,}", "\n", t).strip("\n") if planung.BILD_MARKE in t else t
         out, tabellen = [], [0]
         for el in doc.element.body.iterchildren():
             if el.tag == qn("w:p"):
@@ -128,6 +159,21 @@ def absaetze(bl: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------ Ablage
+
+def bild_ordner(audit_id: str) -> Path:
+    return eigennotizen.ordner(audit_id) / "co_bilder"
+
+
+def bilder(audit_id: str) -> dict:
+    """„Bild: <Datei>“ -> Pfad aller Bilder aus Notizen der Co-Auditoren (für das Notizen-Exemplar)."""
+    out = {}
+    o = bild_ordner(audit_id)
+    if o.is_dir():
+        for p in sorted(o.glob("*/*")):
+            if p.is_file():
+                out[planung.BILD_MARKE + p.name] = p
+    return out
+
 
 def ordner(audit_id: str) -> Path:
     p = eigennotizen.ordner(audit_id) / "co"
@@ -384,7 +430,11 @@ def auswerten(audit_id: str, iid: int) -> dict:
     ss = [s for s in alle if c["kuerzel"] in s.get("kuerzel", [])]
     fortschritt.melden(f"{c['kuerzel']}: Datei wird gelesen …")
     roh = (eigennotizen.ordner(audit_id) / d["datei"]).read_bytes()
-    bl = [b for b in absaetze(bloecke(d["name"], roh)) if b.get("zellen") or b["text"].strip() not in _vorlagentext(audit_id, c["name"])]
+    ablage = bild_ordner(audit_id) / str(iid)
+    if ablage.is_dir():   # Bilder einer früheren Auswertung dieser Datei ersetzen
+        for x in ablage.iterdir():
+            x.unlink()
+    bl = [b for b in absaetze(bloecke(d["name"], roh, ablage)) if b.get("zellen") or b["text"].strip() not in _vorlagentext(audit_id, c["name"])]
     if not bl:
         raise audits.Fehler(f"In „{d['name']}“ wurde kein Text gefunden (Scan ohne Text?).")
     einst = bericht.einstufungen(sd)
@@ -603,7 +653,7 @@ def texte(audit_id: str, auditor: str | None) -> dict:
     return out
 
 
-AUSWERTUNG_VERSION = 2   # 2: eigene Session-Tabelle des Co-Auditors (Ben, 15.12.2026)
+AUSWERTUNG_VERSION = 3   # 2: eigene Session-Tabelle des Co-Auditors; 3: Screenshots aus den Notizen (Ben, 15.12.2026)
 
 
 def _nachauswerten(audit_id: str, sd: dict) -> list[str]:

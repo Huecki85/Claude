@@ -4028,6 +4028,9 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         tb = d.add_table(rows=len(zeilen), cols=3)
         for r, (a, b, c) in zip(tb.rows, zeilen):
             r.cells[0].text, r.cells[1].text, r.cells[2].text = a, b, c
+        from PIL import Image
+        pb = io.BytesIO(); Image.new("RGB", (120, 60), "blue").save(pb, "PNG")
+        tb.rows[4].cells[1].add_paragraph().add_run().add_picture(io.BytesIO(pb.getvalue()))   # Screenshot in Zeile 5
         buf = io.BytesIO(); d.save(buf)
         r = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "Nord Zusammenfassung SH.docx", "daten": base64.b64encode(buf.getvalue()).decode()}])
         with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
@@ -4039,7 +4042,16 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         tx = coauditoren.texte(aid, "Stefan Herz")
         self.assertEqual(tx[ss["1.1"]], "Abstimmung des Auditplans")
         self.assertEqual(tx[ss["1.2"]], "Veränderungen:\n\nOFI2 from 2025 is improved.")   # ohne Spalte 3, Wortlaut
-        self.assertEqual(tx[ss["1.5"]], "Risikomanagement\nOFI: The risk method could be more detailed.")
+        bildzeile = f"Bild: {r['neu'][0]}_Nord Zusammenfassung SH_Bild01.png"
+        self.assertEqual(tx[ss["1.5"]], "Risikomanagement\nOFI: The risk method could be more detailed.\n" + bildzeile)
+        # im Notizen-Exemplar des Co-Auditors steht das Bild selbst
+        audits.sync_all(aid)
+        import zipfile
+        sh = Path(audits.get_audit(aid)["folder"]) / "A00F213 - Notizen Sessions_SH.docx"
+        with zipfile.ZipFile(sh) as z:
+            xml = z.read("word/document.xml").decode()
+            self.assertTrue(any(n.startswith("word/media/") for n in z.namelist()))
+        self.assertIn(f'descr="{bildzeile}"', xml)
         self.assertEqual(tx[ss["1.7"]], "Auditorenzeit")
         self.assertNotIn(ss["1.6"], tx)
         allg = [n["text"] for n in coauditoren.uebersicht(aid)["coauditoren"][0]["notizen"] if n["session"] == "allgemein"]

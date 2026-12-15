@@ -843,7 +843,8 @@ def screenshot_zeilen(audit_id: str) -> dict:
 
 
 def screenshot_bilder(audit_id: str) -> dict:
-    return {zeile: p for _, zeile, p, _ in _screenshots(audit_id)}
+    from . import coauditoren   # dazu die Bilder aus den Notizen der Co-Auditoren (Ben, 15.12.2026)
+    return {**coauditoren.bilder(audit_id), **{zeile: p for _, zeile, p, _ in _screenshots(audit_id)}}
 
 
 def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor: str | None = None,
