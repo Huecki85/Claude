@@ -136,6 +136,11 @@ def bloecke(name: str, roh: bytes, bild_ablage: Path | None = None) -> list[dict
                         out.append({"text": " | ".join(z for z in zellen if z), "zellen": zellen, "tab": tab, "erste": erste})
                         erste = False
         return out
+    if ext == ".pdf":
+        try:
+            return _pdf_bloecke(name, roh, bild_ablage)
+        except Exception as e:   # Aufbau nicht lesbar: wie bisher nur der Text
+            print(f"Co-Auditoren: PDF-Aufbau nicht lesbar ({e}) – nur Text.")
     if ext == ".xlsx":
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(roh), data_only=True, read_only=True)
@@ -151,6 +156,126 @@ def bloecke(name: str, roh: bytes, bild_ablage: Path | None = None) -> list[dict
     else:
         text = eigennotizen.transkript_text(name, roh)
     return [{"text": z} for z in text.splitlines()]
+
+
+def _pdf_bloecke(name: str, roh: bytes, bild_ablage: Path | None) -> list[dict]:
+    """PDF der Co-Auditoren (Ben, 15.12.2026): Zeilen und Tabellenzeilen in Leserichtung, eingebettete Bilder
+    (Screenshots) an ihrer Stelle als „Bild: <Datei>“. Tabellenzeilen, die auf der nächsten Seite ohne Nummer
+    weitergehen, werden an die Zeile davor angehängt."""
+    import pdfplumber
+    out: list[dict] = []
+    alias: dict = {}
+    n_bild = [0]
+
+    def bild_speichern(page, bb) -> str:
+        if bild_ablage is None:
+            return ""
+        x0, top, x1, bottom = max(bb[0], 0), max(bb[1], 0), min(bb[2], page.width), min(bb[3], page.height)
+        if x1 - x0 < 20 or bottom - top < 20:
+            return ""
+        img = page.crop((x0, top, x1, bottom), strict=False).to_image(resolution=144).original
+        n_bild[0] += 1
+        datei = f"{bild_ablage.name}_{Path(name).stem}_Bild{n_bild[0]:02d}.png"
+        bild_ablage.mkdir(parents=True, exist_ok=True)
+        img.save(bild_ablage / datei, "PNG", dpi=(144, 144))
+        return planung.BILD_MARKE + datei
+
+    def zeilen_liste(woerter, bilder_, page) -> list:
+        """Wörter und Bilder eines Bereichs nach Höhe zu Zeilen ordnen: [(Höhe, Text, rechter Rand, Breite 1. Wort)]."""
+        stuecke = [(w["top"], w["x0"], w) for w in woerter] + [(b["top"], -1, ("BILD", b)) for b in bilder_]
+        stuecke.sort(key=lambda x: (round(x[0] / 3), x[1]))
+        zeilen, akt, akt_top = [], [], None
+
+        def fertig():
+            zeilen.append((akt_top, " ".join(w["text"] for w in akt), max(w["x1"] for w in akt), akt[0]["x1"] - akt[0]["x0"]))
+        for top, x, t in stuecke:
+            if isinstance(t, tuple):
+                if akt:
+                    fertig(); akt = []
+                m = bild_speichern(page, (t[1]["x0"], t[1]["top"], t[1]["x1"], t[1]["bottom"]))
+                if m:
+                    zeilen.append((top, m, 0, 0))
+                akt_top = None
+                continue
+            if akt and akt_top is not None and abs(top - akt_top) > 3:
+                fertig(); akt = []
+            if not akt:
+                akt_top = top
+            akt.append(t)
+        if akt:
+            fertig()
+        return zeilen
+
+    def zeilen_aus(woerter, bilder_, page, rechts=None, links=None) -> str:
+        """Zeilen eines Tabellenfelds. Vom PDF-Zeilenumbruch getrennte Sätze werden wieder verbunden (das erste Wort
+        der Folgezeile hätte nicht mehr in die Zeile davor gepasst) – sonst bleibt der Wortlaut, wie er ist."""
+        out_, vor = [], None
+        liste = zeilen_liste(woerter, bilder_, page)
+        if links is not None:
+            # Maß für eine volle Zeile: die breiteste Zeile des Felds (Ränder der Tabelle sind oft weiter)
+            rechts_voll = max([x for _, _, x, _ in liste if x] or [rechts])
+        for _, t, x1, breite in liste:
+            umbruch = (vor is not None and rechts is not None and vor[2] and x1 and not t.startswith(planung.BILD_MARKE)
+                       and not re.search(r"[.:;!?]$", out_[-1]) and vor[2] + breite + 4 > rechts - 2
+                       and (links is None or vor[2] - links > 0.7 * (rechts_voll - links)))
+            if umbruch:
+                out_[-1] += " " + t
+            else:
+                out_.append(t)
+            vor = (t, None, x1)
+        return "\n".join(out_)
+
+    with pdfplumber.open(io.BytesIO(roh)) as pdf:
+        for page in pdf.pages:
+            woerter = page.extract_words(keep_blank_chars=False, use_text_flow=False)
+            bilder_ = [b for b in page.images if (b["x1"] - b["x0"]) >= 20 and (b["bottom"] - b["top"]) >= 20]
+            tabellen = page.find_tables()
+            stuecke = []   # (top, block)
+            belegt = []
+            for t in tabellen:
+                for ri, row in enumerate(t.rows):
+                    zellen_bb = [c for c in row.cells]
+                    zellen = []
+                    for c in zellen_bb:
+                        if c is None:
+                            zellen.append("")
+                            continue
+                        x0, top, x1, bottom = c
+                        ws = [w for w in woerter if x0 - 1 <= (w["x0"] + w["x1"]) / 2 <= x1 + 1 and top - 1 <= (w["top"] + w["bottom"]) / 2 <= bottom + 1]
+                        bs = [b for b in bilder_ if x0 - 1 <= (b["x0"] + b["x1"]) / 2 <= x1 + 1 and top - 1 <= (b["top"] + b["bottom"]) / 2 <= bottom + 1]
+                        zellen.append(zeilen_aus(ws, bs, page, x1, x0).strip())
+                    bb = row.bbox
+                    belegt.append(bb)
+                    if any(zellen):
+                        stuecke.append((bb[1], {"text": " | ".join(z for z in zellen if z), "zellen": zellen,
+                                                "tab": f"pdf{id(t)}", "erste": ri == 0, "seitenanfang": ri == 0}))
+
+            def frei(o):
+                mx, my = (o["x0"] + o["x1"]) / 2, (o["top"] + o["bottom"]) / 2
+                return not any(b[0] - 1 <= mx <= b[2] + 1 and b[1] - 1 <= my <= b[3] + 1 for b in belegt)
+            fw, fb = [w for w in woerter if frei(w)], [b for b in bilder_ if frei(b)]
+            # freie Zeilen in Leserichtung (Absätze außerhalb von Tabellen)
+            for top, z, _, _ in zeilen_liste(fw, fb, page):
+                stuecke.append((top, {"text": z}))
+            stuecke.sort(key=lambda x: x[0])
+            for _, b in stuecke:
+                letzte = next((x for x in reversed(out) if x.get("zellen")), None)
+                if b.get("zellen"):
+                    b["tab"] = alias.get(b["tab"], b["tab"])
+                    if b.get("seitenanfang") and letzte is not None and abs(len(letzte["zellen"]) - len(b["zellen"])) <= 1:
+                        n = max(len(letzte["zellen"]), len(b["zellen"]))
+                        letzte["zellen"] += [""] * (n - len(letzte["zellen"]))
+                        b["zellen"] += [""] * (n - len(b["zellen"]))
+                        alias[b["tab"]] = letzte["tab"]   # Tabelle geht auf der neuen Seite weiter
+                        b["tab"] = letzte["tab"]
+                        if not b["zellen"][0].strip():    # Zeile ohne Nummer = Fortsetzung der letzten Zeile
+                            letzte["zellen"] = [(x + "\n" + y).strip() if y else x for x, y in zip(letzte["zellen"], b["zellen"])]
+                            letzte["text"] = " | ".join(z for z in letzte["zellen"] if z)
+                            continue
+                out.append(b)
+    for b in out:
+        b.pop("seitenanfang", None)
+    return out
 
 
 def absaetze(bl: list[dict]) -> list[dict]:
@@ -670,7 +795,7 @@ def texte(audit_id: str, auditor: str | None) -> dict:
     return out
 
 
-AUSWERTUNG_VERSION = 3   # 2: eigene Session-Tabelle des Co-Auditors; 3: Screenshots aus den Notizen (Ben, 15.12.2026)
+AUSWERTUNG_VERSION = 4   # 4: PDF mit Tabellen und Bildern; 2: eigene Session-Tabelle des Co-Auditors; 3: Screenshots aus den Notizen (Ben, 15.12.2026)
 
 
 def _nachauswerten(audit_id: str, sd: dict) -> list[str]:

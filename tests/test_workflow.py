@@ -4105,5 +4105,30 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(coauditoren._LFD.fullmatch("3.")[1], "3")
         self.assertIsNone(coauditoren._LFD.fullmatch("1.3"))
 
+    @unittest.skipUnless(shutil.which("soffice"), "LibreOffice für die PDF-Erzeugung nicht installiert")
+    def test_95_co_auditor_pdf_mit_tabelle_und_bildern(self):
+        import io, subprocess
+        import docx as _docx
+        from PIL import Image
+        from app import coauditoren
+        d = _docx.Document()
+        tb = d.add_table(rows=4, cols=3)
+        tb.style = "Table Grid"
+        for r, (a, b) in zip(tb.rows, [("1", "Vorgespräch"), ("2", "Kontext und ISMS"), ("3", "Risikomanagement"), ("4", "Auditorenzeit")]):
+            r.cells[0].text, r.cells[1].text = a, b
+        pb = io.BytesIO(); Image.new("RGB", (200, 100), "blue").save(pb, "PNG")
+        tb.rows[1].cells[1].add_paragraph("Stakeholder-Liste eingesehen und die Methode zur Bewertung")
+        tb.rows[1].cells[1].add_paragraph().add_run().add_picture(io.BytesIO(pb.getvalue()))
+        ordner_ = TMP / "pdftest"; ordner_.mkdir(exist_ok=True)
+        d.save(ordner_ / "co.docx")
+        subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(ordner_), str(ordner_ / "co.docx")],
+                       capture_output=True, timeout=180)
+        bl = coauditoren.bloecke("co.pdf", (ordner_ / "co.pdf").read_bytes(), ordner_ / "bilder")
+        zeilen = {b["zellen"][0]: b["zellen"][1] for b in bl if b.get("zellen")}
+        self.assertEqual(zeilen["1"], "Vorgespräch")
+        self.assertEqual(zeilen["2"].split("\n")[:2], ["Kontext und ISMS", "Stakeholder-Liste eingesehen und die Methode zur Bewertung"])
+        self.assertEqual(zeilen["2"].split("\n")[2], "Bild: bilder_co_Bild01.png")
+        self.assertTrue((ordner_ / "bilder" / "bilder_co_Bild01.png").is_file())
+
 if __name__ == "__main__":
     unittest.main()
