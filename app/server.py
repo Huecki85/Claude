@@ -869,6 +869,11 @@ def post_eigene_uebernahme(h, body, q, aid, iid):
     return uebernahme.notizen_auswerten(aid, int(iid))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/uebernehmen")
+def post_plan_uebernehmen(h, body, q, aid):
+    return uebernahme.plan_uebernehmen(aid, body.get("dateien") or [], bool(body.get("ersetzen")))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/teilnehmer/uebernehmen")
 def post_teilnehmer_uebernehmen(h, body, q, aid):
     return uebernahme.teilnehmer_uebernehmen(aid, body.get("dateien") or [])

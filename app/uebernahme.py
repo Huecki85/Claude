@@ -30,6 +30,21 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", str(s or "")).strip()
 
 
+def _zelle_pdf(x) -> str:
+    """Zellentext aus einer PDF-Tabelle: Zeilenumbrüche zu Leerzeichen; in schmalen Spalten abgetrennte Wortreste
+    („Produktio“ / „n“) wieder anhängen, Silbentrennung („Lieferanten-“ / „management“) entfernen."""
+    teile = [t.strip() for t in str(x or "").splitlines() if t.strip()]
+    out = ""
+    for t in teile:
+        if out and out[-1] == "-" and t[:1].islower():
+            out = out[:-1] + t
+        elif out and out[-1].isalpha() and len(t) <= 2 and t.isalpha() and t.islower() and t not in ("zu", "in", "an", "im", "am", "um", "ab", "so"):
+            out += t
+        else:
+            out = (out + " " + t).strip()
+    return _norm(out)
+
+
 def _zeilen_docx(roh: bytes) -> list[list[str]]:
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "tl.docx"
@@ -57,13 +72,13 @@ def _zeilen_pdf(roh: bytes) -> list[list[str]]:
             for t in page.extract_tables() or []:
                 start = None
                 for i, r in enumerate(t):
-                    if r and _norm(r[0]).lower() == "name":
+                    if r and _zelle_pdf(r[0]).lower() == "name":
                         start = i + 1
                         break
                 if start is None:
                     continue
                 for r in t[start:]:
-                    zellen = [_norm(x) for x in (r or [])]
+                    zellen = [_zelle_pdf(x) for x in (r or [])]
                     if zellen:
                         out.append((zellen + ["", ""])[:2])
     return out
@@ -257,3 +272,145 @@ def notizen_auswerten(audit_id: str, iid: int) -> dict:
             f"{q:%d.%m.} → {z:%d.%m.%Y}" for q, z in sorted(plan.items())) + ".")
     return {"ok": True, "sessions": len(set(neue) - {ALLGEMEIN}), "allgemein": ALLGEMEIN in neue, "hinweise": hinweise,
             "modus": st["anbieter"]}
+
+
+# ------------------------------------------------------------------ Auditplan (Ben, 15.12.2026: 1:1 übernehmen)
+
+_ZEIT = re.compile(r"(\d{1,2})[:.](\d{2})\s*(?:Uhr)?\s*[-–—bis]+\s*(\d{1,2})[:.](\d{2})")
+_KOPF_DATUM = re.compile(r"(\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2})")
+
+
+def _plan_docx(roh: bytes) -> list[dict]:
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "plan.docx"
+        p.write_bytes(roh)
+        rows = planung.lies_plan(wordsync.WordDoc(p))
+    return [{"kopf": kopf, "zeilen": [(r + [""] * 7)[:7] for r in zeilen]} for kopf, zeilen in planung._gruppen(rows)]
+
+
+def _plan_pdf(roh: bytes) -> list[dict]:
+    import pdfplumber
+    tage: list[dict] = []
+    with pdfplumber.open(io.BytesIO(roh)) as pdf:
+        for page in pdf.pages:
+            text_zeilen = (page.extract_text() or "").splitlines()
+            for t in page.extract_tables() or []:
+                t = [[_zelle_pdf(x) for x in (r or [])] for r in t]
+                kopf_i = next((i for i, r in enumerate(t) if len(r) >= 6 and r[0].rstrip(".").lower() == "nr"
+                               and r[1].lower().startswith("uhrzeit")), None)
+                if kopf_i is None:
+                    # Fortsetzung einer Plan-Tabelle auf der nächsten Seite
+                    if tage and t and len(t[0]) >= 6 and re.match(r"^\d+\.", t[0][0] or ""):
+                        tage[-1]["zeilen"] += [(r + [""] * 7)[:7] for r in t if any(r[1:]) and not re.match(r"\s*1\)", r[0])]
+                    continue
+                kopf = next((" ".join(x for x in r if x) for r in t[:kopf_i] if "audittag" in " ".join(r).lower()), "")
+                if not kopf:
+                    kopf = next((z for z in reversed(text_zeilen) if "audittag" in z.lower()), "")
+                zeilen = []
+                for r in t[kopf_i + 1:]:
+                    if r and re.match(r"\s*1\)", r[0] or ""):
+                        break
+                    if any(r[1:]):
+                        zeilen.append((r + [""] * 7)[:7])
+                tage.append({"kopf": kopf, "zeilen": zeilen})
+    return tage
+
+
+def plan_lesen(name: str, roh: bytes) -> list[dict]:
+    ext = Path(name).suffix.lower()
+    if ext == ".docx":
+        tage = _plan_docx(roh)
+    elif ext == ".pdf":
+        tage = _plan_pdf(roh)
+    else:
+        raise audits.Fehler("Bitte den Auditplan als Word (.docx) oder PDF ablegen.")
+    stufe1_datei = "auditplan-1" in name.lower().replace(" ", "")
+    for t in tage:
+        m = _KOPF_DATUM.search(t["kopf"])
+        t["datum"] = wordsync.parse_date(m.group(1)) if m else None
+        t["stufe1"] = stufe1_datei or "stufe 1" in t["kopf"].lower()
+    return [t for t in tage if t["zeilen"]]
+
+
+def _zielzeitraum(sd: dict, stufe1: bool, anzahl: int) -> list:
+    """Tage, auf die die Audittage gelegt werden: Werktage im Auditzeitraum laut Stammdaten (reichen sie nicht, alle
+    Tage; reicht auch das nicht, die Folgetage)."""
+    from datetime import timedelta
+    von, bis = (wordsync.parse_date(x) for x in planung.zeitraum(sd, stufe1))
+    if not von:
+        return []
+    alle = [von + timedelta(days=i) for i in range(max(0, (bis - von).days) + 1)]
+    werk = [d for d in alle if d.weekday() < 5]
+    tage = werk if len(werk) >= anzahl else alle
+    while len(tage) < anzahl:
+        tage.append(tage[-1] + timedelta(days=1))
+    return tage
+
+
+def _zeile(werte: list[str], vorher: dict | None) -> dict:
+    nr, zeit, ort, prozess, auditor, partner, norm = (werte + [""] * 7)[:7]
+    z = {"ort": ort, "prozess": prozess, "auditor": auditor, "partner": partner, "norm": norm}
+    m = _ZEIT.search(zeit or "")
+    if m:
+        z["von"], z["bis"] = f"{int(m.group(1)):02d}:{m.group(2)}", f"{int(m.group(3)):02d}:{m.group(4)}"
+    else:
+        einzeln = re.search(r"(\d{1,2})[:.](\d{2})", zeit or "")
+        if einzeln:
+            z["von"] = f"{int(einzeln.group(1)):02d}:{einzeln.group(2)}"
+    if "remote" in (ort or "").lower():
+        z["remote"] = True
+    if vorher and z.get("von") and z.get("von") == vorher.get("von") and z.get("bis") == vorher.get("bis"):
+        z["parallel"] = True
+    return z
+
+
+def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False) -> dict:
+    """Auditplan aus dem verbundenen Audit 1:1 übernehmen: Uhrzeiten, Standort, Prozesse, Auditor, Gesprächspartner
+    und Normforderungen wörtlich; die Daten der Audittage werden auf den Auditzeitraum dieses Audits gelegt.
+    Vorhandene Audittage werden nur nach Rückfrage ersetzt (und vorher als „plansicherung“ aufbewahrt)."""
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    tage: list[dict] = []
+    for f in dateien:
+        name = Path(str(f.get("name") or "auditplan")).name
+        gelesen = plan_lesen(name, base64.b64decode(f.get("daten") or ""))
+        if not gelesen:
+            raise audits.Fehler(f"In „{name}“ wurde kein Auditplan (Tabelle mit „Nr.“ und „Uhrzeit“) gefunden.")
+        for t in gelesen:
+            t["quelle"] = name
+        tage += gelesen
+    vorhanden = [t for t in planung.tage(audit_id) if t.get("zeilen")]
+    betroffen = [t for t in vorhanden if bool(t.get("stufe1")) in {x["stufe1"] for x in tage}]
+    if betroffen and not ersetzen:
+        return {"rueckfrage": f"In diesem Audit sind schon {len(betroffen)} Audittag(e) geplant. Durch den Auditplan aus dem "
+                              f"verbundenen Audit ersetzen? (Die bisherige Planung wird aufbewahrt.)", "tage": len(tage)}
+    if betroffen:
+        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "Übernahme aus verbundenem Audit",
+                                                       "tage": [{k: v for k, v in t.items() if k != "_id"} for t in betroffen]})
+        with db.tx() as con:
+            for t in betroffen:
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=? AND kind='audittag'", (t["_id"], audit_id))
+    umsetzung = []
+    for stufe1 in (True, False):
+        gruppe = [t for t in tage if t["stufe1"] == stufe1]
+        if not gruppe:
+            continue
+        gruppe.sort(key=lambda t: (t["datum"] is None, t["datum"] or 0))
+        ziel = _zielzeitraum(sd, stufe1, len(gruppe))
+        for i, t in enumerate(gruppe):
+            datum = ziel[i] if i < len(ziel) else t["datum"]
+            zeilen, vorher = [], None
+            for w in t["zeilen"]:
+                vorher = _zeile(w, vorher)
+                zeilen.append(vorher)
+            beginn = next((z["von"] for z in zeilen if z.get("von")), "")
+            eigennotizen._neu(audit_id, "audittag", {"datum": datum.isoformat() if datum else "", "stufe1": stufe1,
+                                                     "beginn": beginn, "zeilen": zeilen, "aus_verbundenem_audit": t["quelle"]})
+            if t["datum"] and datum and t["datum"] != datum:
+                umsetzung.append(f"{t['datum']:%d.%m.} → {datum:%d.%m.%Y}")
+    with db.tx() as con:
+        db.log(con, audit_id, "Auditplan aus verbundenem Audit übernommen",
+               f"{len(tage)} Audittag(e)" + (f", {len(betroffen)} ersetzt" if betroffen else ""))
+    audits.write_snapshot(audit_id)
+    return {"tage": len(tage), "sitzungen": sum(len(t["zeilen"]) for t in tage), "ersetzt": len(betroffen),
+            "umsetzung": umsetzung}

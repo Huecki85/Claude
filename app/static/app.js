@@ -891,6 +891,20 @@ async function tabPlanung(t) {
     return `<button type="button" class="klein" id="plan-abschluss" title="Setzt den Status auf „Angelegt“. Ab dem ersten Audittag wechselt er automatisch auf „In Durchführung“.">✓ Auditplanung abgeschlossen</button>`;
   }
   function planKnoepfe() {
+    if ($("#plan-ue-zone", t)) ablageEinrichten($("#plan-ue-zone", t), async files => {
+      const dateien = await dateienAlsBase64(files);
+      let r;
+      try {
+        r = await api("POST", `/api/audits/${a.id}/planung/uebernehmen`, { dateien });
+        if (r.rueckfrage) {
+          if (!confirm(r.rueckfrage)) return;
+          r = await api("POST", `/api/audits/${a.id}/planung/uebernehmen`, { dateien, ersetzen: true });
+        }
+      } catch (e) { return toast(e.message, true, 9000); }
+      toast(`Auditplan übernommen: ${r.tage} Audittag(e), ${r.sitzungen} Zeile(n)${r.ersetzt ? `, ${r.ersetzt} bisherige(r) Tag(e) ersetzt (aufbewahrt)` : ""}.`
+        + (r.umsetzung.length ? ` Daten in den Auditzeitraum gelegt: ${r.umsetzung.join(", ")}.` : ""), false, 10000);
+      planSync(); tabPlanung(t);
+    });
     if ($("#plan-abschluss", t)) $("#plan-abschluss", t).onclick = async () => {
       const r = await tryApi("POST", `/api/audits/${a.id}/planung-abgeschlossen`, {}, "Auditplanung abgeschlossen – Status: Angelegt");
       if (r) { S.audit = { ...S.audit, ...r }; zeigeAktiv(); render(); }
@@ -932,6 +946,8 @@ async function tabPlanung(t) {
       <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
     <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
+    <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
+      <span class="dz-text">Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt.</span></div>
     ${navHtml}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
     <div class="kacheln">

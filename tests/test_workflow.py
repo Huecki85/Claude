@@ -3756,5 +3756,42 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(r["hoehe"])   # auch 7 pt reichen nicht: Zeilen werden höher
         self.assertEqual(w.find(f".//{ab.NS}row[@r='30']").get("customHeight"), "1")
 
+    def test_86_auditplan_aus_verbundenem_audit(self):
+        import base64
+        from app import uebernahme
+        quelle = new_confirmed(("A00F206 - Auditplan-2.docx",), {**VALS, "Von": "2027-02-01", "Bis": "2027-02-02"})
+        qordner = Path(audits.create_audit_folder(quelle)["ordner"])
+        with db.tx() as con:
+            for d, zl in (("2027-02-01", [{"von": "08:30", "bis": "09:00", "ort": "Eröffnung", "auditor": "Team"},
+                                           {"von": "09:00", "bis": "12:00", "ort": "Produktion", "prozess": "Fertigung",
+                                            "auditor": "BH", "partner": "Hans Meier", "norm": "8.5"},
+                                           {"von": "13:00", "bis": "14:00", "ort": "Einkauf (remote)", "auditor": "BH"}]),
+                          ("2027-02-02", [{"von": "08:30", "bis": "10:00", "ort": "Vertrieb", "auditor": "BH"}])):
+                con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (quelle, "audittag", db.j({"datum": d, "zeilen": zl}), 1, db.now(), db.now()))
+        audits.sync_all(quelle)
+        roh = (qordner / "A00F206 - Auditplan-2.docx").read_bytes()
+        q_plan = planung.lies_plan(wordsync.WordDoc(qordner / "A00F206 - Auditplan-2.docx"))
+        ziel = new_confirmed(("A00F206 - Auditplan-2.docx",), VALS)   # 10.–11.02.2027
+        zordner = Path(audits.create_audit_folder(ziel)["ordner"])
+        datei = [{"name": "A00F206 - Auditplan-2.docx", "daten": base64.b64encode(roh).decode()}]
+        r = uebernahme.plan_uebernehmen(ziel, datei)
+        self.assertEqual((r["tage"], r["sitzungen"], r["umsetzung"]), (2, 4, ["01.02. → 10.02.2027", "02.02. → 11.02.2027"]))
+        ts = planung.tage(ziel)
+        self.assertEqual([t["datum"] for t in ts], ["2027-02-10", "2027-02-11"])
+        self.assertTrue(ts[0]["zeilen"][2]["remote"])
+        audits.sync_all(ziel)
+        z_plan = planung.lies_plan(wordsync.WordDoc(zordner / "A00F206 - Auditplan-2.docx"))
+        # 1:1 bis auf das Datum im Tageskopf
+        self.assertEqual([x for x in z_plan if len(x) > 1], [x for x in q_plan if len(x) > 1])
+        self.assertEqual(z_plan[0], ["## 1. Audittag: Mittwoch, 10.02.2027"])
+        # vorhandene Planung: erst Rückfrage, dann ersetzen und aufbewahren
+        r = uebernahme.plan_uebernehmen(ziel, datei)
+        self.assertIn("rueckfrage", r)
+        self.assertEqual(len(planung.tage(ziel)), 2)
+        r = uebernahme.plan_uebernehmen(ziel, datei, ersetzen=True)
+        self.assertEqual((r["ersetzt"], len(planung.tage(ziel))), (2, 2))
+        self.assertEqual(len(planung._items(ziel, "plansicherung")[0]["tage"]), 2)
+
 if __name__ == "__main__":
     unittest.main()
