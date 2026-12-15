@@ -280,6 +280,14 @@ def fest_zuordnen(bl: list[dict], ss: list[dict], alle: list[dict], koepfe: dict
 _FS_KOPF = re.compile(r"^(fe?st?stellungen?\b.*|ofis?|vps?|verbesserungspotenzial\w*|anmerkung(en)?|hinweis(e)?|positiv\w*"
                       r"|positive feststellung(en)?|nc\s*[ab]?\b.*|nichtkonformit\w*|abweichung(en)?)$", re.I)
 _OHNE_SESSION = re.compile(r"^(pause|mittagspause|ende des audittages|ende des audits)$", re.I)
+_LFD = re.compile(r"(?:session|sitzung|nr\.?|no\.?|#)?\s*(\d{1,2})\.?", re.I)   # laufende Nummer: 4, 4., Nr. 4, Session 4
+
+
+def _nur_bild(text: str) -> bool:
+    zs = [z for z in str(text or "").split("\n") if z.strip()]
+    return bool(zs) and all(z.startswith(planung.BILD_MARKE) for z in zs)
+
+
 _FS_NR = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
 
 
@@ -341,7 +349,7 @@ def struktur_zuordnen(bl: list[dict], ss: list[dict], alle: list[dict], einst: l
     """Notizen in einer eigenen Session-Tabelle (Spalte 1 = laufende Nummer des Co-Auditors). Rückgabe
     (Zuordnung je Block, Feststellungen) oder None, wenn das Dokument keine solche Tabelle hat."""
     zeilen_idx = [i for i, b in enumerate(bl) if b.get("zellen") and len(b["zellen"]) >= 2
-                  and re.fullmatch(r"\d{1,2}", b["zellen"][0].strip())]
+                  and _LFD.fullmatch(b["zellen"][0].strip())]
     if len(zeilen_idx) < 3:
         return None
     tab = bl[zeilen_idx[0]].get("tab")
@@ -354,7 +362,7 @@ def struktur_zuordnen(bl: list[dict], ss: list[dict], alle: list[dict], einst: l
             continue
         # nur Spalte „Beschreibung“, Wortlaut unverändert (mehrere Leerzeilen hintereinander werden zu einer)
         bl[i]["text"] = re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", bl[i]["zellen"][1].strip())
-        nr_zu_zeile[bl[i]["zellen"][0].strip()] = i
+        nr_zu_zeile[_LFD.fullmatch(bl[i]["zellen"][0].strip())[1]] = i
         texte_.append(i)
     themen = [_thema_zeile(bl[i]["text"], kuerzel) for i in texte_]
     # Pausen und „Ende des Audittages“ haben keine Session: aus der Ausrichtung herausnehmen
@@ -453,7 +461,8 @@ def auswerten(audit_id: str, iid: int) -> dict:
         modus = "Session-Tabelle" + (" + " + st["anbieter"] if st["bereit"] and "" in zu else "")
     if st["bereit"] and (not struktur or "" in zu):
         liste = [{"id": s["id"], "session": s.get("nr"), "thema": s["thema"], "datum": s.get("datum"), "zeit": s.get("zeit")} for s in ss]
-        nummeriert = [(i + 1, b["text"]) for i, b in enumerate(bl) if zu[i] != "-" and (not struktur or zu[i] == "")]
+        nummeriert = [(i + 1, b["text"]) for i, b in enumerate(bl) if zu[i] != "-" and (not struktur or zu[i] == "")
+                      and not _nur_bild(b["text"])]
         groesse = ki.abschnitt_groesse(EINSATZ)
         teile, akt, laenge = [], [], 0
         for n, t in nummeriert:
@@ -480,6 +489,14 @@ def auswerten(audit_id: str, iid: int) -> dict:
             funde += [f for f in r.get("feststellungen") or [] if isinstance(f, dict)]
     else:
         hinweise.append("Ohne KI: Zuordnung nur über Session-Nummern und Themen-Überschriften, mögliche Feststellungen per Stichwortsuche.")
+    # Bilder ohne eigenen Text gehören zum Text davor (gleiche Session wie der Absatz, unter dem sie stehen)
+    vorher = ""
+    for i, b in enumerate(bl):
+        if _nur_bild(b["text"]):
+            if zu[i] in ("", ALLGEMEIN) and vorher:
+                zu[i] = vorher
+        elif zu[i] not in ("-", ""):
+            vorher = zu[i]
     # Notizen im Wortlaut je Session speichern (vorherige Auswertung dieser Datei wird ersetzt)
     je = {}
     for b, sid in zip(bl, zu):

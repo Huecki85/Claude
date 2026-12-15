@@ -4072,5 +4072,38 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertTrue(all(x["notizen"] for x in u["coauditoren"][0]["sessions"]))
         self.assertEqual(coauditoren.uebersicht(aid)["neu_zugeordnet"], [])
 
+    def test_94_co_auditor_freier_aufbau_mit_bildern(self):
+        import base64, io
+        import docx as _docx
+        from PIL import Image
+        from app import coauditoren, eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker", "Auditor1": "Stefan Herz"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "SH"},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH"}]}), 1, db.now(), db.now()))
+        pb = io.BytesIO(); Image.new("RGB", (80, 40), "green").save(pb, "PNG")
+        d = _docx.Document()
+        d.add_paragraph("Physische Sicherheit")
+        d.add_paragraph("Besucherbuch am Empfang eingesehen.")
+        d.add_paragraph().add_run().add_picture(io.BytesIO(pb.getvalue()))
+        d.add_paragraph("Lieferantenmanagement")
+        d.add_paragraph("Lieferantenliste vom 03/2026.")
+        buf = io.BytesIO(); d.save(buf)
+        r = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "frei.docx", "daten": base64.b64encode(buf.getvalue()).decode()}])
+        with mock.patch.object(ki, "status", return_value={"anbieter": "aus", "bereit": False, "text": ""}):
+            coauditoren.auswerten(aid, r["neu"][0])
+        ss = {s["nr"]: s["id"] for s in eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])[1:]}
+        tx = coauditoren.texte(aid, "Stefan Herz")
+        self.assertEqual(tx[ss["1.2"]], f"Besucherbuch am Empfang eingesehen.\nBild: {r['neu'][0]}_frei_Bild01.png")
+        self.assertEqual(tx[ss["1.1"]], "Lieferantenliste vom 03/2026.")
+        # laufende Nummern auch als „Nr. 1“
+        self.assertEqual(coauditoren._LFD.fullmatch("Nr. 12")[1], "12")
+        self.assertEqual(coauditoren._LFD.fullmatch("3.")[1], "3")
+        self.assertIsNone(coauditoren._LFD.fullmatch("1.3"))
+
 if __name__ == "__main__":
     unittest.main()
