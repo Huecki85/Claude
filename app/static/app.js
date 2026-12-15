@@ -5221,7 +5221,7 @@ async function tabAudittrail(t) {
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/audittrail`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const neu = () => tabAudittrail(t);
-  const F = S.at || (S.at = { meine: false, stufe: "", erledigte: true, max: false });
+  const F = S.at || (S.at = { meine: false, stufe: "", erledigte: true, max: false, kat: "" });
   const hatS1 = D.sessions.some(s => s.stufe1);
   if (hatS1 && !F.stufe) F.stufe = "s1";
   const sicht = D.sessions.filter(s => (!F.meine || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
@@ -5250,17 +5250,19 @@ async function tabAudittrail(t) {
       <span class="at-akt">${aktionen("frage", f)}</span></li>`;
   const sichtbar = x => F.erledigte || x.status === "offen";
   const sessBlock = (sid, kopf, meta) => {
-    const fr = fragen.filter(f => f.session === sid && sichtbar(f));
-    const op = befunde.filter(b => b.art === "offen" && b.session === sid && sichtbar(b));
+    // Kategorie-Filter (Klick auf die Kacheln): nur Fragen oder nur Befunde einer Art, Sessions ohne Treffer entfallen
+    const befArt = !F.kat ? "offen" : F.kat === "fragen" ? "" : F.kat;
+    const fr = !F.kat || F.kat === "fragen" ? fragen.filter(f => f.session === sid && sichtbar(f)) : [];
+    const op = befArt ? befunde.filter(b => b.art === befArt && b.session === sid && sichtbar(b)) : [];
     const alle = fragen.filter(f => f.session === sid);
-    if (sid === "allgemein" && !fr.length && !op.length) return "";
+    if ((sid === "allgemein" || F.kat) && !fr.length && !op.length) return "";
     return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
         <span class="muted klein">${alle.filter(f => f.status !== "offen").length}/${alle.length} besprochen</span>
         ${sid !== "allgemein" ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
       ${meta || ""}
       ${op.map(b => befundHtml(b, true)).join("")}
-      <ol class="at-fragen">${fr.map(frageHtml).join("")}</ol>
-      <div class="row" style="gap:6px"><input class="klein" data-ateigen="${sid}" placeholder="Eigene Frage ergänzen und Enter drücken"></div></div>`;
+      ${fr.length ? `<ol class="at-fragen">${fr.map(frageHtml).join("")}</ol>` : ""}
+      ${!F.kat || F.kat === "fragen" ? `<div class="row" style="gap:6px"><input class="klein" data-ateigen="${sid}" placeholder="Eigene Frage ergänzen und Enter drücken"></div>` : ""}</div>`;
   };
   const zaehl = (l, art) => l.filter(x => !art || x.art === art);
   const offenN = l => l.filter(x => x.status === "offen").length;
@@ -5288,6 +5290,7 @@ async function tabAudittrail(t) {
         <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "checked" : ""}> Besprochene zeigen</label></div>
         <p class="muted klein" style="margin:8px 0 0">Fragen: ${kiTxt("audittrail_fragen")} · Recherche: ${kiTxt("audittrail_recherche")}${D.ki.audittrail_recherche && D.ki.audittrail_recherche.anbieter === "claude" && D.internet ? " mit Internet" : " ohne Internet"} · Dokumente: ${kiTxt("audittrail_dokumente")} (Auswahl auf der Seite „Prompts“). Etwa eine Frage je ${6} Minuten Sessiondauer. Abgehakte, eigene und bearbeitete Fragen bleiben beim Neuerstellen erhalten.</p></div>
       ${!D.sessions.length ? `<div class="hinweis">Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor. Bitte zuerst die Auditplanung füllen.</div>` : ""}
+      ${F.kat ? `<div class="hinweis klein at-filter">Gefiltert: nur ${{ fragen: "Fragen", offen: "offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "mögliche Feststellungen" }[F.kat]}${F.erledigte ? "" : " (ohne besprochene)"}. <a href="#" data-atkat="">Alle zeigen</a></div>` : ""}
       ${sessBlock("allgemein", "Allgemein / ohne Session")}
       ${sicht.map(s => sessBlock(s.id, `${esc(s.nr)} · ${esc(s.thema || "–")}`,
         `<div class="muted klein">${esc(s.datum ? s.datum.split("-").reverse().join(".") : "")} ${esc(s.zeit || "")} · ${s.dauer || "?"} min · ${(s.kuerzel || []).map(esc).join(", ")}${s.partner ? " · " + esc(s.partner) : ""}${s.norm ? `<br>${esc(s.norm)}` : ""}</div>`)).join("")}
@@ -5295,11 +5298,12 @@ async function tabAudittrail(t) {
     <aside class="at-dash card" id="at-dash">
       <div class="row"><h2 style="margin:0">Dashboard</h2><span class="spacer"></span>
         <button type="button" class="mini sekundaer" id="at-max" title="${F.max ? "Verkleinern" : "Maximieren"}">${F.max ? "⤡ Verkleinern" : "⤢ Maximieren"}</button></div>
-      <div class="at-kpi">
-        <div><b>${fragen.filter(f => f.status !== "offen").length}/${fragen.length}</b><span>Fragen besprochen</span></div>
-        <div class="${offenN(zaehl(befunde, "offen")) ? "warn" : ""}"><b>${offenN(zaehl(befunde, "offen"))}</b><span>offene Prüfpunkte</span></div>
-        <div class="${offenN(zaehl(befunde, "inkonsistenz")) ? "warn" : ""}"><b>${offenN(zaehl(befunde, "inkonsistenz"))}</b><span>Inkonsistenzen</span></div>
-        <div class="${offenN(zaehl(befunde, "feststellung")) ? "err" : ""}"><b>${offenN(zaehl(befunde, "feststellung"))}</b><span>mögliche Feststellungen</span></div></div>
+      <div class="at-kpi ${F.kat ? "gefiltert" : ""}">
+        <div data-atkat="fragen" class="${F.kat === "fragen" ? "aktiv" : ""}" title="Nur Fragen zeigen"><b>${fragen.filter(f => f.status !== "offen").length}/${fragen.length}</b><span>Fragen besprochen</span></div>
+        <div data-atkat="offen" class="${offenN(zaehl(befunde, "offen")) ? "warn" : ""} ${F.kat === "offen" ? "aktiv" : ""}" title="Nur offene Prüfpunkte zeigen"><b>${offenN(zaehl(befunde, "offen"))}</b><span>offene Prüfpunkte</span></div>
+        <div data-atkat="inkonsistenz" class="${offenN(zaehl(befunde, "inkonsistenz")) ? "warn" : ""} ${F.kat === "inkonsistenz" ? "aktiv" : ""}" title="Nur Inkonsistenzen zeigen"><b>${offenN(zaehl(befunde, "inkonsistenz"))}</b><span>Inkonsistenzen</span></div>
+        <div data-atkat="feststellung" class="${offenN(zaehl(befunde, "feststellung")) ? "err" : ""} ${F.kat === "feststellung" ? "aktiv" : ""}" title="Nur mögliche Feststellungen zeigen"><b>${offenN(zaehl(befunde, "feststellung"))}</b><span>mögliche Feststellungen</span></div></div>
+      ${F.kat ? `<div class="row klein at-filter">Filter: <b>${{ fragen: "Fragen", offen: "Offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "Mögliche Feststellungen" }[F.kat]}</b> (links im Trail und hier)<span class="spacer"></span><button type="button" class="mini sekundaer" data-atkat="">✕ Alle zeigen</button></div>` : `<p class="muted klein" style="margin:0 0 6px">Klick auf eine Kachel filtert Trail und Dashboard nach dieser Kategorie.</p>`}
       <h3>Dokumente der Organisation</h3>
       <div class="row klein" style="gap:8px">Ablage für: <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="vorab" ${(F.phase || "vorab") === "vorab" ? "checked" : ""}> vor dem Audit</label>
         <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="audit" ${F.phase === "audit" ? "checked" : ""}> während des Audits</label></div>
@@ -5311,7 +5315,7 @@ async function tabAudittrail(t) {
       ${rech ? `<details class="at-rech"><summary><b>🔎 Recherche</b> <span class="muted klein">(${esc(rech.am || "")}, ${rech.modus === "claude" ? "Claude" : "lokale KI"}${rech.internet ? ", mit Internet" : ", ohne Internet"}) – ${(rech.anlaesse || []).length} Anlass/Anlässe</span></summary>
         <p class="klein">${esc(rech.profil || "")}</p>
         <ul class="klein">${(rech.anlaesse || []).map(x => `<li><b>${esc(x.thema)}</b>: ${esc(x.sachverhalt)}${x.quelle ? ` <span class="muted">(${esc(x.quelle)})</span>` : ""} → ${esc(sessText(x.session))}</li>`).join("")}</ul></details>` : ""}
-      ${gruppe("offen")}${gruppe("inkonsistenz")}${gruppe("feststellung")}
+      ${["offen", "inkonsistenz", "feststellung"].filter(k => !F.kat || F.kat === k).map(gruppe).join("")}
     </aside>
   </div>`;
   // Bedienung
@@ -5338,6 +5342,7 @@ async function tabAudittrail(t) {
   $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
   $("#at-erl", t).onchange = e => { F.erledigte = e.target.checked; neu(); };
   $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
+  $$("[data-atkat]", t).forEach(k => k.onclick = e => { e.preventDefault(); const w = k.dataset.atkat; F.kat = w && F.kat !== w ? w : ""; neu(); });
   $$("input[name=at-phase]", t).forEach(r => r.onchange = () => { F.phase = r.value; });
   const lauf = async (btn, fn) => { btn.disabled = true; const alt = btn.textContent; btn.textContent = "läuft …"; try { await fn(); } catch (e) { toast(e.message, true, 10000); } finally { btn.disabled = false; btn.textContent = alt; } neu(); };
   $("#at-erstellen", t).onclick = e => lauf(e.target, async () => {

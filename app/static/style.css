@@ -692,6 +692,11 @@ table.plan textarea[data-k=norm_dqs] { min-width: 320px; font-size: 13px; }
 .at-kpi > div { border: 1px solid var(--rand); border-radius: 8px; padding: 8px; text-align: center; background: #fafbfc; }
 .at-kpi b { display: block; font-size: 20px; } .at-kpi span { font-size: 12px; color: var(--grau); }
 .at-kpi .warn { background: var(--gelb-hell); } .at-kpi .err { background: var(--rot-hell); }
+.at-kpi > div[data-atkat] { cursor: pointer; transition: box-shadow .1s, opacity .1s; }
+.at-kpi > div[data-atkat]:hover { box-shadow: 0 0 0 2px var(--blau, #2b5797) inset; }
+.at-kpi.gefiltert > div:not(.aktiv) { opacity: .55; }
+.at-kpi > div.aktiv { box-shadow: 0 0 0 2px var(--blau, #2b5797) inset; opacity: 1; }
+.at-filter { gap: 6px; align-items: center; margin: 0 0 8px; }
 .at-fragen { margin: 8px 0; padding-left: 22px; }
 .at-frage { margin: 4px 0; padding: 3px 4px; border-radius: 6px; }
 .at-frage:hover { background: #f4f7fb; }

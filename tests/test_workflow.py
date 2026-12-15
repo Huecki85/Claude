@@ -4781,5 +4781,49 @@ Auditsprache: Deutsch
             logo.pfad(aid, "../audit.json")
 
 
+    def test_108_dqs_prozesse_varianten_1a_1b(self):
+        """Ben (15.12.2026): Prozess-Tabellen für § 11 Abs. 1a und 1b (K01…, P01…, Sonderzeilen) – Kennungen bleiben,
+        Sonderzeilen nur bei ihrer Variante, Spalte „Anforderungen“ aus der gewählten Variante, Unterabschnitte wie 7.5.3 bleiben."""
+        import base64, io
+        from openpyxl import Workbook
+        from app import dqs_prozesse
+
+        def datei(zeilen):
+            wb = Workbook(); ws = wb.active; ws.title = "Prozesse"; ws.append(dqs_prozesse.KOPF)
+            for z in zeilen:
+                ws.append(z)
+            b = io.BytesIO(); wb.save(b)
+            return b.getvalue()
+
+        def zeilen(v, sonder):
+            h = f"Katalog Abs. {v}"
+            return [["K01", "Kontext und ISMS", "Nein", "ISO 27001:2022", "4.1;4.2", "", "", "Gesetz; " + h],
+                    ["P01", "Steuerung (Test)", "Nein", "ISO 27001:2022", "A.5.01;A.5.02", "", "", h],
+                    sonder + ["Nein", "ISO 27001:2022", "7.5.3;A.7.01", "", "", h]]
+        a = datei(zeilen("1a", ["S1", "Betriebsstätten Test"]))
+        b = datei(zeilen("1b", ["EA", "Erzeugungsanlage Test"]))
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Varianten GmbH"})
+        dqs_prozesse.ablegen(aid, [{"name": "Prozesse_1a.xlsx", "daten": base64.b64encode(a).decode()},
+                                   {"name": "Prozesse_1b.xlsx", "daten": base64.b64encode(b).decode()}])
+        D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1b": True}})
+        ps = {p["nr"]: p for p in D["prozesse"]}
+        self.assertIn("EA", ps)
+        self.assertNotIn("S1", ps)   # Sonderzeile der nicht gewählten Variante entfällt
+        self.assertEqual([p["nr"] for p in D["prozesse"]].count("K01"), 1)
+        self.assertEqual(ps["K01"]["anforderungen"], "Gesetz; Katalog Abs. 1b")
+        self.assertTrue(ps["EA"]["referenz"].startswith("7.5.3;A.7.01"), ps["EA"]["referenz"])
+        self.assertFalse(any(D["fehlend"].values()), D["fehlend"])
+        self.assertFalse([p for p in D["prozesse"] if p["prozess"] == "Kontext und ISMS" and p["nr"] != "K01"])
+        D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1a": True}})
+        ps = {p["nr"]: p for p in D["prozesse"]}
+        self.assertIn("S1", ps)
+        self.assertNotIn("EA", ps)
+        self.assertEqual(ps["K01"]["anforderungen"], "Gesetz; Katalog Abs. 1a")
+        D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True}})
+        nrn = [p["nr"] for p in D["prozesse"]]
+        self.assertFalse({"S1", "EA"} & set(nrn))
+        self.assertEqual(nrn[:2], ["K01", "P01"])
+
 if __name__ == "__main__":
     unittest.main()

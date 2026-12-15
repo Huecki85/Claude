@@ -192,22 +192,56 @@ def _schluessel(name: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", " ", str(name or "").lower()).strip()
 
 
-def konsolidieren(dateien: list[dict]) -> list[dict]:
-    """Prozesse aller abgelegten Tabellen, jeder Prozess genau einmal (Referenzen vereinigt)."""
+def _variante(z: dict, datei: dict | None = None) -> str:
+    """§ 11 Abs. 1a / 1b, für die eine Zeile gilt (Spalte „Anforderungen“, sonst Dateiname)."""
+    v = _haken_aus(z.get("anforderungen"))
+    if v in ("1a", "1b"):
+        return v
+    v = _haken_aus(re.sub(r"[_\-]+", " ", str((datei or {}).get("art") or (datei or {}).get("datei") or "")))
+    return v if v in ("1a", "1b") else ""
+
+
+def _kern(nr: str) -> bool:
+    """Kern- und Prozess-Kennungen der DQS-Tabellen (K01…, P01…) gelten für jede Variante."""
+    return bool(re.fullmatch(r"[KP]\.?\s*\d+", str(nr or "").strip(), re.I))
+
+
+def konsolidieren(dateien: list[dict], haken: dict | None = None) -> list[dict]:
+    """Prozesse aller abgelegten Tabellen, jeder Prozess genau einmal (Referenzen vereinigt).
+
+    Zeilen einer Variante (§ 11 Abs. 1a/1b), die nicht angehakt ist: Sonderzeilen (z. B. „S1“, „EA“)
+    entfallen, bei K/P-Prozessen zählen nur die Referenzen, Texte kommen aus der angehakten Variante."""
+    haken = haken or {}
+    sikat = haken.get("1a") or haken.get("1b")
     out: dict[str, dict] = {}
     for d in dateien:
         for z in d.get("zeilen") or []:
+            v = _variante(z, d)
+            fremd = bool(v) and not haken.get(v)
+            if fremd and not _kern(z.get("nr")):
+                continue
             k = _schluessel(z["prozess"])
             p = out.setdefault(k, {"prozess": z["prozess"], "nr": z.get("nr") or "", "neu": z.get("neu") or "Nein",
                                    "eigner": "", "refdok": "", "anforderungen": "", "controls": [], "quelle": "datei"})
+            if not p["nr"] and z.get("nr"):
+                p["nr"] = z["nr"]
             for c in z.get("referenz") or []:
                 if c not in p["controls"]:
                     p["controls"].append(c)
             for f in ("eigner", "refdok", "anforderungen"):
-                if z.get(f) and z[f] not in p[f]:
-                    p[f] = (p[f] + "\n" + z[f]).strip()
+                if not z.get(f) or z[f] in p[f]:
+                    continue
+                if fremd and (sikat or p[f]):   # Text der nicht gewählten Variante nur, wenn sonst nichts da ist
+                    continue
+                if f == "anforderungen" and v and p.get("_text_fremd"):
+                    p[f] = ""
+                p[f] = (p[f] + "\n" + z[f]).strip()
+                if f == "anforderungen":
+                    p["_text_fremd"] = fremd
             if z.get("neu") == "Nein":
                 p["neu"] = "Nein"
+    for p in out.values():
+        p.pop("_text_fremd", None)
     return list(out.values())
 
 
@@ -240,7 +274,7 @@ def aufbauen(audit_id: str) -> dict:
     katsikat = _sortiert(c for t in kat for c in t["itsikat"])
     sikat = haken.get("1a") or haken.get("1b")
 
-    basis = konsolidieren(dateien)
+    basis = konsolidieren(dateien, haken)
     if not basis:   # ohne abgelegte Tabelle: fachliche Themen der Auditplanung
         basis = [{"prozess": t["thema"], "nr": "", "neu": "Ja", "eigner": "", "refdok": "", "anforderungen": "",
                   "controls": t["iso27001"] + t["iso27019"], "quelle": "themen"} for t in kat]
@@ -249,7 +283,9 @@ def aufbauen(audit_id: str) -> dict:
         if _schluessel(p["prozess"]) in weg:
             continue
         cs = [c for c in p["controls"]]
-        p = {**p, "iso27001": [c for c in cs if c in alle27001], "iso27019": [], "itsikat": []}
+        # Unterabschnitte der Kapitel (z. B. 7.5.3) bleiben so stehen, wie sie in der Datei stehen
+        unter = [c for c in cs if c not in alle27001 and re.fullmatch(r"(\d+\.\d+)\.\d+", c) and c.rsplit(".", 1)[0] in KAPITEL]
+        p = {**p, "iso27001": [c for c in cs if c in alle27001 or c in unter], "iso27019": [], "itsikat": []}
         # Controls, die es in ISO 27001 nicht gibt (z. B. ENR-Controls), sind 27019-Controls
         p["iso27019"] = [c for c in cs if c not in alle27001 and c in kat27019]
         prozesse.append(p)
@@ -259,7 +295,8 @@ def aufbauen(audit_id: str) -> dict:
         z19 = set(p["iso27019"]) | {c for c in kat27019 if c in p["iso27001"]}
         if t and _schluessel(t["thema"]) == _schluessel(p["prozess"]):
             z19 |= set(t["iso27019"])
-            p["iso27001"] = _sortiert(p["iso27001"] + t["iso27001"])
+            p["iso27001"] = _sortiert(p["iso27001"] + [c for c in t["iso27001"] if c in alle27001])
+            z19 |= {c for c in t["iso27001"] if c not in alle27001 and c in kat27019}
         p["iso27019"] = _sortiert(z19)
         p["itsikat"] = _sortiert(t["itsikat"]) if t else []
     # Vollständigkeit: Fehlendes zum Prozess des passenden Themas, sonst neuer Prozess je Thema
