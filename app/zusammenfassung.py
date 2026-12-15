@@ -505,6 +505,9 @@ def _workflow_lauf(job: dict, plan: dict, modus: str) -> None:
         with db.tx() as con:
             db.log(con, job["audit"], "Workflow-Doku erzeugt",
                    f"{plan['ordner']}: {job['uebernommen']} übernommen, {job['neu']} neu erzeugt, {len(job['fehler'])} Fehler")
+        if job["uebernommen"] + job["neu"]:   # Ben (15.12.): Workflow-Doku erzeugt → Status „Abgeschlossen“
+            audits.workflow_abgeschlossen(job["audit"])
+            job["status_abgeschlossen"] = True
     except Exception as e:
         job["fehler"].append({"datei": "", "fehler": str(e)})
     finally:

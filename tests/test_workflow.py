@@ -3582,6 +3582,35 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(len(z[nr["1.2"]]), 1)
         self.assertEqual(len(z[nr["1.3"]]), 2)   # rotes (KI) und blaues (von Hand) Bild
 
+    def test_82_status_automatisch(self):
+        from datetime import date
+        from app import zusammenfassung
+        aid = new_confirmed()
+        self.assertEqual(audits.get_audit(aid)["status"], "Stammdaten bestätigt")
+        audits.create_audit_folder(aid)
+        self.assertEqual(audits.get_audit(aid)["status"], "Stammdaten bestätigt")   # „Angelegt“ erst per Knopf
+        with mock.patch.object(audits, "date") as d_:
+            d_.today.return_value = date(2027, 1, 5)
+            self.assertEqual(audits.planung_abgeschlossen(aid)["status"], "Angelegt")
+        # erster Audittag (Von 10.02.2027) → In Durchführung, nach Bis (11.02.) → Bericht in Arbeit
+        self.assertTrue(audits.status_automatik(aid, date(2027, 2, 10)))
+        self.assertEqual(audits.get_audit(aid)["status"], "In Durchführung")
+        audits.set_status(aid, "Angelegt")   # Handauswahl bleibt: derselbe Schritt kommt nicht noch einmal
+        self.assertFalse(audits.status_automatik(aid, date(2027, 2, 11)))
+        self.assertEqual(audits.get_audit(aid)["status"], "Angelegt")
+        self.assertTrue(audits.status_automatik(aid, date(2027, 2, 12)))
+        self.assertEqual(audits.get_audit(aid)["status"], "Bericht in Arbeit")
+        self.assertFalse(audits.status_automatik(aid, date(2027, 3, 1)))
+        # Workflow-Doku erzeugt → Abgeschlossen
+        audits.workflow_abgeschlossen(aid)
+        self.assertEqual(audits.get_audit(aid)["status"], "Abgeschlossen")
+        self.assertTrue(hasattr(zusammenfassung, "_workflow_lauf"))
+        # vor dem Anlegen: keine Automatik
+        aid2 = new_confirmed()
+        self.assertFalse(audits.status_automatik(aid2, date(2027, 2, 10)))
+        with self.assertRaises(audits.Fehler):
+            audits.planung_abgeschlossen(aid2)
+
 
 if __name__ == "__main__":
     unittest.main()

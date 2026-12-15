@@ -153,6 +153,10 @@ def _detail(aid):
             eigennotizen.spuren_bereinigen(aid)
         except Exception as e:
             print(f"Bereinigung Feststellungen {aid}: {e}")
+    try:
+        audits.status_automatik(aid)
+    except Exception as e:
+        print(f"Statusautomatik {aid}: {e}")
     a = audits.get_audit(aid)
     if a["stammdaten"].get("Standorte"):   # Sitz der Organisation immer vorn, Anschrift aus den Stammdaten
         a["stammdaten"]["Standorte"] = audits.standorte.liste(a["stammdaten"])
@@ -189,6 +193,11 @@ def put_stammdaten(h, body, q, aid):
     if a.get("geaendert"):
         d["auswirkung"] = audits.betroffene_dokumente(aid, [k for k in a["geaendert"] if k != "Auditname"] or a["geaendert"], sync)
     return d
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung-abgeschlossen")
+def post_planung_abgeschlossen(h, body, q, aid):
+    return audits.planung_abgeschlossen(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/status")

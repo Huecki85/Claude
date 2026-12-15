@@ -881,7 +881,18 @@ async function tabPlanung(t) {
     zeigeGespeichert();
   };
 
+  // Ben (15.12.2026): „Auditplanung abgeschlossen“ setzt den Status auf „Angelegt“
+  function planAbschlussKnopf() {
+    const rang = ["Entwurf", "Stammdaten bestätigt", "Angelegt", "In Durchführung", "Bericht in Arbeit", "Abgeschlossen"].indexOf(S.audit.status);
+    if (S.audit.phase !== "angelegt") return "";
+    if (rang >= 2) return `<span class="badge ok" title="Status: ${esc(S.audit.status)}">✓ Auditplanung abgeschlossen</span>`;
+    return `<button type="button" class="klein" id="plan-abschluss" title="Setzt den Status auf „Angelegt“. Ab dem ersten Audittag wechselt er automatisch auf „In Durchführung“.">✓ Auditplanung abgeschlossen</button>`;
+  }
   function planKnoepfe() {
+    if ($("#plan-abschluss", t)) $("#plan-abschluss", t).onclick = async () => {
+      const r = await tryApi("POST", `/api/audits/${a.id}/planung-abgeschlossen`, {}, "Auditplanung abgeschlossen – Status: Angelegt");
+      if (r) { S.audit = { ...S.audit, ...r }; zeigeAktiv(); render(); }
+    };
     if ($("#vollbild", t)) $("#vollbild", t).onclick = () => { document.body.classList.toggle("planvoll"); render(); };
     if ($("#themen-umschalten", t)) $("#themen-umschalten", t).onclick = () => { S.planThemenAus = !S.planThemenAus; render(); };
   }
@@ -915,6 +926,7 @@ async function tabPlanung(t) {
     <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span>
       <span class="spacer"></span>
       ${false ? `<button type="button" class="klein sekundaer" id="themen-umschalten">${S.planThemenAus ? "Themenleiste einblenden" : "Themenleiste ausblenden"}</button>` : ""}
+      ${planAbschlussKnopf()}
       <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
     <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
@@ -1908,6 +1920,7 @@ async function workflowStarten(aid, modus, knopf, box) {
           <li>${s.neu ?? s.ergebnisse.length} PDF-Dateien neu erzeugt</li><li>${s.fehler.length} Fehler</li></ul></div>` : ""}
       ${(s.warnungen || []).length ? `<div class="hinweis warn"><b>Hinweis:</b><ul>${s.warnungen.map(w => `<li>${esc(kurzName(w.datei))}: ${esc(w.text)} (${esc(w.pdf)})</li>`).join("")}</ul></div>` : ""}
       ${s.fehler.length ? `<div class="hinweis err"><b>Nicht erzeugt:</b><ul>${s.fehler.map(f => `<li>${esc(kurzName(f.datei))}: ${esc(f.fehler)}</li>`).join("")}</ul></div>` : ""}</div>`;
+    if (s.fertig && s.status_abgeschlossen) { try { const r = await api("GET", `/api/audits/${aid}`); if (S.audit && S.audit.id === aid) { S.audit = r; zeigeAktiv(); } } catch (e) { /* Anzeige folgt beim nächsten Laden */ } }
     if (s.fertig) { knopf.disabled = false; knopf.textContent = alt; toast(`Workflow-Doku: ${s.uebernommen || 0} übernommen, ${s.neu ?? s.ergebnisse.length} neu erzeugt, ${s.fehler.length} Fehler.`, !!s.fehler.length, 8000); }
     else setTimeout(tick, 1500);
   };

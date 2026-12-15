@@ -215,6 +215,12 @@ def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list
     s = suche.lower().strip()
     for r in rows:
         a = db.audit_dict(r)
+        if a["phase"] == "angelegt" and not archiv:
+            try:
+                if status_automatik(a["id"]):
+                    a = get_audit(a["id"])
+            except Exception as e:
+                print(f"Statusautomatik {a['id']}: {e}")
         sd = a["stammdaten"]
         entry = {
             "id": a["id"], "organisation": sd.get("Organisation") or "", "auditname": sd.get("Auditname") or "",
@@ -256,6 +262,92 @@ def set_status(audit_id: str, status: str) -> dict:
         con.execute("UPDATE audits SET status=?, updated_at=? WHERE id=?", (status, db.now(), audit_id))
         db.log(con, audit_id, "Status geändert", status)
     return get_audit(audit_id)
+
+
+# ------------------------------------------------------------------ Status automatisch weiterschalten (Ben, 15.12.2026)
+#   Entwurf → Stammdaten bestätigt: beim Bestätigen (confirm)
+#   → Angelegt: Knopf „Auditplanung abgeschlossen“ (planung_abgeschlossen)
+#   → In Durchführung: ab dem ersten Audittag (Von), → Bericht in Arbeit: nach dem letzten (Bis)
+#   → Abgeschlossen: wenn die Workflow-Doku erzeugt ist (zusammenfassung._workflow_lauf)
+# Jeder automatische Schritt geschieht je Audit nur einmal – eine spätere Handauswahl bleibt also stehen.
+STATUS_FOLGE = ["Entwurf", "Stammdaten bestätigt", "Angelegt", "In Durchführung", "Bericht in Arbeit", "Abgeschlossen"]
+
+
+def _status_rang(status: str) -> int:
+    return STATUS_FOLGE.index(status) if status in STATUS_FOLGE else -1
+
+
+def _automatik_erledigt(audit_id: str) -> tuple:
+    row = db.conn().execute("SELECT id, data FROM items WHERE audit_id=? AND kind='statusautomatik' ORDER BY id LIMIT 1",
+                            (audit_id,)).fetchone()
+    if not row:
+        return None, set()
+    return row["id"], set((db.pj(row["data"]) or {}).get("erledigt") or [])
+
+
+def _automatik_merken(audit_id: str, schritt: str) -> None:
+    iid, erledigt = _automatik_erledigt(audit_id)
+    erledigt.add(schritt)
+    data = db.j({"erledigt": sorted(erledigt)})
+    with db.tx() as con:
+        if iid:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (data, db.now(), iid, audit_id))
+        else:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "statusautomatik", data, 0, db.now(), db.now()))
+
+
+def _status_setzen_auto(audit_id: str, status: str, grund: str) -> None:
+    with db.tx() as con:
+        con.execute("UPDATE audits SET status=?, updated_at=? WHERE id=?", (status, db.now(), audit_id))
+        db.log(con, audit_id, "Status automatisch geändert", f"{status} ({grund})")
+
+
+def status_automatik(audit_id: str, heute=None) -> bool:
+    """Status nach den Auditterminen weiterschalten (nur vorwärts, jeder Schritt nur einmal). True = geändert."""
+    a = get_audit(audit_id)
+    if a["phase"] != "angelegt" or a.get("archived"):
+        return False
+    sd = a["stammdaten"]
+    von, bis = wordsync.parse_date(str(sd.get("Von") or "")), wordsync.parse_date(str(sd.get("Bis") or sd.get("Von") or ""))
+    if not von:
+        return False
+    heute = heute or date.today()
+    von = von.date() if hasattr(von, "hour") else von
+    bis = (bis.date() if hasattr(bis, "hour") else bis) if bis else von
+    _, erledigt = _automatik_erledigt(audit_id)
+    rang = _status_rang(a["status"])
+    geaendert = False
+    if heute > bis and "bericht" not in erledigt:
+        if 0 < rang < _status_rang("Bericht in Arbeit"):
+            _status_setzen_auto(audit_id, "Bericht in Arbeit", f"Auditzeitraum endete am {bis:%d.%m.%Y}")
+            geaendert = True
+        _automatik_merken(audit_id, "bericht")
+        _automatik_merken(audit_id, "durchfuehrung")
+    elif von <= heute <= bis and "durchfuehrung" not in erledigt:
+        if 0 < rang < _status_rang("In Durchführung"):
+            _status_setzen_auto(audit_id, "In Durchführung", f"erster Audittag {von:%d.%m.%Y}")
+            geaendert = True
+        _automatik_merken(audit_id, "durchfuehrung")
+    return geaendert
+
+
+def planung_abgeschlossen(audit_id: str) -> dict:
+    """Knopf „Auditplanung abgeschlossen“: Status „Angelegt“, danach greift die Terminautomatik."""
+    a = get_audit(audit_id)
+    if a["phase"] != "angelegt":
+        raise Fehler("Erst den Auditordner anlegen, dann die Auditplanung abschließen.")
+    with db.tx() as con:
+        con.execute("UPDATE audits SET status='Angelegt', updated_at=? WHERE id=?", (db.now(), audit_id))
+        db.log(con, audit_id, "Auditplanung abgeschlossen", "Status: Angelegt")
+    status_automatik(audit_id)
+    return get_audit(audit_id)
+
+
+def workflow_abgeschlossen(audit_id: str) -> None:
+    a = get_audit(audit_id)
+    if a["phase"] == "angelegt" and a["status"] != "Abgeschlossen":
+        _status_setzen_auto(audit_id, "Abgeschlossen", "Workflow-Doku erzeugt")
 
 
 def set_archived(audit_id: str, archived: bool) -> dict:
@@ -1075,7 +1167,8 @@ def create_audit_folder(audit_id: str) -> dict:
         if nachweis:
             (folder / nachweis).mkdir(exist_ok=True)
         with db.tx() as con:
-            con.execute("UPDATE audits SET folder=?, phase='angelegt', status='Angelegt', updated_at=? WHERE id=?",
+            # Status bleibt „Stammdaten bestätigt“; „Angelegt“ setzt der Knopf „Auditplanung abgeschlossen“ (Ben, 15.12.2026)
+            con.execute("UPDATE audits SET folder=?, phase='angelegt', updated_at=? WHERE id=?",
                         (str(folder), db.now(), audit_id))
             db.log(con, audit_id, "Audit angelegt", str(folder))
         rel_paths = [r["rel_path"] for r in db.conn().execute(
