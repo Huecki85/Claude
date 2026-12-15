@@ -656,9 +656,13 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
 
 SCHEMA_NAME = _obj({"name": _S})
 _UNERLAUBT = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
-SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions", "stichworte"],
+SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions", "stichworte", "dokumente"],
                      "properties": {"name": {"type": "string"}, "sessions": {"type": "array", "items": {"type": "string"}},
-                                    "stichworte": {"type": "array", "items": {"type": "string"}}}}
+                                    "stichworte": {"type": "array", "items": {"type": "string"}},
+                                    "dokumente": {"type": "array", "items": {
+                                        "type": "object", "additionalProperties": False, "required": ["name", "version", "datum"],
+                                        "properties": {"name": {"type": "string"}, "version": {"type": "string"},
+                                                       "datum": {"type": "string"}}}}}}
 
 
 def screenshot_name(pfad, kontext: str = "") -> str:
@@ -678,7 +682,14 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
             "Maßgeblich ist, was zu sehen ist – nicht, wann er aufgenommen wurde.\n\n" if liste else "")
          + "stichworte: 5–15 Begriffe, die im Bild zu sehen sind (Überschriften, Dokument-, System- und Prozessnamen, "
            "Fachbegriffe) – damit wird das Bild an die passende Stelle der Auditnotizen gesetzt.\n"
-         + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"], "stichworte": ["..."]}')
+         + "dokumente: Zeigt der Screenshot ein Dokument oder eine Datei, deren Titel bzw. Dateiname lesbar ist (z. B. "
+           "Richtlinie, Verfahrensanweisung, Excel-Liste, Dateiname in der Titelleiste, Deckblatt, Kopf-/Fußzeile), dann je "
+           "Dokument: name (Titel bzw. Dateiname genau wie im Bild, ohne Dateiendung), version (Versions-/Revisionsangabe "
+           "wie im Bild, z. B. „1.3“, sonst leer), datum (Ausgabe-/Freigabe-/Stand-Datum des Dokuments, sonst leer). "
+           "Keine Programmnamen (Excel, Teams …) und keine Dokumente, deren Namen nicht zu lesen sind; nichts erfinden. "
+           "Sonst leere Liste.\n"
+         + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"], '
+           '"stichworte": ["..."], "dokumente": [{"name": "...", "version": "", "datum": ""}]}')
     r = frage(system(), p, "screenshot_benennen", SCHEMA_SCREENSHOT, [bild_vorbereiten(pfad)]) or {}
     name = _UNERLAUBT.sub(" ", ohne_transkript(str(r.get("name") or ""))).strip(" .-_")
     name = re.sub(r"\s+", " ", name)[:60].strip()
@@ -691,7 +702,17 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
         if x in gueltig and x not in nrn:
             nrn.append(x)
     sw = [re.sub(r"\s+", " ", _UNERLAUBT.sub(" ", str(x))).strip()[:60] for x in (r.get("stichworte") or []) if str(x).strip()]
-    return {"name": name, "sessions": nrn, "stichworte": sw[:20]}
+    doks = []
+    for x in r.get("dokumente") or []:
+        if not isinstance(x, dict):
+            x = {"name": str(x)}
+        n_ = re.sub(r"\s+", " ", ohne_transkript(str(x.get("name") or ""))).strip(" .-_\"'„“")
+        n_ = re.sub(r"\.(docx?|xlsx?|xlsm|pptx?|pdf|vsdx?|txt|csv)$", "", n_, flags=re.I).strip()
+        if len(n_) < 3:
+            continue
+        doks.append({"name": n_[:120], "version": str(x.get("version") or "").strip()[:30],
+                     "datum": str(x.get("datum") or "").strip()[:30]})
+    return {"name": name, "sessions": nrn, "stichworte": sw[:20], "dokumente": doks[:8]}
 
 
 SCHEMA_STANDORTE = _obj({

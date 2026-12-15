@@ -231,7 +231,8 @@ def _benennbar(d: dict) -> bool:
         return False
     ohne_name = not str(d.get("thema") or "").strip() and not d.get("thema_manuell")
     # ältere Screenshots ohne Stichworte (für die Stelle im Notiztext) einmal nachträglich ansehen lassen
-    return ohne_name or (not d.get("ki_geprueft") and not _session_von_hand(d)) or "stichworte" not in d
+    return (ohne_name or (not d.get("ki_geprueft") and not _session_von_hand(d)) or "stichworte" not in d
+            or "dokumente" not in d)
 
 
 def _session_von_hand(d: dict) -> bool:
@@ -280,6 +281,7 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
     if name_neu:
         d["thema"], d["thema_ki"], d["thema_manuell"] = r["name"], True, False
     d["stichworte"] = r.get("stichworte") or []   # für die Stelle im Notiztext (planung.notiz_texte)
+    d["dokumente"] = [dokument_zeile(x) for x in (r.get("dokumente") or [])]   # Ben (15.12.): in „Eingesehene Dokumente“
     if not _session_von_hand(d):
         # Ben (15.12.): Session laut Zeitstempel (Auditplan) zuerst, die inhaltlich passenden der KI zusätzlich
         zsid = _session_zur_zeit(aufnahmezeit(d), [{"id": ALLGEMEIN}] + ss, _mein_kuerzel(a["stammdaten"]))
@@ -290,8 +292,72 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
             d["session"], d["sessionen"], d["session_quelle"], d["session_manuell"] = ids[0], ids, "ki", False
     d["ki_geprueft"] = True
     _speichern(audit_id, iid, _ohne_id(d))
+    dokumente_eintragen(audit_id, iid)
     _auditkopien(audit_id)
     return {"name": d.get("thema") or "", "sessions": screenshot_sessions(d)}
+
+
+# ------------------------------------------------------------------ Dokumente aus Screenshots (Ben, 15.12.2026)
+
+def dokument_zeile(x: dict) -> str:
+    """„Dokumentname in der Version xy vom TT.MM.JJJJ“ (Teile ohne Angabe entfallen)."""
+    name = str(x.get("name") or "").strip()
+    version = re.sub(r"^(version|vers\.?|v\.?|rev\.?|revision)\s*", "", str(x.get("version") or "").strip(), flags=re.I)
+    datum = str(x.get("datum") or "").strip()
+    dt = wordsync.parse_date(datum) if datum else None
+    if dt:
+        datum = dt.strftime("%d.%m.%Y")
+    return name + (f" in der Version {version}" if version else "") + (f" vom {datum}" if datum else "")
+
+
+def _dok_schluessel(z: str) -> str:
+    z = re.split(r" in der Version | vom ", z.strip(), maxsplit=1)[0]
+    return re.sub(r"[\W_]+", " ", z.lower()).strip()
+
+
+def _dokumente_ergaenzen(text: str, zeilen: list) -> tuple:
+    """Zeilen in „Eingesehene Dokumente“ ergänzen – jedes Dokument nur einmal; ein bloßer Name wird durch die
+    ausführlichere Angabe (Version/Datum) ersetzt. Rückgabe: (neuer Text, geändert)."""
+    alt = [z for z in str(text or "").splitlines() if z.strip()]
+    geaendert = False
+    for neu in zeilen:
+        k = _dok_schluessel(neu)
+        if not k:
+            continue
+        treffer = [i for i, z in enumerate(alt) if _dok_schluessel(z) == k]
+        if not treffer:
+            alt.append(neu)
+            geaendert = True
+        elif len(neu) > len(alt[treffer[0]].strip()) and _dok_schluessel(alt[treffer[0]]) == re.sub(r"[\W_]+", " ", alt[treffer[0]].lower()).strip():
+            alt[treffer[0]] = neu   # nur Name stand da → mit Version/Datum ersetzen
+            geaendert = True
+    return "\n".join(alt), geaendert
+
+
+def dokumente_eintragen(audit_id: str, iid: int) -> int:
+    """Erkannte Dokumente eines Screenshots in die eingesehenen Dokumente aller seiner Sessions schreiben – je Session nur
+    einmal (gemerkt in dok_sessions, damit eine von Ben gelöschte Zeile nicht wiederkommt)."""
+    d = _eintrag(audit_id, iid, "eigendatei")
+    zeilen = [z for z in (d.get("dokumente") or []) if str(z).strip()]
+    if not zeilen:
+        return 0
+    erledigt = set(d.get("dok_sessions") or [])
+    neu = [s for s in screenshot_sessions(d) if s and s != ALLGEMEIN and s not in erledigt]
+    n = 0
+    for sid in neu:
+        notiz = next((x for x in _items(audit_id, "eigennotiz") if x.get("session") == sid), None)
+        text, geaendert = _dokumente_ergaenzen((notiz or {}).get("dokumente") or "", zeilen)
+        if geaendert:
+            if notiz:
+                _speichern(audit_id, notiz["_id"], {**_ohne_id(notiz), "dokumente": text})
+            else:
+                _neu(audit_id, "eigennotiz", {"session": sid, "notiz": "", "dokumente": text})
+            n += 1
+        erledigt.add(sid)
+    if neu:
+        d["dok_sessions"] = sorted(erledigt)
+        _speichern(audit_id, iid, _ohne_id(d))
+    return n
 
 
 def benennen_im_hintergrund(audit_id: str, ids: list | None = None) -> int:
@@ -456,6 +522,8 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
         d["session_manuell"], d["session_quelle"] = True, "hand"
     _speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     if d.get("art") == "screenshot":
+        if "session" in daten or "sessionen" in daten:
+            dokumente_eintragen(audit_id, iid)   # neue Session: erkannte Dokumente dort eintragen
         _auditkopien(audit_id)
     return {"ok": True}
 
@@ -814,6 +882,7 @@ def screenshots_zuordnen(audit_id: str) -> dict:
             if ids and (ids != (d.get("sessionen") or []) or ids[0] != d.get("session") or d.get("session_zeit") != zsid):
                 d["session"], d["sessionen"], d["session_zeit"] = ids[0], ids, zsid
                 _speichern(audit_id, d["_id"], _ohne_id(d))
+                dokumente_eintragen(audit_id, d["_id"])
                 n += 1
             continue
         sid = zsid or (_session_raten(d.get("thema") or "", ss) if d.get("thema") else "")

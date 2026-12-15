@@ -3611,6 +3611,48 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         with self.assertRaises(audits.Fehler):
             audits.planung_abgeschlossen(aid2)
 
+    def test_83_screenshot_dokumente_in_eingesehene_dokumente(self):
+        import base64, io
+        from unittest import mock
+        from PIL import Image
+        from app import eigennotizen, ki
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), {**VALS, "Auditleiter": "Benjamin Hücker"})
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Kontext", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Richtlinien", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+        nr = {s["nr"]: s["id"] for s in ss[1:]}
+        # KI-Antwort wird bereinigt: Dateiendung weg, unlesbare Kurznamen weg
+        roh = {"name": "Richtlinie", "sessions": ["1.2"], "stichworte": [],
+               "dokumente": [{"name": "ISMS-Richtlinie.docx", "version": "V 1.3", "datum": "2026-03-01"},
+                             {"name": "ab", "version": "", "datum": ""}, {"name": "Asset Register", "version": "", "datum": ""}]}
+        with mock.patch.object(ki, "frage", return_value=roh), mock.patch.object(ki, "bild_vorbereiten", return_value=None):
+            r = ki.screenshot_analyse("x.png", [("1.1", "Kontext"), ("1.2", "Richtlinien")])
+        self.assertEqual([x["name"] for x in r["dokumente"]], ["ISMS-Richtlinie", "Asset Register"])
+        self.assertEqual(eigennotizen.dokument_zeile(r["dokumente"][0]), "ISMS-Richtlinie in der Version 1.3 vom 01.03.2026")
+        self.assertEqual(eigennotizen.dokument_zeile(r["dokumente"][1]), "Asset Register")
+        buf = io.BytesIO(); Image.new("RGB", (30, 20), "red").save(buf, "PNG")
+        eigennotizen.notiz_speichern(aid, nr["1.2"], {"dokumente": "ISMS-Richtlinie\nOrganigramm"})
+        with mock.patch.object(eigennotizen, "benennen_im_hintergrund"):
+            iid = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-20-00.png",
+                                                                    "daten": base64.b64encode(buf.getvalue()).decode()}])["neu"][0]
+        with mock.patch.object(ki, "screenshot_analyse", return_value=r):
+            eigennotizen.screenshot_benennen(aid, iid)
+        doks = {n["session"]: n["dokumente"] for n in eigennotizen.uebersicht(aid)["notizen"]}
+        # Zeit 09:20 → 1.1, KI → 1.2: in beiden Sessions, je Dokument einmal; bloßer Name wird ausführlicher
+        self.assertEqual(doks[nr["1.1"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026", "Asset Register"])
+        self.assertEqual(doks[nr["1.2"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026", "Organigramm",
+                                                        "Asset Register"])
+        # Ben löscht eine Zeile; erneute Auswertung bringt sie nicht zurück
+        eigennotizen.notiz_speichern(aid, nr["1.1"], {"dokumente": "Asset Register"})
+        with mock.patch.object(ki, "screenshot_analyse", return_value=r):
+            eigennotizen.screenshot_benennen(aid, iid)
+        doks = {n["session"]: n["dokumente"] for n in eigennotizen.uebersicht(aid)["notizen"]}
+        self.assertEqual(doks[nr["1.1"]], "Asset Register")
+
 
 if __name__ == "__main__":
     unittest.main()
