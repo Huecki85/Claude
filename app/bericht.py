@@ -250,11 +250,13 @@ def nk_werte(audit_id: str, rel_path: str) -> dict[str, str] | None:
     ms = _items(audit_id, "massnahme")
     frist = next((m.get("frist") for m in ms if str(m.get("feststellung")) == str(x["_id"]) and m.get("frist")), "")
     total = len([f for f in fs if f.get("nk_datei")])
-    from . import audits
-    norm = normtext(x, audits.get_audit(audit_id)["stammdaten"])
+    from . import audits, zweisprachig
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    norm = normtext(x, sd)
     return {"Einstufung": NK_EINSTUFUNG[0] if is_nc_a(x) else NK_EINSTUFUNG[1],
-            "Sachverhalt": ki.ohne_transkript(x.get("sachverhalt", "")), "NCBereich": x.get("bereich", ""),
-            "Anforderungen": norm, "ObjNachweise": ki.ohne_transkript(x.get("nachweis", "")),
+            "Sachverhalt": zweisprachig.text(audit_id, sd, ki.ohne_transkript(x.get("sachverhalt", "")), rel_path),
+            "NCBereich": x.get("bereich", ""), "Anforderungen": norm,
+            "ObjNachweise": zweisprachig.text(audit_id, sd, ki.ohne_transkript(x.get("nachweis", "")), rel_path),
             "nNC": str(x.get("nk_nr") or ""), "nNCtotal": str(total), "Frist01": frist or "",
             "Ausgestellt": x.get("nk_ausgestellt") or ""}
 
@@ -336,7 +338,7 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
     c = config.load()
     fs = _items(audit_id, "feststellung")
     out = {}
-    from . import ki, audits
+    from . import ki, audits, zweisprachig
     sd = audits.get_audit(audit_id)["stammdaten"]
     for key, einst in c.get("bericht_tabellen", {}).items():
         muster = [_norm(e) for e in (einst if isinstance(einst, list) else [einst])]
@@ -346,7 +348,8 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
         for x in fs:
             if any(_norm(x.get("einstufung")).startswith(m) for m in muster):
                 norm = normtext(x, sd)
-                rows.append([ki.ohne_transkript(str(x.get("sachverhalt") or "").strip()), str(x.get("bereich") or "").strip(), norm.strip()])
+                sv = ki.ohne_transkript(str(x.get("sachverhalt") or "").strip())
+                rows.append([zweisprachig.text(audit_id, sd, sv), str(x.get("bereich") or "").strip(), norm.strip()])
         out[key] = rows
     return out
 

@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder, zusatzaufwand
+from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder, zusatzaufwand, zweisprachig
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "13"  # 15.12.2026: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+SYNC_VERSION = "14"  # 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -1526,6 +1526,10 @@ def sync_all(audit_id: str) -> dict:
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():
         results.append(sync_document(audit_id, r["id"]))
+    try:
+        zweisprachig.anstossen(audit_id, get_audit(audit_id)["stammdaten"])
+    except Exception as e:
+        print(f"Zweisprachig: {e}")
     return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std],
             "entfernt": verwaist}
 
@@ -1558,7 +1562,8 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             return finish("nicht verwaltet", r["sync_message"])
         mtime = path.stat().st_mtime
         stamp = (stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
-                 + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")) + SYNC_VERSION)
+                 + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")) + SYNC_VERSION
+                 + (zweisprachig.stand() if zweisprachig.aktiv(a["stammdaten"]) else ""))
         open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
                                          (doc_id,)).fetchone()[0]
         locked = wordsync.lock_file(path)
@@ -1648,6 +1653,18 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             derived.pop("Auditor", None)
             fmap = {**fmap, "Auditor": {"key": "Auditor", "typ": "text", "label": "Auditor"}}
             app_vals["Auditor"] = aud
+        # Zweisprachige Dokumente (Ben, 15.12.2026): Zertifikatsbestellung – englischer Geltungsbereich (ScopeE)
+        if zweisprachig.aktiv(a["stammdaten"]) and zweisprachig.dokument_passt(r["rel_path"]):
+            de_scope = app_vals.get("Geltungsbereich") or a["stammdaten"].get("Geltungsbereich1") or ""
+            for k, wert, label in (("ScopeE", lambda: zweisprachig.nur_englisch(audit_id, a["stammdaten"], de_scope),
+                                    "Geltungsbereich Englisch"), ("SpracheE", lambda: "Englisch", "Weitere Sprache")):
+                if k not in wd.formfields or k in fmap or k in werte:
+                    continue
+                wert = wert()
+                if wert:
+                    fmap = {**fmap, k: {"key": k, "typ": "text", "label": label}}
+                    app_vals[k] = wert
+                    derived[k] = k
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}

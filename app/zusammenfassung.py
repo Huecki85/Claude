@@ -99,8 +99,10 @@ def bereiche(doc) -> list[dict]:
                 inhalt = "\n".join("" if PLATZHALTER.match(t) else t for t in texte).strip("\n")
                 inhalt = re.sub(r"\n{3,}", "\n\n", inhalt).strip()
                 komplex = any(x.tag == qn("w:tbl") for x in region) or any(True for _ in _iter_bilder(region))
+                from . import zweisprachig
                 out.append({"nr": len(out) + 1, "titel": titel or (hinweise[0][:60] if hinweise else "Freitext"),
-                            "hinweis": "\n".join(hinweise), "text": inhalt, "start": start, "ende": i,
+                            "hinweis": "\n".join(hinweise), "text": zweisprachig.deutsch(inhalt), "roh": inhalt,
+                            "start": start, "ende": i,
                             "komplex": komplex, "leer": not inhalt})
         start = i + 1
     return out
@@ -274,9 +276,11 @@ def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicher
         if stand and _stand(b["text"]) != stand:  # in Word geändert, seit die Seite geladen wurde
             raise Fehler("Der Text wurde inzwischen im Dokument geändert. Bitte die Seite neu laden – "
                          "dein Text bleibt im Eingabefeld stehen.", 409, {"aktuell": b["text"], "stand": _stand(b["text"])})
-        if text.strip() == b["text"].strip():
+        from . import zweisprachig
+        ziel = zweisprachig.text(audit_id, a["stammdaten"], text.strip(), d["rel_path"])  # ggf. Deutsch + Englisch
+        if text.strip() == b["text"].strip() and ziel.strip() == b["roh"].strip():
             return {"ok": True, "unveraendert": True, "stand": _stand(b["text"])}
-        schreiben_in(wd.doc, nr, text.strip())
+        schreiben_in(wd.doc, nr, ziel.strip())
         bk = wordsync.backup_file(p, folder / audits.MANAGED_DIR / "sicherungen", d["rel_path"]) if sicherung else None
         wd.save(expected_mtime=mtime)
         # Entwurf = Dokumentstand: sonst würde ein älterer Entwurf beim nächsten Öffnen den neuen Text überschreiben
@@ -290,6 +294,8 @@ def speichern(audit_id: str, doc_id: int, nr: int, text: str, stand: str, sicher
                 audits.sync_document(audit_id, doc_id, force=True)
             except Exception:
                 pass
+        if zweisprachig.offen(audit_id):
+            zweisprachig.anstossen(audit_id, a["stammdaten"])
         return {"ok": True, "stand": _stand(text.strip()), "sicherung": bk.relative_to(folder).as_posix() if bk else ""}
 
 

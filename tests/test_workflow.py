@@ -3871,5 +3871,89 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(e["privat_ausgelassen"], ["Urlaub", "Familie"])
         self.assertEqual(len(e["feststellungen"]), 1)
 
+    def test_89_zweisprachige_dokumente(self):
+        from unittest import mock
+        from docx import Document
+        from app import ki, zweisprachig, zusammenfassung as zf
+        config.save({"zf_bausteine": []})
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F207 - Auditbericht Freitext.docx")
+        stopp = mock.patch.object(zweisprachig, "anstossen")
+        stopp.start()
+        self.addCleanup(stopp.stop)
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F207 - Auditbericht Freitext.docx"))
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "feststellung", db.j({"sachverhalt": "Die Sicherungen werden nicht getestet.",
+                                                    "einstufung": "Verbesserungspotenzial", "bereich": "IT"}), 1, db.now(), db.now()))
+        # ohne Haken: nur Deutsch, nichts vorgemerkt
+        self.assertEqual(bericht.tabellen_zeilen(aid)["VP"][0][0], "Die Sicherungen werden nicht getestet.")
+        self.assertEqual(zweisprachig.offen(aid), [])
+        audits.update_stammdaten(aid, {"Zweisprachig": True})
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertTrue(zweisprachig.aktiv(sd))
+        self.assertTrue(zweisprachig.dokument_passt("A00F241 - NK Management NC1.docx"))
+        self.assertFalse(zweisprachig.dokument_passt("A00F200 - Stammdatenblatt.docx"))
+        # Übersetzung fehlt: zunächst Deutsch, Text vorgemerkt
+        self.assertEqual(bericht.tabellen_zeilen(aid)["VP"][0][0], "Die Sicherungen werden nicht getestet.")
+        st = zf.stellen(aid)
+        zf.speichern(aid, st[0]["dok"], 1, "Die Muster GmbH stellt Teile her.", st[0]["stand"])
+        self.assertEqual(set(zweisprachig.offen(aid)), {"Die Sicherungen werden nicht getestet.", "Die Muster GmbH stellt Teile her."})
+        en = {"Die Sicherungen werden nicht getestet.": "Backups are not tested.",
+              "Die Muster GmbH stellt Teile her.": "Muster GmbH manufactures parts."}
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "uebersetzen", side_effect=lambda texte: {i: en[t] for i, t in enumerate(texte)}):
+            self.assertEqual(zweisprachig.uebersetzen_jetzt(aid), 2)
+        self.assertEqual(zweisprachig.offen(aid), [])
+        self.assertEqual(bericht.tabellen_zeilen(aid)["VP"][0][0], "Die Sicherungen werden nicht getestet.\n\nBackups are not tested.")
+        # Freitextstelle: Englisch nachziehen, in der App bleibt Deutsch
+        p = docpath(aid, "A00F207 - Auditbericht Freitext.docx")
+        self.assertEqual(zweisprachig.zf_nachziehen(aid), ["A00F207 - Auditbericht Freitext.docx"])
+        texte = [x.text for x in Document(str(p)).paragraphs]
+        i = texte.index("Die Muster GmbH stellt Teile her.")
+        self.assertEqual(texte[i + 1:i + 3], ["", "Muster GmbH manufactures parts."])
+        st = zf.stellen(aid)
+        self.assertEqual(st[0]["text"], "Die Muster GmbH stellt Teile her.")
+        # Bearbeiten in der App: neuer deutscher Text, Englisch fehlt wieder bis zur Übersetzung
+        zf.speichern(aid, st[0]["dok"], 1, "Die Muster GmbH fertigt Teile.", st[0]["stand"])
+        self.assertEqual(zweisprachig.offen(aid), ["Die Muster GmbH fertigt Teile."])
+        self.assertNotIn("Muster GmbH manufactures parts.", [x.text for x in Document(str(p)).paragraphs])
+        # Bens eigene Fassung in Word wird nicht angefasst
+        zweisprachig._speichern({"Die Muster GmbH fertigt Teile.": "Muster GmbH makes parts."})
+        self.assertEqual(zweisprachig.zf_nachziehen(aid), ["A00F207 - Auditbericht Freitext.docx"])
+        self.assertEqual(zweisprachig.deutsch("Die Muster GmbH fertigt Teile.\n\nMuster GmbH makes parts."), "Die Muster GmbH fertigt Teile.")
+        self.assertEqual(zweisprachig.deutsch("A\n\nB"), "A\n\nB")
+        # Haken weg: englischer Teil wird wieder entfernt
+        audits.update_stammdaten(aid, {"Zweisprachig": False})
+        self.assertEqual(zweisprachig.zf_nachziehen(aid), ["A00F207 - Auditbericht Freitext.docx"])
+        texte = [x.text for x in Document(str(p)).paragraphs]
+        self.assertIn("Die Muster GmbH fertigt Teile.", texte)
+        self.assertNotIn("Muster GmbH makes parts.", texte)
+        self.assertEqual(bericht.tabellen_zeilen(aid)["VP"][0][0], "Die Sicherungen werden nicht getestet.")
+
+    def test_90_zweisprachig_zertifikatsbestellung(self):
+        from unittest import mock
+        from app import ki, zweisprachig
+        fixtures.zertifikatsbestellung(TMP / "vorlagen" / "A00F261 - Zertifikatsbestellung Test.docx")
+        stopp = mock.patch.object(zweisprachig, "anstossen")
+        stopp.start()
+        self.addCleanup(stopp.stop)
+        aid = new_confirmed(("A00F261 - Zertifikatsbestellung Test.docx",),
+                            {**VALS, "Geltungsbereich1": "Betrieb von Windparks", "Zweisprachig": True})
+        audits.create_audit_folder(aid)
+        audits.sync_all(aid)
+        name = next(d["rel_path"] for d in audits.list_documents(aid) if "A00F261" in d["rel_path"])
+        self.assertEqual(zweisprachig.offen(aid), ["Betrieb von Windparks"])
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "uebersetzen", return_value={0: "Operation of wind farms"}):
+            zweisprachig.uebersetzen_jetzt(aid)
+        audits.sync_all(aid)
+        wd = wordsync.WordDoc(docpath(aid, name))
+        v = wordsync.read_values(wd, {k: {"key": k, "typ": "text"} for k in ("ScopeE", "SpracheE", "Geltungsbereich")}, {})
+        self.assertEqual(v["ScopeE"]["wert"], "Operation of wind farms")
+        self.assertEqual(v["SpracheE"]["wert"], "Englisch")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme", "uebersetzen"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -838,6 +838,28 @@ def notizen_uebernehmen(text: str, sessions: list[dict], abschnitt: str = "") ->
          + (f"Dies ist {abschnitt} der Notizen.\n" if abschnitt else "")
          + f"\nNOTIZEN AUS DEM VERBUNDENEN AUDIT:\n{text}")
     return frage(system(), p, "notizen_uebernahme", SCHEMA_UEBERNAHME)
+
+
+SCHEMA_UEBERSETZEN = _obj({"uebersetzungen": {"type": "array", "items": _obj({"nr": {"type": "integer"}, "en": _S})}})
+
+
+def uebersetzen(texte: list[str]) -> dict[int, str]:
+    """Deutsche Texte ins Englische (zweisprachige Dokumente). Rückgabe: {Index: englischer Text}."""
+    liste = "\n\n".join(f"[{i}]\n{t}" for i, t in enumerate(texte))
+    p = ("Aufgabe: " + (prompt("uebersetzen") or "Übersetze die Texte ins Englische, Inhalt unverändert.") + "\n"
+         "Feld nr = Nummer in eckigen Klammern, Feld en = englische Übersetzung des ganzen Textes.\n"
+         'JSON-Format: {"uebersetzungen": [{"nr": 0, "en": "..."}]}\n\nTEXTE:\n' + liste)
+    r = frage(system(), p, "uebersetzen", SCHEMA_UEBERSETZEN) or {}
+    out = {}
+    for x in r.get("uebersetzungen") or []:
+        try:
+            i = int(x.get("nr"))
+        except (TypeError, ValueError):
+            continue
+        en = str(x.get("en") or "").strip()
+        if 0 <= i < len(texte) and en:
+            out[i] = en
+    return out
 
 
 def notiz_umformulieren(text: str) -> str:

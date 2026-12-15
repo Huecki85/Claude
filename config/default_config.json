@@ -309,6 +309,13 @@
       ]
     },
     {
+      "key": "Zweisprachig",
+      "label": "Dokumente zweisprachig (Deutsch/Englisch)",
+      "gruppe": "Auditprofil",
+      "typ": "checkbox",
+      "hilfe": "Gesetzt: Feststellungen, Zusammenfassung, Unternehmensprofil und weitere eingefügte Texte stehen im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung zuerst auf Deutsch, dann nach einer Leerzeile auf Englisch. Die Übersetzung erstellt die KI des Einsatzfalls „Übersetzen“ im Hintergrund."
+    },
+    {
       "key": "Migration1",
       "label": "Umstellungsaudit Standard 1",
       "gruppe": "Auditprofil",
@@ -1953,7 +1960,10 @@
     "txt9321i": "1"
   },
   "_dokument_standardwerte_hinweis": "Ergebnisfelder im Auditbericht, die zunächst mit 1 vorbelegt werden (Ben); nur bei Feststellung im Dokument ändern.",
+  "zweisprachig_dokumente": ["Auditbericht", "A00F204", "A00F207", "A50F207", "A00F241", "NK Management", "A00F261", "Zertifikatsbestellung"],
+  "_zweisprachig_dokumente_hinweis": "Dokumente (Teil des Dateinamens), in die bei gesetztem Haken „Dokumente zweisprachig“ Deutsch und Englisch eingefügt werden.",
   "ki_prompts": {
+    "uebersetzen": "Übersetze die folgenden deutschen Texte aus Auditdokumenten (Auditbericht, Nichtkonformitäten, Zertifikatsbestellung) ins Englische. Fachsprache der Zertifizierung verwenden (z. B. Verbesserungspotenzial = opportunity for improvement, Nichtkonformität = nonconformity, Geltungsbereich = scope). Inhalt, Zahlen, Daten, Normkapitel, Dokument- und Eigennamen unverändert übernehmen; nichts hinzufügen oder weglassen; Absätze und Zeilenumbrüche beibehalten.",
     "feststellungen_abgleich": "Gleiche die Feststellungen eines Audits gegeneinander ab. Finde Feststellungen, die denselben Sachverhalt beschreiben (doppelt erfasst oder inhaltlich überlappend), und fasse jede solche Gruppe zu einer Feststellung zusammen. Nichts erfinden, nichts weglassen, was nur in einer der Feststellungen steht.",
     "standorte_auslesen": "Lies aus dem Screenshot der Auditzeitkalkulation alle Standorte ab und lege je Standort eine Zeile an: Firmierung bzw. Bezeichnung, Straße, PLZ, Ort, Land, Anzahl Personen am Standort und Auditzeit (gesamt und, wenn ausgewiesen, je Standard). Hauptsitz/Zentrale kennzeichnen. Übernimm Werte unverändert.",
     "vorjahr_auswerten": "Lies den Auditbericht des vorangegangenen Audits und liste alle Verbesserungspotenziale (VP), Anmerkungen/Hinweise (Anm) und Nichtkonformitäten (NC) mit Nummer, Wortlaut, Bereich/Prozess und Normbezug. Übernimm den Text wörtlich.",

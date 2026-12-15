@@ -162,6 +162,16 @@ def nk_formular(path: Path):
     doc.save(path)
 
 
+def zertifikatsbestellung(path: Path):
+    doc = Document()
+    doc.add_paragraph("Zertifikatsbestellung (Testvorlage)")
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Geltungsbereich", _formtext("Geltungsbereich"))
+    _para(doc, "Weitere Sprache", _formtext("SpracheE"))
+    _para(doc, "Geltungsbereich Englisch", _formtext("ScopeE"))
+    doc.save(path)
+
+
 def standortdokument(path: Path):
     """Tabelle mit Musterzeile „Standort“ (wie A00F200) und Karteikarten „Standort-Nr.:“ (wie A00F261)."""
     doc = Document()
