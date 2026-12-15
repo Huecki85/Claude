@@ -312,6 +312,13 @@ def auswerten(audit_id: str, iid: int) -> dict:
         else:
             hinweise.append("Für das Umformulieren der Notizen aus dem verbundenen Audit ist keine KI gewählt "
                             "(Seite Prompts, „Notizen aus verbundenem Audit übernehmen“) – Wortlaut übernommen.")
+        from . import uebernahme   # alle Daten in den Auditzeitraum dieses Audits (Ben, 15.12.2026)
+        plan = uebernahme.datumsplan([b["text"] for b in bl] + ["\n".join(z) for z in je.values()],
+                                     uebernahme.audittage(audit_id, sd))
+        je = {sid: [uebernahme.datum_anpassen(z, plan) for z in zeilen] for sid, zeilen in je.items()}
+        if plan:
+            hinweise.append("Daten in den Auditzeitraum übernommen: " + ", ".join(
+                f"{q:%d.%m.} → {z:%d.%m.%Y}" for q, z in sorted(plan.items())) + ".")
     with db.tx() as con:
         for x in planung._items(audit_id, "conotiz"):
             if str(x.get("quelle")) == str(iid):

@@ -110,6 +110,89 @@ def teilnehmer_uebernehmen(audit_id: str, dateien: list[dict]) -> dict:
     return {"gelesen": gelesen, "neu": neu, "uebersprungen": uebersprungen}
 
 
+# ------------------------------------------------------------------ Daten in den Auditzeitraum (Ben, 15.12.2026)
+# Notizen aus dem verbundenen Audit tragen dessen Audittage (z. B. 14.12.). Im Zielaudit müssen alle Audit- und
+# Einsichtsdaten im eigenen Auditzeitraum liegen (z. B. 18.12.). Umgesetzt werden Daten in der Nähe des Auditzeitraums
+# (±FENSTER Tage), die außerhalb liegen – der Reihe nach auf die Audittage dieses Audits. Versions-/Standdaten von
+# Dokumenten („Version 1.3 vom 01.03.2026“, „Stand …“) bleiben unverändert.
+
+FENSTER = 60
+_DAT = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})\.((?:\d{4}|\d{2})(?!\d))?|(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
+_VERSION = re.compile(r"(?i)(version|vers\.|v\s?\d|rev(ision)?\.?|stand|gültig|freigabe|freigegeben|erstellt)\W*(\S+\s+){0,4}\S*$")
+
+
+def audittage(audit_id: str, sd: dict) -> list:
+    """Audittage dieses Audits: aus dem Auditplan, sonst Von–Bis."""
+    from datetime import timedelta
+    tage = sorted({d for d in (wordsync.parse_date(str(t.get("datum") or "")) for t in planung.tage(audit_id)) if d})
+    if tage:
+        return tage
+    von = wordsync.parse_date(str(sd.get("Von") or ""))
+    bis = wordsync.parse_date(str(sd.get("Bis") or sd.get("Von") or "")) or von
+    if not von:
+        return []
+    return [von + timedelta(days=i) for i in range(max(0, (bis - von).days) + 1)][:31]
+
+
+def _treffer(text: str, jahr: int):
+    from datetime import date
+    for m in _DAT.finditer(text):
+        try:
+            if m.group(4):
+                d = date(int(m.group(4)), int(m.group(5)), int(m.group(6)))
+            else:
+                j = m.group(3)
+                d = date(jahr if not j else (int(j) + 2000 if len(j) == 2 else int(j)), int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            continue
+        yield m, d
+
+
+def datumsplan(texte: list, tage: list) -> dict:
+    """Quelldatum → Zieldatum für alle Daten in den Texten, die nahe am, aber außerhalb des Auditzeitraums liegen."""
+    if not tage:
+        return {}
+    from collections import Counter
+    von, bis = tage[0], tage[-1]
+    zahl = Counter()
+    for text in texte:
+        for m, d in _treffer(str(text or ""), von.year):
+            if _VERSION.search(str(text)[max(0, m.start() - 60):m.start()]):
+                continue
+            if not (von <= d <= bis) and abs((d - von).days) <= FENSTER:
+                zahl[d] += 1
+    if not zahl:
+        return {}
+    # Audittage des anderen Audits = die am häufigsten genannte Gruppe nah beieinanderliegender Daten (so lang wie
+    # der eigene Auditzeitraum, plus Wochenende); einzelne andere Daten (z. B. „Protokoll vom 10.12.“) bleiben
+    spanne = (bis - von).days + 2
+    start = max(sorted(zahl), key=lambda c: (sum(n for d, n in zahl.items() if 0 <= (d - c).days <= spanne), zahl[c], -c.toordinal()))
+    gruppe = sorted(d for d in zahl if 0 <= (d - start).days <= spanne)
+    return {d: tage[min(i, len(tage) - 1)] for i, d in enumerate(gruppe)}
+
+
+def datum_anpassen(text: str, plan: dict) -> str:
+    """Daten laut datumsplan ersetzen; das Schreibformat (mit/ohne Jahr, ISO) bleibt erhalten."""
+    if not plan or not text:
+        return text
+    jahr = min(plan.values()).year
+    out, pos = [], 0
+    for m, d in _treffer(text, jahr):
+        if d not in plan or _VERSION.search(text[max(0, m.start() - 60):m.start()]):
+            continue
+        z = plan[d]
+        if m.group(4):
+            neu = z.isoformat()
+        else:
+            breite = len(m.group(1))
+            neu = f"{z.day:0{breite}d}.{z.month:0{len(m.group(2))}d}."
+            if m.group(3):
+                neu += str(z.year) if len(m.group(3)) == 4 else f"{z.year % 100:02d}"
+        out.append(text[pos:m.start()] + neu)
+        pos = m.end()
+    return "".join(out) + text[pos:]
+
+
 # ------------------------------------------------------------------ Meine Notizen
 
 def notizen_text(name: str, roh: bytes) -> str:
@@ -155,6 +238,10 @@ def notizen_auswerten(audit_id: str, iid: int) -> dict:
                 alt = neue.setdefault(sid, ["", []])
                 alt[0] = (alt[0] + "\n\n" + notiz).strip()
                 alt[1] += doks
+    # alle Daten in den Auditzeitraum dieses Audits (Ben, 15.12.2026)
+    plan = datumsplan([text] + [n for n, _ in neue.values()], audittage(audit_id, a["stammdaten"]))
+    for sid, (notiz, doks) in neue.items():
+        neue[sid] = [datum_anpassen(notiz, plan), [datum_anpassen(x, plan) for x in doks]]
     eigennotizen._transkript_teile_entfernen(audit_id, iid, sessions_ausser=set(neue))
     hinweise = []
     for sid, (notiz, doks) in neue.items():
@@ -165,5 +252,8 @@ def notizen_auswerten(audit_id: str, iid: int) -> dict:
     d.update(analysiert_am=db.now(), modus=st["anbieter"], sessions=sorted(set(neue)))
     eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
     eigennotizen._wachsen(audit_id)
+    if plan:
+        hinweise.append("Daten in den Auditzeitraum übernommen: " + ", ".join(
+            f"{q:%d.%m.} → {z:%d.%m.%Y}" for q, z in sorted(plan.items())) + ".")
     return {"ok": True, "sessions": len(set(neue) - {ALLGEMEIN}), "allgemein": ALLGEMEIN in neue, "hinweise": hinweise,
             "modus": st["anbieter"]}

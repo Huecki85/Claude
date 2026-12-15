@@ -3694,18 +3694,20 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         # Meine Notizen: KI ordnet zu und formuliert um; Ergebnis landet in der Notiz der Session
         ss = {s["nr"]: s["id"] for s in eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])[1:]}
         d = _docx.Document()
-        d.add_paragraph("1.1 Kontext: Interessierte Parteien sind in Liste v2 erfasst.")
+        d.add_paragraph("1.1 Kontext (05.02.2027): Interessierte Parteien sind in Liste v2 erfasst.")
         iid = eigennotizen.dateien_ablegen(aid, "uebernahme", [{"name": "Notizen Schwester.docx", "daten": b64(d)}])["neu"][0]
         self.assertIn("Interessierte Parteien", eigennotizen._eintrag(aid, iid, "eigendatei")["text"])
         bereit = lambda z="", *a, **kw: {"anbieter": "ollama", "bereit": z == "notizen_uebernahme", "text": ""}
-        antwort = {"sessions": [{"id": "1.1", "notiz": "In Liste v2 sind die interessierten Parteien erfasst.",
+        antwort = {"sessions": [{"id": "1.1", "notiz": "Am 05.02.2027 wurde gezeigt: In Liste v2 (Version 2 vom 01.02.2027) sind die interessierten Parteien erfasst.",
                                  "dokumente": ["Liste interessierte Parteien"]}]}
         with mock.patch.object(ki, "status", side_effect=bereit), mock.patch.object(ki, "notizen_uebernehmen", return_value=antwort):
             r = uebernahme.notizen_auswerten(aid, iid)
             uebernahme.notizen_auswerten(aid, iid)   # erneut: ersetzt, nicht doppelt
         self.assertEqual(r["sessions"], 1)
         n = next(x for x in eigennotizen.uebersicht(aid)["notizen"] if x["session"] == ss["1.1"])
-        self.assertEqual(n["notiz"], "In Liste v2 sind die interessierten Parteien erfasst.")
+        # Audittag des anderen Audits (05.02.) → Audittag dieses Audits (10.02.), Versionsdatum bleibt (Ben, 15.12.2026)
+        self.assertEqual(n["notiz"], "Am 10.02.2027 wurde gezeigt: In Liste v2 (Version 2 vom 01.02.2027) sind die interessierten Parteien erfasst.")
+        self.assertIn("05.02. → 10.02.2027", " ".join(r["hinweise"]))
         self.assertEqual(n["dokumente"], "Liste interessierte Parteien (Tagesaktuelle Einsicht während des Audits)")
         with mock.patch.object(ki, "status", return_value={"anbieter": "aus", "bereit": False, "text": ""}):
             with self.assertRaises(audits.Fehler):
@@ -3716,12 +3718,12 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         # Co-Auditor: Datei aus verbundenem Audit wird je Session umformuliert
         d = _docx.Document()
         d.add_paragraph("1.2 Lieferanten")
-        d.add_paragraph("Lieferantenliste mit 14 Einträgen eingesehen.")
+        d.add_paragraph("Lieferantenliste mit 14 Einträgen am 05.02. eingesehen.")
         r = coauditoren.ablegen(aid, "Stefan Herz", [{"name": "SH verbunden.docx", "daten": b64(d)}], verbunden=True)
         with mock.patch.object(ki, "status", side_effect=bereit), \
-                mock.patch.object(ki, "notiz_umformulieren", return_value="Eingesehen wurde die Lieferantenliste mit 14 Einträgen."):
+                mock.patch.object(ki, "notiz_umformulieren", return_value="Eingesehen wurde am 05.02. die Lieferantenliste mit 14 Einträgen."):
             coauditoren.auswerten(aid, r["neu"][0])
-        self.assertEqual(coauditoren.texte(aid, "Stefan Herz")[ss["1.2"]], "Eingesehen wurde die Lieferantenliste mit 14 Einträgen.")
+        self.assertEqual(coauditoren.texte(aid, "Stefan Herz")[ss["1.2"]], "Eingesehen wurde am 10.02. die Lieferantenliste mit 14 Einträgen.")
 
     def test_85_abrechnung_text_bleibt_in_der_zelle(self):
         import io, zipfile

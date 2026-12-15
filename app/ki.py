@@ -818,7 +818,8 @@ def notizen_uebernehmen(text: str, sessions: list[dict], abschnitt: str = "") ->
     p = ("Sessions des aktuellen Audits (id, Session-Nr., Thema, Datum, Zeit, Auditoren):\n"
          f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
          "Aufgabe: " + (prompt("notizen_uebernahme") or "Ordne die Notizen den Sessions zu und formuliere sie inhaltsgleich um.") + "\n"
-         + UMFORM_REGEL + "\n"
+         + UMFORM_REGEL + " Audit- und Einsichtsdaten des anderen Audits werden zu den Daten der Sessions dieses Audits; "
+         "Versions- und Standdaten von Dokumenten bleiben.\n"
          "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“). Feld dokumente: eingesehene Dokumente, je "
          f"Dokument „Name in der Version xy vom TT.MM.JJJJ“; ohne konkretes Datum „Name ({TAGESAKTUELL})“.\n"
          'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}]}\n'
