@@ -2127,7 +2127,7 @@ async function tabMeineNotizen(t) {
           <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
             <span class="muted klein">${d.fehler ? esc(d.fehler) : (d.text || "").length < 1000 ? (d.text || "").length + " Zeichen" : Math.round((d.text || "").length / 1000) + " Tsd. Zeichen"}${d.analysiert_am ? ` · ausgewertet ${esc(deDatum(d.analysiert_am))}${d.modus === "stichwort" ? " (Stichwortsuche)" : d.modus === "claude" ? " (Claude)" : " (lokale KI)"}` : ""}</span></td>
           <td class="klein">${(d.sessions || []).length ? "zugeordnet: " + d.sessions.map(sid => esc((sessions.find(s => s.id === sid) || {}).nr || "allgemein")).join(", ") : ""}</td>
-          <td style="text-align:right"><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
+          <td style="text-align:right;white-space:nowrap">${d.auswertung ? `<button type="button" class="klein sekundaer" data-ergebnis="${d._id}" title="Ausgewerteten Text ansehen">📄 Ergebnis</button> ` : ""}<button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
         : ""}
     </div>
     <div class="card mn-transkripte">
@@ -2367,6 +2367,32 @@ async function tabMeineNotizen(t) {
       neu(); planSync();
     };
   }
+  // Ben (15.12.2026): ausgewerteten Text im Pop-up zeigen
+  $$("[data-ergebnis]", t).forEach(b => b.onclick = () => {
+    const d = D.dateien.find(x => String(x._id) === b.dataset.ergebnis) || {}, e = d.auswertung || {};
+    const dlg = $("#modal"), form = $("#modal-form");
+    const ses = (e.sessions || []).slice().sort((x, y) => String(x.nr || "~").localeCompare(String(y.nr || "~"), "de", { numeric: true }));
+    form.innerHTML = `<h2 style="margin-top:0">Auswertung: ${esc(d.name || "Transkript")}</h2>
+      <p class="muted klein">${d.analysiert_am ? "ausgewertet " + esc(deDatum(d.analysiert_am)) + (d.modus === "claude" ? " (Claude)" : d.modus === "stichwort" ? " (Stichwortsuche)" : " (lokale KI)") : ""}
+        · So hat die KI den Text geliefert; in den Sessions kannst du ihn weiter bearbeiten.</p>
+      ${(e.privat_ausgelassen || []).length ? `<div class="hinweis info klein">Private Gesprächsteile ohne Auditbezug wurden nicht übernommen: ${(e.privat_ausgelassen).map(esc).join(", ")}</div>` : ""}
+      <div style="max-height:60vh;overflow:auto">
+      ${ses.length ? ses.map(x => `<h3 style="margin:12px 0 4px">${esc(x.nr ? "Session " + x.nr : "Allgemein")}${x.thema && x.nr ? ": " + esc(x.thema) : ""}</h3>
+        <div style="white-space:pre-wrap">${esc(x.notiz || "–")}</div>
+        ${(x.dokumente || []).length ? `<div class="klein muted" style="margin-top:4px">Eingesehene Dokumente:<ul>${x.dokumente.map(y => `<li>${esc(y)}</li>`).join("")}</ul></div>` : ""}`).join("")
+        : `<p class="muted">Keine Notizen (ohne KI werden nur mögliche Feststellungen vorgeschlagen).</p>`}
+      ${(e.feststellungen || []).length ? `<h3 style="margin:16px 0 4px">Mögliche Feststellungen</h3><ul>${e.feststellungen.map(f => `<li><b>${esc(f.einstufung || "")}</b>${f.session ? ` <span class="muted klein">(Session ${esc(f.session)})</span>` : ""}: ${esc(f.sachverhalt)}</li>`).join("")}</ul>` : ""}
+      </div>
+      <div class="row" style="margin-top:12px"><button type="button" class="sekundaer" id="erg-kopieren">Text kopieren</button><span class="spacer"></span><button value="ok">Schließen</button></div>`;
+    $("#erg-kopieren", form).onclick = async () => {
+      const txt = ses.map(x => `${x.nr ? "Session " + x.nr + (x.thema ? ": " + x.thema : "") : "Allgemein"}\n${x.notiz || ""}`
+        + ((x.dokumente || []).length ? "\nEingesehene Dokumente:\n" + x.dokumente.map(y => "- " + y).join("\n") : "")).join("\n\n");
+      try { await navigator.clipboard.writeText(txt); toast("Kopiert."); } catch (_) { toast("Kopieren nicht möglich.", true); }
+    };
+    dlg.onclose = null;
+    dlg.returnValue = "";
+    dlg.showModal();
+  });
   $$("[data-analyse]", t).forEach(b => {
     if (jobLaeuft(`analyse-${b.dataset.analyse}`)) { b.disabled = true; b.textContent = "Wird ausgewertet …"; }
   });

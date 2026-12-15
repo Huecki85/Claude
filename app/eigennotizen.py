@@ -700,7 +700,7 @@ def _abschnittsweise(audit_id: str, iid: int, d: dict, text: str, liste: list, s
     cache = d.get("teilergebnisse") if isinstance(d.get("teilergebnisse"), dict) else {}
     if cache.get("kenn") != kenn:
         cache = {"kenn": kenn, "teile": {}}
-    sessions_, feststellungen = [], []
+    sessions_, feststellungen, privat = [], [], []
     n = len(teile)
     for i, teil in enumerate(teile, 1):
         h = hashlib.sha1(teil.encode()).hexdigest()[:16]
@@ -724,8 +724,26 @@ def _abschnittsweise(audit_id: str, iid: int, d: dict, text: str, liste: list, s
             _speichern(audit_id, iid, {k: v for k, v in aktuell.items() if not k.startswith("_")})
         sessions_ += [x for x in (r.get("sessions") or []) if isinstance(x, dict)]
         feststellungen += [x for x in (r.get("feststellungen") or []) if isinstance(x, dict)]
+        privat += [str(x).strip()[:40] for x in (r.get("privat_ausgelassen") or []) if str(x).strip()]
     fortschritt.melden(f"{n} Abschnitt(e) ausgewertet – Ergebnisse werden eingetragen …", n, n)
-    return {"sessions": sessions_, "feststellungen": feststellungen}
+    return {"sessions": sessions_, "feststellungen": feststellungen, "privat_ausgelassen": _eindeutig(privat)}
+
+
+def privat_entfernen(text: str, stichworte: list[str]) -> tuple[str, int]:
+    """Zusätzliche Absicherung (Ben, 15.12.2026): Sätze, die ein von der KI als privat weggelassenes Stichwort als ganzes
+    Wort enthalten (z. B. „Urlaub“, nicht „Urlaubsvertretung“), fliegen aus der Notiz. Rückgabe: (Text, Anzahl)."""
+    woerter = [w for w in (str(x).strip() for x in stichworte or []) if len(w) >= 4]
+    if not woerter or not text:
+        return text, 0
+    muster = re.compile(r"(?i)(?<![\wäöüß])(" + "|".join(re.escape(w) for w in woerter) + r")(?![\wäöüß])")
+    raus, absaetze = 0, []
+    for absatz in str(text).split("\n"):
+        saetze = re.split(r"(?<=[.!?])\s+", absatz)
+        bleiben = [x for x in saetze if not muster.search(x)]
+        raus += len(saetze) - len(bleiben)
+        if bleiben or not absatz.strip():
+            absaetze.append(" ".join(bleiben))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(absaetze)).strip(), raus
 
 
 def analysieren(audit_id: str, iid: int) -> dict:
@@ -748,13 +766,16 @@ def analysieren(audit_id: str, iid: int) -> dict:
         liste = [{"id": s["id"], "session": s.get("nr") or "", "thema": s["thema"] or s["label"], "datum": s.get("datum", ""),
                   "zeit": s.get("zeit", ""), "auditoren": s["kuerzel"], "gespraechspartner": s.get("partner", "")} for s in ss]
         r = _abschnittsweise(audit_id, iid, d, text, liste, planung.standards(sd), einst)
-        fs = r.get("feststellungen") or []
-        neue = {}
+        fs = [f for f in r.get("feststellungen") or []
+              if not (isinstance(f, dict) and privat_entfernen(str(f.get("sachverhalt") or ""), r.get("privat_ausgelassen"))[1])]
+        neue, privat_saetze = {}, 0
         for x in r.get("sessions") or []:
             if not isinstance(x, dict):
                 continue
             sid = _session_finden(x, ss)
             notiz = ki.ohne_transkript(str(x.get("notiz") or "").strip())
+            notiz, k = privat_entfernen(notiz, r.get("privat_ausgelassen"))
+            privat_saetze += k
             doks = [ki.ohne_transkript(str(y)) for y in (x.get("dokumente") or []) if str(y).strip()]
             if notiz or doks:
                 alt = neue.setdefault(sid, ["", []])
@@ -766,6 +787,9 @@ def analysieren(audit_id: str, iid: int) -> dict:
             if h:
                 hinweise.append(f"Session {next((s.get('nr') or 'allgemein' for s in ss if s['id'] == sid), sid)}: {h}.")
             zugeordnet.append(sid)
+        if r.get("privat_ausgelassen"):
+            hinweise.append(f"Private Gesprächsteile ohne Auditbezug nicht übernommen ({', '.join(r['privat_ausgelassen'])})"
+                            + (f"; zusätzlich {privat_saetze} Satz/Sätze dazu aus den Notizen entfernt" if privat_saetze else "") + ".")
         for f in fs:
             if isinstance(f, dict):
                 f["session"] = _session_finden(f, ss) if str(f.get("session") or "").strip() else ""
@@ -796,6 +820,14 @@ def analysieren(audit_id: str, iid: int) -> dict:
         n += 1
     d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen (Zwischenstände der Abschnitte)
     d.pop("teilergebnisse", None)
+    # ausgewerteter Text zum Nachlesen im Pop-up (Ben, 15.12.2026)
+    nr = {s["id"]: (s.get("nr") or "", s.get("thema") or s.get("label") or "") for s in ss}
+    d["auswertung"] = {
+        "sessions": [{"id": sid, "nr": nr.get(sid, ("", ""))[0], "thema": nr.get(sid, ("", ""))[1], "notiz": nt, "dokumente": dk}
+                     for sid, (nt, dk) in (neue.items() if st["bereit"] else [])],
+        "feststellungen": [{"einstufung": _einstufung(f.get("einstufung"), einst), "sachverhalt": ki.ohne_transkript(str(f.get("sachverhalt") or "").strip()),
+                            "session": nr.get(f.get("session"), ("", ""))[0]} for f in fs if isinstance(f, dict) and str(f.get("sachverhalt") or "").strip()],
+        "privat_ausgelassen": (r.get("privat_ausgelassen") or []) if st["bereit"] else []}
     d["analysiert_am"] = db.now()
     d["modus"] = modus
     d["sessions"] = sorted(set(zugeordnet))

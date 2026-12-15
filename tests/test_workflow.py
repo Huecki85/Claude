@@ -3835,5 +3835,41 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertNotIn("Sprache", a["quellen"])
         self.assertEqual(uebernahme.auditplan_quellen_bereinigen(), 0)
 
+    def test_88_transkript_ergebnis_und_private_kommunikation(self):
+        import base64
+        from app import eigennotizen, ki
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), {**VALS, "Auditleiter": "Benjamin Hücker"})
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Personal", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        # Regel hängt an jedem Systemprompt, auch an einem eigenen „allgemein“
+        with mock.patch.object(ki, "prompt", return_value="Eigener Prompt."):
+            self.assertIn(ki.PRIVAT_REGEL, ki.system())
+        self.assertEqual(eigennotizen.privat_entfernen("Er war im Urlaub. Die Urlaubsvertretung ist geregelt.", ["Urlaub"]),
+                         ("Die Urlaubsvertretung ist geregelt.", 1))
+        tr = eigennotizen.dateien_ablegen(aid, "transkript", [{"name": "t.txt", "daten": base64.b64encode(b"Text").decode()}])["neu"][0]
+        antwort = {"sessions": [{"id": "1.1", "notiz": "Der ISB war zwei Wochen im Urlaub. Die Urlaubsvertretung ist im Rollenkonzept geregelt.",
+                                 "dokumente": ["Rollenkonzept vom 01.02.2027"]}],
+                   "privat_ausgelassen": ["Urlaub", "Familie"],
+                   "feststellungen": [{"sachverhalt": "Die Urlaubsvertretung des ISB ist nicht dokumentiert.", "einstufung": "Hinweis",
+                                       "normbezug": "", "nachweis": "", "beleg": "", "session": "1.1"},
+                                      {"sachverhalt": "Familie des ISB im Urlaub.", "einstufung": "Hinweis", "normbezug": "",
+                                       "nachweis": "", "beleg": "", "session": "1.1"}]}
+        with mock.patch.object(ki, "status", return_value={"anbieter": "ollama", "bereit": True, "text": ""}), \
+                mock.patch.object(ki, "transkript_auswerten", return_value=antwort):
+            res = eigennotizen.analysieren(aid, tr)
+        self.assertIn("Private Gesprächsteile", " ".join(res["hinweise"]))
+        u = eigennotizen.uebersicht(aid)
+        sid = u["sessions"][1]["id"]
+        n = {x["session"]: x for x in u["notizen"]}
+        self.assertEqual(n[sid]["notiz"], "Die Urlaubsvertretung ist im Rollenkonzept geregelt.")
+        self.assertEqual([v["sachverhalt"] for v in u["vorschlaege"]], ["Die Urlaubsvertretung des ISB ist nicht dokumentiert."])
+        e = next(d for d in u["dateien"] if d["_id"] == tr)["auswertung"]
+        self.assertEqual((e["sessions"][0]["nr"], e["sessions"][0]["notiz"]), ("1.1", "Die Urlaubsvertretung ist im Rollenkonzept geregelt."))
+        self.assertEqual(e["privat_ausgelassen"], ["Urlaub", "Familie"])
+        self.assertEqual(len(e["feststellungen"]), 1)
+
 if __name__ == "__main__":
     unittest.main()

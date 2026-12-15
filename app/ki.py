@@ -608,6 +608,7 @@ def _obj(props: dict) -> dict:
 _S = {"type": "string"}
 SCHEMA_TRANSKRIPT = _obj({
     "sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S, "dokumente": {"type": "array", "items": _S}})},
+    "privat_ausgelassen": {"type": "array", "items": _S},
     "feststellungen": {"type": "array", "items": _obj({"sachverhalt": _S, "einstufung": _S, "normbezug": _S, "nachweis": _S,
                                                         "beleg": _S, "session": _S})}})
 SCHEMA_KONSOLIDIEREN = _obj({
@@ -627,9 +628,19 @@ def prompt(name: str) -> str:
     return str(p.get(name) or "").strip()
 
 
+# Ben (15.12.2026): private Kommunikation ohne Auditbezug darf nie in Notizen, Feststellungen oder Zusammenfassungen
+# einfließen. Die Regel hängt an jedem Systemprompt (auch an einem eigenen Prompt „allgemein“) und ist nicht abschaltbar.
+PRIVAT_REGEL = ("Private Kommunikation ohne erkennbaren Auditbezug (z. B. Gespräche über Familie, Urlaub, Gesundheit, Freizeit, "
+                "Sport, Wetter, Anreise, Essen, Kollegen oder Persönliches, Small Talk, Witze, private Telefonate) wird auf keinen "
+                "Fall berücksichtigt: nicht zusammenfassen, nicht andeuten, nicht zitieren, keine Namen oder Details daraus "
+                "übernehmen – auch nicht in Notizen, Feststellungen, Nachweisen oder Zusammenfassungen. Im Zweifel weglassen. "
+                "Betriebliche Themen mit ähnlichen Wörtern (z. B. Urlaubsvertretung, Krankheitsvertretung, Notfallerreichbarkeit) "
+                "sind Auditinhalt.")
+
+
 def system(json_antwort: bool = True) -> str:
     basis = prompt("allgemein") or SYSTEM.replace(" Antworte ausschließlich mit JSON.", "")
-    return basis + (" Antworte ausschließlich mit JSON." if json_antwort else "")
+    return basis + " " + PRIVAT_REGEL + (" Antworte ausschließlich mit JSON." if json_antwort else "")
 
 
 SCHEMA_TEXT = _obj({"text": _S})
@@ -780,7 +791,8 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Das Transkript ist keiner bestimmten Session zugeordnet; es kann Inhalte mehrerer Sessions enthalten.\n"
               "Aufgabe: " + (prompt("notizen_transkript") or "Ordne die Inhalte den Sessions zu, schreibe neutrale Auditnotizen und liste mögliche Feststellungen.") + "\n"
               "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“).\n"
-              + NEUTRAL + "\n"
+              + NEUTRAL + "\n" + PRIVAT_REGEL + " Feld privat_ausgelassen: je weggelassenem privaten Gesprächsteil nur ein "
+              "allgemeines Stichwort (z. B. „Urlaub“, „Familie“), ohne Inhalte, Namen oder Details; sonst leere Liste.\n"
               "Feld nachweis: objektiver Nachweis, neutral beschrieben (z. B. „Im Interview mit dem ISB erläutert; eingesehen: "
               "Organigramm, Stand 03/2026“). Feld beleg: kurze Textstelle aus dem Transkript nur zur internen Kontrolle.\n"
               "Feld normbezug: prüfe für JEDEN auditierten Standard, ob die Feststellung ihn betrifft, und nenne je betroffenem "
@@ -788,7 +800,7 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Feld dokumente: je eingesehenem Dokument eine Angabe „Dokumentname in der Version xy vom TT.MM.JJJJ“; jeder "
               "Nachweis braucht ein konkretes Datum (Ausgabe-/Freigabe-/Stand-Datum). Ist keins genannt, „Dateiname "
               f"({TAGESAKTUELL})“. Version nur, wenn genannt.\n"
-              'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
+              'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "privat_ausgelassen": ["..."], "feststellungen": [{"sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "nachweis": "...", "beleg": "...", "session": "..."}]}\n\n'
               + (f"Dies ist {abschnitt} eines längeren Transkripts. Werte nur diesen Abschnitt aus; Notizen kurz und "
                  "eigenständig, sie werden mit den anderen Abschnitten zusammengeführt.\n" if abschnitt else "")
