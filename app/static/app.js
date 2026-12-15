@@ -228,7 +228,17 @@ async function tryApi(method, url, body, okMsg) {
   }
 }
 
-const felder = () => S.cfg.felder;
+// Stammdatenfelder je Zertifizierungsstelle: DQS-Audits zeigen nur die Felder aus dqs_stammdaten_felder,
+// TNC-Audits keine reinen DQS-Felder (Ben, 15.12.2026)
+const zertstelle = () => (S.audit && S.audit.zertstelle) || "TNC";
+const felder = () => {
+  const z = zertstelle(), alle = S.cfg.felder;
+  if (z === "DQS" && S.cfg.dqs_stammdaten_felder) {
+    const w = new Set(["Auditname", ...S.cfg.dqs_stammdaten_felder]);
+    return alle.filter(f => w.has(f.key) || (f.stellen || []).includes("DQS"));
+  }
+  return alle.filter(f => !(f.stellen || []).length || f.stellen.includes(z));
+};
 const feldMap = () => Object.fromEntries(felder().map(f => [f.key, f]));
 const istPflicht = k => S.cfg.pflichtfelder.includes(k);
 
@@ -382,8 +392,11 @@ async function renderUebersicht(filter = {}) {
       };
       $("#art-zurueck", form).onclick = () => { dlg.close(); $("#neu").click(); };
     };
-    $("#stelle-dqs", form).onclick = () => {
-      $("#stelle-hinweis", form).innerHTML = `<div class="hinweis info">Der Bereich für die DQS ist noch in Vorbereitung. Es wurde nichts angelegt.</div>`;
+    // Ben (15.12.2026): DQS-Audit – Stammdatenblatt, Dokumentenübersicht und Dokumente (zuerst CF33 Remote-Audit)
+    $("#stelle-dqs", form).onclick = async () => {
+      dlg.close();
+      const a = await tryApi("POST", "/api/audits", { zertstelle: "DQS" });
+      if (a) location.hash = `#/audit/${a.id}/stammdaten`;
     };
     dlg.showModal();
   };
@@ -739,8 +752,11 @@ const TABS = [
   ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
+// DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
+const DQS_REITER = { stammdaten: "Stammdatenblatt", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
+  if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
   return liste.map(([k, l]) => {
     const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App prüfen">${a.offene_pruefungen}</span>` : "";
     return `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}${k === "dokumente" ? " verwaltung" : ""}">${l}${badge}</a>`;
@@ -759,6 +775,7 @@ function renderAudit() {
   ];
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
+    ${zertstelle() === "DQS" ? `<div class="stelle-kopf"><span class="badge">DQS</span></div>` : ""}
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
     <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
@@ -2594,6 +2611,7 @@ const QUELLE = {
 };
 
 /* „n.A.“ (nicht anwendbar): Feld bleibt leer, gilt aber als bearbeitet */
+const einzelwahlGruppe = n => { const m = /^(CF33_[KZ]\d)_[0-3]$/.exec(n) || /^(CF33_S2_(?:Gruende|MS|Plan))(?:Ja|Nein)$/.exec(n); return m ? m[1] : null; };
 const naErlaubt = f => !f.nur_lesen && f.typ !== "checkbox" && f.quelle !== "feststellungen" && f.quelle !== "standorte";
 const naKnopf = (name, an, aus) => aus ? "" :
   `<button type="button" class="na-btn${an ? " an" : ""}" data-na="${esc(name)}" title="${an ? "n.A. aufheben" : "Nicht anwendbar: Feld bleibt leer, gilt aber als bearbeitet"}">n.A.</button>`;
@@ -2710,7 +2728,11 @@ async function tabDokument(t, did) {
     if (!S.audit || S.audit.id !== a.id) return toast("Audit wurde gewechselt – nicht gespeichert.", true);
     const alt = v.felder.find(f => f.name === name);
     if (alt && (alt.typ === "checkbox" ? !!alt.wert === wert : String(alt.wert ?? "") === String(wert))) return;
-    await sende({ werte: { [name]: wert } });
+    const werte = { [name]: wert };
+    // Einzelwahl in Kästchengruppen (DQS CF33: Bewertung 0–3, Ja/Nein): andere Kästchen der Gruppe abhaken
+    const gruppe = einzelwahlGruppe(name);
+    if (wert === true && gruppe) v.felder.filter(f => f.name !== name && f.wert && einzelwahlGruppe(f.name) === gruppe).forEach(f => werte[f.name] = false);
+    await sende({ werte });
   };
   const setzeNA = async (name) => {
     const f = v.felder.find(x => x.name === name);
@@ -3135,7 +3157,7 @@ function tabStammdaten(t) {
   const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
   t.innerHTML = `
     ${angelegt ? `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>` : ""}
-    <div class="card"><div class="row"><div><h3 style="margin:0">${angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
+    <div class="card" ${zertstelle() === "DQS" ? "hidden" : ""}><div class="row"><div><h3 style="margin:0">${angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
       <div class="muted klein">Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
       Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.
       ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
@@ -3402,7 +3424,7 @@ async function ladeVorlagen(el, nachtrag) {
         return `<tr>
         <td><input type="checkbox" data-rel="${esc(x.rel_path)}" data-name="${esc(x.name)}" data-fix="${fix ? 1 : ""}" ${checked ? "checked" : ""}></td>
         <td>${esc(x.name)}</td><td class="muted">${esc(x.ordner || "–")}</td><td>${esc(x.typ)}</td>
-        <td class="klein">${esc(x.unterstuetzung)}${x.felder ? ` <span class="muted">(${x.felder} Stammdatenfelder erkannt)</span>` : x.felder === 0 ? ` <span class="muted">(nur Kopfzeile)</span>` : ""}</td>
+        <td class="klein">${esc(x.unterstuetzung)}${x.felder ? ` <span class="muted">(${x.felder} ${zertstelle() === "DQS" ? "Felder" : "Stammdatenfelder"} erkannt)</span>` : x.felder === 0 ? ` <span class="muted">(nur Kopfzeile)</span>` : ""}</td>
         <td>${statusBadge(x)}${x.status === "konflikt" && nachtrag ? `<div class="klein" style="margin-top:4px">
           <button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="ueberspringen">Vorhandene behalten</button>
           <button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="neue_fassung">Zusätzlich als neue Fassung</button></div>` : ""}

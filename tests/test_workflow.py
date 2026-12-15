@@ -4105,6 +4105,66 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(coauditoren._LFD.fullmatch("3.")[1], "3")
         self.assertIsNone(coauditoren._LFD.fullmatch("1.3"))
 
+    def test_96_dqs_vorlagen_und_cf33(self):
+        """DQS (Ben, 15.12.2026): Vorlagen unter <Vorlagenordner>/DQS, CF33 mit benannten Feldern und Kästchen."""
+        from app import dokfelder, dqs
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        fixtures.dqs_remote_bewertung(tpl / "DQS" / "CF33_Risk assessment for remote audits.docx")
+        # TNC sieht die DQS-Vorlage nicht (alte Ablage ohne Unterordner „TNC“), DQS nur seine eigene
+        aid_tnc = audits.create_draft("TNC")["id"]
+        self.assertNotIn("DQS/CF33_Risk assessment for remote audits.docx",
+                         [t["rel_path"] for t in audits.templates_for_audit(aid_tnc)["vorlagen"]])
+        a = audits.create_draft("DQS")
+        aid = a["id"]
+        rel = "CF33_Risk assessment for remote audits.docx"
+        liste = audits.templates_for_audit(aid)["vorlagen"]
+        self.assertEqual([t["rel_path"] for t in liste], [rel])
+        self.assertEqual(liste[0]["felder"], 83)
+        audits.set_selection(aid, rel, True)
+        audits.update_stammdaten(aid, {"Organisation": "Muster GmbH", "Standard1": "ISO 27001", "Stand1": "2022",
+                                       "Auditart1": "1. Überwachungsaudit", "Auditleiter": "Ben", "Von": "2027-02-10",
+                                       "Bis": "2027-02-11", "DQSAZ": "AZ-1"})
+        self.assertEqual(audits.validate(aid)["fehlend"], [])  # TNC-Pflichtfelder (ZE, ZA …) gelten nicht
+        audits.confirm(aid)
+        r = audits.create_audit_folder(aid)
+        self.assertTrue(r["ordner"].endswith("_DQS"))
+        path = Path(r["ordner"]) / rel
+        wd = wordsync.WordDoc(path)
+        self.assertEqual(len(wd.formfields), 28)
+        self.assertEqual(len(wd.sdts), 55)
+        self.assertEqual(wd.formfields["Organisation"][0].result_text(), "Muster GmbH")
+        self.assertEqual(wd.formfields["DQSAZ"][0].result_text(), "AZ-1")
+        self.assertEqual(wd.formfields["CF33_Regelwerke"][0].result_text(), "ISO 27001:2022")
+        self.assertTrue(wordsync._sdt_checkbox(wd.sdts["CF33_ArtUeberw"][0]))
+        self.assertFalse(wordsync._sdt_checkbox(wd.sdts["CF33_ArtStufe2"][0]))
+        self.assertEqual(wd.get_docvars().get("ZAListe"), None)  # keine TNC-Kopfzeile/Dokumentvariablen
+        x = (path.read_bytes())
+        import zipfile, io as _io
+        xml = zipfile.ZipFile(_io.BytesIO(x)).read("word/document.xml").decode()
+        self.assertNotIn('w:name="Text22"', xml)  # Textmarke im Feld umbenannt
+        # Kästchen im Dokument-Reiter setzen: ☒ im Word-Dokument
+        doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=?", (aid,)).fetchone()
+        fs = dokfelder.felder(path)
+        self.assertEqual(fs[0]["name"], "Organisation")
+        self.assertEqual(next(f for f in fs if f["name"] == "CF33_K1_2")["typ"], "checkbox")
+        dokfelder.speichern(aid, doc["id"], {"CF33_K1_2": True, "CF33_K1_Kommentar": "ok"}, {})
+        wd = wordsync.WordDoc(path)
+        sdt = wd.sdts["CF33_K1_2"][0]
+        self.assertTrue(wordsync._sdt_checkbox(sdt))
+        self.assertEqual("".join(t.text for t in sdt.iter(wordsync.W("w:t"))), "☒")
+        self.assertEqual(wd.formfields["CF33_K1_Kommentar"][0].result_text(), "ok")
+        self.assertEqual(dqs.beschriftung("CF33_K1_2")[1].split(" ")[0], "Bewertung")
+        # neue Ablage: <Vorlagen>/TNC und <Vorlagen>/DQS; Einstellung darf auch direkt auf …/TNC zeigen
+        neu = TMP / "vorlagen_neu"
+        (neu / "TNC").mkdir(parents=True, exist_ok=True)
+        (neu / "DQS").mkdir(exist_ok=True)
+        for ordner in (neu, neu / "TNC"):
+            with mock.patch.object(audits, "cfg", return_value={**audits.cfg(), "vorlagen_ordner": str(ordner)}):
+                self.assertEqual(audits.template_root("TNC"), neu / "TNC")
+                self.assertEqual(audits.template_root("DQS"), neu / "DQS")
+                self.assertEqual(audits.template_root(), neu / "TNC")
+
     @unittest.skipUnless(shutil.which("soffice"), "LibreOffice für die PDF-Erzeugung nicht installiert")
     def test_95_co_auditor_pdf_mit_tabelle_und_bildern(self):
         import io, subprocess

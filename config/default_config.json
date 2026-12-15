@@ -227,6 +227,19 @@
       ]
     },
     {
+      "key": "DQSAZ",
+      "label": "DQS-Aktenzeichen (AZ)",
+      "gruppe": "Auditprofil",
+      "typ": "text",
+      "stellen": [
+        "DQS"
+      ],
+      "synonyme": [
+        "AZ",
+        "DQS ref. number"
+      ]
+    },
+    {
       "key": "Standard1",
       "label": "Standard 1",
       "gruppe": "Auditprofil",
@@ -1478,7 +1491,9 @@
   "ich": "",
   "screenshots_uebernehmen": true,
   "_fremde_abschnitte_hinweis": "Ab einer Zeile, die auf eines dieser Muster passt, gehören die Felder eines Dokuments anderen (z. B. dem Veto-Prüfer im Freigabeprotokoll): sie erscheinen nicht in der App und zählen nicht zum Füllstand; im Word-Dokument bleiben sie unverändert (Ben, 14.12.2026).",
-  "fremde_abschnitte": ["^Veto-Vorprüfung"],
+  "fremde_abschnitte": [
+    "^Veto-Vorprüfung"
+  ],
   "auto_na_dokumente": [
     "Auditplan"
   ],
@@ -1960,7 +1975,16 @@
     "txt9321i": "1"
   },
   "_dokument_standardwerte_hinweis": "Ergebnisfelder im Auditbericht, die zunächst mit 1 vorbelegt werden (Ben); nur bei Feststellung im Dokument ändern.",
-  "zweisprachig_dokumente": ["Auditbericht", "A00F204", "A00F207", "A50F207", "A00F241", "NK Management", "A00F261", "Zertifikatsbestellung"],
+  "zweisprachig_dokumente": [
+    "Auditbericht",
+    "A00F204",
+    "A00F207",
+    "A50F207",
+    "A00F241",
+    "NK Management",
+    "A00F261",
+    "Zertifikatsbestellung"
+  ],
   "_zweisprachig_dokumente_hinweis": "Dokumente (Teil des Dateinamens), in die bei gesetztem Haken „Dokumente zweisprachig“ Deutsch und Englisch eingefügt werden.",
   "ki_prompts": {
     "uebersetzen": "Übersetze die folgenden deutschen Texte aus Auditdokumenten (Auditbericht, Nichtkonformitäten, Zertifikatsbestellung) ins Englische. Fachsprache der Zertifizierung verwenden (z. B. Verbesserungspotenzial = opportunity for improvement, Nichtkonformität = nonconformity, Geltungsbereich = scope). Inhalt, Zahlen, Daten, Normkapitel, Dokument- und Eigennamen unverändert übernehmen; nichts hinzufügen oder weglassen; Absätze und Zeilenumbrüche beibehalten.",
@@ -3526,5 +3550,50 @@
       "bedingung": "isms",
       "text": "Beim Auftreten von Nichtkonformitäten werden deren Ursachen systematisch analysiert. Auf dieser Grundlage werden geeignete Korrekturmaßnahmen geplant, umgesetzt und dokumentiert. Die Wirksamkeit der umgesetzten Maßnahmen wird anschließend überprüft und bewertet, um eine Wiederholung der festgestellten Abweichung möglichst zu vermeiden."
     }
+  ],
+  "pflichtfelder_dqs": [
+    "Organisation",
+    "Standard1",
+    "Auditart1",
+    "Auditleiter",
+    "Von",
+    "Bis"
+  ],
+  "_dqs_hinweis": "DQS-Audits (Ben, 15.12.2026): Vorlagen unter <Vorlagenordner>/DQS, TNC unter <Vorlagenordner>/TNC. Im Stammdatenblatt eines DQS-Audits stehen nur die Felder aus dqs_stammdaten_felder; Pflichtfelder: pflichtfelder_dqs.",
+  "dqs_stammdaten_felder": [
+    "Organisation",
+    "Strasse",
+    "PLZ",
+    "Ort",
+    "Land",
+    "Auditbeauftragter",
+    "EMail",
+    "Telefon",
+    "DQSAZ",
+    "Standard1",
+    "Stand1",
+    "Auditart1",
+    "Standard2",
+    "Stand2",
+    "Auditart2",
+    "Standard3",
+    "Stand3",
+    "Auditart3",
+    "Standard4",
+    "Stand4",
+    "Auditart4",
+    "Auditleiter",
+    "EMailAuditleiter",
+    "Auditor1",
+    "Auditor2",
+    "Auditor3",
+    "Experte1",
+    "Experte2",
+    "Von",
+    "Bis",
+    "Stufe1Von",
+    "Stufe1Bis",
+    "Standort",
+    "Vereinbarungen"
   ]
 }

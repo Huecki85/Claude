@@ -494,3 +494,26 @@ def anlage_zusatzaufwand(path: Path):
         c.add_paragraph("\tName:\t")
         u.cell(i, 1).text = rolle
     doc.save(path)
+
+
+def dqs_remote_bewertung(path: Path):
+    """Synthetische Nachbildung des DQS-Formulars CF33 (Bewertung Remote-Audit): 28 unbenannte Textfelder
+    (eines mit doppeltem Namen und Textmarke hinter dem Feldbeginn) und 55 Kontrollkästchen ohne Kennung."""
+    doc = Document()
+    doc.add_paragraph("Risk assessment for remote audits")
+    p = doc.add_paragraph("Organisation: ")
+    p._p.append(parse_xml(f'<w:bookmarkStart {W} w:id="90" w:name="Firmenname"/>'))
+    runs = _formtext("Text22")
+    p._p.append(parse_xml(runs[0]))
+    p._p.append(parse_xml(f'<w:bookmarkStart {W} w:id="91" w:name="Text22"/>'))
+    for r in runs[1:]:
+        p._p.append(parse_xml(r))
+    p._p.append(parse_xml(f'<w:bookmarkEnd {W} w:id="91"/>'))
+    for i in range(6):
+        _para(doc, f"Kopf {i}", _formtext(""))
+    doc.add_paragraph("Die Fernbewertung wird für reguläre Audits aus folgenden Gründen eingesetzt:")
+    for i in range(55):
+        doc.add_paragraph(f"Kästchen {i} ")._p.append(_cb_sdt())
+    for i in range(21):
+        _para(doc, f"Text {i}", _formtext("Text22" if i % 5 == 0 else ""))
+    doc.save(path)

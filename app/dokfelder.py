@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from . import config, wordsync
-from . import zusatzaufwand
+from . import dqs, zusatzaufwand
 
 W = wordsync.W
 _cache: dict = {}
@@ -224,7 +224,7 @@ def felder(path: Path) -> list[dict]:
             if ctx and ctx != d["label"] and ctx != name:
                 d["label"] = f"{ctx}: {d['label']}"
         d["abschnitt"] = _section_for(ff.begin_run, body)
-        za = zusatzaufwand.beschriftung(name)
+        za = zusatzaufwand.beschriftung(name) or dqs.beschriftung(name)
         if za:
             d["label"], d["abschnitt"] = za
             status = None
@@ -240,8 +240,12 @@ def felder(path: Path) -> list[dict]:
         cb = wordsync._sdt_checkbox(sdts[0])
         d = {"name": name, "pos": pos, "anzahl": len(sdts), "typ": "checkbox" if cb is not None else "text",
              "label": _label_for(sdts[0], name, None), "abschnitt": _section_for(sdts[0], body)}
+        bs = dqs.beschriftung(name)
+        if bs:
+            d["label"], d["abschnitt"] = bs
         out[name] = d
     res = sorted(out.values(), key=lambda x: x["pos"])
+    res = dqs.sortieren(res)
     if len(_cache) > 200:
         _cache.clear()
     _cache[key] = res

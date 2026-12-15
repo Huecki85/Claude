@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder, zusatzaufwand, zweisprachig
+from . import bericht, feldberechnung, config, db, dokfelder, dqs, planung, standorte, wordsync, teamfelder, zusatzaufwand, zweisprachig
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -569,7 +569,8 @@ def validate(audit_id: str) -> dict:
     fmap = fields()
     fehlend, fehler, warnungen = [], [], []
     na_set = set(a.get("na") or [])
-    for k in c["pflichtfelder"]:
+    pflicht = c.get("pflichtfelder_dqs", []) if stelle_von(a) == "DQS" else c["pflichtfelder"]
+    for k in pflicht:
         f = fmap.get(k)
         if f and is_empty(f, sd.get(k)) and k not in na_set:
             fehlend.append({"feld": k, "label": f["label"], "gruppe": f.get("gruppe", "")})
@@ -832,12 +833,28 @@ def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle:
 _field_cache: dict[tuple[str, float], int] = {}
 
 
-def template_root() -> Path:
-    return config.expand(cfg()["vorlagen_ordner"])
+def template_root(stelle: str = "TNC") -> Path:
+    """Vorlagenordner der Zertifizierungsstelle (Ben, 15.12.2026): unter dem Vorlagenordner liegen „TNC“ und „DQS“.
+    Ohne Unterordner „TNC“ gilt der Vorlagenordner selbst für TNC (alte Ablage). Zeigt die Einstellung schon auf
+    „…/TNC“, liegt „DQS“ daneben."""
+    basis = config.expand(cfg()["vorlagen_ordner"])
+    stelle = stelle if stelle in ZERTSTELLEN else "TNC"
+    if basis.name.upper() in ZERTSTELLEN and not (basis / stelle).is_dir():
+        if basis.name.upper() == stelle:
+            return basis
+        return basis.parent / stelle
+    if (basis / stelle).is_dir() or stelle != "TNC":
+        return basis / stelle
+    return basis
 
 
-def scan_templates() -> tuple[Path, list[dict], str | None]:
-    root = template_root()
+def stelle_von(audit_id_oder_audit) -> str:
+    a = audit_id_oder_audit if isinstance(audit_id_oder_audit, dict) else get_audit(audit_id_oder_audit)
+    return a.get("zertstelle") or "TNC"
+
+
+def scan_templates(stelle: str = "TNC") -> tuple[Path, list[dict], str | None]:
+    root = template_root(stelle)
     if not root.exists():
         return root, [], f"Der Vorlagenordner „{root}“ existiert nicht. Bitte unter Einstellungen festlegen."
     recursive = cfg().get("vorlagen_unterordner_durchsuchen", True)
@@ -851,6 +868,8 @@ def scan_templates() -> tuple[Path, list[dict], str | None]:
         rel = p.relative_to(root)
         if any(part.startswith(".") or part.startswith("~$") for part in rel.parts):
             continue
+        if len(rel.parts) > 1 and rel.parts[0].upper() in ZERTSTELLEN:
+            continue  # Vorlagen einer anderen Zertifizierungsstelle (alte Ablage ohne Unterordner „TNC“)
         if p.suffix.lower() not in TEMPLATE_SUFFIXES:
             continue
         st = p.stat()
@@ -878,6 +897,8 @@ def scan_templates() -> tuple[Path, list[dict], str | None]:
                             _field_cache[ck] = len(wordsync.anchors_in(wd, fmap, derived))
                     else:
                         _field_cache[ck] = len(wordsync.anchors_in(wd, fmap, derived))
+                        if not _field_cache[ck] and dqs.felder_benennen(wd):  # nur im Speicher, Vorlage bleibt unverändert
+                            _field_cache[ck] = len(wd.formfields) + len(wd.sdts)
                 except Exception:
                     _field_cache[ck] = -1
             n = _field_cache[ck]
@@ -898,7 +919,7 @@ def ist_nk_vorlage(name: str) -> bool:
 
 def templates_for_audit(audit_id: str) -> dict:
     a = get_audit(audit_id)
-    root, tpls, err = scan_templates()
+    root, tpls, err = scan_templates(stelle_von(a))
     tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]  # NK-Formular erscheint erst je NC-Feststellung
     sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
     known = set()
@@ -934,7 +955,7 @@ def set_selection(audit_id: str, rel_path: str, selected: bool) -> dict | None:
             return vorlage_abwaehlen(audit_id, rel_path)
     elif row and row["status"] == "übernommen" and a["phase"] != "angelegt":
         raise Fehler("Dieses Dokument wurde bereits in das Audit übernommen.", 409)
-    root = template_root()
+    root = template_root(stelle_von(a))
     if selected and (not (root / rel_path).is_file() or not inside(root, root / rel_path)):
         raise Fehler("Vorlage nicht gefunden – bitte Liste aktualisieren.", 404)
     if a["phase"] == "angelegt" and selected:
@@ -1213,7 +1234,7 @@ def je_standard_ergaenzen(audit_id: str) -> list[dict]:
     folder = audit_folder(a)
     if a["phase"] != "angelegt" or not folder or not folder.exists():
         return []
-    root = template_root()
+    root = template_root(stelle_von(a))
     out = []
     for s_ in db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1 AND status='übernommen'",
                                 (audit_id,)).fetchall():
@@ -1234,6 +1255,8 @@ def _target_folder(a: dict) -> Path:
     root = config.expand(cfg()["audit_ablage"])
     org = safe_name(sd.get("Organisation"))
     name = safe_name(f"{audit_year(sd)}_{sd.get('Auditname') or suggested_name(sd) or 'Audit'}")
+    if stelle_von(a) == "DQS":  # dieselbe Organisation kann auch für die TNC auditiert werden
+        name = safe_name(f"{name}_DQS")
     base = root / org / name
     cand = base
     i = 2
@@ -1286,7 +1309,7 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
         raise Fehler("Dokumente können erst nach dem Anlegen des Audits kopiert werden.", 409)
     if not folder.exists():
         raise Fehler(f"Der Auditordner „{folder}“ wurde nicht gefunden.", 409)
-    root = template_root()
+    root = template_root(stelle_von(a))
     conflict_action = conflict_action or {}
     kopiert, konflikte, uebersprungen = [], [], []
     for rel in rel_paths:
@@ -1613,6 +1636,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         m_ = teamfelder.datumsfelder_benennen(wd)
         if m_:
             struktur.append(m_)
+        m_ = dqs.felder_benennen(wd)  # DQS-Formulare ohne Feldnamen (CF33)
+        if m_:
+            struktur.append(m_)
         m_ = zusatzaufwand.felder_einfuegen(wd)
         if m_:
             struktur.append(m_)
@@ -1624,6 +1650,12 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         app_vals, docvars = doc_values(a)
         for k in extra_fdefs:
             app_vals[k] = extra_vals.get(k, "")
+        # DQS-Formulare: aus den Stammdaten berechnete Felder (Regelwerke, Auditart-Kästchen)
+        for k, (fdef_, wert_) in dqs.abgeleitete_werte(wd, a["stammdaten"]).items():
+            if k not in fmap:
+                fmap[k] = fdef_
+                derived[k] = k
+                app_vals[k] = wert_
         # Werte, die im Dokument-Reiter nur für dieses Dokument eingetragen wurden
         werte = db.pj(r["werte"], {}) if "werte" in r.keys() else {}
         if werte:
@@ -1777,7 +1809,10 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         cur_dv = wd.get_docvars()
         dv_changes = {k: v for k, v in docvars.items() if cur_dv.get(k) != v
                       and (k in cur_dv or wd.docvar_fields.get(k) or not wd.header_has_docvars)}
-        need_header = c.get("kopfzeile_ergaenzen", True) and (not wd.header_has_docvars or bool(wd.kopfzeile_luecken()))
+        if stelle_von(a) != "TNC":
+            dv_changes = {}  # Dokumentvariablen (Organisation, ZAListe …) gehören zu den TNC-Vorlagen
+        need_header = (c.get("kopfzeile_ergaenzen", True) and stelle_von(a) == "TNC"
+                       and (not wd.header_has_docvars or bool(wd.kopfzeile_luecken())))
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
         karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields)
         tab_resolved += karten_resolved
@@ -2131,7 +2166,7 @@ def betroffene_dokumente(audit_id: str, keys: list[str], sync: dict | None = Non
         docs = [(r["rel_path"], folder / r["rel_path"], r) for r in rows]
         modus = "angelegt"
     else:
-        root = template_root()
+        root = template_root(stelle_von(a))
         rows = db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1", (audit_id,)).fetchall()
         docs = [(r["rel_path"], root / r["rel_path"], None) for r in rows]
         modus = "entwurf"

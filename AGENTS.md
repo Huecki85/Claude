@@ -24,6 +24,9 @@
   (vorhandene Fassung vorher gesichert; in Word geänderte Fassung nur nach Rückfrage ersetzt). Außerdem die Anlage Zusatzaufwand (`app/zusatzaufwand.py`, Wunsch Ben 15.12.2026): die Vorlage hat fast keine
   Formularfelder; in die Kopie im Auditordner werden an den leeren Eingabestellen (erkannt an der Beschriftung der
   Zeile) einmalig benannte Formularfelder eingefügt, „□“ bzw. „-“ weichen dem Feld; sonstiger Text bleibt unverändert.
+  Außerdem DQS-Formulare (`app/dqs.py`, Wunsch Ben 15.12.2026, zuerst CF33 Bewertung Remote-Audit): die Vorlage hat
+  unbenannte Formularfelder und Kontrollkästchen ohne Kennung; in der Kopie im Auditordner bekommen sie der Reihe nach
+  feste Namen/Tags (nur bei genau passender Anzahl, Erkennung am Formulartext), danach normale Zuordnung über die Namen.
   Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der

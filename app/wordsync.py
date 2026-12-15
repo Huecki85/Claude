@@ -480,6 +480,35 @@ def _sdt_checkbox(sdt):
     return None
 
 
+def _set_sdt_checkbox(sdt, wert: bool) -> None:
+    """Kontrollkästchen-Steuerelement (w14:checkbox) setzen: Zustand und angezeigtes Zeichen (☒/☐)."""
+    pr = sdt.find(W("w:sdtPr"))
+    cb = next((el for el in pr if el.tag.endswith("}checkbox")), None) if pr is not None else None
+    if cb is None:
+        return
+    ns14 = cb.tag.split("}")[0] + "}"
+    checked = cb.find(ns14 + "checked")
+    if checked is None:
+        checked = etree.SubElement(cb, ns14 + "checked")
+    checked.set(ns14 + "val", "1" if wert else "0")
+    state = cb.find(ns14 + ("checkedState" if wert else "uncheckedState"))
+    zeichen = chr(int(state.get(ns14 + "val"), 16)) if state is not None and state.get(ns14 + "val") else ("☒" if wert else "☐")
+    content = sdt.find(W("w:sdtContent"))
+    if content is None:
+        return
+    ts = list(content.iter(W("w:t")))
+    if ts:
+        ts[0].text = zeichen
+        for t in ts[1:]:
+            t.text = ""
+    else:
+        r = content.find(".//" + W("w:r"))
+        if r is None:
+            content.append(_new_run(zeichen))
+        else:
+            _set_run_text(r, zeichen)
+
+
 def _set_sdt_text(sdt, text: str, label: str) -> None:
     pr = sdt.find(W("w:sdtPr"))
     content = sdt.find(W("w:sdtContent"))
@@ -952,7 +981,8 @@ def write_values(wd: WordDoc, fields: dict[str, dict], values: dict) -> tuple[in
             n += 1
         for sdt in wd.sdts.get(key, []):
             if _sdt_checkbox(sdt) is not None:
-                notes.append(f"Kontrollkästchen-Steuerelement {key} wird nicht automatisch gesetzt")
+                _set_sdt_checkbox(sdt, canonical({"typ": "checkbox"}, value) is True)
+                n += 1
                 continue
             text = value
             if fdef.get("typ") == "datum" and value:
