@@ -133,6 +133,8 @@ def init() -> None:
         c.execute("ALTER TABLE audits ADD COLUMN na TEXT NOT NULL DEFAULT '[]'")
     if "art" not in acols:  # audit | transfer (Transferaudit, eigene Kategorie auf der Startseite)
         c.execute("ALTER TABLE audits ADD COLUMN art TEXT NOT NULL DEFAULT 'audit'")
+    if "zertstelle" not in acols:  # Zertifizierungsstelle (Ben, 15.12.2026): TNC (alles Bisherige) | DQS
+        c.execute("ALTER TABLE audits ADD COLUMN zertstelle TEXT NOT NULL DEFAULT 'TNC'")
     c.commit()
     backup_db()
 

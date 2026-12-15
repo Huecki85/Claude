@@ -140,7 +140,14 @@ def list_audits(h, body, q):
 
 @route("POST", r"/api/audits")
 def new_audit(h, body, q):
-    return audits.create_draft()
+    return audits.create_draft(str((body or {}).get("zertstelle") or "TNC"))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/zertstelle")
+def post_zertstelle(h, body, q, aid):
+    audits.set_zertstelle(aid, str(body.get("zertstelle") or ""))
+    audits.write_snapshot(aid)
+    return _detail(aid)
 
 
 _bereinigt: set = set()

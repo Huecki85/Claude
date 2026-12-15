@@ -3988,5 +3988,16 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             with self.assertRaises(RuntimeError):
                 zweisprachig.uebersetzen_jetzt(aid)
 
+    def test_92_zertifizierungsstelle(self):
+        aid = new_confirmed()
+        self.assertEqual(audits.get_audit(aid)["zertstelle"], "TNC")
+        self.assertEqual(next(a for a in audits.list_audits() if a["id"] == aid)["zertstelle"], "TNC")
+        audits.set_zertstelle(aid, "DQS")
+        self.assertEqual(next(a for a in audits.list_audits() if a["id"] == aid)["zertstelle"], "DQS")
+        with self.assertRaises(audits.Fehler):
+            audits.set_zertstelle(aid, "XYZ")
+        self.assertEqual(audits.create_draft("DQS")["zertstelle"], "DQS")
+        self.assertEqual(audits.create_draft("Quatsch")["zertstelle"], "TNC")
+
 if __name__ == "__main__":
     unittest.main()

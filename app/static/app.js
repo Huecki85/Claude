@@ -364,7 +364,7 @@ async function renderUebersicht(filter = {}) {
       <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
     $("#stelle-tnc", form).onclick = async () => {
       dlg.close();
-      const a = await tryApi("POST", "/api/audits");
+      const a = await tryApi("POST", "/api/audits", { zertstelle: "TNC" });
       location.hash = `#/audit/${a.id}/stammdaten`;
     };
     $("#stelle-dqs", form).onclick = () => {
@@ -377,11 +377,13 @@ async function renderUebersicht(filter = {}) {
     const q = new URLSearchParams({ suche: $("#suche").value, status: $("#status").value, archiv: $("#archiv").checked ? "1" : "0" });
     const liste = await api("GET", "/api/audits?" + q);
     $("#liste").innerHTML = liste.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
-      <th>Standard</th><th>Auditnr. (ZA)</th><th>Status</th><th>Zuletzt bearbeitet</th><th></th></tr></thead><tbody>
+      <th>Standard</th><th>Auditnr. (ZA)</th><th>Zert.-Stelle</th><th>Status</th><th>Zuletzt bearbeitet</th><th></th></tr></thead><tbody>
       ${liste.map(a => `<tr class="klickbar" data-id="${a.id}">
         <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
         <td>${a.von ? deDatum(a.von) + " – " + deDatum(a.bis) : ""}</td><td>${esc(a.standard === "---" ? "" : a.standard)}</td>
         <td>${esc(a.za)}</td>
+        <td><select class="badge" data-zs-id="${a.id}" title="Zertifizierungsstelle umstellen">${["TNC", "DQS"].map(x =>
+          `<option ${x === (a.zertstelle || "TNC") ? "selected" : ""}>${x}</option>`).join("")}</select></td>
         <td>${statusAuswahl(a)}
           ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
         <td class="muted">${deZeit(a.updated_at)}</td>
@@ -389,6 +391,14 @@ async function renderUebersicht(filter = {}) {
       : `<div class="leer">Keine Audits gefunden.</div>`;
     $$("#liste tr[data-id]").forEach(tr => (tr.onclick = () => (location.hash = `#/audit/${tr.dataset.id}`)));
     statusAuswahlVerbinden($("#liste"), () => ladeAuditListe());
+    $$("[data-zs-id]", $("#liste")).forEach(sel => {
+      sel.onclick = ev => ev.stopPropagation();
+      sel.onchange = async ev => {
+        ev.stopPropagation();
+        const r = await tryApi("POST", `/api/audits/${sel.dataset.zsId}/zertstelle`, { zertstelle: sel.value }, `Zertifizierungsstelle: ${sel.value}`);
+        if (r && S.audit && S.audit.id === r.id) S.audit = r;
+      };
+    });
     $$("#liste [data-loeschen]").forEach(b => b.onclick = async ev => {
       ev.stopPropagation();
       const a = liste.find(x => x.id === b.dataset.loeschen);

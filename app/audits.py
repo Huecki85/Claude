@@ -197,7 +197,7 @@ def write_snapshot(audit_id: str) -> None:
         (audit_id,))]
     for it in items:
         it["data"] = db.pj(it["data"], {})
-    snap = {"audit_id": a["id"], "stand": db.now(), "status": a["status"], "phase": a["phase"],
+    snap = {"audit_id": a["id"], "stand": db.now(), "status": a["status"], "phase": a["phase"], "zertstelle": a.get("zertstelle") or "TNC",
             "stammdaten": a["stammdaten"], "quellen": a["quellen"], "eintraege": items}
     target = folder / MANAGED_DIR / "audit.json"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -226,7 +226,7 @@ def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list
             "id": a["id"], "organisation": sd.get("Organisation") or "", "auditname": sd.get("Auditname") or "",
             "von": sd.get("Von") or "", "bis": sd.get("Bis") or "", "standard": sd.get("Standard1") or "",
             "za": sd.get("ZA1") or "", "status": a["status"], "phase": a["phase"],
-            "updated_at": a["updated_at"], "folder": a["folder"],
+            "updated_at": a["updated_at"], "folder": a["folder"], "zertstelle": a.get("zertstelle") or "TNC",
         }
         hay = " ".join(str(v) for v in entry.values()).lower()
         if s and s not in hay:
@@ -240,7 +240,21 @@ def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list
     return out
 
 
-def create_draft() -> dict:
+ZERTSTELLEN = ("TNC", "DQS")
+
+
+def set_zertstelle(audit_id: str, stelle: str) -> dict:
+    """Zertifizierungsstelle des Audits (Ben, 15.12.2026). Ändert nur die Zuordnung, keine Dokumente."""
+    if stelle not in ZERTSTELLEN:
+        raise Fehler("Unbekannte Zertifizierungsstelle.")
+    get_audit(audit_id)
+    with db.tx() as con:
+        con.execute("UPDATE audits SET zertstelle=?, updated_at=? WHERE id=?", (stelle, db.now(), audit_id))
+        db.log(con, audit_id, "Zertifizierungsstelle geändert", stelle)
+    return get_audit(audit_id)
+
+
+def create_draft(zertstelle: str = "TNC") -> dict:
     c = cfg()
     sd = {}
     for f in config.field_defs(c):
@@ -248,8 +262,9 @@ def create_draft() -> dict:
             sd[f["key"]] = f["vorbelegung"]
     aid = db.new_id()
     with db.tx() as con:
-        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten) VALUES (?,?,?,?,?,?)",
-                    (aid, db.now(), db.now(), "entwurf", "Entwurf", db.j(sd)))
+        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten, zertstelle) VALUES (?,?,?,?,?,?,?)",
+                    (aid, db.now(), db.now(), "entwurf", "Entwurf", db.j(sd),
+                     zertstelle if zertstelle in ZERTSTELLEN else "TNC"))
         db.log(con, aid, "Audit-Entwurf angelegt")
     return get_audit(aid)
 
