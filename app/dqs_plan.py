@@ -133,14 +133,19 @@ def als_zeilen(tag: dict, sd: dict) -> list[dict]:
     for w in tag["zeilen"]:
         von, bis = _zeit(w.get("zeit", ""))
         thema = _einzeilig(w.get("thema", ""))
-        ort_teile = [x for x in (w.get("ort") or "").split("\n") if x.strip() and not re.fullmatch(r"\d{4,}", x.strip())]
-        ort = _einzeilig(w.get("abteilung", "")) or _einzeilig(" ".join(ort_teile))
+        ort_roh = [x.strip() for x in (w.get("ort") or "").split("\n") if x.strip()]
+        ort_teile = [x for x in ort_roh if not re.fullmatch(r"\d{4,}", x)]
+        az = next((x for x in ort_roh if re.fullmatch(r"\d{4,}", x)), "")
+        ort = _einzeilig(w.get("abteilung", ""))   # Spalte „Bereich/Abteilung“; der Ort steht unter „Standort“
+        standort = f"{az}-{_einzeilig(' '.join(ort_teile))}" if az and ort_teile else _einzeilig(" ".join(ort_roh))
         ref = _einzeilig(w.get("referenz", ""))
         regel = _einzeilig(w.get("regelwerk", ""))
-        z = {"von": von, "bis": bis, "ort": ort, "prozess": thema,
-             "auditor": "" if KEINE_AUDITZEIT.match(thema) else _auditor(w.get("auditor", ""), team_kz),
+        z = {"von": von, "bis": bis, "ort": ort, "standort": standort, "prozess": thema,
+             "auditor": _auditor(w.get("auditor", ""), team_kz),
              "partner": _einzeilig(w.get("teilnehmer", "")),
              "norm": " ".join(x for x in [regel, ref] if x)}
+        if KEINE_AUDITZEIT.match(thema):
+            z["anrechenbar"] = False   # wie „Anrechenbar: Nein“ im DQS-Auditzeitplan
         if (w.get("remote") or "").strip().lower() in ("ja", "yes", "x"):
             z["remote"] = True
         if vorher and von and von == vorher.get("von") and bis == vorher.get("bis"):
@@ -151,10 +156,10 @@ def als_zeilen(tag: dict, sd: dict) -> list[dict]:
 
 
 def stunden(zeilen: list[dict]) -> float:
-    """Auditzeit eines Tages (Zeilen mit Auditor), in Stunden."""
+    """Auditzeit eines Tages (anrechenbare Zeilen mit Auditor), in Stunden."""
     s = 0
     for z in zeilen:
-        if not z.get("auditor") or not z.get("von") or not z.get("bis"):
+        if z.get("anrechenbar") is False or not z.get("auditor") or not z.get("von") or not z.get("bis"):
             continue
         a, b = (int(x[:2]) * 60 + int(x[3:]) for x in (z["von"], z["bis"]))
         s += max(0, b - a)

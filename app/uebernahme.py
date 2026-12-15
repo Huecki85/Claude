@@ -18,7 +18,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from . import audits, db, dqs_plan, eigennotizen, fortschritt, ki, planung, wordsync
+from . import audits, db, dqs_plan, dqs_zeitplan, eigennotizen, fortschritt, ki, planung, wordsync
 
 ENDUNGEN = (".docx", ".pdf")
 ALLGEMEIN = eigennotizen.ALLGEMEIN
@@ -372,9 +372,17 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
     sd = a["stammdaten"]
     tage: list[dict] = []
     dqs_plaene = []   # DQS-Auditpläne dieses Audits (Ben, 15.12.2026): eigene Daten, Datei in den Auditordner
+    zeitplaene = []   # DQS-Auditzeitplan (Excel aus dem DQS Audit-Manager)
     for f in dateien:
         name = Path(str(f.get("name") or "auditplan")).name
         roh = base64.b64decode(f.get("daten") or "")
+        if dqs_zeitplan.ist_zeitplan(name, roh):
+            zp = dqs_zeitplan.lesen(roh)
+            zeitplaene.append((name, roh, zp))
+            for t in dqs_zeitplan.als_tage(zp, sd):
+                tage.append({"datum": wordsync.parse_date(t["datum"]), "stufe1": t["stufe1"], "quelle": name, "eigen": True,
+                             "zeilen": t["zeilen"]})
+            continue
         if name.lower().endswith(".pdf") and dqs_plan.ist_dqs_plan(roh):
             plan = dqs_plan.lesen(roh, name)
             if not plan["tage"]:
@@ -390,14 +398,21 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
         for t in gelesen:
             t["quelle"] = name
         tage += gelesen
+    if zeitplaene and not tage and not dqs_plaene:
+        # leere Exportdatei der DQS: nur als Vorlage merken (Standorte, Auditoren) – der Export füllt sie später aus
+        for name, roh, zp in zeitplaene:
+            _zeitplan_merken(audit_id, name, roh, zp)
+        zp = zeitplaene[-1][2]
+        return {"tage": 0, "sitzungen": 0, "ersetzt": 0, "umsetzung": [], "dqs": True, "hinweise": [], "vorlage": True,
+                "standorte": zp["standorte"], "auditoren": zp["auditoren"]}
     vorhanden = [t for t in planung.tage(audit_id) if t.get("zeilen")]
     betroffen = [t for t in vorhanden if bool(t.get("stufe1")) in {x["stufe1"] for x in tage}]
     if betroffen and not ersetzen:
-        was = "den DQS-Auditplan" if dqs_plaene else "den Auditplan aus dem verbundenen Audit"
+        was = "den DQS-Auditplan" if dqs_plaene else "den DQS-Auditzeitplan (Excel)" if zeitplaene else "den Auditplan aus dem verbundenen Audit"
         return {"rueckfrage": f"In diesem Audit sind schon {len(betroffen)} Audittag(e) geplant. Durch {was} "
                               f"ersetzen? (Die bisherige Planung wird aufbewahrt.)", "tage": len(tage)}
     if betroffen:
-        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "DQS-Auditplan eingelesen" if dqs_plaene else "Übernahme aus verbundenem Audit",
+        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "DQS-Auditplan eingelesen" if dqs_plaene or zeitplaene else "Übernahme aus verbundenem Audit",
                                                        "tage": [{k: v for k, v in t.items() if k != "_id"} for t in betroffen]})
         with db.tx() as con:
             for t in betroffen:
@@ -432,12 +447,20 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
         d["stufe"] = "Stufe 1" if plan["stufe1"] else "Stufe 2"
         from . import dqs_bestellung
         dqs_bestellung.speichern(audit_id, name, roh, d, kind=dqs_plan.KIND, schluessel="stufe", titel="DQS-Auditplan")
+    for name, roh, zp in zeitplaene:
+        _zeitplan_merken(audit_id, name, roh, zp)
     with db.tx() as con:
-        db.log(con, audit_id, "DQS-Auditplan eingelesen" if dqs_plaene else "Auditplan aus verbundenem Audit übernommen",
+        db.log(con, audit_id, "DQS-Auditplan eingelesen" if dqs_plaene or zeitplaene else "Auditplan aus verbundenem Audit übernommen",
                f"{len(tage)} Audittag(e)" + (f", {len(betroffen)} ersetzt" if betroffen else ""))
     audits.write_snapshot(audit_id)
     return {"tage": len(tage), "sitzungen": sum(len(t["zeilen"]) for t in tage), "ersetzt": len(betroffen),
-            "umsetzung": umsetzung, "dqs": bool(dqs_plaene), "hinweise": hinweise}
+            "umsetzung": umsetzung, "dqs": bool(dqs_plaene or zeitplaene), "hinweise": hinweise}
+
+
+def _zeitplan_merken(audit_id: str, name: str, roh: bytes, zp: dict) -> None:
+    from . import dqs_bestellung
+    d = {"art": "Auditzeitplan", "standorte": zp["standorte"], "auditoren": zp["auditoren"], "zeilen": len(zp["zeilen"])}
+    dqs_bestellung.speichern(audit_id, name, roh, d, kind=dqs_zeitplan.KIND, schluessel="art", titel="DQS-Auditzeitplan (Excel)")
 
 
 def ist_auditplan(name: str, roh: bytes) -> bool:
@@ -451,6 +474,8 @@ def ist_auditplan(name: str, roh: bytes) -> bool:
                 return bool(planung.finde_plaene(wordsync.WordDoc(p)))
         if ext == ".pdf":
             return dqs_plan.ist_dqs_plan(roh) or bool(_plan_pdf(roh))
+        if ext in (".xlsx", ".xlsm"):
+            return dqs_zeitplan.ist_zeitplan(name, roh)
     except Exception:
         return False
     return False

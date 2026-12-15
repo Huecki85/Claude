@@ -4395,9 +4395,9 @@ Auditsprache: Deutsch
         self.assertEqual([(t["datum"], t["stufe1"]) for t in ts],
                          [("2027-02-10", True), ("2027-03-15", False), ("2027-03-16", False)])
         z = ts[0]["zeilen"]
-        self.assertEqual(z[0], {"von": "09:00", "bis": "10:00", "ort": "Musterstadt", "prozess": "Kontext", "auditor": "MP",
-                                "partner": "", "norm": "ISO 27001:2022 4.1; 4.2"})
-        self.assertEqual(z[1]["auditor"], "")   # Mittagspause ist keine Auditzeit
+        self.assertEqual(z[0], {"von": "09:00", "bis": "10:00", "ort": "", "standort": "4711-Musterstadt", "prozess": "Kontext",
+                                "auditor": "MP", "partner": "", "norm": "ISO 27001:2022 4.1; 4.2"})
+        self.assertIs(z[1]["anrechenbar"], False)   # Mittagspause ist keine Auditzeit
         self.assertEqual((z[2]["ort"], z[2]["partner"], z[2].get("remote")), ("IT", "Frau Muster", True))
         self.assertEqual(len(dqs_bestellung_liste(aid)), 2)
         # gleicher Plan noch einmal: Rückfrage, dann ersetzt (alte Planung aufbewahrt), nicht doppelt
@@ -4411,6 +4411,68 @@ Auditsprache: Deutsch
         self.assertTrue((folder / "auditplan-stage2.pdf").is_file())
         docs = {x["rel_path"]: x for x in audits.scan_audit_folder(aid)}
         self.assertEqual(docs["auditplan-stage1.pdf"]["sync_status"], "eingelesen")
+    def test_101_dqs_auditzeitplan_excel(self):
+        """DQS-Auditzeitplan (Ben, 15.12.2026): Excel des DQS Audit-Managers als Vorlage merken, einlesen, ausgefüllt exportieren."""
+        import base64, zipfile, io
+        from app import dqs_zeitplan, dqs_plan, uebernahme
+        # leere „DQS-Exportdatei“ im selben Aufbau (synthetisch)
+        leer = dqs_zeitplan._neu([], ["12345678-Musterstadt"], ["Max Prüfer"])
+        self.assertTrue(dqs_zeitplan.ist_zeitplan("Auditzeitplan.xlsx", leer))
+        self.assertTrue(uebernahme.ist_auditplan("Auditzeitplan.xlsx", leer))
+        self.assertEqual(dqs_zeitplan.lesen(leer), {"standorte": ["12345678-Musterstadt"], "auditoren": ["Max Prüfer"], "zeilen": []})
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Zeitplan GmbH", "Standard1": "ISO 27001", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Max Prüfer", "Auditor1": "Erika Muster", "Von": "2027-03-15", "Bis": "2027-03-16",
+                                       "Stufe1Von": "2027-02-10", "Stufe1Bis": "2027-02-10"})
+        r = uebernahme.plan_uebernehmen(aid, [{"name": "Auditzeitplan.xlsx", "daten": base64.b64encode(leer).decode()}])
+        self.assertTrue(r["vorlage"])
+        self.assertEqual(planung.tage(aid), [])
+        self.assertIn("12345678-Musterstadt", planung.info(aid, audits.get_audit(aid)["stammdaten"])["dqs_standorte"])
+        # ausgefüllte Datei: Stufe nach Datum, Auditor als Kürzel, Anrechenbar/Remote
+        rows = [["2027-02-10", "09:00", "10:00", "12345678-Musterstadt", "Kontext", "", "IT", "Frau A", "Max Prüfer", "Ja", "Nein"],
+                ["2027-02-10", "12:00", "12:45", "12345678-Musterstadt", "Mittagspause", "", "", "", "Max Prüfer", "Nein", "Nein"],
+                ["2027-03-15", "09:00", "11:00", "12345678-Musterstadt", "Führung; Ziele", "", "GF", "Herr B", "Erika Muster", "Ja", "Ja"]]
+        voll = dqs_zeitplan._xml_ausfuellen(leer, rows)
+        r = uebernahme.plan_uebernehmen(aid, [{"name": "Auditzeitplan.xlsx", "daten": base64.b64encode(voll).decode()}])
+        self.assertEqual((r["tage"], r["sitzungen"], r["dqs"]), (2, 3, True))
+        ts = planung.tage(aid)
+        self.assertEqual([(t["datum"], t["stufe1"]) for t in ts], [("2027-02-10", True), ("2027-03-15", False)])
+        z = ts[0]["zeilen"]
+        self.assertEqual((z[0]["auditor"], z[0]["ort"], z[0]["partner"], z[0]["standort"]), ("MP", "IT", "Frau A", "12345678-Musterstadt"))
+        self.assertIs(z[1]["anrechenbar"], False)
+        self.assertEqual(dqs_plan.stunden(z), 1.0)
+        self.assertTrue(ts[1]["zeilen"][0]["remote"])
+        # mehrere Auditoren in einer Zeile: nur einer in Excel, Hinweis
+        ts[1]["zeilen"][0]["auditor"] = "EM, MP"
+        from app import db
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE id=? AND audit_id=?", (db.j({k: v for k, v in ts[1].items() if k != "_id"}), ts[1]["_id"], aid))
+        e = dqs_zeitplan.exportieren(aid)
+        self.assertTrue(e["aus_vorlage"])
+        self.assertEqual(e["zeilen"], 3)
+        self.assertTrue(any("mehrere Auditoren" in h for h in e["hinweise"]))
+        daten = dqs_zeitplan.lesen(Path(e["pfad"]).read_bytes())
+        self.assertEqual(daten["standorte"], ["12345678-Musterstadt"])
+        self.assertEqual([(x["datum"], x["von"], x["bis"], x["auditor"], x["anrechenbar"], x["regelwerke"]) for x in daten["zeilen"]],
+                         [("2027-02-10", "09:00", "10:00", "Max Prüfer", True, ""), ("2027-02-10", "12:00", "12:45", "Max Prüfer", False, ""),
+                          ("2027-03-15", "09:00", "11:00", "Erika Muster", True, "")])
+        with zipfile.ZipFile(io.BytesIO(Path(e["pfad"]).read_bytes())) as zf:
+            self.assertIn("xl/worksheets/sheet2.xml", zf.namelist())
+        # zweiter Export: vorherige Fassung wird gesichert, nicht still überschrieben
+        ts[0]["zeilen"][0]["prozess"] = "Kontext neu"
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE id=? AND audit_id=?", (db.j({k: v for k, v in ts[0].items() if k != "_id"}), ts[0]["_id"], aid))
+        e2 = dqs_zeitplan.exportieren(aid)
+        self.assertEqual(dqs_zeitplan.lesen(Path(e2["pfad"]).read_bytes())["zeilen"][0]["thema"], "Kontext neu")
+        self.assertTrue(list((Path(e2["pfad"]).parent / ".sicherungen").rglob("*.xlsx")))
+
+    def test_102_einstellungen_auditplanung(self):
+        """Einstellungen → Auditplanung (Ben, 15.12.2026): Themen, Normspalten, Prüfgrundlagen, Pflichtthemen global."""
+        e = planung.einstellungen()
+        self.assertTrue(e["themen"])
+        self.assertIn("ISO 27001", [x["key"] for x in e["spalten_alle"]])
+        self.assertIsInstance(e["pflicht"], list)
+
 
 if __name__ == "__main__":
     unittest.main()

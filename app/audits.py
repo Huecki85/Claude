@@ -1467,6 +1467,9 @@ def _eingelesene_quellen(audit_id: str) -> dict[str, str]:
     for d in dqs_bestellung.liste(audit_id, "dqsplan"):
         if d.get("ablage"):
             out[d["ablage"]] = f"DQS-Auditplan {d.get('stufe') or ''}".strip() + " – ausgelesen, Sessions in der Auditplanung"
+    for d in dqs_bestellung.liste(audit_id, "dqszeitplan"):
+        if d.get("ablage"):
+            out[d["ablage"]] = "DQS-Auditzeitplan (Excel) – Standorte/Auditoren gemerkt" + (", Sessions in der Auditplanung" if d.get("zeilen") else "")
     for d in dqs_jat.liste(audit_id):
         if d.get("ablage"):
             out[d["ablage"]] = (f"JAT {d.get('calc_nr') or ''}".strip()

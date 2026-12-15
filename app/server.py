@@ -629,6 +629,12 @@ def get_workflow(h, body, q, aid, jid):
 
 
 # Themenleiste der Auditplanung (gilt für alle Audits) und Prüfgrundlagen
+@route("GET", r"/api/planung/einstellungen")
+def get_planung_einstellungen(h, body, q):
+    """Einstellungen → Auditplanung (Ben, 15.12.2026): Themen, Normspalten, Prüfgrundlagen, Pflichtthemen – für alle Audits."""
+    return planung.einstellungen()
+
+
 @route("PUT", r"/api/planung/themen/reihenfolge")
 def put_themen_reihenfolge(h, body, q):
     return pruefgrundlagen.reihenfolge([str(x) for x in body.get("namen") or []])
@@ -925,6 +931,12 @@ def post_eigene_uebernahme(h, body, q, aid, iid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/planung/uebernehmen")
 def post_plan_uebernehmen(h, body, q, aid):
     return uebernahme.plan_uebernehmen(aid, body.get("dateien") or [], bool(body.get("ersetzen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/dqs-export")
+def post_plan_dqs_export(h, body, q, aid):
+    from . import dqs_zeitplan
+    return dqs_zeitplan.exportieren(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/teilnehmer/uebernehmen")

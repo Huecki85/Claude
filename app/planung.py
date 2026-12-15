@@ -373,11 +373,34 @@ def dqs_soll(audit_id: str) -> dict | None:
             "s1": s1 * 8, "audit": (s1 + au) * 8}
 
 
+def _pruefgrundlagen_info() -> list[dict]:
+    return [{"kuerzel": p["kuerzel"], "name": p.get("name") or p["kuerzel"], "anzahl": len(p.get("anforderungen") or []),
+             "eigene": len([a for a in p.get("anforderungen") or [] if a.get("eigen")])}
+            for p in config.load().get("pruefgrundlagen") or [] if isinstance(p, dict) and p.get("kuerzel")]
+
+
+def einstellungen() -> dict:
+    """Einstellungen → Auditplanung (gilt für alle Audits, TNC und DQS)."""
+    spalten = [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "eigen": k not in THEMEN_SPALTEN} for k in alle_spalten()]
+    th = [{**t, "norm_text": "; ".join(f"{SPALTEN_ANZEIGE.get(k, k)}: {', '.join(v)}" for k, v in (t.get("norm") or {}).items() if v)}
+          for t in themen()]
+    return {"themen": th, "spalten_alle": spalten, "pruefgrundlagen": _pruefgrundlagen_info(),
+            "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or [])}
+
+
 def info(audit_id: str, sd: dict) -> dict:
     noetig, grund = stufe1_noetig(sd)
     th = themen()
+    dqs = dqs_soll(audit_id)
+    extra = {}
+    if dqs is not None:
+        from . import dqs_zeitplan
+        g = dqs_zeitplan.gemerkt(audit_id) or {}
+        extra = {"dqs_standorte": dqs_zeitplan.standorte(audit_id, sd), "dqs_auditoren": g.get("auditoren") or [],
+                 "dqs_zeitplan": g.get("datei") or ""}
     return {
-        "dqs_soll": dqs_soll(audit_id),
+        **extra,
+        "dqs_soll": dqs,
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
         "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],
@@ -388,10 +411,7 @@ def info(audit_id: str, sd: dict) -> dict:
         "hinweise": datum_hinweise(audit_id, sd),
         "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or []),
         "ueberwachung": any("überwachung" in str(sd.get(f"Auditart{i}") or "").lower() for i in range(1, 5)),
-        "pruefgrundlagen": [{"kuerzel": p["kuerzel"], "name": p.get("name") or p["kuerzel"],
-                             "anzahl": len(p.get("anforderungen") or []),
-                             "eigene": len([a for a in p.get("anforderungen") or [] if a.get("eigen")])}
-                            for p in config.load().get("pruefgrundlagen") or [] if isinstance(p, dict) and p.get("kuerzel")],
+        "pruefgrundlagen": _pruefgrundlagen_info(),
     }
 
 

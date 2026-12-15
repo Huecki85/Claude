@@ -285,7 +285,7 @@ async function route() {
     S.audit = null;
     zeigeAktiv();
     if (h[0] === "transfer") {
-      if (h[1]) await renderTransfer(h[1]); else await renderTransferListe();
+      if (h[1]) await renderTransfer(h[1]); else { location.hash = "#/"; return; }  // Transferaudits stehen in der Auditübersicht (Ben, 15.12.2026)
     } else if (h[0] === "einstellungen") {
       renderEinstellungen();
     } else if (h[0] === "prompts") {
@@ -403,8 +403,17 @@ async function renderUebersicht(filter = {}) {
   if ($("#zuletzt")) $("#zuletzt").onclick = () => (location.hash = `#/audit/${localStorage.getItem("letztesAudit")}`);
   const lade = async () => {
     const q = new URLSearchParams({ suche: $("#suche").value, status: $("#status").value, archiv: $("#archiv").checked ? "1" : "0" });
-    const liste = await api("GET", "/api/audits?" + q);
-    $("#liste").innerHTML = liste.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
+    const [liste, trAlle] = await Promise.all([api("GET", "/api/audits?" + q), api("GET", "/api/transfer").catch(() => [])]);
+    // Ben (15.12.2026): kein eigener Reiter „Transferaudits“ mehr – sie stehen hier mit, gekennzeichnet als TNC-Transferaudit
+    const such = $("#suche").value.trim().toLowerCase();
+    const trListe = $("#status").value || $("#archiv").checked ? [] : trAlle.filter(x => !such || `${x.organisation || ""} ${x.standards || ""} transferaudit`.toLowerCase().includes(such));
+    const trZeilen = trListe.map(x => `<tr class="klickbar" data-tr="${x.id}">
+        <td><b>${esc(x.organisation || "(noch ohne Organisation)")}</b></td><td>Transferaudit</td><td></td><td>${esc(x.standards || "")}</td><td></td>
+        <td><span class="badge" title="Transferaudits gehören zu TNC">TNC · Transfer</span></td>
+        <td><span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}" title="Pflichtdokumente">${x.vollstaendig} von ${x.pflicht} Pflichtdok.</span></td>
+        <td class="muted">${deZeit(x.updated_at)}</td>
+        <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-tr-loeschen="${x.id}" title="Transferaudit löschen (mit Rückfrage)">✕</button></td></tr>`).join("");
+    $("#liste").innerHTML = liste.length || trListe.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
       <th>Standard</th><th>Auditnr. (ZA)</th><th>Zert.-Stelle</th><th>Status</th><th>Zuletzt bearbeitet</th><th></th></tr></thead><tbody>
       ${liste.map(a => `<tr class="klickbar" data-id="${a.id}">
         <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
@@ -415,8 +424,14 @@ async function renderUebersicht(filter = {}) {
         <td>${statusAuswahl(a)}
           ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
         <td class="muted">${deZeit(a.updated_at)}</td>
-        <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-loeschen="${a.id}" title="Audit löschen (mit Rückfrage)">✕</button></td></tr>`).join("")}</tbody></table>`
+        <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-loeschen="${a.id}" title="Audit löschen (mit Rückfrage)">✕</button></td></tr>`).join("")}${trZeilen}</tbody></table>`
       : `<div class="leer">Keine Audits gefunden.</div>`;
+    $$("#liste tr[data-tr]").forEach(tr => (tr.onclick = () => (location.hash = `#/transfer/${tr.dataset.tr}`)));
+    $$("#liste [data-tr-loeschen]").forEach(b => b.onclick = async ev => {
+      ev.stopPropagation();
+      const x = trListe.find(y => y.id === b.dataset.trLoeschen);
+      if (await auditLoeschen(x.id, x.organisation, "Transferaudit", x.folder)) lade();
+    });
     $$("#liste tr[data-id]").forEach(tr => (tr.onclick = () => (location.hash = `#/audit/${tr.dataset.id}`)));
     statusAuswahlVerbinden($("#liste"), () => ladeAuditListe());
     $$("[data-zs-id]", $("#liste")).forEach(sel => {
@@ -441,7 +456,6 @@ async function renderUebersicht(filter = {}) {
 
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
-  <a href="#/transfer" class="${aktiv === "transfer" ? "aktiv" : ""}">Transferaudits</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a>
   <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a></nav>`;
 
@@ -453,10 +467,87 @@ function tabsSortiert() {
   return [...TABS].sort((a, b) => pos(a[0]) - pos(b[0]));
 }
 
+// Ben (15.12.2026): Unterreiter „Allgemein“ | „Auditplanung“ – Themen, Standards/Prüfgrundlagen und Pflichtthemen gelten für alle Audits
+const einstReiter = aktiv => `<nav class="tabs unterreiter" style="margin-bottom:14px">
+  <a href="#" data-einst="allgemein" class="${aktiv === "allgemein" ? "aktiv" : ""}">Allgemein</a>
+  <a href="#" data-einst="planung" class="${aktiv === "planung" ? "aktiv" : ""}">Auditplanung</a></nav>`;
+function einstReiterBinden() {
+  $$("[data-einst]").forEach(a => a.onclick = e => { e.preventDefault(); S.einstTab = a.dataset.einst; renderEinstellungen(); });
+}
+
+async function renderEinstPlanung() {
+  document.title = "Einstellungen: Auditplanung – Auditmanager";
+  let info;
+  try { info = await api("GET", "/api/planung/einstellungen"); } catch (e) { return toast(e.message, true); }
+  const neuLaden = () => renderEinstPlanung();
+  const pflicht = new Set(info.pflicht || []);
+  const zeile = x => `<li draggable="true" data-thema="${esc(x.thema)}" class="einst-thema"><span class="griff" title="Ziehen zum Verschieben">⠿</span>
+      <span class="ro-name" title="${esc((x.inhalt || []).join("\n"))}"><b>${esc(x.thema)}</b>${x.norm_text ? `<br><span class="muted klein">${esc(x.norm_text)}</span>` : ""}</span>
+      <span class="muted klein" style="white-space:nowrap">${esc(dauerText(x.dauer))} h</span>
+      ${x.art === "ablauf" ? "" : `<label class="klein" style="white-space:nowrap" title="Pflichtthema im Überwachungsaudit (ISO/IEC 17021-1): wird in der Auditplanung gesondert angezeigt und geprüft">
+        <input type="checkbox" data-pflicht ${pflicht.has(x.thema) ? "checked" : ""}> Pflicht Überwachung</label>`}
+      <button type="button" class="klein ghost" data-th-edit title="Thema bearbeiten (Inhalte, Dauer, Normverknüpfungen) oder löschen">✎</button></li>`;
+  const gruppe = (titel, l) => `<div class="reihe-titel" style="margin-top:10px">${titel} <span class="muted klein">(${l.length})</span></div>
+    <ol class="reiter-ordnung einst-themen">${l.map(zeile).join("") || `<li class="muted klein">keine</li>`}</ol>`;
+  const ablauf = info.themen.filter(x => x.art === "ablauf"), fach = info.themen.filter(x => x.art !== "ablauf");
+  app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}${einstReiter("planung")}
+    <div class="card"><div class="row"><h2 style="margin:0">Themen der Auditplanung</h2><span class="spacer"></span>
+        <button type="button" class="klein" id="th-neu">＋ Neues Thema</button></div>
+      <p class="muted klein">Gilt für alle Audits (TNC und DQS). Die Themen erscheinen rechts in der Auditplanung und werden von dort in die Audittage gezogen;
+        Dauer und Normverknüpfungen kommen von hier. Reihenfolge per Drag &amp; Drop, ✎ zum Bearbeiten oder Löschen.</p>
+      ${gruppe("Ablauf (Eröffnung, Pause, Abschluss …)", ablauf)}
+      ${gruppe("Fachliche Themen", fach)}
+      ${pflicht.size ? `<p class="klein" style="margin-top:8px">Pflichtthemen im Überwachungsaudit: ${esc([...pflicht].join(", "))}</p>` : ""}</div>
+    <div class="card"><h2 style="margin-top:0">Standards und Prüfgrundlagen (Normspalten)</h2>
+      <p class="muted klein">Jede Norm bzw. Prüfgrundlage ist eine Spalte der Normverknüpfungen in den Themen. In der Auditplanung sind die Spalten der auditierten Standards vorausgewählt.</p>
+      <p class="klein">${info.spalten_alle.map(sp => `<span class="badge ${sp.eigen ? "ok" : ""}" title="${sp.eigen ? "selbst aufgenommen" : "fest"}">${esc(sp.name)}</span>`).join(" ")}</p>
+      ${(info.pruefgrundlagen || []).length ? `<ul class="pg-liste">${info.pruefgrundlagen.map(p => `<li><span title="${esc(p.name)}">${esc(p.kuerzel)} – ${esc(p.name)} <span class="muted">${p.anzahl} Anforderungen, ${p.eigene} eigene Controls</span></span>
+        <button type="button" class="klein sekundaer" data-pg-weg="${esc(p.kuerzel)}" title="Prüfgrundlage entfernen">✕</button></li>`).join("")}</ul>` : ""}
+      <div class="dropzone pg-zone" tabindex="0" id="pg-zone"><input type="file" accept=".pdf,.docx,.xlsx,.txt,.md,.csv" multiple hidden>
+        <div class="dz-text">Neuen Standard bzw. neue Prüfgrundlage (Norm, B3S, BSI-Dokument …) hierher ziehen oder klicken. Die KI ordnet die Anforderungen den ISO-27001-Controls zu; nicht Zuordenbares wird ein eigenes Control. Du prüfst vor dem Übernehmen.</div>
+        <div class="klein"><a href="#/prompts">KI dafür wählen</a></div></div></div>`;
+  einstReiterBinden();
+  $("#th-neu").onclick = () => themaDialog(info, null, neuLaden);
+  ablageEinrichten($("#pg-zone"), files => pruefgrundlageAnalysieren(files, info, $("#pg-zone"), neuLaden));
+  $$("[data-pg-weg]").forEach(b => b.onclick = async () => {
+    if (!confirm(`Prüfgrundlage „${b.dataset.pgWeg}“ entfernen? Die Normspalte und ihre Verknüpfungen in den Themen werden gelöscht.`)) return;
+    try { await api("POST", "/api/planung/pruefgrundlagen/entfernen", { kuerzel: b.dataset.pgWeg }); neuLaden(); } catch (e) { toast(e.message, true); }
+  });
+  const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
+  let zieh = null;
+  $$("li[data-thema]").forEach(li => {
+    $("[data-th-edit]", li).onclick = () => themaDialog(info, kat[li.dataset.thema], neuLaden);
+    const cb = $("[data-pflicht]", li);
+    if (cb) cb.onchange = async () => {
+      const neu = info.themen.map(x => x.thema).filter(n => n === li.dataset.thema ? cb.checked : pflicht.has(n));
+      try { await api("PUT", "/api/config", { planung_pflicht_ueberwachung: neu }); S.cfg.planung_pflicht_ueberwachung = neu; neuLaden(); } catch (e) { toast(e.message, true); }
+    };
+    li.ondragstart = e => { zieh = li.dataset.thema; li.classList.add("zieht"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", zieh); };
+    li.ondragend = () => li.classList.remove("zieht");
+    li.ondragover = e => { if (zieh && zieh !== li.dataset.thema) { e.preventDefault(); li.classList.add("drueber"); } };
+    li.ondragleave = () => li.classList.remove("drueber");
+    li.ondrop = async e => {
+      e.preventDefault(); li.classList.remove("drueber");
+      if (!zieh || zieh === li.dataset.thema) return;
+      const quelle = kat[zieh], ziel = kat[li.dataset.thema], namen = info.themen.map(x => x.thema).filter(n => n !== zieh);
+      namen.splice(namen.indexOf(li.dataset.thema), 0, zieh);
+      zieh = null;
+      try {
+        const art = ziel.art === "ablauf" ? "ablauf" : "thema";
+        if ((quelle.art === "ablauf" ? "ablauf" : "thema") !== art
+            && confirm(`„${quelle.thema}“ zu ${art === "ablauf" ? "„Ablauf“" : "„Fachliche Themen“"} verschieben?`))
+          await api("PUT", "/api/planung/themen", { alt: quelle.thema, thema: { ...quelle, art, norm_text: undefined } });
+        await api("PUT", "/api/planung/themen/reihenfolge", { namen }); neuLaden();
+      } catch (err) { toast(err.message, true); }
+    };
+  });
+}
+
 function renderEinstellungen() {
+  if (S.einstTab === "planung") return renderEinstPlanung();
   document.title = "Einstellungen – Auditmanager";
   let liste = tabsSortiert();
-  app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}
+  app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}${einstReiter("allgemein")}
     <div class="card"><h2 style="margin-top:0">Reiter im Audit</h2>
       <p class="muted klein" style="margin-top:0">Reihenfolge der Arbeitsblätter oben im Audit. Mit ⠿ ziehen oder mit ↑/↓ verschieben – gilt für alle Audits und wird sofort gespeichert.</p>
       <ol class="reiter-ordnung" id="ro-liste"></ol>
@@ -495,6 +586,7 @@ function renderEinstellungen() {
   zeichnen();
   $("#ro-standard").onclick = () => { liste = [...TABS]; zeichnen(); speichern(); };
   $("#ro-mehr").onclick = () => einstellungen();
+  einstReiterBinden();
   bausteineEditor();
 }
 
@@ -564,13 +656,14 @@ const PROMPT_ORTE = {
   reise_berechnen: ["abrechnung", "#ab-reise-neu"],
   transfer_begruendung: ["@transfer", "#tr-begr"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
-  planung_pruefgrundlage: ["planung", "#pg-zone"],
+  planung_pruefgrundlage: ["@einstellungen", "#pg-zone"],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
 };
 const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT_ORTE.feststellung : null);
 
 function zurVerwendung(k) {
   const o = promptOrt(k);
+  if (o && o[0] === "@einstellungen") { S.einstTab = "planung"; location.hash = "#/einstellungen"; if (location.hash === "#/einstellungen") renderEinstellungen(); return; }
   if (o && o[0] === "@transfer") {
     const tid = localStorage.getItem("letzterTransfer");
     if (!tid) return toast("Bitte zuerst ein Transferaudit öffnen – die Stelle liegt im Transferaudit.", true);
@@ -665,7 +758,7 @@ async function renderPrompts() {
       ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
     ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Zweisprachige Dokumente", [["uebersetzen", "Texte ins Englische übersetzen", "Haken „Dokumente zweisprachig (Deutsch/Englisch)“ im Stammdatenblatt (Auditprofil): Feststellungen, Zusammenfassung, Unternehmensprofil und der Geltungsbereich (Zertifikatsbestellung) werden im Hintergrund übersetzt und im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung nach dem deutschen Text eingefügt.", true]]],
-    ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ in der Themenleiste der Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
+    ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ unter Einstellungen → Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
   ];
   const optWahl = k => {
     const w = ["lokal", "claude", "aus"].includes(wahl[k]) ? wahl[k] : "lokal";
@@ -910,7 +1003,7 @@ async function tabPlanung(t) {
     ks.forEach(x => { ist[x] = 0; remote[x] = 0; allein[x] = 0; getrennt[x] = Object.fromEntries(ks.map(y => [y, 0])); });
     tage.forEach(tag => (tag.zeilen || []).forEach(z => {
       const d = zeilenDauer(z) || 0, toks = String(z.auditor || "").split(/[,;/+&]|\s+und\s+/).map(x => x.trim()).filter(Boolean);
-      if (!d || !toks.length) return;
+      if (!d || !toks.length || z.anrechenbar === false) return;   // DQS: „Anrechenbar: Nein“ zählt nicht zur Auditzeit
       const da = new Set();
       if (toks.some(istTeam)) ks.forEach(x => da.add(x));
       else toks.forEach(tok => { const x = kuerzelVon(tok); if (x) da.add(x); else unbekannt.add(tok); });
@@ -929,6 +1022,8 @@ async function tabPlanung(t) {
     .filter(x => x.name);
   const summeVon = (l, k) => l.some(x => x[k] != null) ? l.reduce((a, x) => a + (x[k] || 0), 0) : null;
   const dqsS = info.dqs_soll;   // DQS: Auditzeit laut Bestellung (Ben, 15.12.2026)
+  // Ben (15.12.2026): DQS-Auditplanung mit den Spalten des DQS-Auditzeitplans (Excel-Export/-Import des DQS Audit-Managers)
+  const istDqs = !!dqsS, dqsOrte = info.dqs_standorte || [];
   const soll = () => { if (dqsS) return { audit: dqsS.bestellung ? dqsS.audit : null, s1: dqsS.bestellung ? dqsS.s1 : null, vn: null,
     remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 };
     const l = stdZeilen(); return { audit: summeVon(l, "audit") ?? zahlDe(sd.Beauftragt_Auditzeit), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
@@ -963,6 +1058,7 @@ async function tabPlanung(t) {
           r = await api("POST", `/api/audits/${a.id}/planung/uebernehmen`, { dateien, ersetzen: true });
         }
       } catch (e) { return toast(e.message, true, 9000); }
+      if (r.vorlage) { toast(`DQS-Auditzeitplan gemerkt (noch ohne Zeilen): ${r.standorte.length} Standort(e), Auditoren ${r.auditoren.join(", ") || "–"}. Der Export füllt genau diese Datei aus.`, false, 9000); return tabPlanung(t); }
       toast(`${r.dqs ? "DQS-Auditplan eingelesen" : "Auditplan übernommen"}: ${r.tage} Audittag(e), ${r.sitzungen} Zeile(n)${r.ersetzt ? `, ${r.ersetzt} bisherige(r) Tag(e) ersetzt (aufbewahrt)` : ""}.`
         + (r.umsetzung.length ? ` Daten in den Auditzeitraum gelegt: ${r.umsetzung.join(", ")}.` : "")
         + ((r.hinweise || []).length ? " Bitte prüfen: " + r.hinweise.join(" ") : ""), !!(r.hinweise || []).length, 12000);
@@ -971,6 +1067,13 @@ async function tabPlanung(t) {
     if ($("#plan-abschluss", t)) $("#plan-abschluss", t).onclick = async () => {
       const r = await tryApi("POST", `/api/audits/${a.id}/planung-abgeschlossen`, {}, "Auditplanung abgeschlossen – Status: Angelegt");
       if (r) { S.audit = { ...S.audit, ...r }; zeigeAktiv(); render(); }
+    };
+    if ($("#dqs-export", t)) $("#dqs-export", t).onclick = async () => {
+      try {
+        const r = await api("POST", `/api/audits/${a.id}/planung/dqs-export`, {});
+        toast(`${r.datei}: ${r.zeilen} Zeile(n)${r.aus_vorlage ? " in die abgelegte DQS-Datei eingetragen" : ""}. „Regelwerke und Referenzen“ bleibt leer – die setzt der DQS Audit-Manager aus dem Prozess.`
+          + (r.hinweise.length ? " " + r.hinweise.join(" ") : ""), !!r.hinweise.length, 12000);
+      } catch (e) { toast(e.message, true); }
     };
     if ($("#vollbild", t)) $("#vollbild", t).onclick = () => { document.body.classList.toggle("planvoll"); render(); };
     if ($("#themen-umschalten", t)) $("#themen-umschalten", t).onclick = () => { S.planThemenAus = !S.planThemenAus; render(); };
@@ -984,8 +1087,8 @@ async function tabPlanung(t) {
     });
   }
   const ueZone = () => `
-    <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
-      <span class="dz-text">${dqsS ? "DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
+    <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept="${dqsS ? ".docx,.pdf,.xlsx" : ".docx,.pdf"}" multiple hidden>
+      <span class="dz-text">${dqsS ? "DQS-Auditzeitplan (Excel aus dem DQS Audit-Manager) oder DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
         : "Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt."}</span></div>`;
   function renderUebersicht(navHtml, probleme) {
     const tageVon = st => alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig));
@@ -1130,7 +1233,30 @@ async function tabPlanung(t) {
         return `<button type="button" class="aud ${alle || sel.has(p.kuerzel) ? "an" : ""} ${b ? "belegt" : ""}" data-aud="${esc(p.kuerzel)}" ${b ? "disabled" : ""}
           title="${esc(p.name)}${b ? ` – auditiert parallel in Session ${belegt[p.kuerzel]}` : ""}">${esc(p.kuerzel)}</button>`; }).join("")}
         ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
-    const zeile = (tag, z, i, [b, e]) => {
+    const zeileDqs = (tag, z, i, [b, e]) => {
+      const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
+      const par = !!(z.parallel && i > 0), nein = z.anrechenbar === false;
+      return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""} ${nein ? "nicht-anrechenbar" : ""}">
+      <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
+      <td class="loeschen"><button type="button" class="klein ghost" data-zweg title="Zeile löschen">✕</button></td>
+      <td class="mitte"><input type="checkbox" data-parallel ${par ? "checked" : ""} ${i === 0 ? "disabled" : ""} aria-label="Parallelsession"
+        title="${i === 0 ? "Die erste Zeile kann nicht parallel laufen" : "Parallel: läuft zur selben Zeit wie die Zeile davor"}"></td>
+      <td class="muted" style="white-space:nowrap">${par ? "∥ " : ""}${i + 1}.</td>
+      <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
+      <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
+        title="${par ? "Parallel: Dauer wie die Zeile davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
+      <td><input data-k="standort" value="${esc(z.standort || "")}" list="dl-standort" placeholder="${esc(dqsOrte[0] || "")}" aria-label="Standort" title="Standort wie im DQS Audit-Manager (AZ-Ort)"></td>
+      <td><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Thema/Prozess" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
+      <td><input data-k="norm" value="${esc(z.norm || "")}" placeholder="${esc(auto)}" title="${esc(z.norm || auto)}" aria-label="Regelwerke und Referenzen" class="norm ${z.norm ? "" : "auto"}"></td>
+      <td><input data-k="ort" value="${esc(z.ort || "")}" aria-label="Bereich/Abteilung"></td>
+      <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Teilnehmer"></td>
+      <td>${auditorWahl(z, belegtIn(tag, i))}</td>
+      <td class="mitte"><input type="checkbox" data-anrechenbar ${nein ? "" : "checked"} aria-label="anrechenbar" title="Anrechenbar (zählt zur Auditzeit); Pausen, Ankunft u. Ä. nicht"></td>
+      <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
+</tr>`;
+    };
+    const zeile = (tag, z, i, zt) => istDqs ? zeileDqs(tag, z, i, zt) : zeileTnc(tag, z, i, zt);
+    const zeileTnc = (tag, z, i, [b, e]) => {
       if (z.norm && !z.norm_sp && spAus.length) z.norm_sp = { [spAus[0]]: z.norm }; // frühere Einzelspalte
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
       const par = !!(z.parallel && i > 0);
@@ -1158,8 +1284,8 @@ async function tabPlanung(t) {
     };
     const chip = (x, pflicht) => `<div class="thema-chip ${x.art === "ablauf" ? "ablauf" : ""} ${pflicht ? "pflicht" : ""}" draggable="true" data-thema="${esc(x.thema)}"
         title="${esc([...(x.inhalt || []), x.norm_text ? "Normbezug: " + x.norm_text : ""].filter(Boolean).join("\n"))}">
-        <span class="th-griff" title="Ziehen: in einen Audittag einplanen oder in der Leiste umsortieren">⠿</span><span class="th-name">${esc(x.thema)}</span>
-        <span class="th-edit" data-th-edit title="Thema bearbeiten" role="button" aria-label="Thema bearbeiten">✎</span><span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
+        <span class="th-griff" title="Ziehen: in einen Audittag einplanen">⠿</span><span class="th-name">${esc(x.thema)}</span>
+<span class="muted klein">${esc(dauerText(x.dauer))}</span>${genutzt[x.thema] ? `<span class="badge ok">${genutzt[x.thema]}×</span>` : ""}</div>`;
     const fe = document.activeElement, ftr = fe && t.contains(fe) ? fe.closest("tr[data-i]") : null;
     const fokus = ftr && fe.dataset.k ? `tr[data-tag="${ftr.dataset.tag}"][data-i="${ftr.dataset.i}"] [data-k="${fe.dataset.k}"]` : null;
     t.innerHTML = `
@@ -1180,11 +1306,15 @@ async function tabPlanung(t) {
       (${fremd.map(x => esc(deDatum(x.datum) || "ohne Datum")).join(", ")}). <button type="button" class="klein sekundaer" id="fremd-ueber">Als normale Audittage übernehmen</button></div>` : ""}
     <datalist id="dl-auditor">${team.map(p => `<option value="${esc(p.kuerzel)}">${esc(p.name)}</option>`).join("")}${team.length > 1 ? `<option value="${esc(team.map(p => p.kuerzel).join(", "))}">alle</option>` : ""}</datalist>
     <datalist id="dl-partner">${tn.filter(x => x.name).map(x => `<option value="${esc(x.name)}">${esc(x.funktion || "")}</option>`).join("")}</datalist>
+    <datalist id="dl-standort">${dqsOrte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     <datalist id="dl-ort">${orte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     <datalist id="dl-thema">${info.themen.map(x => `<option value="${esc(x.thema)}">`).join("")}</datalist>
-    <div class="spaltenwahl card"><b class="klein">Normspalten:</b>
+    ${istDqs ? `<div class="card row klein"><b>DQS-Auditzeitplan (Excel)</b>
+      <span class="muted">${info.dqs_zeitplan ? `Vorlage: ${esc(info.dqs_zeitplan)} · ` : "Tipp: den Excel-Export aus dem DQS Audit-Manager oben ablegen, dann kommen Standorte und Auditorenliste genau von dort. "}${dqsOrte.length ? `Standorte: ${esc(dqsOrte.join(", "))}` : ""}</span>
+      <span class="spacer"></span><button type="button" class="klein" id="dqs-export" title="Excel im Format des DQS Audit-Managers (Stufe 1 und Stufe 2) in den Auditordner legen">⬇ Excel für den DQS Audit-Manager</button></div>` : ""}
+    ${istDqs ? "" : `<div class="spaltenwahl card"><b class="klein">Normspalten:</b>
       ${spAlle.map(x => `<label class="klein"><input type="checkbox" data-spalte="${esc(x.key)}" ${spAus.includes(x.key) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}
-      <span class="muted klein">(vorausgewählt nach den auditierten Standards; im Auditplan werden die gewählten Spalten je Zeile zusammengefasst)</span></div>
+      <span class="muted klein">(vorausgewählt nach den auditierten Standards; im Auditplan werden die gewählten Spalten je Zeile zusammengefasst)</span></div>`}
     <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
       ${tage.map((tag, n) => {
@@ -1198,10 +1328,11 @@ async function tabPlanung(t) {
           <span class="muted klein">${zt.length ? `bis ${esc(ende)} · ${esc(dauerText(summe))} h` : ""}</span>
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
-        <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th title="Übergeordnetes Thema (Auditblock)">Übergeordnetes Thema</th><th title="Zum Auditblock (übergeordnetes Thema übernehmen)">Block</th><th>Prozess / Thema</th>
-          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>${info.dqs_soll ? "Teilnehmer" : "Gesprächspartner"}</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
+        <div class="tabelle-scroll"><table class="plan"><thead>${istDqs ? `<tr><th></th><th></th><th title="Parallel: gleiche Zeit wie die Zeile davor">Par.</th><th>Nr.</th><th>Von</th><th>Bis</th><th>Dauer</th>
+          <th>Standort</th><th>Thema/Prozess</th><th title="Im DQS Audit-Manager schreibgeschützt; er setzt sie aus dem Prozess">Regelwerke und Referenzen</th><th>Bereich/Abteilung</th><th>Teilnehmer</th><th>Auditoren</th><th>Anrechenbar</th><th>Remote</th></tr>` : `<tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th title="Übergeordnetes Thema (Auditblock)">Übergeordnetes Thema</th><th title="Zum Auditblock (übergeordnetes Thema übernehmen)">Block</th><th>Prozess / Thema</th>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>${info.dqs_soll ? "Teilnehmer" : "Gesprächspartner"}</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr>`}</thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
-            || `<tr class="leer-zeile"><td colspan="${14 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
+            || `<tr class="leer-zeile"><td colspan="${istDqs ? 15 : 14 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
       <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
@@ -1216,7 +1347,7 @@ async function tabPlanung(t) {
       </div>
       </div>
       <aside class="plan-themen card" ${S.planThemenAus ? "hidden" : ""}>
-        <div class="th-kopf"><b>Themen</b><button type="button" class="klein" id="th-neu" title="Neues Thema anlegen" aria-label="Neues Thema anlegen">+</button></div>
+        <div class="th-kopf"><b>Themen</b><a href="#/einstellungen" class="klein" id="th-einst" title="Themen, Standards und Prüfgrundlagen gelten für alle Audits">bearbeiten in Einstellungen → Auditplanung</a></div>
         <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
         <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
         ${(info.pflicht || []).length ? `<div class="reihe-titel pflicht" style="margin-top:8px" title="Pflicht in Überwachungsaudits (ISO/IEC 17021-1)">Pflichtthemen Überwachungsaudit (ISO/IEC 17021-1)</div>
@@ -1226,13 +1357,7 @@ async function tabPlanung(t) {
         ${info.themen.filter(x => x.art === "ablauf").map(x => chip(x)).join("")}
         <div class="reihe-titel" style="margin-top:8px">Fachliche Themen</div>
         ${info.themen.filter(x => x.art !== "ablauf" && !(info.pflicht || []).includes(x.thema)).map(x => chip(x)).join("")}
-        <p class="muted klein" style="margin-top:8px">Reihenfolge per Drag &amp; Drop innerhalb der Leiste ändern, ✎ zum Bearbeiten, + für neue Themen. Gilt für alle Audits.</p>
-        <div class="reihe-titel" style="margin-top:8px">Prüfgrundlagen</div>
-        ${(info.pruefgrundlagen || []).length ? `<ul class="pg-liste">${info.pruefgrundlagen.map(p => `<li><span title="${esc(p.name)}">${esc(p.kuerzel)} <span class="muted">${p.anzahl} Anf., ${p.eigene} eigene</span></span>
-          <button type="button" class="klein sekundaer" data-pg-weg="${esc(p.kuerzel)}" title="Prüfgrundlage entfernen" aria-label="Prüfgrundlage ${esc(p.kuerzel)} entfernen">✕</button></li>`).join("")}</ul>` : ""}
-        <div class="dropzone pg-zone" tabindex="0" id="pg-zone"><input type="file" accept=".pdf,.docx,.xlsx,.txt,.md,.csv" multiple hidden>
-          <div class="dz-text">Neue Prüfgrundlage (Norm, B3S, BSI-Dokument …) hierher ziehen oder klicken. Die KI ordnet die Anforderungen den ISO-27001-Controls zu; du prüfst vor dem Übernehmen.</div>
-          <div class="klein"><a href="#/prompts">KI dafür wählen</a></div></div>
+        <p class="muted klein" style="margin-top:8px">Neue Themen, Reihenfolge, Normverknüpfungen, Pflichtthemen und neue Standards/Prüfgrundlagen: <a href="#/einstellungen" data-einst-link>Einstellungen → Auditplanung</a> (gilt für alle Audits).</p>
       </aside>
     </div>`;
     binden(tage, stufe, von, bis);
@@ -1243,7 +1368,9 @@ async function tabPlanung(t) {
   const neueZeile = name => {
     const x = kat[name] || {};
     const alle = team.map(p => p.kuerzel).join(", ");
-    return { uid: Math.random().toString(16).slice(2, 12), prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
+    const z = { uid: Math.random().toString(16).slice(2, 12), prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
+    if (istDqs) { if (dqsOrte.length === 1) z.standort = dqsOrte[0]; if (/pause|ankunft|anreise|abreise/i.test(name)) z.anrechenbar = false; }
+    return z;
   };
   const tagVon = id => alleTage.find(x => String(x._id) === String(id));
 
@@ -1269,42 +1396,12 @@ async function tabPlanung(t) {
       alleTage.push({ ...d, _id: r.id }); aktiverTag = r.id; planSync(); render();
     };
     $("#th-suche", t).oninput = e => { const q = e.target.value.toLowerCase(); $$(".thema-chip", t).forEach(c => c.style.display = c.dataset.thema.toLowerCase().includes(q) ? "" : "none"); };
-    const neuLaden = () => tabPlanung(t);
-    $("#th-neu", t).onclick = () => themaDialog(info, null, neuLaden);
-    ablageEinrichten($("#pg-zone", t), files => pruefgrundlageAnalysieren(files, info, $("#pg-zone", t), neuLaden));
-    $$("[data-pg-weg]", t).forEach(b => b.onclick = async () => {
-      if (!confirm(`Prüfgrundlage „${b.dataset.pgWeg}“ entfernen? Die Normspalte und ihre Verknüpfungen in den Themen werden gelöscht.`)) return;
-      try { await api("POST", "/api/planung/pruefgrundlagen/entfernen", { kuerzel: b.dataset.pgWeg }); neuLaden(); } catch (e) { toast(e.message, true); }
-    });
+    $$("#th-einst, [data-einst-link]", t).forEach(l => l.onclick = () => { S.einstTab = "planung"; });
     let ziehThema = null;
     const zielMarke = (c, e) => { const b = c.getBoundingClientRect(); return e.clientY > b.top + b.height / 2 ? "unten" : "oben"; };
     $$(".thema-chip", t).forEach(c => {
       c.ondragstart = e => { ziehThema = c.dataset.thema; e.dataTransfer.setData("text/x-thema", c.dataset.thema); e.dataTransfer.effectAllowed = "copyMove"; };
       c.ondragend = () => { ziehThema = null; $$(".thema-chip", t).forEach(x => x.classList.remove("ziel-oben", "ziel-unten")); };
-      c.ondragover = e => {
-        if (!ziehThema || ziehThema === c.dataset.thema) return;
-        e.preventDefault(); e.dataTransfer.dropEffect = "move";
-        const m = zielMarke(c, e); c.classList.toggle("ziel-oben", m === "oben"); c.classList.toggle("ziel-unten", m === "unten");
-      };
-      c.ondragleave = () => c.classList.remove("ziel-oben", "ziel-unten");
-      c.ondrop = async e => {
-        if (!ziehThema || ziehThema === c.dataset.thema) return;
-        e.preventDefault(); e.stopPropagation();
-        const namen = info.themen.map(x => x.thema).filter(n => n !== ziehThema);
-        const pos = namen.indexOf(c.dataset.thema) + (zielMarke(c, e) === "unten" ? 1 : 0);
-        namen.splice(pos < 0 ? namen.length : pos, 0, ziehThema);
-        const art = (kat[c.dataset.thema] || {}).art === "ablauf" ? "ablauf" : "thema";
-        const quelle = kat[ziehThema] || {};
-        ziehThema = null;
-        try {
-          if ((quelle.art === "ablauf" ? "ablauf" : "thema") !== art && quelle.thema
-              && confirm(`„${quelle.thema}“ zu ${art === "ablauf" ? "„Ablauf“" : "„Fachliche Themen“"} verschieben?`)) {
-            await api("PUT", "/api/planung/themen", { alt: quelle.thema, thema: { ...quelle, art } });
-          }
-          await api("PUT", "/api/planung/themen/reihenfolge", { namen }); neuLaden();
-        } catch (err) { toast(err.message, true); }
-      };
-      $("[data-th-edit]", c).onclick = e => { e.stopPropagation(); themaDialog(info, kat[c.dataset.thema] || { thema: c.dataset.thema }, neuLaden); };
       c.onclick = () => {
         const tag = tagVon(aktiverTag) && tage.includes(tagVon(aktiverTag)) ? tagVon(aktiverTag) : tage[tage.length - 1];
         if (!tag) { toast("Bitte zuerst einen Audittag anlegen.", true); return; }
@@ -1395,7 +1492,11 @@ async function tabPlanung(t) {
           delete z.norm; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag);
         });
         $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
-        $("[data-block]", tr).onchange = e => {
+        if ($("[data-anrechenbar]", tr)) $("[data-anrechenbar]", tr).onchange = e => {
+          if (e.target.checked) delete z.anrechenbar; else z.anrechenbar = false;
+          speichern(tag, true); render();
+        };
+        if ($("[data-block]", tr)) $("[data-block]", tr).onchange = e => {
           z.block = e.target.checked;
           if (z.block) {
             // übergeordnetes Thema des Auditblocks (angehakte Nachbarzeilen) übernehmen bzw. an den Block weitergeben
@@ -2046,7 +2147,7 @@ function themaDialog(info, x, fertig) {
       <textarea id="thd-inhalt" rows="4">${esc((x.inhalt || []).join("\n"))}</textarea></label>
     <div class="reihe-titel" style="margin-top:8px">Normverknüpfungen <span class="muted klein">(je Norm durch Komma getrennt, z. B. „A.5.1, A.5.2“)</span></div>
     <div class="grid2">${info.spalten_alle.map(sp => `<label>${esc(sp.name)}<input data-thd-sp="${esc(sp.key)}" value="${esc((norm[sp.key] || []).join(", "))}"></label>`).join("")}</div>
-    <p class="muted klein">Neue Normen, B3S oder andere Prüfgrundlagen nimmst du über das Ablagefeld „Neue Prüfgrundlage“ unten in der Themenleiste auf – sie erscheinen dann hier als eigene Spalte.</p>
+    <p class="muted klein">Neue Normen, B3S oder andere Prüfgrundlagen nimmst du unter Einstellungen → Auditplanung über das Ablagefeld „Neue Prüfgrundlage“ auf – sie erscheinen dann hier als eigene Spalte.</p>
     <div class="row">${neu ? "" : `<button value="loeschen" class="sekundaer gefahr">Thema löschen</button>`}<span class="spacer"></span>
       <button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="speichern">Speichern</button></div>`;
   dlg.returnValue = "";
@@ -4813,7 +4914,7 @@ function auditLoeschen(id, organisation, art, ordner) {
 
 async function renderTransfer(aid) {
   let D;
-  try { D = await api("GET", `/api/transfer/${aid}`); } catch (e) { toast(e.message, true); location.hash = "#/transfer"; return; }
+  try { D = await api("GET", `/api/transfer/${aid}`); } catch (e) { toast(e.message, true); location.hash = "#/"; return; }
   const titel = () => D.werte.firma || D.audit.stammdaten.Organisation || "Neues Transferaudit";
   document.title = `${titel()} – Transferaudit`;
   const abschnitte = [...new Set(D.felder.map(f => f.abschnitt))];
@@ -4839,7 +4940,7 @@ async function renderTransfer(aid) {
       <td><button type="button" class="klein ghost" data-trweg="${d.id}" title="Aus der Liste nehmen (Datei wird nach .auditmanager/entfernt verschoben)">✕</button></td></tr>`).join("")}</tbody></table>`
     : `<p class="muted klein">Noch keine Unterlagen abgelegt.</p>`;
   app().innerHTML = `
-  <div class="tr-kopf"><div><a href="#/transfer" class="klein">← Transferaudits</a><h1 style="margin:4px 0 0">Transferaudit: <span id="tr-titel">${esc(titel())}</span></h1></div>
+  <div class="tr-kopf"><div><a href="#/" class="klein">← Auditübersicht</a><h1 style="margin:4px 0 0">Transferaudit: <span id="tr-titel">${esc(titel())}</span></h1></div>
     <span class="spacer"></span>
     ${D.audit.folder ? `<button type="button" class="sekundaer" id="tr-ordner">📂 Ordner öffnen</button>` : ""}
     <button type="button" id="tr-pdf" title="A00F500 aus den Eingaben ausfüllen und als PDF in den Transferordner legen">📄 PDF erzeugen</button></div>
