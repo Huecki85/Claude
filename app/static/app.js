@@ -1092,7 +1092,7 @@ async function tabPlanung(t) {
     if ($("#dqs-export", t)) $("#dqs-export", t).onclick = async () => {
       try {
         const r = await api("POST", `/api/audits/${a.id}/planung/dqs-export`, {});
-        toast(`${r.datei}: ${r.zeilen} Zeile(n)${r.aus_vorlage ? " in die abgelegte DQS-Datei eingetragen" : ""}. „Regelwerke und Referenzen“ bleibt leer – die setzt der DQS Audit-Manager aus dem Prozess.`
+        toast(`${r.datei}: ${r.zeilen} Zeile(n)${r.aus_vorlage ? " in die abgelegte DQS-Datei eingetragen" : ""}.`
           + (r.hinweise.length ? " " + r.hinweise.join(" ") : ""), !!r.hinweise.length, 12000);
       } catch (e) { toast(e.message, true); }
     };

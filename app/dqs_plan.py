@@ -155,6 +155,38 @@ def als_zeilen(tag: dict, sd: dict) -> list[dict]:
     return out
 
 
+def nachziehen(audit_id: str) -> int:
+    """DQS-Audittage, die vor dem 15.12.2026 (abends) eingelesen wurden, auf den neuen Stand bringen (Ben: „die Haken bei
+    Anrechenbar sind nicht korrekt“): Pause, Ankunft u. Ä. ohne eigene Angabe → nicht anrechenbar; der Ort aus dem Plan
+    stand damals unter „Bereich/Abteilung“ und wird zum Standort („AZ-Ort“), wenn er zu einem bekannten Standort passt."""
+    from . import audits, db, dqs_zeitplan
+    if audits.stelle_von(audit_id) != "DQS":
+        return 0
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    orte = dqs_zeitplan.standorte(audit_id, sd)
+    n = 0
+    for t in planung.tage(audit_id):
+        geaendert = False
+        for z in t.get("zeilen") or []:
+            if "anrechenbar" not in z and KEINE_AUDITZEIT.match(str(z.get("prozess") or "").strip()):
+                z["anrechenbar"] = False
+                geaendert = True
+            if t.get("aus_dqs_plan") and "standort" not in z:
+                ort = str(z.get("ort") or "").strip()
+                treffer = next((o for o in orte if ort and o.lower().endswith("-" + ort.lower())), "")
+                z["standort"] = treffer
+                if treffer:
+                    z["ort"] = ""
+                geaendert = True
+        if geaendert:
+            d = {k: v for k, v in t.items() if k != "_id"}
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='audittag'",
+                            (db.j(d), db.now(), t["_id"], audit_id))
+            n += 1
+    return n
+
+
 def stunden(zeilen: list[dict]) -> float:
     """Auditzeit eines Tages (anrechenbare Zeilen mit Auditor), in Stunden."""
     s = 0

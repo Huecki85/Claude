@@ -671,6 +671,9 @@ def get_items(h, body, q, aid):
     kind = q.get("art", [""])[0]
     if kind not in ITEM_KINDS:
         raise audits.Fehler("Unbekannte Art.")
+    if kind == "audittag":
+        from . import dqs_plan
+        dqs_plan.nachziehen(aid)   # früher eingelesene DQS-Pläne: Anrechenbar/Standort ergänzen (Ben, 15.12.2026)
     return report.items(aid, kind)
 
 

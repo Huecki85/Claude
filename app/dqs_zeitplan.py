@@ -9,7 +9,7 @@ wieder an. Die Tabelle gilt für Stufe 1 und Stufe 2 zugleich; die Stufe ergibt 
   sind Zeilen ausgefüllt, werden sie als Audittage eingelesen.
 - Export: die gemerkte DQS-Datei wird ausgefüllt (Zellen per XML, damit Blattschutz, Auswahllisten und Kommentare der
   DQS erhalten bleiben); ohne gemerkte Datei wird eine Datei im selben Aufbau erzeugt.
-  „Regelwerke und Referenzen“ bleibt leer: im DQS Audit-Manager schreibgeschützt, er setzt sie aus dem Prozess.
+  „Regelwerke und Referenzen“ wird mit ausgefüllt (Ben, 15.12.2026), obwohl der DQS Audit-Manager sie als schreibgeschützt kennzeichnet.
   Je Zeile ist nur ein Auditor möglich (Vorgabe der DQS).
 """
 from __future__ import annotations
@@ -240,6 +240,8 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
         name_von[k.lower()] = next((x for x in auditoren if planung.kuerzel(x) == k or x.lower() == n.lower()), n)
         name_von[n.lower()] = name_von[k.lower()]
     vorgabe = (standorte(audit_id, sd) or [""])[0]
+    kat = {t["thema"]: t for t in planung.themen()}
+    spalten = planung.spalten_auswahl(audit_id, sd)
     rows, mehrere = [], 0
     for t in planung.tage(audit_id):
         if not t.get("datum"):
@@ -252,8 +254,11 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
             if len(toks) > 1:
                 mehrere += 1
             aud = name_von.get(toks[0].lower(), toks[0]) if toks else ""
+            # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
+            norm = str(z.get("norm") or "").strip() or planung.norm_text(
+                kat.get(str(z.get("prozess") or "").strip()), sd, spalten, z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
             rows.append([t["datum"], von, bis, str(z.get("standort") or "").strip() or vorgabe,
-                         str(z.get("prozess") or "").strip(), "", str(z.get("ort") or "").strip(),
+                         str(z.get("prozess") or "").strip(), norm, str(z.get("ort") or "").strip(),
                          str(z.get("partner") or "").strip(), aud,
                          "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
     hinweise = []

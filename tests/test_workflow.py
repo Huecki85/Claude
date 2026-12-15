@@ -4429,7 +4429,7 @@ Auditsprache: Deutsch
         self.assertEqual(planung.tage(aid), [])
         self.assertIn("12345678-Musterstadt", planung.info(aid, audits.get_audit(aid)["stammdaten"])["dqs_standorte"])
         # ausgefüllte Datei: Stufe nach Datum, Auditor als Kürzel, Anrechenbar/Remote
-        rows = [["2027-02-10", "09:00", "10:00", "12345678-Musterstadt", "Kontext", "", "IT", "Frau A", "Max Prüfer", "Ja", "Nein"],
+        rows = [["2027-02-10", "09:00", "10:00", "12345678-Musterstadt", "Kontext", "ISO 27001:2022 4.1", "IT", "Frau A", "Max Prüfer", "Ja", "Nein"],
                 ["2027-02-10", "12:00", "12:45", "12345678-Musterstadt", "Mittagspause", "", "", "", "Max Prüfer", "Nein", "Nein"],
                 ["2027-03-15", "09:00", "11:00", "12345678-Musterstadt", "Führung; Ziele", "", "GF", "Herr B", "Erika Muster", "Ja", "Ja"]]
         voll = dqs_zeitplan._xml_ausfuellen(leer, rows)
@@ -4454,7 +4454,7 @@ Auditsprache: Deutsch
         daten = dqs_zeitplan.lesen(Path(e["pfad"]).read_bytes())
         self.assertEqual(daten["standorte"], ["12345678-Musterstadt"])
         self.assertEqual([(x["datum"], x["von"], x["bis"], x["auditor"], x["anrechenbar"], x["regelwerke"]) for x in daten["zeilen"]],
-                         [("2027-02-10", "09:00", "10:00", "Max Prüfer", True, ""), ("2027-02-10", "12:00", "12:45", "Max Prüfer", False, ""),
+                         [("2027-02-10", "09:00", "10:00", "Max Prüfer", True, "ISO 27001:2022 4.1"), ("2027-02-10", "12:00", "12:45", "Max Prüfer", False, ""),
                           ("2027-03-15", "09:00", "11:00", "Erika Muster", True, "")])
         with zipfile.ZipFile(io.BytesIO(Path(e["pfad"]).read_bytes())) as zf:
             self.assertIn("xl/worksheets/sheet2.xml", zf.namelist())
@@ -4465,6 +4465,18 @@ Auditsprache: Deutsch
         e2 = dqs_zeitplan.exportieren(aid)
         self.assertEqual(dqs_zeitplan.lesen(Path(e2["pfad"]).read_bytes())["zeilen"][0]["thema"], "Kontext neu")
         self.assertTrue(list((Path(e2["pfad"]).parent / ".sicherungen").rglob("*.xlsx")))
+        # früher eingelesener DQS-Plan (vor dem Fix): Pause ohne Angabe → nicht anrechenbar, Ort → Standort
+        from app import eigennotizen
+        audits.update_stammdaten(aid, {"DQSAZ": "12345678", "Ort": "Musterstadt"})
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-03-16", "stufe1": False, "aus_dqs_plan": "alt.pdf", "zeilen": [
+            {"von": "12:00", "bis": "12:30", "prozess": "Mittagspause", "auditor": "", "ort": "Musterstadt"},
+            {"von": "12:30", "bis": "13:30", "prozess": "Betriebsrundgang", "auditor": "MP", "ort": "Musterstadt"}]})
+        self.assertEqual(dqs_plan.nachziehen(aid), 1)
+        alt = [t for t in planung.tage(aid) if t["datum"] == "2027-03-16"][0]["zeilen"]
+        self.assertIs(alt[0]["anrechenbar"], False)
+        self.assertEqual((alt[1]["standort"], alt[1]["ort"]), ("12345678-Musterstadt", ""))
+        self.assertNotIn("anrechenbar", alt[1])
+        self.assertEqual(dqs_plan.nachziehen(aid), 0)
 
     def test_102_einstellungen_auditplanung(self):
         """Einstellungen → Auditplanung (Ben, 15.12.2026): Themen, Normspalten, Prüfgrundlagen, Pflichtthemen global."""
