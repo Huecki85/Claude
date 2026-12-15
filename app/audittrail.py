@@ -570,6 +570,70 @@ def pruefen(audit_id: str, iid: int) -> dict:
     return {"befunde": n, "modus": modus}
 
 
+def alle_pruefen(audit_id: str) -> dict:
+    """Ben (15.12.2026): Knopf „Alle Dokumente prüfen“."""
+    doks = _items(audit_id, "atdokument")
+    if not doks:
+        raise audits.Fehler("Es sind noch keine Dokumente abgelegt.")
+    n, fehler = 0, []
+    for i, d in enumerate(doks, 1):
+        fortschritt.praefix(f"Dokument {i} von {len(doks)}: ")
+        try:
+            n += pruefen(audit_id, d["_id"])["befunde"]
+        except audits.Fehler as e:
+            fehler.append(f"{d['name']}: {e}")
+    fortschritt.praefix("")
+    return {"dokumente": len(doks), "befunde": n, "fehler": fehler}
+
+
+def _aehnlich(a: str, b: str) -> float:
+    import difflib
+    a, b = _k(a), _k(b)
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() if a and b else 0.0
+
+
+def alle_validieren(audit_id: str) -> dict:
+    """Ben (15.12.2026): Knopf „Alle validieren“ – Befunde bereinigen: Fundstellen und Zitate erneut gegen den Text der
+    Dokumente prüfen und doppelte Befunde (gleiche Art, gleicher Inhalt, auch über Dokumente hinweg) ausblenden."""
+    befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    texte, geprueft, nicht_belegt, doppelt = {}, 0, 0, 0
+    for b in befunde:
+        did = b.get("dokument")
+        if did not in texte:
+            try:
+                texte[did] = stellen(audit_id, did)
+            except Exception:
+                texte[did] = None
+        st = texte[did]
+        if st is None:
+            continue
+        nr, belegt = _stelle_finden(st, [b["nr"]] if b.get("nr") else [], str(b.get("zitat") or ""))
+        s = next((x for x in st if x["nr"] == nr), {})
+        neu = {"nr": nr, "seite": s.get("seite"), "ort": s.get("ort") or b.get("ort", ""),
+               "zitat_belegt": belegt if b.get("zitat") else None, "validiert_am": db.now()}
+        if b.get("zitat") and not belegt:
+            nicht_belegt += 1
+        b.update(neu)
+        geprueft += 1
+    behalten: list[dict] = []
+    rang = {"feststellung": 0, "offen": 1, "besprochen": 2}
+    for b in sorted(befunde, key=lambda x: (rang.get(x.get("status"), 1), x["_id"])):
+        gleich = next((k for k in behalten if k.get("art") == b.get("art") and (
+            _aehnlich(k.get("titel"), b.get("titel")) >= 0.85
+            or (b.get("zitat") and _aehnlich(k.get("zitat"), b.get("zitat")) >= 0.9 and _aehnlich(k.get("titel"), b.get("titel")) >= 0.5))), None)
+        if gleich and b.get("status") != "feststellung":
+            b["status"], b["dublette_von"] = "geloescht", gleich["_id"]
+            weitere = gleich.setdefault("auch_in", [])
+            if b.get("dokument_name") and b["dokument_name"] != gleich.get("dokument_name") and b["dokument_name"] not in weitere:
+                weitere.append(b["dokument_name"])
+            doppelt += 1
+        else:
+            behalten.append(b)
+    for b in befunde:
+        eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+    return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt}
+
+
 # ------------------------------------------------------------------ Übersicht und Bearbeiten
 
 def uebersicht(audit_id: str) -> dict:

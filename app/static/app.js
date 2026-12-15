@@ -869,14 +869,15 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", meinenotizen: "Meine Notizen", audittrail: "Audittrail", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
+  else liste = liste.filter(([k]) => k !== "msprozesse");   // nur DQS
   return liste.map(([k, l]) => {
     const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App prüfen">${a.offene_pruefungen}</span>` : "";
     return `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}${k === "dokumente" ? " verwaltung" : ""}">${l}${badge}</a>`;
@@ -904,7 +905,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -2875,9 +2876,10 @@ async function tabDokument(t, did) {
   }
   const opt = { nurLeer: localStorage.getItem("nurLeer") === "1", alle: localStorage.getItem("alleStandards") === "1",
     ansicht: localStorage.getItem("dokAnsicht") || "dokument" };
-  t.innerHTML = `<div id="dok-kopf"></div><div class="dok-split"><div id="dok-felder"></div>
+  t.innerHTML = `<div id="dok-kopf"></div><div id="dok-logo"></div><div class="dok-split"><div id="dok-felder"></div>
     <div class="vorschau-rahmen"><div class="vorschau-titel">Dokument <span class="muted klein">– Felder direkt hier ausfüllen; Änderungen gehen sofort in die Word-Datei</span></div>
     <div id="dok-vorschau" class="vorschau"><div class="muted">Dokument wird aufgebaut …</div></div></div></div>`;
+  if (zertstelle() !== "DQS" && /A00F261/i.test(v.datei || "")) logoAblage($("#dok-logo", t));   // Zertifikatsbestellung (Ben, 15.12.2026)
   const vs = $("#dok-vorschau");
   const split = $(".dok-split", t);
   const setzeAnsicht = () => {
@@ -5238,7 +5240,7 @@ async function tabAudittrail(t) {
           ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
-          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}</div></div>
+          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div></div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
       <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
@@ -5303,6 +5305,8 @@ async function tabAudittrail(t) {
         <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="audit" ${F.phase === "audit" ? "checked" : ""}> während des Audits</label></div>
       <div class="dropzone" tabindex="0" id="at-zone"><input type="file" multiple hidden accept=".pdf,.docx,.xlsx,.txt,.md,.csv,.rtf,.odt,.pages,.doc,.html,.htm">
         <span class="dz-text">Dokumente (PDF, Word, Excel …) hierher ziehen oder klicken – sie werden auf Feststellungen, Inkonsistenzen und offene Prüfpunkte geprüft, jeweils mit Fundstelle.</span></div>
+      ${D.dokumente.length ? `<div class="row" style="gap:6px;margin-top:8px"><button type="button" class="mini" id="at-alle-pruefen">Alle Dokumente prüfen</button>
+        <button type="button" class="mini sekundaer" id="at-alle-validieren" title="Fundstellen und Zitate erneut gegen die Dokumente prüfen, doppelte Befunde (auch über Dokumente hinweg) zusammenführen">✓ Alle validieren</button></div>` : ""}
       <ul class="at-doks">${doks || `<li class="muted klein">Noch keine Dokumente.</li>`}</ul>
       ${rech ? `<details class="at-rech"><summary><b>🔎 Recherche</b> <span class="muted klein">(${esc(rech.am || "")}, ${rech.modus === "claude" ? "Claude" : "lokale KI"}${rech.internet ? ", mit Internet" : ", ohne Internet"}) – ${(rech.anlaesse || []).length} Anlass/Anlässe</span></summary>
         <p class="klein">${esc(rech.profil || "")}</p>
@@ -5352,6 +5356,14 @@ async function tabAudittrail(t) {
     const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/dokumente/${b.dataset.atpruef}/pruefen`, {}, "Dokument prüfen", `atd-${b.dataset.atpruef}`);
     toast(`${r.befunde} Befund(e) gefunden (${r.modus === "claude" ? "Claude" : r.modus === "lokal" ? "lokale KI" : "Stichwortsuche ohne KI"}).`, false, 7000);
   }));
+  if ($("#at-alle-pruefen", t)) $("#at-alle-pruefen", t).onclick = e => lauf(e.target, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/alle-pruefen`, {}, "Audittrail: alle Dokumente prüfen", `atda-${a.id}`);
+    toast(`${r.dokumente} Dokument(e) geprüft, ${r.befunde} Befund(e).${r.fehler.length ? " Nicht geprüft: " + r.fehler.join("; ") : ""}`, !!r.fehler.length, 9000);
+  });
+  if ($("#at-alle-validieren", t)) $("#at-alle-validieren", t).onclick = e => lauf(e.target, async () => {
+    const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/alle-validieren`, {}, "Audittrail: alle validieren", `atv-${a.id}`);
+    toast(`${r.geprueft} Befund(e) validiert: ${r.doppelt} doppelte zusammengeführt, ${r.nicht_belegt} Zitat(e) nicht wörtlich im Dokument gefunden.`, false, 9000);
+  });
   $$("[data-atdokweg]", t).forEach(b => b.onclick = async () => {
     if (!confirm("Dokument aus dem Audittrail entfernen? Die Datei wird in den Ordner „entfernt“ verschoben (wiederherstellbar); offene Befunde dieses Dokuments entfallen.")) return;
     if (await tryApi("DELETE", `/api/audits/${a.id}/audittrail/dokumente/${b.dataset.atdokweg}`)) neu();
@@ -5424,4 +5436,81 @@ function atFeststellungDialog(art, x, D, fertig) {
     catch (e) { toast(e.message, true, 8000); }
   };
   dlg.showModal();
+}
+
+/* ================================================================ DQS: Managementsystem und seine Prozesse (Ben, 15.12.2026) */
+async function tabMsProzesse(t) {
+  const a = S.audit;
+  let D;
+  try { D = await api("GET", `/api/audits/${a.id}/dqs-prozesse`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const neu = () => tabMsProzesse(t);
+  const HK = [["iso27001", "ISO/IEC 27001:2022"], ["1a", "§ 11 Abs. 1a EnWG (IT-Sicherheitskatalog 08/2015)"], ["1b", "§ 11 Abs. 1b EnWG (IT-Sicherheitskatalog 12/2018)"]];
+  const sikat = D.haken["1a"] || D.haken["1b"];
+  const fehl = D.fehlend || {};
+  const abd = (k, l) => D.abdeckung[k] ? `<span class="badge ${(fehl[k] || []).length ? "err" : "ok"}" title="${esc((fehl[k] || []).join(", "))}">${l}: ${D.abdeckung[k] - (fehl[k] || []).length}/${D.abdeckung[k]}</span>` : "";
+  const herkunft = { datei: "", themen: "aus Themenliste", ergaenzt: "ergänzt (Themenliste)", weitere: "ergänzt", eigen: "eigener" };
+  t.innerHTML = `
+  <div class="card"><h2 style="margin-top:0">Managementsystem und seine Prozesse</h2>
+    <div class="row" style="gap:18px;flex-wrap:wrap">${HK.map(([k, l]) => `<label class="row" style="gap:5px;margin:0"><input type="checkbox" data-mph="${k}" ${D.haken[k] ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
+    <p class="klein" style="margin-bottom:4px">Standard in der Tabelle: <b>${esc(D.standard)}</b>. Abdeckung: ${abd("iso27001", "ISO 27001 Kapitel 4–10 + Anhang A")} ${abd("iso27019", "ISO 27019")} ${abd("itsikat", "IT-Sicherheitskatalog")}${D.ergaenzt ? ` <span class="muted">· ${D.ergaenzt} Anforderung(en) über die Themenliste ergänzt</span>` : ""}</p>
+    <p class="muted klein">Jeder Prozess steht nur einmal in der Tabelle. Referenz wie in der Auditplanung: 1. Zeile Controls ISO 27001:2022${sikat ? ", 2. Zeile zugehörige ISO 27019-Controls, 3. Zeile Punkte des IT-Sicherheitskatalogs" : ""} (je Zeile mit „;“ getrennt). Eine eigene Referenz überschreibt die automatische; leeren schaltet zurück.</p>
+    <div class="dropzone" tabindex="0" id="mp-zone"><input type="file" multiple hidden accept=".xlsx">
+      <span class="dz-text">Prozess-Tabellen (Export/Import aus dem DQS Audit-Manager, z. B. „Prozesse_…xlsx“, auch je Standard eine) hierher ziehen oder klicken – die Prozesse werden konsolidiert, die Datei im Auditordner abgelegt.</span></div>
+    ${D.dateien.length ? `<p class="klein">Abgelegt: ${D.dateien.map(d => `${esc(d.datei)} (${d.prozesse} Prozesse)`).join(", ")}</p>` : `<p class="muted klein">Noch keine Prozess-Tabelle abgelegt – die Prozesse kommen aus den fachlichen Themen der Auditplanung.</p>`}
+    <div class="row" style="gap:8px"><button type="button" id="mp-export">⬇ Excel für den DQS Audit-Manager im Auditordner speichern</button><span class="spacer"></span>
+      <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div></div>
+  <div class="card" style="overflow:auto"><table class="tabelle klein mp-tab"><thead><tr><th>Nr.</th><th>Prozess</th><th>Neu</th><th>Referenz</th><th>Eigner/Verantwortlicher</th><th>Referenzdokumente</th><th>Relevante Anforderungen</th><th></th></tr></thead>
+    <tbody>${D.prozesse.map((p, i) => `<tr data-mp="${i}"><td>${esc(p.nr)}</td><td><b>${esc(p.prozess)}</b>${herkunft[p.quelle] ? `<br><span class="badge grau">${herkunft[p.quelle]}</span>` : ""}</td>
+      <td><select data-mpf="neu"><option ${p.neu !== "Ja" ? "selected" : ""}>Nein</option><option ${p.neu === "Ja" ? "selected" : ""}>Ja</option></select></td>
+      <td><textarea data-mpf="referenz_eigen" rows="3" class="${p.referenz_eigen ? "" : "auto"}">${esc(p.referenz_eigen || p.referenz)}</textarea></td>
+      <td><textarea data-mpf="eigner" rows="2">${esc(p.eigner || "")}</textarea></td><td><textarea data-mpf="refdok" rows="2">${esc(p.refdok || "")}</textarea></td>
+      <td><textarea data-mpf="anforderungen" rows="2">${esc(p.anforderungen || "")}</textarea></td>
+      <td><button type="button" class="mini at-weg" data-mpweg="${i}" title="Prozess aus der Tabelle nehmen (wiederherstellbar)">🗑</button></td></tr>`).join("")}</tbody></table>
+    <div class="row" style="gap:6px;margin-top:8px"><input id="mp-neu" placeholder="Neuer Prozess (Name) und Enter" style="max-width:360px"></div></div>`;
+  const put = async daten => { try { await api("PUT", `/api/audits/${a.id}/dqs-prozesse`, daten); zeigeGespeichert(); return true; } catch (e) { toast(e.message, true); return false; } };
+  $$("[data-mph]", t).forEach(cb => cb.onchange = async () => { const h = Object.fromEntries($$("[data-mph]", t).map(x => [x.dataset.mph, x.checked])); if (await put({ haken: h })) neu(); });
+  $$("[data-mpf]", t).forEach(el => el.onchange = async () => {
+    const p = D.prozesse[+el.closest("tr").dataset.mp];
+    let v = el.value;
+    if (el.dataset.mpf === "referenz_eigen" && !p.referenz_eigen && v.trim() === p.referenz.trim()) v = "";
+    await put({ prozess: { prozess: p.prozess, [el.dataset.mpf]: v } });
+    if (el.dataset.mpf === "referenz_eigen") neu();
+  });
+  $$("[data-mpweg]", t).forEach(b => b.onclick = async () => { if (await put({ entfernen: D.prozesse[+b.dataset.mpweg].prozess })) neu(); });
+  $("#mp-wieder", t).onclick = async () => { if (await put({ wiederherstellen: true })) neu(); };
+  $("#mp-neu", t).onkeydown = async e => { if (e.key === "Enter" && e.target.value.trim() && await put({ neu: e.target.value.trim() })) neu(); };
+  $("#mp-export", t).onclick = async e => {
+    e.target.disabled = true;
+    try { const r = await api("POST", `/api/audits/${a.id}/dqs-prozesse/export`, {}); toast(`${r.datei} gespeichert (${r.prozesse} Prozesse${r.aus_vorlage ? ", in der abgelegten DQS-Datei" : ""}). ${(r.hinweise || []).join(" ")}`, false, 9000); }
+    catch (err) { toast(err.message, true, 9000); } finally { e.target.disabled = false; }
+  };
+  ablageEinrichten($("#mp-zone", t), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/dqs-prozesse/dateien`, { dateien: await dateienAlsBase64(files) }); } catch (e) { return toast(e.message, true); }
+    if (r.abgelehnt.length) toast(`Keine Prozess-Tabelle des DQS Audit-Managers: ${r.abgelehnt.join(", ")}`, true, 8000);
+    if (r.neu.length) toast(`${r.neu.map(x => `${x.datei}: ${x.prozesse} Prozesse`).join("; ")} eingelesen und konsolidiert.`);
+    neu();
+  });
+}
+
+/* Logo der Organisation für die TNC-Zertifikatsbestellung (Ben, 15.12.2026): Datei landet im Auditordner */
+async function logoAblage(el) {
+  const a = S.audit;
+  let L = [];
+  try { L = (await api("GET", `/api/audits/${a.id}/logo`)).logos; } catch (e) { L = []; }
+  const bild = n => /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(n);
+  el.innerHTML = `<div class="card logo-karte"><div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+      <b>Logo der Organisation</b><span class="muted klein">für die Zertifikatsbestellung – die Datei wird unverändert im Auditordner abgelegt</span></div>
+    <div class="row" style="gap:12px;align-items:stretch;flex-wrap:wrap;margin-top:8px">
+      <div class="dropzone" tabindex="0" id="logo-zone" style="flex:1;margin-top:0;min-width:260px"><input type="file" multiple hidden accept=".png,.jpg,.jpeg,.gif,.svg,.pdf,.eps,.ai,.tif,.tiff,.bmp,.webp">
+        <span class="dz-text">Logo (PNG, JPG, SVG, PDF, EPS …) hierher ziehen oder klicken</span></div>
+      ${L.map(x => `<div class="logo-datei">${bild(x.name) ? `<img src="/api/audits/${a.id}/logo/${encodeURIComponent(x.name)}" alt="">` : `<div class="logo-symbol">📄</div>`}
+        <div class="klein">${esc(x.name)}</div></div>`).join("")}</div></div>`;
+  ablageEinrichten($("#logo-zone", el), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/logo`, { dateien: await dateienAlsBase64(files) }); } catch (e) { return toast(e.message, true, 8000); }
+    if (r.abgelehnt.length) toast(`Kein Logo-Format: ${r.abgelehnt.join(", ")}`, true, 7000);
+    if (r.neu.length) toast(`Im Auditordner abgelegt: ${r.neu.join(", ")}`);
+    logoAblage(el);
+  });
 }

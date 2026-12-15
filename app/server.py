@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, audittrail, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1063,6 +1063,47 @@ def post_co_uebernehmen(h, body, q, aid, iid):
     return coauditoren.uebernehmen(h, aid, int(iid), post_item)
 
 
+# ------------------------------------------------------------------ Logo für die TNC-Zertifikatsbestellung (Ben, 15.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/logo")
+def get_logos(h, body, q, aid):
+    return {"logos": logo.liste(aid)}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/logo")
+def post_logo(h, body, q, aid):
+    return logo.ablegen(aid, body.get("dateien") or [])
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/logo/(?P<name>[^/]+)")
+def get_logo(h, body, q, aid, name):
+    from urllib.parse import unquote
+    p = logo.pfad(aid, unquote(name))
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+
+
+# ------------------------------------------------------------------ DQS: Managementsystem und seine Prozesse (Ben, 15.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-prozesse")
+def get_dqs_prozesse(h, body, q, aid):
+    return dqs_prozesse.aufbauen(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-prozesse")
+def put_dqs_prozesse(h, body, q, aid):
+    return dqs_prozesse.aendern(aid, body)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-prozesse/dateien")
+def post_dqs_prozesse_dateien(h, body, q, aid):
+    return dqs_prozesse.ablegen(aid, body.get("dateien") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-prozesse/export")
+def post_dqs_prozesse_export(h, body, q, aid):
+    return dqs_prozesse.exportieren(aid)
+
+
 # ------------------------------------------------------------------ Audittrail (Ben, 15.12.2026)
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/audittrail")
@@ -1098,6 +1139,16 @@ def post_audittrail_feststellung(h, body, q, aid, art, iid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente")
 def post_audittrail_dokumente(h, body, q, aid):
     return audittrail.ablegen(aid, body.get("dateien") or [], str(body.get("phase") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/alle-pruefen")
+def post_audittrail_alle_pruefen(h, body, q, aid):
+    return audittrail.alle_pruefen(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/alle-validieren")
+def post_audittrail_alle_validieren(h, body, q, aid):
+    return audittrail.alle_validieren(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente/(?P<iid>\d+)/pruefen")

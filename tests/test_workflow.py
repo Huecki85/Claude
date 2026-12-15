@@ -4665,8 +4665,115 @@ Auditsprache: Deutsch
         self.assertIn("Leitlinie.pdf", fs[0]["nachweis"])
         with self.assertRaises(audits.Fehler):
             audittrail.in_feststellung(None, aid, "befund", b["_id"], {"sachverhalt": "x"}, server.post_item)
+        # „Alle Dokumente prüfen“ und „Alle validieren“: dasselbe Dokument zweimal → doppelte Befunde werden ausgeblendet
+        zweit = audittrail.ablegen(aid, [{"name": "Leitlinie Kopie.pdf", "daten": base64.b64encode(buf.getvalue()).decode()}])["neu"]
+        with mock.patch.object(ki, "status", return_value=aus):
+            r = audittrail.alle_pruefen(aid)
+        self.assertEqual(r["dokumente"], 2)
+        vorher = len(audittrail.uebersicht(aid)["befunde"])
+        v = audittrail.alle_validieren(aid)
+        self.assertGreaterEqual(v["doppelt"], 2)
+        bs = audittrail.uebersicht(aid)["befunde"]
+        self.assertEqual(len(bs), vorher - v["doppelt"])
+        self.assertTrue(any("Leitlinie Kopie.pdf" in (b.get("auch_in") or []) for b in bs))
+        self.assertTrue(any(b["status"] == "feststellung" for b in bs))   # umgewandelte bleiben
+        audittrail.dokument_loeschen(aid, zweit[0])
         audittrail.dokument_loeschen(aid, neu[0])
         self.assertFalse(audittrail.uebersicht(aid)["dokumente"])
+
+    def test_106_dqs_prozesse(self):
+        """Ben (15.12.2026): DQS „Managementsystem und seine Prozesse“ – Prozess-Tabellen konsolidieren (jeder Prozess einmal),
+        Referenz 27001 / Absatz / 27019 / Absatz / IT-SiKat, vollständig, Export in die DQS-Datei."""
+        import base64, io, zipfile
+        from app import dqs_prozesse, dqs_zeitplan
+        sv = dqs_prozesse.STANDARD_NAME["1b"]
+        # synthetische Datei im Aufbau des DQS Audit-Managers (Blatt „Prozesse“ und „Prozess KPIs“, Datenüberprüfung)
+        def datei(zeilen, std):
+            from openpyxl import Workbook
+            wb = Workbook(); ws = wb.active; ws.title = "Prozesse"; ws.append(dqs_prozesse.KOPF)
+            for z in zeilen:
+                ws.append(z)
+            wb.create_sheet("Prozess KPIs").append(["Prozess", "KPI"])
+            b = io.BytesIO(); wb.save(b)
+            # Datenüberprüfung für Spalte D wie bei der DQS einsetzen
+            zin = zipfile.ZipFile(io.BytesIO(b.getvalue())); out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as zo:
+                for i in zin.infolist():
+                    d = zin.read(i.filename)
+                    if i.filename == "xl/worksheets/sheet1.xml":
+                        d = d.decode().replace("</sheetData>", "</sheetData><dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"D2:D150\"><formula1>&quot;" + std + "&quot;</formula1></dataValidation></dataValidations>", 1).encode()
+                    zo.writestr(i, d)
+            return out.getvalue()
+        a = datei([["P.01", "Führung", "Nein", sv, "A.5.01;A.5.02", "", "", ""],
+                   ["P.02", "Physische Sicherheit", "Nein", sv, "A.7.01;A.7.02", "", "", ""]], sv)
+        b = datei([["P.01", "Führung", "Nein", "ISO/IEC 27001:2022", "A.5.03", "GF", "", ""]], "ISO/IEC 27001:2022")
+        self.assertTrue(dqs_prozesse.ist_prozesse("Prozesse_1.xlsx", a))
+        self.assertFalse(dqs_zeitplan.ist_zeitplan("Prozesse_1.xlsx", a))
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Prozess GmbH", "Standard1": sv})
+        r = dqs_prozesse.ablegen(aid, [{"name": "Prozesse_1b.xlsx", "daten": base64.b64encode(a).decode()},
+                                       {"name": "Prozesse_27001.xlsx", "daten": base64.b64encode(b).decode()},
+                                       {"name": "x.xlsx", "daten": base64.b64encode(b"kein zip").decode()}])
+        self.assertEqual(r["abgelehnt"], ["x.xlsx"])
+        D = dqs_prozesse.aufbauen(aid)
+        self.assertEqual(D["haken"], {"iso27001": True, "1a": False, "1b": True})
+        namen = [p["prozess"] for p in D["prozesse"]]
+        self.assertEqual(namen.count("Führung"), 1)   # jeder Prozess genau einmal
+        f = next(p for p in D["prozesse"] if p["prozess"] == "Führung")
+        self.assertEqual(f["eigner"], "GF")
+        self.assertTrue(f["referenz"].startswith("A.5.01;A.5.02;A.5.03"))
+        self.assertEqual(D["standard"], sv)
+        self.assertFalse(any(D["fehlend"].values()), D["fehlend"])   # vollständig
+        alle = {c for p in D["prozesse"] for c in p["iso27001"]}
+        self.assertTrue({"4.1", "8.2", "10.2", "A.8.34"} <= alle)
+        self.assertEqual(len(D["prozesse"]), len(set(namen)))
+        zeilen = f["referenz"].split("\n")
+        self.assertGreaterEqual(len(zeilen), 2)
+        # nur 27001: eine Zeile, Standard ISO 27001
+        D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1a": False, "1b": False}})
+        self.assertNotIn("\n", next(p for p in D["prozesse"] if p["prozess"] == "Führung")["referenz"])
+        self.assertEqual(D["abdeckung"]["iso27019"], 0)
+        dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1b": True}})
+        # Angaben, eigener Prozess, Entfernen
+        dqs_prozesse.aendern(aid, {"prozess": {"prozess": "Physische Sicherheit", "refdok": "Zutrittsrichtlinie", "referenz_eigen": "A.7.01"}})
+        dqs_prozesse.aendern(aid, {"neu": "OT-Sicherheit"})
+        D = dqs_prozesse.aendern(aid, {"entfernen": "Führung"})
+        ps = {p["prozess"]: p for p in D["prozesse"]}
+        self.assertNotIn("Führung", ps)
+        self.assertEqual(ps["Physische Sicherheit"]["referenz"], "A.7.01")
+        self.assertIn("OT-Sicherheit", ps)
+        self.assertFalse(D["fehlend"]["iso27001"])   # A.5.1 … kommen über die Themenliste in einen anderen Prozess
+        D = dqs_prozesse.aendern(aid, {"wiederherstellen": True})
+        self.assertIn("Führung", [p["prozess"] for p in D["prozesse"]])
+        with mock.patch.object(audits, "open_path"):
+            e = dqs_prozesse.exportieren(aid)
+        self.assertTrue(e["aus_vorlage"])
+        roh = Path(e["pfad"]).read_bytes()
+        rueck = dqs_prozesse.lesen(roh)
+        self.assertEqual(len(rueck["zeilen"]), e["prozesse"])
+        self.assertEqual(rueck["standards"], [sv])
+        with zipfile.ZipFile(io.BytesIO(roh)) as z:
+            self.assertIn("Prozess KPIs", dqs_zeitplan._blaetter(z))
+
+    def test_107_logo_zertifikatsbestellung(self):
+        """Ben (15.12.2026): Logo der Organisation für die TNC-Zertifikatsbestellung im Auditordner ablegen."""
+        import base64
+        from app import logo
+        aid = new_confirmed()
+        with self.assertRaises(audits.Fehler):
+            logo.ablegen(aid, [{"name": "logo.png", "daten": ""}])
+        audits.create_audit_folder(aid)
+        r = logo.ablegen(aid, [{"name": "firmenlogo.png", "daten": base64.b64encode(b"\x89PNG1").decode()},
+                               {"name": "firmenlogo.png", "daten": base64.b64encode(b"\x89PNG2").decode()},
+                               {"name": "notiz.docx", "daten": ""}])
+        self.assertEqual(r["abgelehnt"], ["notiz.docx"])
+        self.assertEqual(len(r["neu"]), 2)
+        self.assertTrue(r["neu"][0].startswith("Logo_") and r["neu"][0] != r["neu"][1])   # nie überschrieben
+        self.assertEqual([x["name"] for x in logo.liste(aid)], sorted(r["neu"]))
+        res = server.get_logo(None, {}, {}, aid, r["neu"][0].replace(" ", "%20"))
+        self.assertEqual(res[1], b"\x89PNG1")
+        with self.assertRaises(audits.Fehler):
+            logo.pfad(aid, "../audit.json")
 
 
 if __name__ == "__main__":
