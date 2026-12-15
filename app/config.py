@@ -76,6 +76,14 @@ def load() -> dict:
                                 pos = next((i for i, x in enumerate(liste) if isinstance(x, dict) and x.get("key") == vorher), None)
                                 liste.insert(pos + 1 if pos is not None else len(liste), f)
                             vorher = f["key"]
+                        # neue Auswahlmöglichkeiten der Voreinstellungen ergänzen (z. B. IT-Sicherheitskatalog, Ben 15.12.2026)
+                        std = {f["key"]: f for f in cfg[k]}
+                        for i, x in enumerate(liste):
+                            d = std.get(x.get("key")) if isinstance(x, dict) else None
+                            if d and isinstance(d.get("optionen"), list) and isinstance(x.get("optionen"), list):
+                                neu = [o for o in d["optionen"] if o not in x["optionen"]]
+                                if neu:
+                                    liste[i] = {**x, "optionen": list(x["optionen"]) + neu}
                         cfg[k] = liste
                     elif k == "planung_themen" and isinstance(v, list):
                         # neue Themen späterer Versionen ergänzen (Ablauf nach dem Vorgänger einsortieren)

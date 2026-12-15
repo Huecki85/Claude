@@ -282,8 +282,38 @@ def standards(sd: dict) -> list[str]:
     return out
 
 
-THEMEN_SPALTEN = ["ISO 27001", "ITSiKat", "ISO 27017", "ISO 27018", "ISO 27019", "§8a BSiG", "SzA", "ISO 9001", "B3S SAE"]
-SPALTEN_ANZEIGE = {"ITSiKat": "IT-SiKat", "SzA": "SzA"}
+THEMEN_SPALTEN = ["ISO 27001", "ITSiKat", "ISO 27017", "ISO 27018", "ISO 27019", "§8a BSiG", "SzA", "ISO 9001", "B3S SAE",
+                  "ITSiKat 1a", "ITSiKat 1b"]
+SPALTEN_ANZEIGE = {"ITSiKat": "IT-SiKat", "SzA": "SzA", "ITSiKat 1a": "IT-SiKat 1a", "ITSiKat 1b": "IT-SiKat 1b"}
+# Ben (15.12.2026): IT-Sicherheitskatalog auf Basis ISO/IEC 27001:2022 – Controls der ISO 27001 und der ISO 27019:2024,
+# an der passenden Stelle einsortiert. Abgeleitet (nicht gespeichert), damit sie den beiden Spalten immer folgen.
+SPALTEN_TITEL = {"ITSiKat 1a": "IT-Sicherheitskatalog gem. § 11 Absatz 1a EnWG (08/2015) auf Basis ISO/IEC 27001:2022",
+                 "ITSiKat 1b": "IT-Sicherheitskatalog gem. § 11 Absatz 1b EnWG (12/2018) auf Basis ISO/IEC 27001:2022"}
+ABGELEITET = {"ITSiKat 1a": ("ISO 27001", "ISO 27019"), "ITSiKat 1b": ("ISO 27001", "ISO 27019")}
+
+
+def _control_schluessel(c: str):
+    """4.1 < 10.2 < A.5.1 < A.5.10 < A.8.1 (Kapitel vor Anhang A, Zahlen numerisch)."""
+    c = str(c).strip()
+    anhang = c[:2].upper() == "A."
+    teile = re.findall(r"\d+|[A-Za-z]+", c[2:] if anhang else c)
+    return (1 if anhang else 0, [(0, int(x), "") if x.isdigit() else (1, 0, x.upper()) for x in teile])
+
+
+def norm_abgeleitet(norm: dict) -> dict:
+    """Normverknüpfungen eines Themas inkl. der abgeleiteten Spalten (IT-SiKat 1a/1b = ISO 27001 + ISO 27019)."""
+    out = dict(norm or {})
+    for sp, quellen in ABGELEITET.items():
+        if out.get(sp):
+            continue
+        werte = []
+        for q in quellen:
+            for c in out.get(q) or []:
+                if str(c).strip() and c not in werte:
+                    werte.append(c)
+        if werte:
+            out[sp] = sorted(werte, key=_control_schluessel)
+    return out
 
 
 def alle_spalten() -> list[str]:
@@ -296,8 +326,13 @@ def alle_spalten() -> list[str]:
     return out
 
 
-def themen_spalten(std: str) -> list[str]:
+def themen_spalten(std: str, stelle: str = "") -> list[str]:
     n = re.sub(r"[\s/]", "", std.lower()).replace("isoiec", "iso").replace("dinen", "")
+    if "sicherheitskatalog" in n or "sikat" in n:
+        # Ben (15.12.2026): Katalog „auf Basis ISO/IEC 27001:2022“ bzw. DQS → Spalte mit ISO-27001- und ISO-27019-Controls
+        teil = "1a" if re.search(r"(absatz|abs\.?|sikat)1a", n) else "1b" if re.search(r"(absatz|abs\.?|sikat)1b", n) else ""
+        if teil and ("basis" in n or stelle == "DQS"):
+            return [f"ITSiKat {teil}"]
     eigene = [k for k in alle_spalten()[len(THEMEN_SPALTEN):] if re.sub(r"[\s/]", "", k.lower()) in n]
     if eigene:  # selbst aufgenommene Prüfgrundlage (Kürzel im Standardnamen)
         return eigene
@@ -312,11 +347,11 @@ def themen_spalten(std: str) -> list[str]:
     return [s for s in THEMEN_SPALTEN if s.startswith("ISO") and s.lower().replace(" ", "") in n]
 
 
-def spalten_standard(sd: dict) -> list[str]:
+def spalten_standard(sd: dict, stelle: str = "") -> list[str]:
     """Normspalten der Themenliste, die zu den auditierten Standards gehören."""
     out = []
     for std in standards(sd):
-        for sp in themen_spalten(std):
+        for sp in themen_spalten(std, stelle):
             if sp not in out:
                 out.append(sp)
     return out
@@ -329,13 +364,16 @@ def planungsinfo(audit_id: str) -> dict:
 
 def spalten_auswahl(audit_id: str, sd: dict) -> list[str]:
     sp = planungsinfo(audit_id).get("spalten")
-    return [x for x in alle_spalten() if x in sp] if isinstance(sp, list) else spalten_standard(sd)
+    if isinstance(sp, list):
+        return [x for x in alle_spalten() if x in sp]
+    from . import audits
+    return spalten_standard(sd, audits.stelle_von(audit_id))
 
 
 def norm_text(thema: dict | None, sd: dict, spalten: list[str] | None = None, eigene: dict | None = None) -> str:
     """Normforderungen einer Zeile: allgemeiner Bezug + je ausgewählter Spalte (eigene Einträge vor Themenliste)."""
     thema = thema or {}
-    norm, teile, eigene = thema.get("norm") or {}, [], eigene or {}
+    norm, teile, eigene = norm_abgeleitet(thema.get("norm") or {}), [], eigene or {}
     if str(thema.get("norm_allgemein") or "").strip():
         teile.append(str(thema["norm_allgemein"]).strip())
     for sp in (spalten if spalten is not None else spalten_standard(sd)):
@@ -381,8 +419,10 @@ def _pruefgrundlagen_info() -> list[dict]:
 
 def einstellungen() -> dict:
     """Einstellungen → Auditplanung (gilt für alle Audits, TNC und DQS)."""
-    spalten = [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "eigen": k not in THEMEN_SPALTEN} for k in alle_spalten()]
-    th = [{**t, "norm_text": "; ".join(f"{SPALTEN_ANZEIGE.get(k, k)}: {', '.join(v)}" for k, v in (t.get("norm") or {}).items() if v)}
+    spalten = [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "eigen": k not in THEMEN_SPALTEN, "titel": SPALTEN_TITEL.get(k, ""),
+                "abgeleitet": " + ".join(ABGELEITET[k]) if k in ABGELEITET else ""} for k in alle_spalten()]
+    th = [{**t, "norm_text": "; ".join(f"{SPALTEN_ANZEIGE.get(k, k)}: {', '.join(v)}" for k, v in (t.get("norm") or {}).items()
+                                       if v and k not in ABGELEITET)}
           for t in themen()]
     from . import notizvorlagen
     return {"themen": th, "spalten_alle": spalten, "pruefgrundlagen": _pruefgrundlagen_info(),
@@ -406,9 +446,9 @@ def info(audit_id: str, sd: dict) -> dict:
         "dqs_soll": dqs,
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
-        "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],
-        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k)} for k in alle_spalten()],
-        "spalten_standard": spalten_standard(sd),
+        "themen": [{**t, "norm": norm_abgeleitet(t.get("norm") or {}), "norm_text": norm_text(t, sd)} for t in th],
+        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "titel": SPALTEN_TITEL.get(k, "")} for k in alle_spalten()],
+        "spalten_standard": spalten_standard(sd, "DQS" if dqs is not None else ""),
         "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
         "standards": standards(sd),
         "hinweise": datum_hinweise(audit_id, sd),

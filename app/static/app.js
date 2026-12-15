@@ -1255,7 +1255,8 @@ async function tabPlanung(t) {
           title="${esc(p.name)}${b ? ` – auditiert parallel in Session ${belegt[p.kuerzel]}` : ""}">${esc(p.kuerzel)}</button>`; }).join("")}
         ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
     const zeileDqs = (tag, z, i, [b, e]) => {
-      const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
+      const k0 = kat[z.prozess] || {};
+      const auto = [String(k0.norm_allgemein || "").trim(), ...spAus.map(sp => autoNorm(z, sp) ? `${spName(sp)} ${autoNorm(z, sp)}` : "")].filter(Boolean).join("; ");
       const par = !!(z.parallel && i > 0), nein = z.anrechenbar === false;
       return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""} ${nein ? "nicht-anrechenbar" : ""}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
@@ -1333,9 +1334,9 @@ async function tabPlanung(t) {
     ${istDqs ? `<div class="card row klein"><b>DQS-Auditzeitplan (Excel)</b>
       <span class="muted">${info.dqs_zeitplan ? `Vorlage: ${esc(info.dqs_zeitplan)} · ` : "Tipp: den Excel-Export aus dem DQS Audit-Manager oben ablegen, dann kommen Standorte und Auditorenliste genau von dort. "}${dqsOrte.length ? `Standorte: ${esc(dqsOrte.join(", "))}` : ""}</span>
       <span class="spacer"></span><button type="button" class="klein" id="dqs-export" title="Excel im Format des DQS Audit-Managers (Stufe 1 und Stufe 2) in den Auditordner legen">⬇ Excel für den DQS Audit-Manager</button></div>` : ""}
-    ${istDqs ? "" : `<div class="spaltenwahl card"><b class="klein">Normspalten:</b>
-      ${spAlle.map(x => `<label class="klein"><input type="checkbox" data-spalte="${esc(x.key)}" ${spAus.includes(x.key) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}
-      <span class="muted klein">(vorausgewählt nach den auditierten Standards; im Auditplan werden die gewählten Spalten je Zeile zusammengefasst)</span></div>`}
+    <div class="spaltenwahl card"><b class="klein">${istDqs ? "Standards (Regelwerke und Referenzen):" : "Normspalten:"}</b>
+      ${spAlle.map(x => `<label class="klein" title="${esc(x.titel || x.name)}"><input type="checkbox" data-spalte="${esc(x.key)}" ${spAus.includes(x.key) ? "checked" : ""}> ${esc(x.name)}</label>`).join("")}
+      <span class="muted klein">(vorausgewählt nach den auditierten Standards; ${istDqs ? "daraus entsteht je Zeile „Regelwerke und Referenzen“, IT-SiKat 1a/1b = Controls der ISO 27001:2022 und ISO 27019:2024" : "im Auditplan werden die gewählten Spalten je Zeile zusammengefasst"})</span></div>
     <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
       ${tage.map((tag, n) => {
@@ -2167,7 +2168,8 @@ function themaDialog(info, x, fertig) {
     <label>Unterpunkte / Inhalte <span class="muted klein">(eine Zeile je Punkt – erscheinen als Hinweis und in der Themenzelle)</span>
       <textarea id="thd-inhalt" rows="4">${esc((x.inhalt || []).join("\n"))}</textarea></label>
     <div class="reihe-titel" style="margin-top:8px">Normverknüpfungen <span class="muted klein">(je Norm durch Komma getrennt, z. B. „A.5.1, A.5.2“)</span></div>
-    <div class="grid2">${info.spalten_alle.map(sp => `<label>${esc(sp.name)}<input data-thd-sp="${esc(sp.key)}" value="${esc((norm[sp.key] || []).join(", "))}"></label>`).join("")}</div>
+    <div class="grid2">${info.spalten_alle.map(sp => sp.abgeleitet ? `<label title="${esc(sp.titel || "")}">${esc(sp.name)}<input value="automatisch: ${esc(sp.abgeleitet)}" disabled></label>`
+      : `<label title="${esc(sp.titel || "")}">${esc(sp.name)}<input data-thd-sp="${esc(sp.key)}" value="${esc((norm[sp.key] || []).join(", "))}"></label>`).join("")}</div>
     <p class="muted klein">Neue Normen, B3S oder andere Prüfgrundlagen nimmst du unter Einstellungen → Auditplanung über das Ablagefeld „Neue Prüfgrundlage“ auf – sie erscheinen dann hier als eigene Spalte.</p>
     <div class="row">${neu ? "" : `<button value="loeschen" class="sekundaer gefahr">Thema löschen</button>`}<span class="spacer"></span>
       <button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="speichern">Speichern</button></div>`;
