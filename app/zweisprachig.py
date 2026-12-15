@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 from . import config
@@ -24,6 +25,7 @@ _lock = threading.RLock()
 _offen: dict[str, set] = {}       # audit_id -> deutsche Texte ohne Übersetzung
 _laeuft: set = set()
 _zuletzt: dict[str, tuple] = {}   # audit_id -> (Haken, Stand des Zwischenspeichers) beim letzten Nachziehen
+_fehler: dict[str, tuple] = {}   # audit_id -> (Zeitpunkt, Zustand) des letzten Fehlschlags
 _cache: dict | None = None
 _cache_mtime = None
 BATCH_ZEICHEN = 6000
@@ -147,8 +149,10 @@ def uebersetzen_jetzt(audit_id: str) -> int:
     texte = offen(audit_id)
     if not texte:
         return 0
-    if not ki.status("uebersetzen")["bereit"]:
-        return 0
+    st = ki.status("uebersetzen")
+    if not st["bereit"]:
+        raise RuntimeError("Übersetzung nicht möglich – " + str(st.get("text") or "KI nicht bereit") +
+                           " (Prompts-Seite → „Zweisprachige Dokumente“: KI wählen).")
     neu, n = {}, 0
     pakete, akt, groesse = [], [], 0
     for t in texte:
@@ -184,6 +188,9 @@ def anstossen(audit_id: str, sd: dict | None = None) -> None:
     noetig = (aktiv(sd) and offen(audit_id)) or _zuletzt.get(audit_id) != zustand
     if not noetig:
         return
+    f = _fehler.get(audit_id)
+    if f and f[1] == zustand and time.time() - f[0] < 600:
+        return   # zuletzt fehlgeschlagen (z. B. KI nicht erreichbar): nicht bei jedem Abgleich erneut versuchen
     with _lock:
         if audit_id in _laeuft:
             return
@@ -194,16 +201,22 @@ def anstossen(audit_id: str, sd: dict | None = None) -> None:
             from . import audits, fortschritt
 
             def arbeit():
-                n = uebersetzen_jetzt(audit_id) if aktiv(sd) else 0
-                zf_nachziehen(audit_id)
+                n = 0
+                if aktiv(sd):
+                    zf_nachziehen(audit_id)          # merkt die Freitextstellen zum Übersetzen vor
+                    fortschritt.melden("Texte werden übersetzt", 0, 1)
+                    n = uebersetzen_jetzt(audit_id)
+                geaendert = zf_nachziehen(audit_id)
                 if n:
                     audits.sync_all(audit_id)
                 _zuletzt[audit_id] = (aktiv(audits.get_audit(audit_id)["stammdaten"]), stand())
-            if aktiv(sd) and offen(audit_id):
+                print(f"Zweisprachig: {n} Text(e) übersetzt, Freitextstellen angepasst in {len(geaendert)} Dokument(en).")
+            if aktiv(sd):
                 fortschritt.als_job("Zweisprachige Texte übersetzen", audit_id, f"#/audit/{audit_id}", f"uebersetzen-{audit_id}", arbeit)
             else:
                 arbeit()
         except Exception as e:
+            _fehler[audit_id] = (time.time(), zustand)
             print(f"Zweisprachige Texte nicht aktualisiert: {e}")
         finally:
             with _lock:
@@ -211,6 +224,10 @@ def anstossen(audit_id: str, sd: dict | None = None) -> None:
 
     t = threading.Thread(target=lauf, daemon=True)
     t.start()
+
+
+def _gleich(x: str, y: str) -> bool:
+    return " ".join(str(x).split()) == " ".join(str(y).split())
 
 
 def zf_nachziehen(audit_id: str) -> list[str]:
@@ -240,7 +257,7 @@ def zf_nachziehen(audit_id: str) -> list[str]:
                     if b["komplex"] or b["leer"]:
                         continue
                     e = ew.get(zf._entwurf_schluessel(d["id"], b["nr"])) or {}
-                    if b["text"] == b["roh"] and str(e.get("text") or "").strip() != b["text"].strip():
+                    if b["text"] == b["roh"] and _gleich(str(e.get("text") or ""), b["text"]) is False:
                         continue   # weder erkannt zweisprachig noch der von der App geschriebene Text: Bens Fassung bleibt
                     ziel = text(audit_id, sd, b["text"], d["rel_path"])
                     if ziel.strip() != b["roh"].strip():

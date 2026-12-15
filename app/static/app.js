@@ -3159,7 +3159,11 @@ async function speichereFelder(werte, na) {
     if (neu.geaendert && neu.geaendert.length) {
       if (!auswirkungAn() && neu.sync) {
         const n = neu.sync.dokumente.filter(d => d.aenderungen && d.aenderungen.length).length;
-        toast(`Gespeichert. ${n} Dokument(e) aktualisiert.`);
+        const zw = neu.geaendert.includes("Zweisprachig")
+          ? (neu.stammdaten && neu.stammdaten.Zweisprachig
+            ? " Die englischen Texte werden jetzt im Hintergrund übersetzt und danach eingefügt (siehe Hintergrundaufgaben)."
+            : " Die englischen Texte werden im Hintergrund wieder entfernt.") : "";
+        toast(`Gespeichert. ${n} Dokument(e) aktualisiert.${zw}`, false, zw ? 9000 : undefined);
       } else if (!auswirkungAn()) toast("Gespeichert.", false, 1500);
       if (neu.geaendert.includes("Organisation")) ladeAuditListe().then(() => ($("#audit-switch").value = neu.id));
     }

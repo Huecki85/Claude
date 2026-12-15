@@ -3955,5 +3955,38 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(v["SpracheE"]["wert"], "Englisch")
 
 
+    def test_91_zweisprachig_hintergrund_nach_haken(self):
+        import time as _t
+        from unittest import mock
+        from docx import Document
+        from app import ki, zweisprachig, zusammenfassung as zf
+        config.save({"zf_bausteine": []})
+        self.addCleanup(lambda: config.save({"zf_bausteine": config.load_defaults()["zf_bausteine"]}))
+        fixtures.bericht_mit_freitext(TMP / "vorlagen" / "A00F207 - Auditbericht Freitext.docx")
+        with mock.patch.object(zweisprachig, "anstossen"):
+            aid = new_confirmed(("A00F207 - Auditbericht Freitext.docx",))
+            audits.create_audit_folder(aid)
+            st = zf.stellen(aid)
+            zf.speichern(aid, st[0]["dok"], 1, "Die Beispiel AG betreibt Rechenzentren.", st[0]["stand"])
+        en = {"Die Beispiel AG betreibt Rechenzentren.": "Beispiel AG operates data centres."}
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "uebersetzen", side_effect=lambda texte: {i: en.get(t, "EN") for i, t in enumerate(texte)}):
+            audits.update_stammdaten(aid, {"Zweisprachig": True})
+            audits.sync_all(aid)      # wie beim Speichern des Hakens
+            for _ in range(100):
+                if aid not in zweisprachig._laeuft:
+                    break
+                _t.sleep(0.05)
+        texte = [x.text for x in Document(str(docpath(aid, "A00F207 - Auditbericht Freitext.docx"))).paragraphs]
+        self.assertIn("Beispiel AG operates data centres.", texte)
+        # KI nicht bereit: Fehler wird gemeldet, kein erneuter Versuch bei jedem Abgleich
+        zf.stellen(aid)
+        with mock.patch.object(zweisprachig, "anstossen"):
+            st = zf.stellen(aid)
+            zf.speichern(aid, st[0]["dok"], 1, "Neuer Text.", st[0]["stand"])
+        with mock.patch.object(ki, "status", return_value={"bereit": False, "text": "Ollama läuft nicht"}):
+            with self.assertRaises(RuntimeError):
+                zweisprachig.uebersetzen_jetzt(aid)
+
 if __name__ == "__main__":
     unittest.main()
