@@ -1255,8 +1255,7 @@ async function tabPlanung(t) {
           title="${esc(p.name)}${b ? ` – auditiert parallel in Session ${belegt[p.kuerzel]}` : ""}">${esc(p.kuerzel)}</button>`; }).join("")}
         ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
     const zeileDqs = (tag, z, i, [b, e]) => {
-      const k0 = kat[z.prozess] || {};
-      const auto = [String(k0.norm_allgemein || "").trim(), ...spAus.map(sp => autoNorm(z, sp) ? `${spName(sp)} ${autoNorm(z, sp)}` : "")].filter(Boolean).join("; ");
+      const auto = dqsRegelwerke({ ...z, norm_dqs: "" }), eigen = !!String(z.norm_dqs || "").trim();
       const par = !!(z.parallel && i > 0), nein = z.anrechenbar === false;
       return `<tr data-tag="${tag._id}" data-i="${i}" class="${par ? "parallel" : ""} ${nein ? "nicht-anrechenbar" : ""}">
       <td class="griff" draggable="true" title="Ziehen zum Verschieben">⠿</td>
@@ -1269,7 +1268,8 @@ async function tabPlanung(t) {
         title="${par ? "Parallel: Dauer wie die Zeile davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
       <td><input data-k="standort" value="${esc(z.standort || "")}" list="dl-standort" placeholder="${esc(dqsOrte[0] || "")}" aria-label="Standort" title="Standort wie im DQS Audit-Manager (AZ-Ort)"></td>
       <td><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Thema/Prozess" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
-      <td><input data-k="norm" value="${esc(z.norm || "")}" placeholder="${esc(auto)}" title="${esc(z.norm || auto)}" aria-label="Regelwerke und Referenzen" class="norm ${z.norm ? "" : "auto"}"></td>
+      <td><textarea data-k="norm_dqs" rows="1" class="auto-hoch norm ${eigen ? "" : "auto"}" aria-label="Regelwerke und Referenzen"
+        title="${eigen ? "Eigene Fassung – leeren, um wieder die gewählten Standards zu übernehmen" : "Aus den gewählten Standards (je Regelwerk ein Absatz); überschreibbar"}">${esc(eigen ? z.norm_dqs : auto)}</textarea></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" aria-label="Bereich/Abteilung"></td>
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Teilnehmer"></td>
       <td>${auditorWahl(z, belegtIn(tag, i))}</td>
@@ -1278,6 +1278,31 @@ async function tabPlanung(t) {
 </tr>`;
     };
     const zeile = (tag, z, i, zt) => istDqs ? zeileDqs(tag, z, i, zt) : zeileTnc(tag, z, i, zt);
+    // wie planung.dqs_regelwerke: je gewähltem Standard eine Zeile „<Regelwerk> <Controls>“
+    const ABGEL = { "ITSiKat 1a": ["ISO 27001", "ISO 27019"], "ITSiKat 1b": ["ISO 27001", "ISO 27019"] };
+    const ctrlKey = c => { const an = /^A\./i.test(c), t = (an ? c.slice(2) : c).match(/\d+|[A-Za-z]+/g) || [];
+      return [an ? 1 : 0, ...t.map(x => /^\d+$/.test(x) ? Number(x) : 1e6)]; };
+    const ctrlSort = (a, b) => { const x = ctrlKey(a), y = ctrlKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] ?? -1) - (y[i] ?? -1); if (d) return d; } return 0; };
+    const normLesen = text => { const out = {}; let akt = null;
+      String(text || "").split(/[;\n]/).map(x => x.trim()).filter(Boolean).forEach(teil => {
+        const m = teil.match(/^(ISO(?:\/IEC)?\s*(\d{4,5})(?:-\d+)?)(?::\d{4})?\s*(.*)$/i);
+        if (m) { akt = "ISO " + m[2]; out[akt] = out[akt] || []; teil = m[3].trim(); }
+        if (akt && teil) teil.split(/\s*,\s*/).forEach(c => { c = c.trim().replace(/\b0+(\d)/g, "$1"); if (c && !out[akt].includes(c)) out[akt].push(c); });
+      }); return out; };
+    const dqsRegelwerke = z => {
+      if (String(z.norm_dqs || "").trim()) return String(z.norm_dqs).trim();
+      const th = kat[z.prozess] || {};
+      let basis = th.norm && Object.keys(th.norm).length ? Object.fromEntries(Object.entries(th.norm).filter(([, v]) => v && v.length)) : normLesen(z.norm);
+      const genannt = new Set(Object.keys(basis));
+      Object.entries(ABGEL).forEach(([sp, q]) => {
+        if (q.some(x => genannt.has(x))) genannt.add(sp);
+        if (!(basis[sp] || []).length) { const w = []; q.forEach(x => (basis[x] || []).forEach(c => { if (!w.includes(c)) w.push(c); })); if (w.length) basis = { ...basis, [sp]: w.sort(ctrlSort) }; }
+      });
+      const zeilen = String(th.norm_allgemein || "").trim() ? [String(th.norm_allgemein).trim()] : [];
+      spAus.forEach(sp => { const n = (spAlle.find(x => x.key === sp) || {}).dqs_name || spName(sp);
+        if ((basis[sp] || []).length) zeilen.push(`${n} ${basis[sp].join(", ")}`); else if (genannt.has(sp)) zeilen.push(n); });
+      return zeilen.join("\n");
+    };
     const zeileTnc = (tag, z, i, [b, e]) => {
       if (z.norm && !z.norm_sp && spAus.length) z.norm_sp = { [spAus[0]]: z.norm }; // frühere Einzelspalte
       const auto = kat[z.prozess] ? kat[z.prozess].norm_text : "";
@@ -1499,6 +1524,10 @@ async function tabPlanung(t) {
             if (neu && z.dauer === undefined && !z.von) z.dauer = kat[inp.value].dauer;
             speichern(tag, true); render();
           };
+          else if (k === "norm_dqs") {
+            inp.oninput = () => { z.norm_dqs = inp.value; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag); };
+            inp.onchange = () => { if (!inp.value.trim()) { delete z.norm_dqs; speichern(tag, true); render(); } };
+          }
           else inp.oninput = () => { z[k] = inp.value; if (k === "norm") inp.classList.toggle("auto", !inp.value); speichern(tag); };
         });
         $$("[data-aud]", tr).forEach(btn => btn.onclick = () => {

@@ -300,6 +300,60 @@ def _control_schluessel(c: str):
     return (1 if anhang else 0, [(0, int(x), "") if x.isdigit() else (1, 0, x.upper()) for x in teile])
 
 
+# DQS (Ben, 15.12.2026): alles in „Regelwerke und Referenzen“, je gewähltem Regelwerk ein Absatz
+DQS_NAMEN = {"ISO 27001": "ISO 27001:2022", "ISO 27019": "ISO 27019:2024", "ISO 27017": "ISO 27017:2015",
+             "ISO 27018": "ISO 27018:2019", "ISO 9001": "ISO 9001:2015",
+             "ITSiKat 1a": "IT-Sicherheitskatalog § 11 Abs. 1a EnWG (08/2015)",
+             "ITSiKat 1b": "IT-Sicherheitskatalog § 11 Abs. 1b EnWG (12/2018)"}
+_STD_TEIL = re.compile(r"^(ISO(?:/IEC)?\s*\d{4,5}(?:-\d+)?)(?::\d{4})?\s*(.*)$", re.I)
+
+
+def _norm_lesen(text: str) -> dict:
+    """„ISO 27001:2022 4.1; 4.2“ (DQS-Plan/-Excel) → {"ISO 27001": ["4.1", "4.2"]}; Standard ohne Kapitel → leere Liste."""
+    out: dict = {}
+    akt = None
+    for teil in re.split(r"[;\n]", str(text or "")):
+        teil = teil.strip()
+        if not teil:
+            continue
+        m = _STD_TEIL.match(teil)
+        if m:
+            akt = "ISO " + re.sub(r"\D", "", m.group(1)[3:].split("-")[0])
+            out.setdefault(akt, [])
+            teil = m.group(2).strip()
+        if akt and teil:
+            for c in re.split(r"\s*,\s*", teil):
+                c = re.sub(r"\b0+(\d)", r"\1", c.strip())
+                if c and c not in out[akt]:
+                    out[akt].append(c)
+    return out
+
+
+def dqs_regelwerke(z: dict, kat: dict, spalten: list[str]) -> str:
+    """Inhalt der DQS-Spalte „Regelwerke und Referenzen“: eigene Fassung (norm_dqs) oder je gewähltem Standard eine Zeile
+    „<Regelwerk> <Controls>“ – aus der Themenliste, sonst aus den Angaben des eingelesenen Plans (z.norm)."""
+    if str(z.get("norm_dqs") or "").strip():
+        return str(z["norm_dqs"]).strip()
+    th = kat.get(str(z.get("prozess") or "").strip()) or {}
+    if th.get("norm"):
+        basis = {k: list(v) for k, v in th["norm"].items() if v}
+    else:
+        basis = _norm_lesen(z.get("norm") or "")
+    genannt = set(basis)
+    for sp, quellen in ABGELEITET.items():
+        if any(q in genannt for q in quellen):
+            genannt.add(sp)
+    basis = norm_abgeleitet(basis)
+    zeilen = [str(th.get("norm_allgemein") or "").strip()] if str(th.get("norm_allgemein") or "").strip() else []
+    for sp in spalten:
+        name = DQS_NAMEN.get(sp, SPALTEN_ANZEIGE.get(sp, sp))
+        if basis.get(sp):
+            zeilen.append(f"{name} {', '.join(basis[sp])}")
+        elif sp in genannt:
+            zeilen.append(name)
+    return "\n".join(zeilen)
+
+
 def norm_abgeleitet(norm: dict) -> dict:
     """Normverknüpfungen eines Themas inkl. der abgeleiteten Spalten (IT-SiKat 1a/1b = ISO 27001 + ISO 27019)."""
     out = dict(norm or {})
@@ -447,7 +501,8 @@ def info(audit_id: str, sd: dict) -> dict:
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
         "themen": [{**t, "norm": norm_abgeleitet(t.get("norm") or {}), "norm_text": norm_text(t, sd)} for t in th],
-        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "titel": SPALTEN_TITEL.get(k, "")} for k in alle_spalten()],
+        "spalten_alle": [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "titel": SPALTEN_TITEL.get(k, ""),
+                          "dqs_name": DQS_NAMEN.get(k, SPALTEN_ANZEIGE.get(k, k))} for k in alle_spalten()],
         "spalten_standard": spalten_standard(sd, "DQS" if dqs is not None else ""),
         "team": [{"name": n, "kuerzel": kuerzel(n)} for n in team(sd)],
         "standards": standards(sd),
@@ -989,8 +1044,11 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor
                     besch += "\n\n" + notizvorlagen.text(vorlage, sd, stelle)
                 if eigene_notizen and z.get("uid") in eigene_notizen:
                     besch += "\n\n" + eigene_notizen[z["uid"]]
-                norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
-                                                                      z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
+                if stelle == "DQS":
+                    norm = dqs_regelwerke(z, kat, spalten)
+                else:
+                    norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,
+                                                                          z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
                 out.append([sid, besch, norm])
     return out or None
 

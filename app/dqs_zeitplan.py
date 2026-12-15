@@ -255,8 +255,7 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
                 mehrere += 1
             aud = name_von.get(toks[0].lower(), toks[0]) if toks else ""
             # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
-            norm = str(z.get("norm") or "").strip() or planung.norm_text(
-                kat.get(str(z.get("prozess") or "").strip()), sd, spalten, z.get("norm_sp") if isinstance(z.get("norm_sp"), dict) else None)
+            norm = planung.dqs_regelwerke(z, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
             rows.append([t["datum"], von, bis, str(z.get("standort") or "").strip() or vorgabe,
                          str(z.get("prozess") or "").strip(), norm, str(z.get("ort") or "").strip(),
                          str(z.get("partner") or "").strip(), aud,

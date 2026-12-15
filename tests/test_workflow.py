@@ -4498,6 +4498,16 @@ Auditsprache: Deutsch
         sp = {x["key"]: x for x in e["spalten_alle"]}
         self.assertEqual(sp["ITSiKat 1a"]["abgeleitet"], "ISO 27001 + ISO 27019")
         self.assertIn(lang, [f for f in cfgmod.field_defs() if f["key"] == "Standard1"][0]["optionen"])
+        # DQS: alles in „Regelwerke und Referenzen“, je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
+        kat = {"Physisch": {"thema": "Physisch", "norm": {"ISO 27001": ["A.7.1", "A.7.2"], "ISO 27019": ["A.7.15"]}}}
+        self.assertEqual(planung.dqs_regelwerke({"prozess": "Physisch"}, kat, ["ISO 27001", "ITSiKat 1a"]),
+                         "ISO 27001:2022 A.7.1, A.7.2\nIT-Sicherheitskatalog § 11 Abs. 1a EnWG (08/2015) A.7.1, A.7.2, A.7.15")
+        self.assertEqual(planung.dqs_regelwerke({"prozess": "Rundgang", "norm": "ISO 27001:2022 A.7.01; A.7.02"}, kat, ["ITSiKat 1b"]),
+                         "IT-Sicherheitskatalog § 11 Abs. 1b EnWG (12/2018) A.7.1, A.7.2")
+        self.assertEqual(planung.dqs_regelwerke({"prozess": "Eröffnung", "norm": "ISO 27001:2022"}, kat, ["ISO 27001", "ITSiKat 1a"]),
+                         "ISO 27001:2022\nIT-Sicherheitskatalog § 11 Abs. 1a EnWG (08/2015)")
+        self.assertEqual(planung.dqs_regelwerke({"prozess": "Pause"}, kat, ["ISO 27001"]), "")
+        self.assertEqual(planung.dqs_regelwerke({"prozess": "Physisch", "norm_dqs": "eigen"}, kat, ["ISO 27001"]), "eigen")
 
     def test_103_notizvorlagen_ablauf(self):
         """Ben (15.12.2026): Ablauf-Themen ohne Notizen; Eröffnung/Abschluss mit fester Textvorlage nach ISO/IEC 17021-1."""
