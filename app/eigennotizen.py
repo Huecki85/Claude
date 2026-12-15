@@ -78,7 +78,7 @@ def sessions(audit_id: str, sd: dict) -> list[dict]:
                     continue
                 sid = f"S1-{n}.{i}" if stufe1 and noetig else f"{n}.{i}"
                 thema = str(z.get("prozess") or "").strip()
-                out.append({"id": z["uid"], "nr": sid, "thema": thema, "kuerzel": kz, "datum": t.get("datum") or "",
+                out.append({"id": z["uid"], "nr": sid, "stufe1": bool(stufe1 and noetig), "thema": thema, "kuerzel": kz, "datum": t.get("datum") or "",
                             "zeit": planung._zeit(von, bis), "partner": z.get("partner") or "", "ort": z.get("ort") or "",
                             "label": f"{sid} · {dat} {planung._zeit(von, bis)} · {thema or '–'} ({', '.join(kz)})"})
             if geaendert:

@@ -2153,6 +2153,16 @@ async function tabMeineNotizen(t) {
   if (!S.mnSession || !sessions.some(s => s.id === S.mnSession)) {
     S.mnSession = (sessions.find(s => s.id !== "allgemein" && (!meinKz || s.kuerzel.includes(meinKz))) || sessions[0]).id;
   }
+  // Ben (15.12.2026): Reiter Stufe 1 / Stufe 2 wie in der Auditplanung; „Allgemein“ steht in beiden
+  const mitS1 = sessions.some(s => s.stufe1);
+  const stufeVon = s => s.id === "allgemein" ? null : (s.stufe1 ? "stufe1" : "audit");
+  const curS = sessions.find(s => s.id === S.mnSession);
+  if (!mitS1) S.mnStufe = "audit";
+  else if (!["stufe1", "audit"].includes(S.mnStufe)) S.mnStufe = (curS && stufeVon(curS)) || "stufe1";
+  if (mitS1 && curS && stufeVon(curS) && stufeVon(curS) !== S.mnStufe) S.mnStufe = stufeVon(curS);   // gewählte Session bestimmt den Reiter
+  const inStufe = s => s.id === "allgemein" || stufeVon(s) === S.mnStufe;
+  const stufeZeitraum = st => { const l = sessions.filter(s => stufeVon(s) === st && s.datum).map(s => s.datum).sort();
+    return l.length ? (l[0] === l[l.length - 1] ? deDatum(l[0]) : `${deDatum(l[0])} – ${deDatum(l[l.length - 1])}`) : ""; };
   const notizVon = sid => D.notizen.find(n => n.session === sid) || { notiz: "", dokumente: "" };
   // Screenshots können mehreren Sessions zugeordnet sein (Ben, 14.12.): erste = Haupt-Session
   const scSess = d => { const l = (d.sessionen || []).filter(Boolean); if (d.session && !l.includes(d.session)) l.unshift(d.session); return l.length ? l : ["allgemein"]; };
@@ -2171,7 +2181,7 @@ async function tabMeineNotizen(t) {
     return [n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
   };
   const sessOptions = sel => sessions.map(s => `<option value="${esc(s.id)}" ${s.id === (sel || "allgemein") ? "selected" : ""}>${esc(s.label)}</option>`).join("");
-  const sichtbar = sessions.filter(s => !S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz));
+  const sichtbar = sessions.filter(s => inStufe(s) && (!S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz)));
   const cur = sessions.find(s => s.id === S.mnSession);
   const n = notizVon(cur.id);
   const offen = D.vorschlaege.filter(v => v.status === "offen");
@@ -2214,6 +2224,8 @@ async function tabMeineNotizen(t) {
           <td class="klein">${(d.sessions || []).length ? "zugeordnet: " + d.sessions.map(sid => esc((sessions.find(s => s.id === sid) || {}).nr || "allgemein")).join(", ") : ""}</td>
           <td style="text-align:right"><button type="button" class="klein" data-uebern="${d._id}">${d.analysiert_am ? "Erneut übernehmen" : "Übernehmen"}</button></td></tr>`).join("")}</tbody></table>` : ""}
     </div>
+    ${mitS1 ? `<nav class="tabs unterreiter stufenreiter">${["stufe1", "audit"].map(k => `<a href="#" data-mnstufe="${k}" class="${k === S.mnStufe ? "aktiv" : ""}">${STUFEN_NAME[k]}
+      <span class="muted klein">${esc(stufeZeitraum(k))}</span></a>`).join("")}</nav>` : ""}
     <div class="mn-layout">
       <aside class="card mn-sessions">
         <label class="row klein" style="gap:6px"><input type="checkbox" id="mn-nurmeine" ${S.mnNurMeine ? "checked" : ""}> nur meine Sessions${meinKz ? ` (${esc(meinKz)})` : ""}</label>
@@ -2241,7 +2253,7 @@ async function tabMeineNotizen(t) {
         <button type="button" id="mn-sc-aufnehmen" style="width:100%;margin-top:6px" title="Bereich auswählen wie mit ⌘⇧4 (Esc bricht ab). Das Bild landet direkt hier und im Auditordner unter „Screenshots“, nicht auf dem Schreibtisch.">📷 Screenshot aufnehmen</button>
         <div class="dropzone mn-zone" id="mn-sc-zone" tabindex="0" title="Mit macOS (⌘⇧4) gemachte Screenshots übernimmt die App automatisch, solange das Audit geöffnet ist. Kopie im Auditordner unter „Screenshots“ (JJJJ_MM_TT_Thema). Bei „Alle auswerten“ werden sie nach Aufnahmezeit den Sessions zugeordnet.">
           <input type="file" accept="image/*" multiple hidden><span class="dz-text">Ziehen, klicken oder ⌘V – die KI benennt und ordnet den passenden Sessions zu</span></div>
-        ${sessions.filter(s => dateienVon(s.id, "screenshot").length).sort((x, y) => neuesteIn(y.id).localeCompare(neuesteIn(x.id))).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
+        ${sessions.filter(s => inStufe(s) && dateienVon(s.id, "screenshot").length).sort((x, y) => neuesteIn(y.id).localeCompare(neuesteIn(x.id))).map(s => `<div class="mn-bgruppe ${s.id === cur.id ? "aktiv" : ""}" data-bgruppe="${esc(s.id)}">
           <a href="#" class="mn-bkopf" data-sess="${esc(s.id)}">${esc(s.id === "allgemein" ? "Nicht zugeordnet" : `${s.nr} ${s.thema || ""}`)}</a>
           ${dateienVon(s.id, "screenshot").map(d => `<figure data-datei="${d._id}">
             <a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank" title="${esc(d.name)} – in voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${d._id}" alt="${esc(d.thema || d.name)}" loading="lazy"></a>
@@ -2320,6 +2332,9 @@ async function tabMeineNotizen(t) {
     catch (e) { toast(e.message, true, 8000); b.disabled = false; b.textContent = "✨"; }
   });
   $$("[data-sess]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnSession = el.dataset.sess; neu(); aktivMelden(); });
+  $$("[data-mnstufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.mnStufe = el.dataset.mnstufe;
+    const erste = sessions.find(s => stufeVon(s) === S.mnStufe && (!meinKz || s.kuerzel.includes(meinKz))) || sessions.find(s => stufeVon(s) === S.mnStufe);
+    S.mnSession = erste ? erste.id : "allgemein"; neu(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
   if ($("#mn-fs-alle-zeigen")) $("#mn-fs-alle-zeigen").onclick = e => { e.preventDefault(); S.mnAlleVorschlaege = true; neu(); };
@@ -3830,9 +3845,15 @@ async function tabCoAuditoren(t) {
       <p class="muted">Trage die Co-Auditoren im <a href="#/audit/${a.id}/stammdaten">Stammdatenblatt</a> unter „Auditteam“ ein (mit E-Mail-Adresse).</p></div>`;
     return;
   }
+  // Ben (15.12.2026): Reiter Stufe 1 / Stufe 2 auch bei den Notizen
+  const coS1 = s => /^S1-/.test(String(s.nr || ""));
+  const coMitS1 = d.sessions.some(coS1);
+  if (!coMitS1) S.coStufe = "audit"; else if (!["stufe1", "audit"].includes(S.coStufe)) S.coStufe = "stufe1";
+  const coIn = s => !coMitS1 || (S.coStufe === "stufe1") === coS1(s);
+  const coSessStufe = Object.fromEntries(d.sessions.filter(s => s.id !== "allgemein").map(s => [s.id, coIn(s)]));
   const karte = c => {
     const jeSession = {};
-    c.notizen.forEach(n => (jeSession[n.session] = jeSession[n.session] || []).push(n));
+    c.notizen.filter(n => coSessStufe[n.session] !== false).forEach(n => (jeSession[n.session] = jeSession[n.session] || []).push(n));
     const reihenfolge = ["allgemein", ...d.sessions.filter(s => s.id !== "allgemein").map(s => s.id)];
     const verwaist = Object.keys(jeSession).filter(k => !reihenfolge.includes(k));
     const vs = c.vorschlaege;
@@ -3857,6 +3878,7 @@ async function tabCoAuditoren(t) {
     </div>`;
   };
   const dash = c => {
+    c = { ...c, sessions: c.sessions.filter(coIn) };
     const mit = c.sessions.filter(s => s.notizen).length;
     return `<div class="co-dash-block"><div class="row"><b>${esc(c.kuerzel)}</b> <span class="muted klein">${esc(c.name)}</span><span class="spacer"></span>
       <span class="badge ${mit === c.sessions.length && mit ? "ok" : mit ? "warn" : "err"}">${mit}/${c.sessions.length}</span></div>
@@ -3867,8 +3889,10 @@ async function tabCoAuditoren(t) {
   t.innerHTML = `<div class="zf-layout">
     <div><div class="row"><h2 style="margin:0">Co-Auditoren-Notizen</h2><span class="spacer"></span><span class="muted klein">${esc(kiTxt)}</span></div>
       <p class="muted klein" style="margin:4px 0 12px">Der Text der Co-Auditoren wird nicht umformuliert (außer bei Notizen aus einem verbundenen Audit): Er steht wörtlich in der Spalte „Beschreibung“ ihres Notizen-Dokuments bei der passenden Session. Die Zuordnung kannst du unten je Abschnitt ändern.</p>
+      ${coMitS1 ? `<nav class="tabs unterreiter stufenreiter">${["stufe1", "audit"].map(k => `<a href="#" data-costufe="${k}" class="${k === S.coStufe ? "aktiv" : ""}">${STUFEN_NAME[k]}</a>`).join("")}</nav>` : ""}
       ${d.coauditoren.map(karte).join("")}</div>
     <aside class="zf-seite"><div class="card co-dash"><h3 style="margin:0 0 6px">Sessions laut Auditplan</h3>${d.coauditoren.map(dash).join("")}</div></aside></div>`;
+  $$("[data-costufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.coStufe = el.dataset.costufe; neu(); });
   $$(".co-zone", t).forEach(zone => ablageEinrichten(zone, async files => {
     const name = zone.dataset.co;
     let r;
