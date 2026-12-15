@@ -4473,6 +4473,49 @@ Auditsprache: Deutsch
         self.assertIn("ISO 27001", [x["key"] for x in e["spalten_alle"]])
         self.assertIsInstance(e["pflicht"], list)
 
+    def test_103_notizvorlagen_ablauf(self):
+        """Ben (15.12.2026): Ablauf-Themen ohne Notizen; Eröffnung/Abschluss mit fester Textvorlage nach ISO/IEC 17021-1."""
+        from app import eigennotizen, notizvorlagen, config as cfgm
+        self.assertEqual(notizvorlagen.art("Eröffnungsbesprechung"), "eroeffnung")
+        self.assertEqual(notizvorlagen.art("Vorgespräch; Eröffnungsgespräch"), "eroeffnung")
+        self.assertEqual(notizvorlagen.art("Vorbereitung der Abschlussbesprechung"), "")
+        self.assertEqual(notizvorlagen.art("Tagesabschlussgespräch"), "")
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Vorlage GmbH", "Standard1": "ISO 27001", "Auditart1": "Überwachungsaudit",
+                                       "Auditleiter": "Max Prüfer", "Sprache": "Deutsch", "Von": "2027-05-03", "Bis": "2027-05-03"})
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-05-03", "stufe1": False, "beginn": "09:00", "zeilen": [
+            {"prozess": "Vorgespräch", "dauer": 15, "auditor": "MP"},
+            {"prozess": "Eröffnungsgespräch", "dauer": 30, "auditor": "MP"},
+            {"prozess": "Kontext und ISMS", "dauer": 60, "auditor": "MP"},
+            {"prozess": "Abschlussgespräch", "dauer": 30, "auditor": "MP"}]})
+        sd = audits.get_audit(aid)["stammdaten"]
+        ss = {s["thema"]: s for s in eigennotizen.sessions(aid, sd)[1:]}
+        self.assertTrue(ss["Vorgespräch"]["ablauf"])
+        self.assertFalse(ss["Kontext und ISMS"]["ablauf"])
+        self.assertEqual(ss["Abschlussgespräch"]["vorlage"], "abschluss")
+        t = ss["Eröffnungsgespräch"]["vorlage_text"]
+        self.assertIn("ISO/IEC 17021-1, Abschnitt 9.4.2", t)
+        self.assertIn("Vorlage GmbH", t)
+        self.assertIn("Zertifizierungsstelle DQS", t)
+        self.assertIn("Die Organisation hatte Gelegenheit, Fragen zu stellen und ihre Erwartungen an das Audit zu äußern.", t)
+        self.assertIn("Zertifizierungslogos", t)   # DQS-Checkliste K5_T001
+        self.assertNotIn("[DQS", t)
+        tnc = notizvorlagen.text("eroeffnung", sd, "TNC")
+        self.assertNotIn("Zertifizierungslogos", tnc)
+        self.assertIn("16. Die Organisation hatte Gelegenheit, Fragen zu stellen.", tnc)   # A00F281: 16 Punkte
+        self.assertNotIn("{", t)
+        rows = planung.session_zeilen(aid, "x.docx", sd, auditor=None)
+        besch = {r[0]: r[1] for r in rows}
+        self.assertIn("9.4.7", besch["1.4"])
+        self.assertNotIn("17021", besch["1.3"])
+        # eigene Vorlage aus den Einstellungen
+        cfgm.save({"notiz_vorlagen": {"abschluss": "Abschluss bei {Organisation} ({Auditteamleiter})."}})
+        try:
+            self.assertEqual(notizvorlagen.text("abschluss", sd, "DQS"), "Abschluss bei Vorlage GmbH (Max Prüfer).")
+            self.assertIn("notiz_vorlagen", planung.einstellungen())
+        finally:
+            cfgm.save({"notiz_vorlagen": {}})
+
 
 if __name__ == "__main__":
     unittest.main()

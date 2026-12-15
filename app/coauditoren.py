@@ -682,7 +682,7 @@ def auswerten(audit_id: str, iid: int) -> dict:
     d = eigennotizen._eintrag(audit_id, iid, "codatei")
     d.update(analysiert_am=db.now(), modus=modus, sessions=sorted(set(je) - {ALLGEMEIN}), version=AUSWERTUNG_VERSION)
     eigennotizen._speichern(audit_id, iid, {k: v for k, v in d.items() if not k.startswith("_")})
-    offen = len([s for s in ss if s["id"] not in set(texte(audit_id, c["name"]))])
+    offen = len([s for s in ss if s["id"] not in set(texte(audit_id, c["name"])) and not s.get("ablauf")])
     return {"ok": True, "modus": modus, "sessions": len(set(je) - {ALLGEMEIN}), "allgemein": len(je.get(ALLGEMEIN, [])),
             "vorschlaege": n, "ohne_notizen": offen, "hinweise": hinweise}
 
@@ -836,7 +836,8 @@ def uebersicht(audit_id: str) -> dict:
         eigene_s = [s for s in alle[1:] if c["kuerzel"] in s.get("kuerzel", [])]
         ns = [n for n in notizen if n.get("auditor") == c["name"]]
         mit = {n.get("session") for n in ns if str(n.get("text") or "").strip()}
-        out.append({**c, "sessions": [{**s, "notizen": s["id"] in mit} for s in eigene_s],
+        # Ablauf-Themen brauchen keine Notizen; Eröffnung/Abschluss haben die Textvorlage (Ben, 15.12.2026)
+        out.append({**c, "sessions": [{**s, "notizen": s["id"] in mit or bool(s.get("vorlage"))} for s in eigene_s],
                     "notizen": ns, "dateien": [{k: v for k, v in x.items() if k != "text"} for x in dateien if x.get("auditor") == c["name"]],
                     "vorschlaege": {st: len([v for v in vs if v.get("auditor") == c["name"] and v.get("status") == st])
                                     for st in ("offen", "doppelt", "uebernommen")}})

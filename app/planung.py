@@ -384,8 +384,11 @@ def einstellungen() -> dict:
     spalten = [{"key": k, "name": SPALTEN_ANZEIGE.get(k, k), "eigen": k not in THEMEN_SPALTEN} for k in alle_spalten()]
     th = [{**t, "norm_text": "; ".join(f"{SPALTEN_ANZEIGE.get(k, k)}: {', '.join(v)}" for k, v in (t.get("norm") or {}).items() if v)}
           for t in themen()]
+    from . import notizvorlagen
     return {"themen": th, "spalten_alle": spalten, "pruefgrundlagen": _pruefgrundlagen_info(),
-            "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or [])}
+            "pflicht": list(config.load().get("planung_pflicht_ueberwachung") or []),
+            "notiz_vorlagen": notizvorlagen.vorlagen(), "notiz_standard": notizvorlagen.STANDARD,
+            "notiz_platzhalter": notizvorlagen.PLATZHALTER}
 
 
 def info(audit_id: str, sd: dict) -> dict:
@@ -915,6 +918,8 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor
     c = config.load()
     kat = {t["thema"]: t for t in themen(c)}
     spalten = spalten_auswahl(audit_id, sd)
+    from . import audits, notizvorlagen
+    stelle = audits.stelle_von(audit_id)
     out = []
     for stufe1 in ([True, False] if noetig else [False]):
         st_tage = [t for t in ts if bool(t.get("stufe1")) == stufe1 or (not noetig and t.get("stufe1"))]
@@ -939,6 +944,9 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor
                 besch += f" ({', '.join(kz)})"
                 if str(z.get("partner") or "").strip():
                     besch += f"; Gesprächspartner: {str(z['partner']).strip()}"
+                vorlage = notizvorlagen.art(str(z.get("prozess") or ""))
+                if vorlage:   # Eröffnungs-/Abschlussgespräch: feste Textvorlage (ISO/IEC 17021-1), in jedem Exemplar
+                    besch += "\n\n" + notizvorlagen.text(vorlage, sd, stelle)
                 if eigene_notizen and z.get("uid") in eigene_notizen:
                     besch += "\n\n" + eigene_notizen[z["uid"]]
                 norm = str(z.get("norm") or "").strip() or norm_text(kat.get(str(z.get("prozess") or "").strip()), sd, spalten,

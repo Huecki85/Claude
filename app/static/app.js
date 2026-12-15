@@ -471,6 +471,7 @@ function tabsSortiert() {
 const einstReiter = aktiv => `<nav class="tabs unterreiter" style="margin-bottom:14px">
   <a href="#" data-einst="allgemein" class="${aktiv === "allgemein" ? "aktiv" : ""}">Allgemein</a>
   <a href="#" data-einst="planung" class="${aktiv === "planung" ? "aktiv" : ""}">Auditplanung</a></nav>`;
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-einst-link], #th-einst")) S.einstTab = "planung"; });
 function einstReiterBinden() {
   $$("[data-einst]").forEach(a => a.onclick = e => { e.preventDefault(); S.einstTab = a.dataset.einst; renderEinstellungen(); });
 }
@@ -505,8 +506,28 @@ async function renderEinstPlanung() {
         <button type="button" class="klein sekundaer" data-pg-weg="${esc(p.kuerzel)}" title="Prüfgrundlage entfernen">✕</button></li>`).join("")}</ul>` : ""}
       <div class="dropzone pg-zone" tabindex="0" id="pg-zone"><input type="file" accept=".pdf,.docx,.xlsx,.txt,.md,.csv" multiple hidden>
         <div class="dz-text">Neuen Standard bzw. neue Prüfgrundlage (Norm, B3S, BSI-Dokument …) hierher ziehen oder klicken. Die KI ordnet die Anforderungen den ISO-27001-Controls zu; nicht Zuordenbares wird ein eigenes Control. Du prüfst vor dem Übernehmen.</div>
-        <div class="klein"><a href="#/prompts">KI dafür wählen</a></div></div></div>`;
+        <div class="klein"><a href="#/prompts">KI dafür wählen</a></div></div></div>
+    <div class="card"><div class="row"><h2 style="margin:0">Textvorlagen Eröffnungs- und Abschlussgespräch</h2><span class="spacer"></span><span class="muted klein" id="nv-gespeichert"></span></div>
+      <p class="muted klein">Stehen in jedem Audit (TNC und DQS) bei der Session „Eröffnungsgespräch/-besprechung“ bzw. „Abschlussgespräch/-besprechung“ im Notizen-Dokument – auch in den Exemplaren der Co-Auditoren.
+        Sie weisen die Pflichtpunkte nach ISO/IEC 17021-1 (9.4.2 Eröffnung, 9.4.7 Abschluss) bzw. der Checklisten A00F281/A00F282 nach. Eigene Notizen zur Session kommen dahinter.
+        Für die übrigen Ablauf-Themen (Pause, Vorgespräch, Transfer …) sind keine Notizen nötig.
+        Platzhalter: ${info.notiz_platzhalter.map(p => `<code>{${esc(p)}}</code>`).join(" ")}. Zeilen mit „- “ werden fortlaufend nummeriert;
+        <code>[DQS]</code> bzw. <code>[TNC]</code> am Zeilenanfang = Zeile nur bei dieser Zertifizierungsstelle, <code>[DQS: …]</code> im Satz = Einschub nur bei DQS
+        (DQS-Punkte aus der Präsentation K5_T001).</p>
+      ${["eroeffnung", "abschluss"].map(k => `<label>${k === "eroeffnung" ? "Eröffnungsgespräch" : "Abschlussgespräch"}
+        <textarea data-nv="${k}" rows="14">${esc(info.notiz_vorlagen[k])}</textarea></label>
+        <div class="row klein" style="margin:-4px 0 10px"><button type="button" class="ghost klein" data-nv-standard="${k}">Standardtext wiederherstellen</button></div>`).join("")}</div>`;
   einstReiterBinden();
+  const nvSpeichern = async () => {
+    const v = Object.fromEntries($$("[data-nv]").map(x => [x.dataset.nv, x.value.trim() === info.notiz_standard[x.dataset.nv].trim() ? "" : x.value]));
+    try { await api("PUT", "/api/config", { notiz_vorlagen: v }); const g = $("#nv-gespeichert"); g.textContent = "gespeichert"; setTimeout(() => (g.textContent = ""), 1500); }
+    catch (e) { toast(e.message, true); }
+  };
+  $$("[data-nv]").forEach(x => x.onchange = nvSpeichern);
+  $$("[data-nv-standard]").forEach(b => b.onclick = () => {
+    if (!confirm("Standardtext wiederherstellen? Deine Änderungen an dieser Vorlage gehen verloren.")) return;
+    $(`[data-nv="${b.dataset.nvStandard}"]`).value = info.notiz_standard[b.dataset.nvStandard]; nvSpeichern();
+  });
   $("#th-neu").onclick = () => themaDialog(info, null, neuLaden);
   ablageEinrichten($("#pg-zone"), files => pruefgrundlageAnalysieren(files, info, $("#pg-zone"), neuLaden));
   $$("[data-pg-weg]").forEach(b => b.onclick = async () => {
@@ -2279,7 +2300,8 @@ async function tabMeineNotizen(t) {
   const zaehler = s => {
     const n = notizVon(s.id), sc = dateienVon(s.id, "screenshot").length, tr = (n.aus_transkripten || []).length;
     const vo = vorschlaegeVon(s.id).filter(v => v.status === "offen").length;
-    return [n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
+    return [s.vorlage ? `<span class="badge ok" title="Textvorlage nach ISO/IEC 17021-1 (Einstellungen → Auditplanung)">Vorlage</span>` : s.ablauf && !n.notiz.trim() ? `<span class="muted" title="Ablauf-Thema – keine Auditnotizen nötig">Ablauf</span>` : "",
+      n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
   };
   const sessOptions = sel => sessions.map(s => `<option value="${esc(s.id)}" ${s.id === (sel || "allgemein") ? "selected" : ""}>${esc(s.label)}</option>`).join("");
   const sichtbar = sessions.filter(s => inStufe(s) && (!S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz)));
@@ -2340,6 +2362,9 @@ async function tabMeineNotizen(t) {
         <div class="card">
           <h3 style="margin-top:0">${esc(cur.id === "allgemein" ? cur.label : `Session ${cur.nr}: ${cur.thema || "–"}`)}</h3>
           ${cur.id !== "allgemein" ? `<p class="muted klein">${esc(deDatum(cur.datum))} ${esc(cur.zeit)}${cur.ort ? " · " + esc(cur.ort) : ""} · ${esc(cur.kuerzel.join(", "))}${cur.partner ? " · Gesprächspartner: " + esc(cur.partner) : ""}</p>` : ""}
+          ${cur.vorlage ? `<div class="hinweis"><b>Textvorlage ${cur.vorlage === "eroeffnung" ? "Eröffnungsgespräch" : "Abschlussgespräch"}</b> <span class="muted klein">(steht in jedem Audit im Notizen-Dokument; ändern unter <a href="#/einstellungen" data-einst-link>Einstellungen → Auditplanung</a>; was du unten ergänzt, kommt dahinter)</span>
+            <div class="klein" style="white-space:pre-wrap;margin-top:6px">${esc(cur.vorlage_text || "")}</div></div>`
+            : cur.ablauf ? `<p class="muted klein">Ablauf-Thema – hierfür sind keine Auditnotizen nötig.</p>` : ""}
           <label>Auditnotizen <span class="muted klein">(Auswertungen der Transkripte landen hier und können bearbeitet werden; fließen mit Dokumenten und Screenshots in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="16" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
           <div class="row klein" style="gap:8px;margin:-2px 0 8px"><button type="button" class="klein sekundaer" id="mn-ki-notiz">✨ Neutral formulieren</button>
             <span class="muted" id="mn-ki-info">Stichpunkte → neutrale Auditnotiz (Prompt „Notizen“ auf der Startseite)</span></div>
@@ -3983,8 +4008,8 @@ async function tabCoAuditoren(t) {
     const mit = c.sessions.filter(s => s.notizen).length;
     return `<div class="co-dash-block"><div class="row"><b>${esc(c.kuerzel)}</b> <span class="muted klein">${esc(c.name)}</span><span class="spacer"></span>
       <span class="badge ${mit === c.sessions.length && mit ? "ok" : mit ? "warn" : "err"}">${mit}/${c.sessions.length}</span></div>
-      ${c.sessions.length ? `<ul class="co-ampel">${c.sessions.map(s => `<li title="${s.notizen ? "Notizen liegen vor" : "Noch keine Notizen"}">
-        <span class="ampel ${s.notizen ? "gruen" : "rot"}"></span><span><b>${esc(s.nr)}</b> ${esc(s.thema || "–")}<br><span class="muted klein">${esc(deDatum(s.datum))} ${esc(s.zeit || "")}</span></span></li>`).join("")}</ul>`
+      ${c.sessions.length ? `<ul class="co-ampel">${c.sessions.map(s => `<li title="${s.vorlage ? "Textvorlage (ISO/IEC 17021-1)" : s.notizen ? "Notizen liegen vor" : s.ablauf ? "Ablauf-Thema – keine Notizen nötig" : "Noch keine Notizen"}">
+        <span class="ampel ${s.notizen ? "gruen" : s.ablauf ? "grau" : "rot"}"></span><span><b>${esc(s.nr)}</b> ${esc(s.thema || "–")}<br><span class="muted klein">${esc(deDatum(s.datum))} ${esc(s.zeit || "")}</span></span></li>`).join("")}</ul>`
         : `<div class="muted klein">Keine Sessions mit ${esc(c.kuerzel)} im Auditplan.</div>`}</div>`;
   };
   t.innerHTML = `<div class="zf-layout">

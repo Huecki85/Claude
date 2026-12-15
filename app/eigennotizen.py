@@ -63,6 +63,8 @@ def sessions(audit_id: str, sd: dict) -> list[dict]:
     noetig, _ = planung.stufe1_noetig(sd)
     ts = planung.tage(audit_id)
     out = [{"id": ALLGEMEIN, "label": "Allgemein / nicht zugeordnet", "thema": "", "kuerzel": []}]
+    from . import notizvorlagen   # Ben (15.12.2026): Ablauf-Themen brauchen keine Notizen, Eröffnung/Abschluss Textvorlage
+    kat = {t["thema"].lower(): t for t in planung.themen()}
     for stufe1 in ([True, False] if noetig else [False]):
         st_tage = [t for t in ts if bool(t.get("stufe1")) == stufe1 or (not noetig and t.get("stufe1"))]
         for n, t in enumerate(st_tage, 1):
@@ -80,6 +82,8 @@ def sessions(audit_id: str, sd: dict) -> list[dict]:
                 thema = str(z.get("prozess") or "").strip()
                 out.append({"id": z["uid"], "nr": sid, "stufe1": bool(stufe1 and noetig), "thema": thema, "kuerzel": kz, "datum": t.get("datum") or "",
                             "zeit": planung._zeit(von, bis), "partner": z.get("partner") or "", "ort": z.get("ort") or "",
+                            "vorlage": notizvorlagen.art(thema), "ablauf": notizvorlagen.ist_ablauf(thema, kat),
+                            "vorlage_text": notizvorlagen.text(notizvorlagen.art(thema), sd, audits.stelle_von(audit_id)) if notizvorlagen.art(thema) else "",
                             "label": f"{sid} · {dat} {planung._zeit(von, bis)} · {thema or '–'} ({', '.join(kz)})"})
             if geaendert:
                 _speichern(audit_id, t["_id"], _ohne_id(t))

@@ -681,3 +681,4 @@ select.status-wahl { width: auto; min-width: 0; max-width: 220px; border: 1px so
 select.status-wahl:hover, select.status-wahl:focus { border-color: currentColor; }
 table.plan tr.nicht-anrechenbar td { background: #f6f7f9; color: var(--muted, #6b7280); }
 ol.einst-themen { max-width: 900px; }
+.ampel.grau { background: #c4c9d0; }
