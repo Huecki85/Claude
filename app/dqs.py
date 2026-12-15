@@ -240,3 +240,174 @@ def abgeleitete_werte(wd, sd: dict) -> dict:
             typ = "text" if k == "CF33_ArtText" else "checkbox"
             out[k] = ({"key": k, "typ": typ, "label": BESCHRIFTUNG.get(k, (k,))[0]}, v)
     return out
+
+
+# ------------------------------------------------------------------ Auditnotizen im Geschäftspapier (Ben, 15.12.2026)
+# Die Notizen eines DQS-Audits stehen nicht in der TNC-Notizenvorlage, sondern in Bens Geschäftspapier
+# (BHBC_Geschaeftspapier.docx im DQS-Vorlagenordner). Die Kopie im Auditordner heißt „Auditnotizen_<Organisation>.docx“.
+# Beim ersten Abgleich bekommen die Inhaltssteuerelemente des Briefkopfs Feldnamen, und an die Stelle des Brieftextes
+# tritt die Session-Tabelle (Session | Beschreibung | Normforderung). Sie wird danach wie die TNC-Notizen aus
+# „Meine Notizen“ gefüllt (planung.session_zeilen, Screenshots, Konfliktprüfung bei eigenen Änderungen in Word).
+
+NOTIZ_TAGS = {"FIRMA": ("Organisation", "Organisation"), "ANSPRECHPERSON": ("Auditbeauftragter", "Ansprechpartner"),
+              "STRASSE": ("Strasse", "Straße"), "ORT": ("DQS_PLZOrt", "PLZ und Ort"), "LAND": ("Land", "Land"),
+              "REFERENZ": ("DQSAZ", "DQS-Aktenzeichen (AZ)"), "DATUM": ("DQS_NotizDatum", "Datum (Auditende)"),
+              "BETREFF": ("DQS_NotizBetreff", "Betreff")}
+NOTIZ_ABGELEITET = {"DQS_PLZOrt": "PLZ und Ort", "DQS_NotizDatum": "Datum (Auditende)", "DQS_NotizBetreff": "Betreff"}
+BESCHRIFTUNG.update({k: (l, "Briefkopf") for k, l in NOTIZ_ABGELEITET.items()})
+NOTIZ_SPALTEN = [("Session", 1100), ("Beschreibung", 6255), ("Normforderung", 2000)]
+
+
+def ist_notizvorlage(name: str) -> bool:
+    from . import config
+    n = str(name or "").rsplit("/", 1)[-1].lower()
+    return any(str(k).strip() and str(k).lower() in n for k in (config.load().get("dqs_notizen_vorlagen") or []))
+
+
+def notizen_dateiname(sd: dict) -> str:
+    org = re.sub(r'[\\/:*?"<>|]+', " ", str(sd.get("Organisation") or "").strip()).strip() or "Audit"
+    return f"Auditnotizen_{org}.docx"
+
+
+def _inland(sd: dict) -> bool:
+    return str(sd.get("Land") or "").strip().lower() in ("", "deutschland", "de", "germany", "d")
+
+
+def _absatz_von(el):
+    while el is not None and el.tag != W("w:p") and el.getparent() is not None and el.getparent().tag != W("w:body"):
+        el = el.getparent()
+    return el
+
+
+def _lauf_rpr(halbpunkte: int, fett: bool = False):
+    from lxml import etree
+    rpr = etree.Element(W("w:rPr"))
+    f = etree.SubElement(rpr, W("w:rFonts"))
+    f.set(W("w:ascii"), "Arial")
+    f.set(W("w:hAnsi"), "Arial")
+    etree.SubElement(rpr, W("w:b")).set(W("w:val"), "1" if fett else "0")
+    etree.SubElement(rpr, W("w:color")).set(W("w:val"), "000000")
+    etree.SubElement(rpr, W("w:sz")).set(W("w:val"), str(halbpunkte))
+    return rpr
+
+
+def _zelle(text: str, breite: int, kopf: bool):
+    from lxml import etree
+    tc = etree.Element(W("w:tc"))
+    tcpr = etree.SubElement(tc, W("w:tcPr"))
+    tw = etree.SubElement(tcpr, W("w:tcW"))
+    tw.set(W("w:w"), str(breite))
+    tw.set(W("w:type"), "dxa")
+    if kopf:
+        sh = etree.SubElement(tcpr, W("w:shd"))
+        sh.set(W("w:val"), "clear")
+        sh.set(W("w:color"), "auto")
+        sh.set(W("w:fill"), "E7E9EB")
+    p = etree.SubElement(tc, W("w:p"))
+    ppr = etree.SubElement(p, W("w:pPr"))
+    sp = etree.SubElement(ppr, W("w:spacing"))
+    sp.set(W("w:before"), "40")
+    sp.set(W("w:after"), "40")
+    sp.set(W("w:line"), "264")          # Geschäftspapier hat feste Zeilenhöhe; sonst überdecken Screenshots den Text
+    sp.set(W("w:lineRule"), "auto")
+    etree.SubElement(ppr, W("w:jc")).set(W("w:val"), "left")
+    ppr.append(_lauf_rpr(19, kopf))   # Formatierung für den Text, den die App später einträgt (bericht._set_cell)
+    if text:
+        r = etree.SubElement(p, W("w:r"))
+        r.append(_lauf_rpr(19, kopf))
+        t = etree.SubElement(r, W("w:t"))
+        t.text = text
+    return tc
+
+
+def _session_tabelle():
+    from lxml import etree
+    tbl = etree.Element(W("w:tbl"))
+    pr = etree.SubElement(tbl, W("w:tblPr"))
+    tw = etree.SubElement(pr, W("w:tblW"))
+    tw.set(W("w:w"), str(sum(b for _, b in NOTIZ_SPALTEN)))
+    tw.set(W("w:type"), "dxa")
+    rand = etree.SubElement(pr, W("w:tblBorders"))
+    for seite in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        b = etree.SubElement(rand, W(f"w:{seite}"))
+        b.set(W("w:val"), "single")
+        b.set(W("w:sz"), "4")
+        b.set(W("w:space"), "0")
+        b.set(W("w:color"), "A6ADB4")
+    etree.SubElement(pr, W("w:tblLayout")).set(W("w:type"), "fixed")
+    grid = etree.SubElement(tbl, W("w:tblGrid"))
+    for _, b in NOTIZ_SPALTEN:
+        etree.SubElement(grid, W("w:gridCol")).set(W("w:w"), str(b))
+    kopf = etree.SubElement(tbl, W("w:tr"))
+    trpr = etree.SubElement(kopf, W("w:trPr"))
+    etree.SubElement(trpr, W("w:tblHeader"))
+    for name, b in NOTIZ_SPALTEN:
+        kopf.append(_zelle(name, b, True))
+    daten = etree.SubElement(tbl, W("w:tr"))
+    for _, b in NOTIZ_SPALTEN:
+        daten.append(_zelle("", b, False))
+    return tbl
+
+
+def notizen_vorbereiten(wd, sd: dict, rel_path: str) -> str | None:
+    """Geschäftspapier als Auditnotizen einrichten (einmalig; danach ist der Brieftext durch die Session-Tabelle ersetzt)."""
+    if not ist_notizvorlage(rel_path) or "BRIEFTEXT" not in wd.sdts:
+        return None
+    body = wd.doc.element.body
+    brief = wd.sdts["BRIEFTEXT"][0]
+    if brief.getparent() is not body:
+        return None
+    # Briefkopf: Steuerelemente bekommen die Feldnamen der App (Kennung = Feldname)
+    for tag, (name, label) in NOTIZ_TAGS.items():
+        for sdt in wd.sdts.get(tag, []):
+            pr = sdt.find(W("w:sdtPr"))
+            if name == "Land" and _inland(sd):   # Inlandsanschrift: Zeile „Land“ fällt weg
+                p = _absatz_von(sdt)
+                if p is not None and p.getparent() is body:
+                    body.remove(p)
+                continue
+            t = pr.find(W("w:tag"))
+            t.set(W("w:val"), name)
+            a = pr.find(W("w:alias"))
+            if a is not None:
+                a.set(W("w:val"), label)
+    # Anrede, Grußformel, Unterschrift und Anlagen gehören nicht in Notizen
+    for sdt in wd.sdts.get("ANREDE", []):
+        p = _absatz_von(sdt)
+        if p is not None and p.getparent() is body:
+            body.remove(p)
+    tbl = _session_tabelle()
+    brief.addprevious(tbl)
+    nach = [el for el in brief.itersiblings() if el.tag in (W("w:p"), W("w:sdt"))]
+    body.remove(brief)
+    for el in nach:
+        body.remove(el)
+    from lxml import etree
+    leer = etree.Element(W("w:p"))   # Word braucht hinter einer Tabelle am Dokumentende einen Absatz
+    tbl.addnext(leer)
+    wd._scan()
+    return "Geschäftspapier als Auditnotizen eingerichtet (Session-Tabelle)"
+
+
+def notizen_werte(wd, sd: dict) -> dict:
+    """Aus den Stammdaten berechnete Felder des Notizen-Briefkopfs: {Name: (Felddefinition, Wert)}."""
+    if "DQS_NotizBetreff" not in wd.sdts and "DQS_PLZOrt" not in wd.sdts:
+        return {}
+    stds = []
+    for i in range(1, 5):
+        v = str(sd.get(f"Standard{i}") or "").strip()
+        if v and v != "---":
+            stand = str(sd.get(f"Stand{i}") or "").strip()
+            stds.append(f"{v}:{stand}" if stand and stand not in v else v)
+
+    def dat(k, fmt="%d.%m.%Y"):
+        x = wordsync.parse_date(str(sd.get(k) or ""))
+        return x.strftime(fmt) if x else ""
+    von, bis = dat("Von"), dat("Bis")
+    zeitraum = von if von == bis or not bis else (f"{dat('Von', '%d.%m.')}–{bis}" if von[-4:] == bis[-4:] else f"{von}–{bis}")
+    art = str(sd.get("Auditart1") or "").strip()
+    betreff = " · ".join(x for x in ["Auditnotizen " + ", ".join(stds) if stds else "Auditnotizen",
+                                      art if art != "---" else "", zeitraum] if x)
+    werte = {"DQS_PLZOrt": " ".join(x for x in [str(sd.get("PLZ") or "").strip(), str(sd.get("Ort") or "").strip()] if x),
+             "DQS_NotizDatum": bis, "DQS_NotizBetreff": betreff}
+    return {k: ({"key": k, "typ": "text", "label": NOTIZ_ABGELEITET[k]}, v) for k, v in werte.items() if k in wd.sdts}

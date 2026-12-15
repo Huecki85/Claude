@@ -1335,6 +1335,9 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
         name = src.name
         if src.suffix.lower() in wordsync.CONVERT_SUFFIXES:
             name = src.stem + ".docx"
+        notizen = stelle_von(a) == "DQS" and dqs.ist_notizvorlage(rel)
+        if notizen:   # DQS: Auditnotizen im Geschäftspapier (Ben, 15.12.2026)
+            name = dqs.notizen_dateiname(a["stammdaten"])
         dst = folder / name
         if action == "neue_fassung":
             dst = _unique(folder / f"{Path(name).stem} (Vorlage {date.today().strftime('%d.%m.%Y')}){Path(name).suffix}")
@@ -1366,6 +1369,9 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
                         (audit_id, target_rel, "vorlage", 1, "neu", rel))
             con.execute("UPDATE documents SET vorlage=? WHERE audit_id=? AND rel_path=? AND vorlage IS NULL", (rel, audit_id, target_rel))
             db.log(con, audit_id, "Dokument übernommen", f"{rel} → {target_rel}")
+            ich = str(cfg().get("ich") or "").strip()
+            if notizen and ich in [n for n, _ in auditoren(a["stammdaten"])]:   # meine Notizen; Sessions anderer: „Siehe Notizen …“
+                con.execute("UPDATE documents SET auditor=? WHERE audit_id=? AND rel_path=?", (ich, audit_id, target_rel))
         doc = db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (audit_id, target_rel)).fetchone()
         res = sync_document(audit_id, doc["id"], initial=True)
         kopiert.append({"rel_path": rel, "ziel": target_rel, "sync": res})
@@ -1675,6 +1681,10 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         m_ = dqs.felder_benennen(wd)  # DQS-Formulare ohne Feldnamen (CF33)
         if m_:
             struktur.append(m_)
+        if stelle_von(a) == "DQS":   # Auditnotizen im Geschäftspapier: Briefkopf benennen, Session-Tabelle einsetzen
+            m_ = dqs.notizen_vorbereiten(wd, a["stammdaten"], r["rel_path"])
+            if m_:
+                struktur.append(m_)
         m_ = zusatzaufwand.felder_einfuegen(wd)
         if m_:
             struktur.append(m_)
@@ -1687,7 +1697,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         for k in extra_fdefs:
             app_vals[k] = extra_vals.get(k, "")
         # DQS-Formulare: aus den Stammdaten berechnete Felder (Regelwerke, Auditart-Kästchen)
-        for k, (fdef_, wert_) in dqs.abgeleitete_werte(wd, a["stammdaten"]).items():
+        for k, (fdef_, wert_) in {**dqs.abgeleitete_werte(wd, a["stammdaten"]), **dqs.notizen_werte(wd, a["stammdaten"])}.items():
             if k not in fmap:
                 fmap[k] = fdef_
                 derived[k] = k

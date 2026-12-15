@@ -4312,5 +4312,54 @@ Auditsprache: Deutsch
         self.assertEqual(zeilen["2"].split("\n")[2], "Bild: bilder_co_Bild01.png")
         self.assertTrue((ordner_ / "bilder" / "bilder_co_Bild01.png").is_file())
 
+    def test_99_dqs_auditnotizen_im_geschaeftspapier(self):
+        """DQS-Auditnotizen (Ben, 15.12.2026): Eingabe wie bei TNC (Meine Notizen), Ausgabe im Geschäftspapier."""
+        from app import dqs, eigennotizen
+        config.save({"ich": "Ben Prüfer"})
+        self.addCleanup(config.save, {"ich": ""})
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        fixtures.geschaeftspapier(tpl / "DQS" / "BHBC_Geschaeftspapier.docx")
+        aid = audits.create_draft("DQS")["id"]
+        audits.set_selection(aid, "BHBC_Geschaeftspapier.docx", True)
+        audits.update_stammdaten(aid, {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Ben Prüfer", "Auditor1": "Stefan Herz", "Von": "2027-02-10",
+                                       "Bis": "2027-02-11", "DQSAZ": "AZ-7"})
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        path = folder / "Auditnotizen_Muster GmbH.docx"
+        self.assertTrue(path.is_file())
+        self.assertTrue((tpl / "DQS" / "BHBC_Geschaeftspapier.docx").is_file())   # Vorlage unverändert da
+        wd = wordsync.WordDoc(path)
+        txt = lambda k: wordsync._sdt_text(wd.sdts[k][0])
+        self.assertEqual((txt("Organisation"), txt("Strasse"), txt("DQS_PLZOrt"), txt("DQSAZ"), txt("DQS_NotizDatum")),
+                         ("Muster GmbH", "Hauptstr. 1", "12345 Musterstadt", "AZ-7", "11.02.2027"))
+        self.assertEqual(txt("DQS_NotizBetreff"), "Auditnotizen ISO 27001:2022 · Zertifizierungsaudit · 10.02.–11.02.2027")
+        self.assertNotIn("Land", wd.sdts)              # Inlandsanschrift: Zeile entfällt
+        alles = "\n".join(p.text for p in wd.doc.paragraphs)
+        for weg in ("Sehr geehrte", "Mit freundlichen Grüßen", "Max Muster", "Anlagen", "Brieftext"):
+            self.assertNotIn(weg, alles)
+        self.assertIsNotNone(planung.finde_sessions(wd))
+        # Auditplan + Meine Notizen -> Session-Tabelle im Geschäftspapier
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Eröffnungsgespräch", "dauer": 30, "auditor": "BP, SH"},
+                            {"prozess": "Risikomanagement", "dauer": 90, "auditor": "BP", "ort": "IT"},
+                            {"prozess": "Physische Sicherheit", "dauer": 60, "auditor": "SH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.sessions(aid, audits.get_audit(aid)["stammdaten"])
+        eigennotizen.notiz_speichern(aid, ss[2]["id"], {"notiz": "Risikobewertung 2026 eingesehen."})
+        audits.sync_all(aid)
+        rows = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(path)))
+        self.assertEqual([r[0] for r in rows], ["1.1", "1.2", "1.3"])
+        self.assertIn("Risikobewertung 2026 eingesehen.", rows[1][1])
+        self.assertEqual(rows[2][1], "Siehe Notizen SH")
+        # zweiter Abgleich ändert die Struktur nicht noch einmal
+        audits.sync_all(aid)
+        wd2 = wordsync.WordDoc(path)
+        self.assertEqual(len(list(wd2.doc.element.body.iter(wordsync.W("w:tbl")))), 1)
+        self.assertEqual(dqs.notizen_vorbereiten(wd2, {}, path.name), None)
+
 if __name__ == "__main__":
     unittest.main()

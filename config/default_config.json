@@ -3551,6 +3551,7 @@
       "text": "Beim Auftreten von Nichtkonformitäten werden deren Ursachen systematisch analysiert. Auf dieser Grundlage werden geeignete Korrekturmaßnahmen geplant, umgesetzt und dokumentiert. Die Wirksamkeit der umgesetzten Maßnahmen wird anschließend überprüft und bewertet, um eine Wiederholung der festgestellten Abweichung möglichst zu vermeiden."
     }
   ],
+  "dqs_notizen_vorlagen": ["Geschaeftspapier", "Geschäftspapier", "Auditnotizen"],
   "pflichtfelder_dqs": [
     "Organisation",
     "Standard1",

@@ -517,3 +517,31 @@ def dqs_remote_bewertung(path: Path):
     for i in range(21):
         _para(doc, f"Text {i}", _formtext("Text22" if i % 5 == 0 else ""))
     doc.save(path)
+
+
+def _brief_sdt(tag: str, text: str, block: bool = False) -> str:
+    inhalt = f'<w:r><w:t>{text}</w:t></w:r>'
+    if block:
+        inhalt = f'<w:p>{inhalt}</w:p>'
+    return (f'<w:sdt {W}><w:sdtPr><w:alias w:val="{tag.title()}"/><w:tag w:val="{tag}"/><w:id w:val="{abs(hash(tag)) % 90000}"/>'
+            f'{"" if block else "<w:text/>"}</w:sdtPr><w:sdtContent>{inhalt}</w:sdtContent></w:sdt>')
+
+
+def geschaeftspapier(path: Path):
+    """Synthetisches Geschäftspapier mit Inhaltssteuerelementen wie Bens Briefvorlage (Briefkopf, Betreff, Brieftext)."""
+    doc = Document()
+    doc.add_paragraph("Muster Consulting · Weg 1 · 12345 Musterstadt")
+    for tag in ("FIRMA", "ANSPRECHPERSON", "STRASSE", "ORT", "LAND"):
+        doc.add_paragraph()._p.append(parse_xml(_brief_sdt(tag, f"[{tag.title()}]")))
+    p = doc.add_paragraph("Ihr Zeichen: ")
+    p._p.append(parse_xml(_brief_sdt("REFERENZ", "[Referenz]")))
+    p.add_run("\tMusterstadt, ")
+    p._p.append(parse_xml(_brief_sdt("DATUM", "[Datum]")))
+    doc.add_paragraph()._p.append(parse_xml(_brief_sdt("BETREFF", "[Betreff]")))
+    doc.add_paragraph()._p.append(parse_xml(_brief_sdt("ANREDE", "Sehr geehrte Damen und Herren,")))
+    doc.element.body.find(qn("w:sectPr")).addprevious(parse_xml(_brief_sdt("BRIEFTEXT", "[Brieftext]", block=True)))
+    doc.add_paragraph("Mit freundlichen Grüßen")
+    doc.add_paragraph()
+    doc.add_paragraph("Max Muster")
+    doc.add_paragraph()._p.append(parse_xml(_brief_sdt("ANLAGEN", "[Anlagen, falls vorhanden]")))
+    doc.save(path)
