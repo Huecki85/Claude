@@ -1250,6 +1250,145 @@ def _zelle_setzen(ws, ref: str, wert) -> None:
         t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
 
 
+# ------------------------------------------------------------------ Text bleibt in der Zelle (Ben, 15.12.2026)
+# Längere Texte (z. B. „6. Bemerkungen“) liefen in Excel über den Zellbereich hinaus. Für jeden Text der App, der nicht
+# in seinen (verbundenen) Zellbereich passt: Zeilenumbruch in der Zelle einschalten, bei Bedarf die Schrift
+# verkleinern (bis 7 pt) und erst dann die Zeilen des Bereichs erhöhen. Die übrige Formatierung bleibt.
+
+def _bereich(ws, ref: str) -> tuple[int, int, int, int]:
+    """(Spalte von, Spalte bis, Zeile von, Zeile bis) des verbundenen Bereichs, der die Zelle enthält."""
+    sp, ze = _spalte_nr(ref), int(re.search(r"\d+", ref).group(0))
+    mc = ws.find(NS + "mergeCells")
+    for m in (mc.findall(NS + "mergeCell") if mc is not None else []):
+        a, _, b = str(m.get("ref") or "").partition(":")
+        if not b:
+            continue
+        s1, z1, s2, z2 = _spalte_nr(a), int(re.search(r"\d+", a).group(0)), _spalte_nr(b), int(re.search(r"\d+", b).group(0))
+        if s1 <= sp <= s2 and z1 <= ze <= z2:
+            return s1, s2, z1, z2
+    return sp, sp, ze, ze
+
+
+def _breite(ws, s1: int, s2: int) -> float:
+    fmt = ws.find(NS + "sheetFormatPr")
+    std = float(fmt.get("defaultColWidth") or (float(fmt.get("baseColWidth") or 8) + 0.71)) if fmt is not None else 8.71
+    cols = ws.find(NS + "cols")
+    out = 0.0
+    for i in range(s1, s2 + 1):
+        w = std
+        for c in (cols.findall(NS + "col") if cols is not None else []):
+            if int(c.get("min")) <= i <= int(c.get("max")):
+                if c.get("hidden") in ("1", "true"):
+                    w = 0.0
+                elif c.get("width"):
+                    w = float(c.get("width"))
+        out += w
+    return out
+
+
+def _zeilen_hoehe(ws, z1: int, z2: int) -> dict:
+    fmt = ws.find(NS + "sheetFormatPr")
+    std = float(fmt.get("defaultRowHeight") or 15) if fmt is not None else 15.0
+    rows = {int(r.get("r")): r for r in ws.find(NS + "sheetData").findall(NS + "row")}
+    return {z: float(rows[z].get("ht")) if z in rows and rows[z].get("ht") else std for z in range(z1, z2 + 1)}
+
+
+def _zeilen_noetig(text: str, zeichen: float) -> int:
+    import math
+    n = 0
+    for absatz in str(text).split("\n"):
+        if not absatz.strip():
+            n += 1
+            continue
+        zeile, z = 0, 1
+        for wort in absatz.split(" "):   # Umbruch an Wortgrenzen wie in Excel
+            l = len(wort)
+            if zeile and zeile + 1 + l > zeichen:
+                z, zeile = z + 1, 0
+            zeile = (zeile + 1 + l) if zeile else l
+            while zeile > zeichen:
+                z, zeile = z + 1, zeile - int(zeichen)
+        n += z
+    return max(1, n)
+
+
+def text_einpassen(ws, styles, ref: str, text: str) -> dict | None:
+    """Zeilenumbruch/Schriftgröße/Zeilenhöhe so setzen, dass der Text im Zellbereich bleibt. Rückgabe: was gesetzt
+    wurde (oder None, wenn der Text ohnehin passt)."""
+    import copy
+    if not isinstance(text, str) or not text.strip():
+        return None
+    s1, s2, z1, z2 = _bereich(ws, ref)
+    breite = _breite(ws, s1, s2)
+    hoehen = _zeilen_hoehe(ws, z1, z2)
+    hoehe = sum(hoehen.values())
+    data = ws.find(NS + "sheetData")
+    row = next((r for r in data.findall(NS + "row") if int(r.get("r")) == z1), None)
+    c = next((x for x in row.findall(NS + "c") if x.get("r") == ref), None) if row is not None else None
+    if c is None:
+        return None
+    xfs = styles.find(NS + "cellXfs")
+    fonts = styles.find(NS + "fonts")
+    alle_xf = xfs.findall(NS + "xf")
+    alle_fonts = fonts.findall(NS + "font")
+    xf = alle_xf[int(c.get("s") or 0)]
+    font = alle_fonts[int(xf.get("fontId") or 0)]
+    sz_el = font.find(NS + "sz")
+    groesse = float(sz_el.get("val")) if sz_el is not None else 11.0
+    fett = font.find(NS + "b") is not None
+
+    def zeichen(sz):   # Zeichen je Zeile: Spaltenbreite ist in Zeichen der Standardschrift (11 pt) gemessen
+        return max(1.0, breite * 11.0 / sz * (0.88 if fett else 1.0) - 1)
+    passt_ohne = "\n" not in text and len(text) <= zeichen(groesse)
+    if passt_ohne:
+        return None
+    wahl = None
+    for sz in [groesse] + [x for x in (10.0, 9.0, 8.0, 7.0) if x < groesse]:
+        if _zeilen_noetig(text, zeichen(sz)) * sz * 1.3 <= hoehe:
+            wahl = sz
+            break
+    neue_hoehe = None
+    if wahl is None:
+        wahl = min(groesse, 7.0) if groesse > 7 else groesse
+        neue_hoehe = _zeilen_noetig(text, zeichen(wahl)) * wahl * 1.3
+    # Zellformat kopieren: Umbruch an, oben ausgerichtet, ggf. kleinere Schrift
+    nxf = copy.deepcopy(xf)
+    if wahl != groesse:
+        nf = copy.deepcopy(font)
+        if nf.find(NS + "sz") is None:
+            from lxml import etree
+            nf.insert(0, etree.Element(NS + "sz"))
+        nf.find(NS + "sz").set("val", f"{wahl:g}")
+        fonts.append(nf)
+        fonts.set("count", str(len(alle_fonts) + 1))
+        nxf.set("fontId", str(len(alle_fonts)))
+        nxf.set("applyFont", "1")
+    al = nxf.find(NS + "alignment")
+    if al is None:
+        from lxml import etree
+        al = etree.SubElement(nxf, NS + "alignment")
+    al.set("wrapText", "1")
+    al.attrib.pop("shrinkToFit", None)
+    if not al.get("vertical"):
+        al.set("vertical", "top")
+    nxf.set("applyAlignment", "1")
+    xfs.append(nxf)
+    xfs.set("count", str(len(alle_xf) + 1))
+    c.set("s", str(len(alle_xf)))
+    if neue_hoehe and neue_hoehe > hoehe:   # erst wenn auch 7 pt nicht reichen: Zeilen gleichmäßig erhöhen
+        rows = {int(r.get("r")): r for r in data.findall(NS + "row")}
+        plus = (neue_hoehe - hoehe) / len(hoehen)
+        for z, h in hoehen.items():
+            if z not in rows:   # Zeile ohne Eintrag: anlegen und einsortieren
+                from lxml import etree
+                rows[z] = etree.SubElement(data, NS + "row", r=str(z))
+                for r in sorted(data.findall(NS + "row"), key=lambda r: int(r.get("r"))):
+                    data.append(r)
+            rows[z].set("ht", f"{h + plus:.2f}")
+            rows[z].set("customHeight", "1")
+    return {"schrift": wahl, "hoehe": neue_hoehe}
+
+
 def _kopfwerte(roh: bytes) -> dict:
     """Vorhandene Werte im Kopf der Vorlage (B5:F15)."""
     import openpyxl
@@ -1405,6 +1544,14 @@ def _excel_bytes(audit_id: str) -> tuple[bytes, Path, Path, dict]:
     for ref, v in eigene.items():   # direkt im Dokument eingetragen (Ben, 14.12.2026) – hat Vorrang
         _zelle_setzen(ws, ref, _als_zahl(v))
         gesetzt[ref] = "eigen"
+    styles = etree.fromstring(teile["xl/styles.xml"]) if "xl/styles.xml" in teile else None
+    if styles is not None:   # Texte bleiben in ihrer Zelle (Ben, 15.12.2026)
+        endwerte = {**{r: v for r, v in w["kopf"].items() if r in gesetzt}, **w["werte"],
+                    **{r: _als_zahl(v) for r, v in eigene.items()}}
+        for ref, v in endwerte.items():
+            if isinstance(v, str):
+                text_einpassen(ws, styles, ref, v)
+        teile["xl/styles.xml"] = etree.tostring(styles, xml_declaration=True, encoding="UTF-8", standalone=True)
     teile[blatt] = etree.tostring(ws, xml_declaration=True, encoding="UTF-8", standalone=True)
     if blatt_km:
         ws2 = etree.fromstring(teile[blatt_km])

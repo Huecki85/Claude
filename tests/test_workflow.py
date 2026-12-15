@@ -3723,5 +3723,36 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             coauditoren.auswerten(aid, r["neu"][0])
         self.assertEqual(coauditoren.texte(aid, "Stefan Herz")[ss["1.2"]], "Eingesehen wurde die Lieferantenliste mit 14 Einträgen.")
 
+    def test_85_abrechnung_text_bleibt_in_der_zelle(self):
+        import io, zipfile
+        import openpyxl
+        from lxml import etree
+        from app import abrechnung as ab
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.merge_cells("I29:O32")
+        ws.merge_cells("C6:F6")
+        for c in "IJKLMNO":
+            ws.column_dimensions[c].width = 13
+        buf = io.BytesIO(); wb.save(buf)
+        z = zipfile.ZipFile(io.BytesIO(buf.getvalue()))
+        w = etree.fromstring(z.read("xl/worksheets/sheet1.xml")); st = etree.fromstring(z.read("xl/styles.xml"))
+        kurz = "Muster GmbH"
+        ab._zelle_setzen(w, "C6", kurz)
+        self.assertIsNone(ab.text_einpassen(w, st, "C6", kurz))   # passt: Format bleibt
+        txt = "Aufteilung der Auditzeit: Benjamin Hücker 15,6 h; Dr. Stefan Herz 10,4 h (gesamt 26,0 h)\nBH: Reisekosten separat"
+        ab._zelle_setzen(w, "I29", txt)
+        r = ab.text_einpassen(w, st, "I29", txt)
+        self.assertEqual((r["schrift"], r["hoehe"]), (11.0, None))
+        c = w.find(f".//{ab.NS}c[@r='I29']")
+        al = st.find(ab.NS + "cellXfs").findall(ab.NS + "xf")[int(c.get("s"))].find(ab.NS + "alignment")
+        self.assertEqual((al.get("wrapText"), al.get("vertical")), ("1", "top"))
+        viel = "\n".join(f"Zeile {i}: keine Reisekosten angefallen, Beleg liegt bei" for i in range(6))
+        r = ab.text_einpassen(w, st, "I29", viel)
+        self.assertLess(r["schrift"], 11.0)   # kleinere Schrift statt Überlauf
+        r = ab.text_einpassen(w, st, "I29", "\n".join(["x"] * 40))
+        self.assertTrue(r["hoehe"])   # auch 7 pt reichen nicht: Zeilen werden höher
+        self.assertEqual(w.find(f".//{ab.NS}row[@r='30']").get("customHeight"), "1")
+
 if __name__ == "__main__":
     unittest.main()
