@@ -18,7 +18,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from . import audits, db, eigennotizen, fortschritt, ki, planung, wordsync
+from . import audits, db, dqs_plan, eigennotizen, fortschritt, ki, planung, wordsync
 
 ENDUNGEN = (".docx", ".pdf")
 ALLGEMEIN = eigennotizen.ALLGEMEIN
@@ -371,9 +371,20 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     tage: list[dict] = []
+    dqs_plaene = []   # DQS-Auditpläne dieses Audits (Ben, 15.12.2026): eigene Daten, Datei in den Auditordner
     for f in dateien:
         name = Path(str(f.get("name") or "auditplan")).name
-        gelesen = plan_lesen(name, base64.b64decode(f.get("daten") or ""))
+        roh = base64.b64decode(f.get("daten") or "")
+        if name.lower().endswith(".pdf") and dqs_plan.ist_dqs_plan(roh):
+            plan = dqs_plan.lesen(roh, name)
+            if not plan["tage"]:
+                raise audits.Fehler(f"In „{name}“ wurde kein Auditzeitplan gefunden.")
+            dqs_plaene.append((name, roh, plan))
+            for t in plan["tage"]:
+                tage.append({"datum": wordsync.parse_date(t["datum"]), "stufe1": plan["stufe1"], "quelle": name, "eigen": True,
+                             "zeilen": dqs_plan.als_zeilen(t, sd)})
+            continue
+        gelesen = plan_lesen(name, roh)
         if not gelesen:
             raise audits.Fehler(f"In „{name}“ wurde kein Auditplan (Tabelle mit „Nr.“ und „Uhrzeit“) gefunden.")
         for t in gelesen:
@@ -382,10 +393,11 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
     vorhanden = [t for t in planung.tage(audit_id) if t.get("zeilen")]
     betroffen = [t for t in vorhanden if bool(t.get("stufe1")) in {x["stufe1"] for x in tage}]
     if betroffen and not ersetzen:
-        return {"rueckfrage": f"In diesem Audit sind schon {len(betroffen)} Audittag(e) geplant. Durch den Auditplan aus dem "
-                              f"verbundenen Audit ersetzen? (Die bisherige Planung wird aufbewahrt.)", "tage": len(tage)}
+        was = "den DQS-Auditplan" if dqs_plaene else "den Auditplan aus dem verbundenen Audit"
+        return {"rueckfrage": f"In diesem Audit sind schon {len(betroffen)} Audittag(e) geplant. Durch {was} "
+                              f"ersetzen? (Die bisherige Planung wird aufbewahrt.)", "tage": len(tage)}
     if betroffen:
-        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "Übernahme aus verbundenem Audit",
+        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "DQS-Auditplan eingelesen" if dqs_plaene else "Übernahme aus verbundenem Audit",
                                                        "tage": [{k: v for k, v in t.items() if k != "_id"} for t in betroffen]})
         with db.tx() as con:
             for t in betroffen:
@@ -396,24 +408,36 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
         if not gruppe:
             continue
         gruppe.sort(key=lambda t: (t["datum"] is None, t["datum"] or 0))
-        ziel = _zielzeitraum(sd, stufe1, len(gruppe))
+        eigen = all(t.get("eigen") and t["datum"] for t in gruppe)
+        ziel = [t["datum"] for t in gruppe] if eigen else _zielzeitraum(sd, stufe1, len(gruppe))
         for i, t in enumerate(gruppe):
             datum = ziel[i] if i < len(ziel) else t["datum"]
-            zeilen, vorher = [], None
-            for w in t["zeilen"]:
-                vorher = _zeile(w, vorher)
-                zeilen.append(vorher)
+            if t.get("eigen"):
+                zeilen = t["zeilen"]
+            else:
+                zeilen, vorher = [], None
+                for w in t["zeilen"]:
+                    vorher = _zeile(w, vorher)
+                    zeilen.append(vorher)
             beginn = next((z["von"] for z in zeilen if z.get("von")), "")
+            herkunft = {"aus_dqs_plan": t["quelle"]} if t.get("eigen") else {"aus_verbundenem_audit": t["quelle"]}
             eigennotizen._neu(audit_id, "audittag", {"datum": datum.isoformat() if datum else "", "stufe1": stufe1,
-                                                     "beginn": beginn, "zeilen": zeilen, "aus_verbundenem_audit": t["quelle"]})
+                                                     "beginn": beginn, "zeilen": zeilen, **herkunft})
             if t["datum"] and datum and t["datum"] != datum:
                 umsetzung.append(f"{t['datum']:%d.%m.} → {datum:%d.%m.%Y}")
+    hinweise = []
+    for name, roh, plan in dqs_plaene:
+        hinweise += dqs_plan.hinweise(plan, sd, [{"datum": t["datum"], "zeilen": dqs_plan.als_zeilen(t, sd)} for t in plan["tage"]])
+        d = {k: v for k, v in plan.items() if k != "datei"}
+        d["stufe"] = "Stufe 1" if plan["stufe1"] else "Stufe 2"
+        from . import dqs_bestellung
+        dqs_bestellung.speichern(audit_id, name, roh, d, kind=dqs_plan.KIND, schluessel="stufe", titel="DQS-Auditplan")
     with db.tx() as con:
-        db.log(con, audit_id, "Auditplan aus verbundenem Audit übernommen",
+        db.log(con, audit_id, "DQS-Auditplan eingelesen" if dqs_plaene else "Auditplan aus verbundenem Audit übernommen",
                f"{len(tage)} Audittag(e)" + (f", {len(betroffen)} ersetzt" if betroffen else ""))
     audits.write_snapshot(audit_id)
     return {"tage": len(tage), "sitzungen": sum(len(t["zeilen"]) for t in tage), "ersetzt": len(betroffen),
-            "umsetzung": umsetzung}
+            "umsetzung": umsetzung, "dqs": bool(dqs_plaene), "hinweise": hinweise}
 
 
 def ist_auditplan(name: str, roh: bytes) -> bool:
@@ -426,7 +450,7 @@ def ist_auditplan(name: str, roh: bytes) -> bool:
                 p.write_bytes(roh)
                 return bool(planung.finde_plaene(wordsync.WordDoc(p)))
         if ext == ".pdf":
-            return bool(_plan_pdf(roh))
+            return dqs_plan.ist_dqs_plan(roh) or bool(_plan_pdf(roh))
     except Exception:
         return False
     return False

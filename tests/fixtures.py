@@ -545,3 +545,47 @@ def geschaeftspapier(path: Path):
     doc.add_paragraph("Max Muster")
     doc.add_paragraph()._p.append(parse_xml(_brief_sdt("ANLAGEN", "[Anlagen, falls vorhanden]")))
     doc.save(path)
+
+
+def dqs_auditplan_docx(path: Path, stufe1: bool):
+    """Synthetischer DQS-Auditplan (wird im Test per LibreOffice zu PDF): Kopf, je Tag „Auditdatum:“ + Zeitplan-Tabelle,
+    Zusammenfassung der Auditzeit."""
+    from docx.enum.section import WD_ORIENT
+    from docx.shared import Cm, Pt
+    doc = Document()
+    sec = doc.sections[0]
+    sec.orientation, sec.page_width, sec.page_height = WD_ORIENT.LANDSCAPE, Cm(29.7), Cm(21)
+    sec.left_margin = sec.right_margin = Cm(1)
+    doc.styles["Normal"].font.size = Pt(8)
+    doc.add_paragraph("Auditplan")
+    doc.add_paragraph("ISO 27001:2022")
+    doc.add_paragraph("Stufe 1 Audit" if stufe1 else "Stufe 2-Audit")
+    doc.add_paragraph("Auditdatum 10.02.2027 - 10.02.2027" if stufe1 else "Auditdatum 15.03.2027 - 16.03.2027")
+    doc.add_paragraph("Auditteam Max Prüfer(Teamleiter)")
+    doc.add_paragraph("Muster GmbH 01.01.2027 AuditPlan")
+    doc.add_paragraph("DQS GmbH Musterzeile")
+    doc.add_paragraph("Auditzeitplan")
+    kopf = ["Zeit", "Ort", "Thema / Prozess", "Auditregelwerk(e)", "Referenz", "Abteilung", "Teilnehmer", "Auditor(en)", "Remote"]
+    tage = ([("10.02.2027", [("09:00 - 10:00", "Kontext", "4.1; 4.2", "Nein"), ("10:00 - 10:30", "Mittagspause", "", "Nein"),
+                             ("10:30 - 12:00", "Risikomanagement", "6.1; 8.2", "Ja")])] if stufe1 else
+            [("15.03.2027", [("08:00 - 12:00", "Zugangssteuerung", "A.5.15; A.5.16", "Nein")]),
+             ("16.03.2027", [("08:00 - 10:00", "Physische Sicherheit", "A.7.01", "Nein")])])
+    for datum, zeilen in tage:
+        doc.add_paragraph(f"Auditdatum: {datum}")
+        t = doc.add_table(rows=1 + len(zeilen), cols=len(kopf))
+        t.style = "Table Grid"
+        for c, k in zip(t.rows[0].cells, kopf):
+            c.text = k
+        for r, (zeit, thema, ref, remote) in zip(t.rows[1:], zeilen):
+            werte = [zeit, "4711\nMusterstadt", thema, "ISO 27001:2022" if ref else "", ref, "IT" if "Risiko" in thema else "",
+                     "Frau Muster" if "Risiko" in thema else "", "Max\nPrüfer", remote]
+            for c, v in zip(r.cells, werte):
+                c.text = v
+        doc.add_page_break()
+    doc.add_paragraph("Zusammenfassung der Auditzeit")
+    s = doc.add_table(rows=1 + len(tage), cols=2)
+    s.style = "Table Grid"
+    s.rows[0].cells[0].text, s.rows[0].cells[1].text = "Zusammenfassung der Auditzeit", "Max Prüfer (Auditleiter)"
+    for r, (datum, zeilen) in zip(s.rows[1:], tage):
+        r.cells[0].text, r.cells[1].text = datum, {"10.02.2027": "2.5 Stunden", "15.03.2027": "4 Stunden"}.get(datum, "2 Stunden")
+    doc.save(path)

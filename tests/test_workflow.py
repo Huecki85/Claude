@@ -64,6 +64,11 @@ def docpath(aid, name):
     return Path(audits.get_audit(aid)["folder"]) / name
 
 
+def dqs_bestellung_liste(aid):
+    from app import dqs_bestellung
+    return dqs_bestellung.liste(aid, "dqsplan")
+
+
 class Ablauf(unittest.TestCase):
 
     def test_01_reihenfolge_erzwungen(self):
@@ -4360,6 +4365,52 @@ Auditsprache: Deutsch
         wd2 = wordsync.WordDoc(path)
         self.assertEqual(len(list(wd2.doc.element.body.iter(wordsync.W("w:tbl")))), 1)
         self.assertEqual(dqs.notizen_vorbereiten(wd2, {}, path.name), None)
+
+    def test_100_dqs_auditplan_einlesen(self):
+        """DQS-Auditplan (Ben, 15.12.2026): Stufe 1 und Stufe 2 aus der PDF der DQS, eigene Daten, Datei im Auditordner."""
+        import base64, subprocess
+        from app import dqs_plan, uebernahme
+        ordner_ = TMP / "dqsplan"; ordner_.mkdir(exist_ok=True)
+        pdfs = {}
+        for st, name in ((True, "auditplan-stage1"), (False, "auditplan-stage2")):
+            fixtures.dqs_auditplan_docx(ordner_ / f"{name}.docx", st)
+            subprocess.run(["soffice", "--headless", "--convert-to", "pdf", "--outdir", str(ordner_), str(ordner_ / f"{name}.docx")],
+                           capture_output=True, timeout=180)
+            pdfs[name + ".pdf"] = (ordner_ / f"{name}.pdf").read_bytes()
+        roh = pdfs["auditplan-stage1.pdf"]
+        self.assertTrue(dqs_plan.ist_dqs_plan(roh))
+        self.assertTrue(uebernahme.ist_auditplan("auditplan-stage1.pdf", roh))   # auch über die Stammdaten-Ablage nur Sessions
+        p1 = dqs_plan.lesen(roh, "auditplan-stage1.pdf")
+        self.assertTrue(p1["stufe1"])
+        self.assertEqual(p1["zeitraum"], ["2027-02-10", "2027-02-10"])
+        self.assertEqual(p1["zusammenfassung"], {"2027-02-10": 2.5})
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Plan GmbH", "Standard1": "ISO 27001", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Max Prüfer", "Von": "2027-03-15", "Bis": "2027-03-16",
+                                       "Stufe1Von": "2027-02-10", "Stufe1Bis": "2027-02-10"})
+        dat = [{"name": n, "daten": base64.b64encode(r).decode()} for n, r in pdfs.items()]
+        r = uebernahme.plan_uebernehmen(aid, dat)
+        self.assertEqual((r["tage"], r["dqs"], r["hinweise"]), (3, True, []))
+        ts = planung.tage(aid)
+        self.assertEqual([(t["datum"], t["stufe1"]) for t in ts],
+                         [("2027-02-10", True), ("2027-03-15", False), ("2027-03-16", False)])
+        z = ts[0]["zeilen"]
+        self.assertEqual(z[0], {"von": "09:00", "bis": "10:00", "ort": "Musterstadt", "prozess": "Kontext", "auditor": "MP",
+                                "partner": "", "norm": "ISO 27001:2022 4.1; 4.2"})
+        self.assertEqual(z[1]["auditor"], "")   # Mittagspause ist keine Auditzeit
+        self.assertEqual((z[2]["ort"], z[2]["partner"], z[2].get("remote")), ("IT", "Frau Muster", True))
+        self.assertEqual(len(dqs_bestellung_liste(aid)), 2)
+        # gleicher Plan noch einmal: Rückfrage, dann ersetzt (alte Planung aufbewahrt), nicht doppelt
+        self.assertIn("rueckfrage", uebernahme.plan_uebernehmen(aid, dat[:1]))
+        uebernahme.plan_uebernehmen(aid, dat[:1], ersetzen=True)
+        self.assertEqual(len(planung.tage(aid)), 3)
+        self.assertEqual(len(dqs_bestellung_liste(aid)), 2)
+        # nach dem Anlegen: Plan-PDFs im Auditordner, als eingelesene Quelldokumente
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        self.assertTrue((folder / "auditplan-stage2.pdf").is_file())
+        docs = {x["rel_path"]: x for x in audits.scan_audit_folder(aid)}
+        self.assertEqual(docs["auditplan-stage1.pdf"]["sync_status"], "eingelesen")
 
 if __name__ == "__main__":
     unittest.main()

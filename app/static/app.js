@@ -927,7 +927,10 @@ async function tabPlanung(t) {
     audit: zahlDe(sd["Beauftragt_Audit" + i]), s1: zahlDe(sd["Beauftragt_S1" + i]), vn: zahlDe(sd["Beauftragt_VN" + i]), gruppe: String(sd["Beauftragt_Gruppe" + i] || "") }))
     .filter(x => x.name);
   const summeVon = (l, k) => l.some(x => x[k] != null) ? l.reduce((a, x) => a + (x[k] || 0), 0) : null;
-  const soll = () => { const l = stdZeilen(); return { audit: summeVon(l, "audit") ?? zahlDe(sd.Beauftragt_Auditzeit), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
+  const dqsS = info.dqs_soll;   // DQS: Auditzeit laut Bestellung (Ben, 15.12.2026)
+  const soll = () => { if (dqsS) return { audit: dqsS.bestellung ? dqsS.audit : null, s1: dqsS.bestellung ? dqsS.s1 : null, vn: null,
+    remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 };
+    const l = stdZeilen(); return { audit: summeVon(l, "audit") ?? zahlDe(sd.Beauftragt_Auditzeit), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
     vn: summeVon(l, "vn") ?? zahlDe(sd.Beauftragt_VN), remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 }; };
   const _sollAlt = () => ({ audit: zahlDe(sd.Beauftragt_Auditzeit), s1: zahlDe(sd.Beauftragt_AuditzeitS1), vn: zahlDe(sd.Beauftragt_VN),
     remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 });
@@ -959,8 +962,9 @@ async function tabPlanung(t) {
           r = await api("POST", `/api/audits/${a.id}/planung/uebernehmen`, { dateien, ersetzen: true });
         }
       } catch (e) { return toast(e.message, true, 9000); }
-      toast(`Auditplan übernommen: ${r.tage} Audittag(e), ${r.sitzungen} Zeile(n)${r.ersetzt ? `, ${r.ersetzt} bisherige(r) Tag(e) ersetzt (aufbewahrt)` : ""}.`
-        + (r.umsetzung.length ? ` Daten in den Auditzeitraum gelegt: ${r.umsetzung.join(", ")}.` : ""), false, 10000);
+      toast(`${r.dqs ? "DQS-Auditplan eingelesen" : "Auditplan übernommen"}: ${r.tage} Audittag(e), ${r.sitzungen} Zeile(n)${r.ersetzt ? `, ${r.ersetzt} bisherige(r) Tag(e) ersetzt (aufbewahrt)` : ""}.`
+        + (r.umsetzung.length ? ` Daten in den Auditzeitraum gelegt: ${r.umsetzung.join(", ")}.` : "")
+        + ((r.hinweise || []).length ? " Bitte prüfen: " + r.hinweise.join(" ") : ""), !!(r.hinweise || []).length, 12000);
       planSync(); tabPlanung(t);
     });
     if ($("#plan-abschluss", t)) $("#plan-abschluss", t).onclick = async () => {
@@ -1005,7 +1009,8 @@ async function tabPlanung(t) {
     <p class="muted klein">${esc(info.stufe1.grund)}. Übersicht über Stufe 1 und Stufe 2 zusammen: Zeiten aus der Beauftragung, geplante Auditzeit je Auditor,
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
     <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
-      <span class="dz-text">Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt.</span></div>
+      <span class="dz-text">${dqsS ? "DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
+        : "Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt."}</span></div>
     ${navHtml}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
     <div class="kacheln">
@@ -1022,7 +1027,12 @@ async function tabPlanung(t) {
         stufen.map(st => `${noetig ? STUFEN_NAME[st] + " " : ""}(${esc(info.zeitraum[st][0] ? deDatum(info.zeitraum[st][0]) + " – " + deDatum(info.zeitraum[st][1]) : "Zeitraum fehlt")}): ${tageInfo(st)}`).join("<br>"),
         probleme.length ? `<span class="badge err">⚠ ${probleme.length} Hinweis(e)</span>` : `<span class="badge ok">passt zum Stammdatenblatt</span>`)}
     </div>
-    <div class="card"><div class="row"><b>Zeiten lt. Beauftragung</b><span class="muted klein">je Standard aus den Positionen der Beauftragung (beim Einlesen übernommen, hier oder im Stammdatenblatt änderbar)</span>
+    ${dqsS ? `<div class="card"><div class="row"><b>Zeiten lt. DQS-Bestellung</b><span class="muted klein">Personentage × 8 h, Stufe 1 = Systemanalyse</span></div>
+      ${dqsS.bestellung ? `<table class="zeiten"><thead><tr><th>Bestellung</th>${noetig ? "<th>Stufe 1</th>" : ""}<th>Audit</th><th>Summe</th><th>Remote max. (${esc(String(s.remoteMax).replace(".", ","))} %)</th></tr></thead><tbody>
+        <tr><td>${esc(dqsS.nr)}</td>${noetig ? `<td>${esc(String(dqsS.s1_pt).replace(".", ","))} PT = ${hDe(dqsS.s1 * 60)} h</td>` : ""}<td>${esc(String(dqsS.audit_pt).replace(".", ","))} PT = ${hDe((dqsS.audit - dqsS.s1) * 60)} h</td>
+        <td>${hDe(dqsS.audit * 60)} h</td><td>${rm(dqsS.audit)}</td></tr></tbody></table>`
+        : `<p class="hinweis warn klein">Noch keine DQS-Bestellung eingelesen. Lege sie im Stammdatenblatt ab – dann steht hier die beauftragte Auditzeit.</p>`}
+      <div class="soll-felder" style="max-width:420px">${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}</div></div>` : `<div class="card"><div class="row"><b>Zeiten lt. Beauftragung</b><span class="muted klein">je Standard aus den Positionen der Beauftragung (beim Einlesen übernommen, hier oder im Stammdatenblatt änderbar)</span>
         <span class="spacer"></span><label class="sekundaer klein knopf">Beauftragung einlesen …<input type="file" id="bf-datei" accept=".pdf,.docx" multiple hidden></label></div>
       <div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Standard</th><th>Auditzeit (h)</th>${noetig ? "<th>davon Stufe 1 (h)</th>" : ""}<th>V/N (h)</th>
         <th>Remote max. (${esc(String(s.remoteMax).replace(".", ","))} % der Auditzeit)</th><th></th></tr></thead><tbody>
@@ -1034,7 +1044,7 @@ async function tabPlanung(t) {
           <td>${s.vn != null ? hDe(s.vn * 60) + " h" : "–"}</td><td>${rm(s.audit)}</td><td></td></tr></tbody></table></div>
       <div class="soll-felder" style="max-width:420px">${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}</div>
       ${s.audit == null && s.vn == null ? `<p class="hinweis warn klein">Noch keine Zeiten aus der Beauftragung. Lege die Beauftragung (PDF) über „Beauftragung einlesen …“ oder im Stammdatenblatt ein – die Stunden je Position werden dann übernommen.</p>` : ""}
-    </div>
+    </div>`}
     <div class="card"><b>Zeiten je Auditor</b> <span class="muted klein">(Stufe 1 und Stufe 2 gemeinsam; V/N-Stunden hier eintragen)</span>
       ${team.length ? `<div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Auditor</th><th>Kürzel</th>${noetig ? "<th>Stufe 1</th><th>Stufe 2</th>" : ""}
         <th>Auditzeit</th><th>Anteil</th><th>davon remote</th><th>V/N (h)</th><th title="Auditzeit laut Plan + V/N">Stundenaufteilung (gesamt)</th></tr></thead><tbody>
@@ -1184,7 +1194,7 @@ async function tabPlanung(t) {
           <span class="spacer"></span><button type="button" class="klein ghost" data-tagweg>Audittag löschen</button></div>
         ${h.map(x => `<div class="tag-hinweis">⚠ ${esc(x)}</div>`).join("")}
         <div class="tabelle-scroll"><table class="plan"><thead><tr><th></th><th></th><th title="Parallelsession: gleiche Zeit wie die Session davor">Par.</th><th>Nr.</th><th>Beginn</th><th>Ende</th><th>Dauer</th><th title="Übergeordnetes Thema (Auditblock)">Übergeordnetes Thema</th><th title="Zum Auditblock (übergeordnetes Thema übernehmen)">Block</th><th>Prozess / Thema</th>
-          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>Gesprächspartner</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
+          <th title="Standort / Schicht / Organisationseinheit">Standort / OE</th><th title="remote auditiert">Remote</th><th>Auditor</th><th>${info.dqs_soll ? "Teilnehmer" : "Gesprächspartner"}</th>${spAus.map(sp => `<th class="normkopf">${esc(spName(sp))}</th>`).join("")}</tr></thead>
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
             || `<tr class="leer-zeile"><td colspan="${14 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}

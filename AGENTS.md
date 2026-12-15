@@ -27,6 +27,10 @@
   Außerdem DQS-Formulare (`app/dqs.py`, Wunsch Ben 15.12.2026, zuerst CF33 Bewertung Remote-Audit): die Vorlage hat
   unbenannte Formularfelder und Kontrollkästchen ohne Kennung; in der Kopie im Auditordner bekommen sie der Reihe nach
   feste Namen/Tags (nur bei genau passender Anzahl, Erkennung am Formulartext), danach normale Zuordnung über die Namen.
+  Außerdem die DQS-Auditnotizen im Geschäftspapier (`app/dqs.py` → `notizen_vorbereiten`, Wunsch Ben 15.12.2026): in der
+  Kopie „Auditnotizen_<Organisation>.docx“ bekommen die Inhaltssteuerelemente des Briefkopfs einmalig die Feldnamen der
+  App, Anrede/Grußformel/Unterschrift/Anlagen entfallen und der Brieftext wird durch die Session-Tabelle der Notizen
+  ersetzt (nur solange das Steuerelement „BRIEFTEXT“ noch da ist).
   Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der

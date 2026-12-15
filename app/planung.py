@@ -224,6 +224,8 @@ def stufe1_noetig(sd: dict) -> tuple[bool, str]:
         return False, "Stufe 1 laut Stammdatenblatt nicht erforderlich"
     if v.startswith("durch"):
         return False, "Stufe 1 laut Stammdatenblatt durch die Bewertung der Vorperiode ersetzt"
+    if str(sd.get("Stufe1Von") or "").strip():
+        return True, "Stufe 1 laut Stammdatenblatt (Zeitraum Stufe 1 eingetragen)"
     if any("zertifizierungsaudit" in str(sd.get(f"Auditart{i}") or "").lower() for i in range(1, 5)):
         return True, "Zertifizierungsaudit – im Stammdatenblatt ist bei „Stufe 1“ noch nichts ausgewählt"
     return False, "Kein Stufe-1-Audit (keine Erstzertifizierung)"
@@ -356,10 +358,26 @@ def kuerzel(name: str) -> str:
     return "".join(t[0].upper() for t in teile if t[0].isalpha())
 
 
+def dqs_soll(audit_id: str) -> dict | None:
+    """DQS: Auditzeit laut Bestellung (Personentage × 8 h), Stufe 1 = Systemanalyse (Ben, 15.12.2026)."""
+    from . import audits, dqs_bestellung
+    if audits.stelle_von(audit_id) != "DQS":
+        return None
+    best = dqs_bestellung.liste(audit_id)
+    if not best:
+        return {"bestellung": False}
+    pos = best[-1].get("positionen") or []
+    pt = lambda ph: sum(p.get("menge") or 0 for p in pos if p.get("phase") == ph and (p.get("einheit") or "PT") == "PT")
+    s1, au = pt("stufe1"), pt("audit")
+    return {"bestellung": True, "nr": best[-1].get("bestellnummer") or "", "s1_pt": s1, "audit_pt": au,
+            "s1": s1 * 8, "audit": (s1 + au) * 8}
+
+
 def info(audit_id: str, sd: dict) -> dict:
     noetig, grund = stufe1_noetig(sd)
     th = themen()
     return {
+        "dqs_soll": dqs_soll(audit_id),
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
         "themen": [{**t, "norm_text": norm_text(t, sd)} for t in th],

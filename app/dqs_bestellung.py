@@ -330,8 +330,8 @@ def nach_anlegen(audit_id: str, folder: Path) -> list[str]:
             if ziel.exists() and ziel.read_bytes() == data:
                 p.unlink()  # nur die Wartekopie im Datenordner; die Bestellung liegt jetzt im Auditordner
     with db.tx() as con:
-        for r in con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind IN (?, ?)",
-                             (audit_id, KIND, "dqsjat")).fetchall():
+        for r in con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind IN (?, ?, ?)",
+                             (audit_id, KIND, "dqsjat", "dqsplan")).fetchall():
             d = db.pj(r["data"], {})
             if d.get("abgelegt") == "wartet":
                 d["abgelegt"] = "auditordner"
