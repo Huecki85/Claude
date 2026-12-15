@@ -353,9 +353,24 @@ async function renderUebersicht(filter = {}) {
     </div>
     <div id="liste" style="margin-top:12px"></div>
   </div>`;
-  $("#neu").onclick = async () => {
-    const a = await tryApi("POST", "/api/audits");
-    location.hash = `#/audit/${a.id}/stammdaten`;
+  // Ben (15.12.2026): zuerst die Zertifizierungsstelle wählen. Alles Bisherige gilt für TNC; der DQS-Teil kommt später.
+  $("#neu").onclick = () => {
+    const dlg = $("#modal"), form = $("#modal-form");
+    form.innerHTML = `<h2 style="margin-top:0">Neues Audit – für welche Zertifizierungsstelle?</h2>
+      <div class="row" style="gap:12px;margin:16px 0">
+        <button type="button" id="stelle-tnc" style="flex:1;padding:18px;font-size:1.1em">TNC</button>
+        <button type="button" id="stelle-dqs" class="sekundaer" style="flex:1;padding:18px;font-size:1.1em">DQS</button></div>
+      <div id="stelle-hinweis"></div>
+      <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
+    $("#stelle-tnc", form).onclick = async () => {
+      dlg.close();
+      const a = await tryApi("POST", "/api/audits");
+      location.hash = `#/audit/${a.id}/stammdaten`;
+    };
+    $("#stelle-dqs", form).onclick = () => {
+      $("#stelle-hinweis", form).innerHTML = `<div class="hinweis info">Der Bereich für die DQS ist noch in Vorbereitung. Es wurde nichts angelegt.</div>`;
+    };
+    dlg.showModal();
   };
   if ($("#zuletzt")) $("#zuletzt").onclick = () => (location.hash = `#/audit/${localStorage.getItem("letztesAudit")}`);
   const lade = async () => {
