@@ -745,11 +745,12 @@ def _session_kuerzel(z: dict, team_kz: list[tuple[str, str]]) -> list[str]:
 
 def notiz_texte(audit_id: str) -> dict:
     """Session-uid -> Text aus „Meine Notizen“ (eigene Notiz, Auswertungen der Transkripte, eingesehene Dokumente)."""
+    from . import eigennotizen
     out = {}
     for n in _items(audit_id, "eigennotiz"):
         teile = [str(n.get("notiz") or "").strip()]
         teile += [str(t.get("text") or "").strip() for t in (n.get("aus_transkripten") or []) if isinstance(t, dict) and not t.get("in_notiz")]
-        doks = [d.strip() for d in str(n.get("dokumente") or "").splitlines() if d.strip()]
+        doks = [x for x in (eigennotizen.nachweis_normieren(d) for d in str(n.get("dokumente") or "").splitlines()) if x]
         if doks:
             teile.append("Eingesehene Dokumente: " + "; ".join(doks))
         text = "\n\n".join(t for t in teile if t)

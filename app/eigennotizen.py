@@ -114,6 +114,10 @@ def uebersicht(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     ss = sessions(audit_id, sd)
+    for n in _items(audit_id, "eigennotiz"):   # Bestand einmal umstellen: jeder Nachweis mit Datum (Ben, 15.12.2026)
+        if not n.get("nachweise_v1"):
+            _speichern(audit_id, n["_id"], {**_ohne_id(n), "dokumente": nachweise_normieren(n.get("dokumente") or ""),
+                                            "nachweise_v1": True})
     notizen = {n.get("session"): n for n in _items(audit_id, "eigennotiz")}
     dateien = _items(audit_id, "eigendatei")
     alle_v = _items(audit_id, "vorschlag")
@@ -151,6 +155,8 @@ def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
     _wachsen(audit_id)
     vorhanden = next((n for n in _items(audit_id, "eigennotiz") if n.get("session") == session), None)
     felder = {k: str(daten.get(k) or "") for k in ("notiz", "dokumente") if k in daten}
+    if "dokumente" in felder and daten.get("normieren"):   # beim Verlassen des Felds: jede Zeile mit Datum
+        felder["dokumente"] = nachweise_normieren(felder["dokumente"])
     if vorhanden:
         _speichern(audit_id, vorhanden["_id"], {**_ohne_id(vorhanden), **felder})
         return {"id": vorhanden["_id"]}
@@ -299,19 +305,45 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
 
 # ------------------------------------------------------------------ Dokumente aus Screenshots (Ben, 15.12.2026)
 
+# Ben (15.12.2026): jeder Nachweis braucht ein konkretes Datum – sonst „(Tagesaktuelle Einsicht während des Audits)“
+TAGESAKTUELL = "Tagesaktuelle Einsicht während des Audits"
+_MONATE = r"(januar|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember|jan|feb|mär|apr|jun|jul|aug|sep|sept|okt|nov|dez)\.?"
+_DATUM_RE = re.compile(r"\b\d{1,2}\.\s?\d{1,2}\.\s?(\d{4}|\d{2})\b|\b\d{1,2}\.\d{1,2}\.(?!\d)|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{4}\b|\b\d{1,2}\.\d{4}\b"
+                       r"|\b(\d{1,2}\.\s?)?" + _MONATE + r"\s+\d{4}\b", re.I)
+
+
+def hat_datum(z: str) -> bool:
+    return bool(_DATUM_RE.search(z or "")) or TAGESAKTUELL.lower() in (z or "").lower()
+
+
+def nachweis_normieren(z: str) -> str:
+    """Eine Zeile „Eingesehene Dokumente“: ISO-Datum → TT.MM.JJJJ; ohne erkennbares Datum den Zusatz anhängen."""
+    z = re.sub(r"\s+", " ", str(z or "")).strip().strip(";,")
+    if not z:
+        return ""
+    z = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", lambda m: f"{m[3]}.{m[2]}.{m[1]}", z)
+    return z if hat_datum(z) else f"{z} ({TAGESAKTUELL})"
+
+
+def nachweise_normieren(text: str) -> str:
+    return "\n".join(x for x in (nachweis_normieren(z) for z in str(text or "").splitlines()) if x)
+
+
 def dokument_zeile(x: dict) -> str:
-    """„Dokumentname in der Version xy vom TT.MM.JJJJ“ (Teile ohne Angabe entfallen)."""
+    """„Dokumentname in der Version xy vom TT.MM.JJJJ“; ohne Datum „… (Tagesaktuelle Einsicht während des Audits)“."""
     name = str(x.get("name") or "").strip()
     version = re.sub(r"^(version|vers\.?|v\.?|rev\.?|revision)\s*", "", str(x.get("version") or "").strip(), flags=re.I)
     datum = str(x.get("datum") or "").strip()
     dt = wordsync.parse_date(datum) if datum else None
     if dt:
         datum = dt.strftime("%d.%m.%Y")
-    return name + (f" in der Version {version}" if version else "") + (f" vom {datum}" if datum else "")
+    elif datum and not _DATUM_RE.search(datum):
+        datum = ""   # kein konkretes Datum
+    return nachweis_normieren(name + (f" in der Version {version}" if version else "") + (f" vom {datum}" if datum else ""))
 
 
 def _dok_schluessel(z: str) -> str:
-    z = re.split(r" in der Version | vom ", z.strip(), maxsplit=1)[0]
+    z = re.split(r" in der Version | vom | \(", z.strip(), maxsplit=1)[0]
     return re.sub(r"[\W_]+", " ", z.lower()).strip()
 
 
@@ -328,9 +360,16 @@ def _dokumente_ergaenzen(text: str, zeilen: list) -> tuple:
         if not treffer:
             alt.append(neu)
             geaendert = True
-        elif len(neu) > len(alt[treffer[0]].strip()) and _dok_schluessel(alt[treffer[0]]) == re.sub(r"[\W_]+", " ", alt[treffer[0]].lower()).strip():
-            alt[treffer[0]] = neu   # nur Name stand da → mit Version/Datum ersetzen
-            geaendert = True
+        else:
+            vorher = alt[treffer[0]]
+            bloss = _dok_schluessel(vorher) == re.sub(r"[\W_]+", " ", vorher.lower()).strip()
+            ohne_datum = not _DATUM_RE.search(vorher)   # nur Name oder „Tagesaktuelle Einsicht“
+            if (bloss or ohne_datum) and _DATUM_RE.search(neu) and neu != vorher:
+                alt[treffer[0]] = neu   # ausführlichere Angabe mit konkretem Datum ersetzt die alte
+                geaendert = True
+            elif bloss and neu != vorher:
+                alt[treffer[0]] = neu
+                geaendert = True
     return "\n".join(alt), geaendert
 
 
@@ -338,7 +377,7 @@ def dokumente_eintragen(audit_id: str, iid: int) -> int:
     """Erkannte Dokumente eines Screenshots in die eingesehenen Dokumente aller seiner Sessions schreiben – je Session nur
     einmal (gemerkt in dok_sessions, damit eine von Ben gelöschte Zeile nicht wiederkommt)."""
     d = _eintrag(audit_id, iid, "eigendatei")
-    zeilen = [z for z in (d.get("dokumente") or []) if str(z).strip()]
+    zeilen = [nachweis_normieren(z) for z in (d.get("dokumente") or []) if str(z).strip()]
     if not zeilen:
         return 0
     erledigt = set(d.get("dok_sessions") or [])
@@ -601,9 +640,9 @@ def _transkript_teil_setzen(audit_id: str, session: str, quelle: int, name: str,
         notiz = (notiz.rstrip() + "\n\n" + text) if notiz.strip() else text
         teile.append({"quelle": quelle, "name": name, "text": text, "in_notiz": True})
     d["notiz"], d["aus_transkripten"] = notiz, teile
-    if doks:
-        alt = [z.strip() for z in str(d.get("dokumente") or "").splitlines() if z.strip()]
-        d["dokumente"] = "\n".join(alt + [x.strip() for x in doks if x.strip() and x.strip() not in alt])
+    if doks:   # je Dokument einmal, jedes mit konkretem Datum (Ben, 15.12.2026)
+        d["dokumente"], _ = _dokumente_ergaenzen(nachweise_normieren(d.get("dokumente") or ""),
+                                                 [nachweis_normieren(x) for x in doks if str(x).strip()])
     if n:
         _speichern(audit_id, n["_id"], d)
     else:

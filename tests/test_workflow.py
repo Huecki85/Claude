@@ -1034,7 +1034,7 @@ Audit spätestens am: 19.08.2027
         self.assertEqual([t["text"] for t in n[ss[1]["id"]]["aus_transkripten"]], ["Die Organisation erläuterte das Rollenkonzept."])
         # seit 14.12.: Auswertung steht direkt im Notizfeld (bearbeitbar), erneutes Auswerten verdoppelt nicht
         self.assertEqual(n[ss[1]["id"]]["notiz"], "Die Organisation erläuterte das Rollenkonzept.")
-        self.assertEqual(n[ss[1]["id"]]["dokumente"], "Rollenkonzept v2")
+        self.assertEqual(n[ss[1]["id"]]["dokumente"], "Rollenkonzept v2 (Tagesaktuelle Einsicht während des Audits)")
         self.assertIn("Cloud-Dienstleister", n[ss[2]["id"]]["aus_transkripten"][0]["text"])
         self.assertIn("Smalltalk", n["allgemein"]["aus_transkripten"][0]["text"])
         self.assertEqual((u["vorschlaege"][0]["einstufung"], u["vorschlaege"][0]["session"]), ("NC B (minor)", ss[1]["id"]))
@@ -1044,7 +1044,7 @@ Audit spätestens am: 19.08.2027
         audits.sync_all(aid)
         bh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx")))
         sh = planung.lies_sessions(*planung.finde_sessions(wordsync.WordDoc(folder / "A00F213 - Notizen Sessions_BH.docx".replace("_BH", "_SH"))))
-        self.assertIn("Stichprobe 3 Neuanlagen geprüft.\n\nDie Organisation erläuterte das Rollenkonzept.\n\nEingesehene Dokumente: Rollenkonzept v2", bh[0][1])
+        self.assertIn("Stichprobe 3 Neuanlagen geprüft.\n\nDie Organisation erläuterte das Rollenkonzept.\n\nEingesehene Dokumente: Rollenkonzept v2 (Tagesaktuelle Einsicht während des Audits)", bh[0][1])
         self.assertTrue(bh[0][1].startswith("10.02.2027 09:00 - 10:00: Zugriffssteuerung (BH)"))
         self.assertNotIn("Rollenkonzept", " ".join(x[1] for x in sh))
         # Transkript löschen entfernt seine Auswertungen
@@ -3633,7 +3633,13 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             r = ki.screenshot_analyse("x.png", [("1.1", "Kontext"), ("1.2", "Richtlinien")])
         self.assertEqual([x["name"] for x in r["dokumente"]], ["ISMS-Richtlinie", "Asset Register"])
         self.assertEqual(eigennotizen.dokument_zeile(r["dokumente"][0]), "ISMS-Richtlinie in der Version 1.3 vom 01.03.2026")
-        self.assertEqual(eigennotizen.dokument_zeile(r["dokumente"][1]), "Asset Register")
+        self.assertEqual(eigennotizen.dokument_zeile(r["dokumente"][1]), "Asset Register (Tagesaktuelle Einsicht während des Audits)")
+        # jeder Nachweis mit konkretem Datum (Ben, 15.12.2026)
+        self.assertEqual(eigennotizen.nachweis_normieren("Organigramm Stand 03/2026"), "Organigramm Stand 03/2026")
+        self.assertEqual(eigennotizen.nachweis_normieren("Leitlinie vom 2026-02-12"), "Leitlinie vom 12.02.2026")
+        self.assertEqual(eigennotizen.nachweis_normieren("Leitlinie, März 2026"), "Leitlinie, März 2026")
+        self.assertEqual(eigennotizen.nachweis_normieren("Risikoliste.xlsx"), "Risikoliste.xlsx (Tagesaktuelle Einsicht während des Audits)")
+        self.assertEqual(eigennotizen.nachweis_normieren("Risikoliste.xlsx (Tagesaktuelle Einsicht während des Audits)"), "Risikoliste.xlsx (Tagesaktuelle Einsicht während des Audits)")
         buf = io.BytesIO(); Image.new("RGB", (30, 20), "red").save(buf, "PNG")
         eigennotizen.notiz_speichern(aid, nr["1.2"], {"dokumente": "ISMS-Richtlinie\nOrganigramm"})
         with mock.patch.object(eigennotizen, "benennen_im_hintergrund"):
@@ -3643,9 +3649,13 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
             eigennotizen.screenshot_benennen(aid, iid)
         doks = {n["session"]: n["dokumente"] for n in eigennotizen.uebersicht(aid)["notizen"]}
         # Zeit 09:20 → 1.1, KI → 1.2: in beiden Sessions, je Dokument einmal; bloßer Name wird ausführlicher
-        self.assertEqual(doks[nr["1.1"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026", "Asset Register"])
-        self.assertEqual(doks[nr["1.2"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026", "Organigramm",
-                                                        "Asset Register"])
+        self.assertEqual(doks[nr["1.1"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026", "Asset Register (Tagesaktuelle Einsicht während des Audits)"])
+        self.assertEqual(doks[nr["1.2"]].splitlines(), ["ISMS-Richtlinie in der Version 1.3 vom 01.03.2026",
+                                                        "Organigramm (Tagesaktuelle Einsicht während des Audits)", "Asset Register (Tagesaktuelle Einsicht während des Audits)"])
+        # beim Verlassen des Felds: Zeilen ohne Datum bekommen den Zusatz
+        eigennotizen.notiz_speichern(aid, nr["1.2"], {"dokumente": "Neue Liste\nPolicy vom 01.02.2026", "normieren": True})
+        self.assertEqual({n["session"]: n["dokumente"] for n in eigennotizen.uebersicht(aid)["notizen"]}[nr["1.2"]],
+                         "Neue Liste (Tagesaktuelle Einsicht während des Audits)\nPolicy vom 01.02.2026")
         # Ben löscht eine Zeile; erneute Auswertung bringt sie nicht zurück
         eigennotizen.notiz_speichern(aid, nr["1.1"], {"dokumente": "Asset Register"})
         with mock.patch.object(ki, "screenshot_analyse", return_value=r):

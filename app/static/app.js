@@ -2120,7 +2120,7 @@ async function tabMeineNotizen(t) {
             <span class="muted" id="mn-ki-info">Stichpunkte → neutrale Auditnotiz (Prompt „Notizen“ auf der Startseite)</span></div>
           ${(n.aus_transkripten || []).filter(tt => !tt.in_notiz).map(tt => `<div class="mn-teil"><div class="row"><span class="muted klein">aus Transkript „${esc(tt.name)}“</span><span class="spacer"></span>
               <button type="button" class="klein ghost" data-teilweg="${tt.quelle}" title="Diese Auswertung aus der Session entfernen">✕</button></div>${esc(tt.text)}</div>`).join("")}
-          <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile, z. B. „ISMS-Leitlinie v3.1 vom 12.02.2026“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
+          <label>Eingesehene Dokumente <span class="muted klein">(eins je Zeile mit konkretem Datum, z. B. „ISMS-Leitlinie in der Version 3.1 vom 12.02.2026“; ohne Datum ergänzt die App „(Tagesaktuelle Einsicht während des Audits)“)</span><textarea id="mn-doks" rows="4">${esc(n.dokumente)}</textarea></label>
         </div>
       </section>
       <aside class="card mn-bildleiste" id="mn-bildleiste">
@@ -2224,6 +2224,14 @@ async function tabMeineNotizen(t) {
     try { await api("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: cur.id, notiz: $("#mn-notiz").value, dokumente: $("#mn-doks").value }); zeigeGespeichert(); planSync(); }
     catch (err) { toast(err.message, true); } }, 600); };
   $("#mn-notiz").oninput = notizSpeichern; $("#mn-doks").oninput = notizSpeichern;
+  // Ben (15.12.2026): jeder Nachweis mit konkretem Datum – beim Verlassen des Felds ergänzt die App „(Tagesaktuelle Einsicht …)“
+  $("#mn-doks").onblur = async () => {
+    const ta = $("#mn-doks"), sid = cur.id;
+    const r = await tryApi("PUT", `/api/audits/${a.id}/eigene/notiz`, { session: sid, notiz: $("#mn-notiz").value, dokumente: ta.value, normieren: true });
+    if (!r) return;
+    const n = (await api("GET", `/api/audits/${a.id}/eigene`)).notizen.find(x => x.session === sid);
+    if (n && document.body.contains(ta) && document.activeElement !== ta && cur.id === sid) ta.value = n.dokumente || "";
+  };
   $("#mn-ki-notiz").onclick = async () => {
     const ta = $("#mn-notiz"), info = $("#mn-ki-info"), btn = $("#mn-ki-notiz");
     if (!ta.value.trim()) return toast("Bitte zuerst Stichpunkte notieren.", true);

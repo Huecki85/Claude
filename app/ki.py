@@ -656,6 +656,8 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
 
 SCHEMA_NAME = _obj({"name": _S})
 _UNERLAUBT = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+TAGESAKTUELL = "Tagesaktuelle Einsicht während des Audits"   # Ben, 15.12.2026: Nachweis ohne konkretes Datum
+
 SCHEMA_SCREENSHOT = {"type": "object", "additionalProperties": False, "required": ["name", "sessions", "stichworte", "dokumente"],
                      "properties": {"name": {"type": "string"}, "sessions": {"type": "array", "items": {"type": "string"}},
                                     "stichworte": {"type": "array", "items": {"type": "string"}},
@@ -685,7 +687,8 @@ def screenshot_analyse(pfad, sitzungen: list, kontext: str = "") -> dict:
          + "dokumente: Zeigt der Screenshot ein Dokument oder eine Datei, deren Titel bzw. Dateiname lesbar ist (z. B. "
            "Richtlinie, Verfahrensanweisung, Excel-Liste, Dateiname in der Titelleiste, Deckblatt, Kopf-/Fußzeile), dann je "
            "Dokument: name (Titel bzw. Dateiname genau wie im Bild, ohne Dateiendung), version (Versions-/Revisionsangabe "
-           "wie im Bild, z. B. „1.3“, sonst leer), datum (Ausgabe-/Freigabe-/Stand-Datum des Dokuments, sonst leer). "
+           "wie im Bild, z. B. „1.3“, sonst leer), datum (konkretes Ausgabe-/Freigabe-/Stand-Datum des Dokuments als "
+           "TT.MM.JJJJ, sonst leer – dann gilt es als tagesaktuelle Einsicht während des Audits). "
            "Keine Programmnamen (Excel, Teams …) und keine Dokumente, deren Namen nicht zu lesen sind; nichts erfinden. "
            "Sonst leere Liste.\n"
          + 'Name ohne Datum, ohne Dateiendung, ohne Anführungszeichen. JSON-Format: {"name": "...", "sessions": ["1.3"], '
@@ -782,6 +785,9 @@ def transkript_auswerten(text: str, sessions: list[dict], standards: list[str], 
               "Organigramm, Stand 03/2026“). Feld beleg: kurze Textstelle aus dem Transkript nur zur internen Kontrolle.\n"
               "Feld normbezug: prüfe für JEDEN auditierten Standard, ob die Feststellung ihn betrifft, und nenne je betroffenem "
               "Standard Standard und Kapitel/Control, getrennt durch „; “ (z. B. „ISO 27001 A.5.15; ITSiKat 1b ENR 5.15“).\n"
+              "Feld dokumente: je eingesehenem Dokument eine Angabe „Dokumentname in der Version xy vom TT.MM.JJJJ“; jeder "
+              "Nachweis braucht ein konkretes Datum (Ausgabe-/Freigabe-/Stand-Datum). Ist keins genannt, „Dateiname "
+              f"({TAGESAKTUELL})“. Version nur, wenn genannt.\n"
               'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}], "feststellungen": [{"sachverhalt": "...", '
               '"einstufung": "...", "normbezug": "...", "nachweis": "...", "beleg": "...", "session": "..."}]}\n\n'
               + (f"Dies ist {abschnitt} eines längeren Transkripts. Werte nur diesen Abschnitt aus; Notizen kurz und "
