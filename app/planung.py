@@ -761,22 +761,41 @@ def notiz_texte(audit_id: str) -> dict:
     return out
 
 
+_hash_cache: dict = {}
+
+
+def _datei_hash(p) -> str:
+    """Inhalt-Kennung einer Bilddatei (gecacht je Pfad und Änderungszeit)."""
+    import hashlib
+    try:
+        st = p.stat()
+    except OSError:
+        return str(p)
+    k = (str(p), st.st_mtime, st.st_size)
+    if k not in _hash_cache:
+        _hash_cache[k] = hashlib.md5(p.read_bytes()).hexdigest()
+    return _hash_cache[k]
+
+
 def _screenshots(audit_id: str) -> list[tuple]:
     """(Session, Platzhalterzeile, Pfad, Suchtext) aller Screenshots mit Session, nach Aufnahmezeit sortiert."""
     from . import eigennotizen
     out = []
+    gesehen = set()
     for d in _items(audit_id, "eigendatei"):
         if d.get("art") != "screenshot" or not d.get("session") or d.get("session") == eigennotizen.ALLGEMEIN:
             continue
         p = eigennotizen.ordner(audit_id) / d["datei"]
         if not p.is_file():
             continue
+        kennung = _datei_hash(p)
         from pathlib import Path as _P
         name = _P(d.get("auditkopie") or "").name or d.get("datei") or (d.get("thema") or d.get("name") or "")
         such = " ".join([str(d.get("thema") or "")] + [str(x) for x in d.get("stichworte") or []])
         zeit = eigennotizen.aufnahmezeit(d)
         for sid in eigennotizen.screenshot_sessions(d):   # auch mehreren Sessions zugeordnet (Ben, 14.12.2026)
-            if sid != eigennotizen.ALLGEMEIN:
+            if sid != eigennotizen.ALLGEMEIN and (sid, kennung) not in gesehen:   # je Session nur einmal (15.12.)
+                gesehen.add((sid, kennung))
                 out.append((zeit.isoformat() if zeit else "", sid, BILD_MARKE + name, p, such))
     out.sort(key=lambda x: x[0])
     return [(s, z, p, w) for _, s, z, p, w in out]

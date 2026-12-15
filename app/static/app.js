@@ -2209,6 +2209,7 @@ async function tabMeineNotizen(t) {
     toast(`${files.length} Datei(en) werden abgelegt …`);
     const r = await tryApi("POST", `/api/audits/${a.id}/eigene/dateien`, { art, session: art === "screenshot" && cur.id !== "allgemein" ? cur.id : "", dateien: await dateienAlsBase64(files) });
     if (r && r.abgelehnt.length) toast(`Nicht unterstütztes Format, ignoriert: ${r.abgelehnt.join(", ")}`, true, 6000);
+    if (r && r.doppelt && r.doppelt.length) toast(`Schon vorhanden, nicht erneut abgelegt: ${r.doppelt.join(", ")}`, false, 6000);
     neu();
   };
   ablageEinrichten($("#mn-sc-zone"), f => ablegen("screenshot", f));

@@ -8,6 +8,7 @@ KI-Auswertung nur über app/ki.py (KI je Einsatzfall auf der Seite „Prompts“
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import io
 import re
@@ -105,6 +106,10 @@ def _session_raten(text: str, ss: list[dict]) -> str:
 # ------------------------------------------------------------------ Übersicht
 
 def uebersicht(audit_id: str) -> dict:
+    try:   # Zeit-Session ergänzen (nur wenn sich etwas ändert)
+        screenshots_zuordnen(audit_id)
+    except Exception as e:
+        print(f"Screenshots nicht nach Zeitstempel zugeordnet: {e}")
     _auditkopien(audit_id)
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
@@ -164,7 +169,11 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
     ss = sessions(audit_id, a["stammdaten"])
     ziel = ordner(audit_id) / art
     ziel.mkdir(exist_ok=True)
-    neu, abgelehnt = [], []
+    neu, abgelehnt, doppelt = [], [], []
+    alt = [d for d in _items(audit_id, "eigendatei") if d.get("art") == "screenshot"] if art == "screenshot" else []
+    vorhandene_hashes = {d["hash"] for d in alt if d.get("hash")}
+    vorhandene_namen = {d.get("name") for d in alt
+                        if re.search(r"\d{4}-\d{2}-\d{2}\D{1,6}?\d{1,2}[.:\-]\d{2}[.:\-]\d{2}", str(d.get("name") or ""))}
     for f in dateien:
         name = Path(str(f.get("name") or "datei")).name
         ext = Path(name).suffix.lower()
@@ -172,6 +181,12 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             abgelehnt.append(name)
             continue
         roh = base64.b64decode(f.get("daten") or "")
+        if art == "screenshot":   # derselbe Screenshot nur einmal (Ben, 15.12.2026)
+            h = hashlib.md5(roh).hexdigest()
+            if h in vorhandene_hashes or name in vorhandene_namen:   # Name mit Zeitstempel = dieselbe Aufnahme
+                doppelt.append(name)
+                continue
+            vorhandene_hashes.add(h)
         if art == "screenshot":   # im E-Mail-Format (96 ppi) speichern – Ben, 14.12.2026
             from . import bild96
             roh = bild96.umrechnen(roh, ext) or roh
@@ -185,6 +200,7 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             # Ben (14.12.): nicht einfach die gerade gewählte Session – die KI ordnet nach Inhalt zu (auch mehreren);
             # bis dahin vorläufig nach Aufnahmezeit, sonst die gewählte
             d["session_manuell"], d["session_quelle"] = False, "vorlaeufig"
+            d["hash"] = h
             if f.get("aufnahme"):
                 d["aufnahme"] = str(f["aufnahme"])
         if art == "transkript":
@@ -193,15 +209,14 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             except Exception as e:  # Datei bleibt erhalten, Text kann fehlen
                 d["text"], d["fehler"] = "", f"Text konnte nicht gelesen werden: {e}"
         if art == "screenshot":
-            team = planung._auditoren_kz(a["stammdaten"])
-            ich = str(config.load().get("ich") or "").strip()
-            mein = next((k for n_, k in team if n_ == ich), team[0][1] if team else "")
-            d["session"] = _session_zur_zeit(aufnahmezeit(d), ss, mein) or d["session"]
+            zsid = _session_zur_zeit(aufnahmezeit(d), ss, _mein_kuerzel(a["stammdaten"]))
+            d["session"] = zsid or d["session"]
+            d["sessionen"], d["session_zeit"] = ([d["session"]] if d["session"] else []), zsid
         neu.append(_neu(audit_id, "eigendatei", d))
     if art == "screenshot" and neu:
         _auditkopien(audit_id)
         benennen_im_hintergrund(audit_id, neu)
-    return {"neu": neu, "abgelehnt": abgelehnt}
+    return {"neu": neu, "abgelehnt": abgelehnt, "doppelt": doppelt}
 
 
 # ------------------------------------------------------------------ Screenshots per KI benennen (Ben, 14.12.2026)
@@ -229,7 +244,22 @@ def screenshot_sessions(d: dict) -> list[str]:
     ids = [x for x in (d.get("sessionen") or []) if x]
     if d.get("session") and d["session"] not in ids:
         ids.insert(0, d["session"])
-    return ids
+    return _eindeutig(ids)
+
+
+def _eindeutig(ids) -> list:
+    """Jede Session nur einmal (Reihenfolge bleibt) – ein Screenshot kommt je Session nur einmal vor (Ben, 15.12.2026)."""
+    out = []
+    for x in ids:
+        if x and x not in out:
+            out.append(x)
+    return out
+
+
+def _mein_kuerzel(sd: dict) -> str:
+    team = planung._auditoren_kz(sd)
+    ich = str(config.load().get("ich") or "").strip()
+    return next((k for n_, k in team if n_ == ich), team[0][1] if team else "")
 
 
 def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) -> dict:
@@ -250,9 +280,12 @@ def screenshot_benennen(audit_id: str, iid: int, nur_wenn_leer: bool = False) ->
     if name_neu:
         d["thema"], d["thema_ki"], d["thema_manuell"] = r["name"], True, False
     d["stichworte"] = r.get("stichworte") or []   # für die Stelle im Notiztext (planung.notiz_texte)
-    if not _session_von_hand(d) and r["sessions"]:
+    if not _session_von_hand(d):
+        # Ben (15.12.): Session laut Zeitstempel (Auditplan) zuerst, die inhaltlich passenden der KI zusätzlich
+        zsid = _session_zur_zeit(aufnahmezeit(d), [{"id": ALLGEMEIN}] + ss, _mein_kuerzel(a["stammdaten"]))
         nr_id = {x.get("nr"): x["id"] for x in ss}
-        ids = [nr_id[n] for n in r["sessions"] if n in nr_id]
+        ids = _eindeutig([zsid] + [nr_id[n] for n in (r["sessions"] or []) if n in nr_id])
+        d["session_zeit"] = zsid
         if ids:
             d["session"], d["sessionen"], d["session_quelle"], d["session_manuell"] = ids[0], ids, "ki", False
     d["ki_geprueft"] = True
@@ -400,6 +433,7 @@ def transkript_teil_entfernen(audit_id: str, session: str, quelle: int) -> dict:
 
 def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
     d = _eintrag(audit_id, iid, "eigendatei")
+    alte_haupt = d.get("session") or ""
     for k in ("thema", "session"):
         if k in daten:
             d[k] = str(daten[k] or "")
@@ -409,7 +443,8 @@ def datei_aendern(audit_id: str, iid: int, daten: dict) -> dict:
         d["session_manuell"], d["session_quelle"] = True, "hand"   # von Hand: weder „Alle auswerten“ noch KI ändern das
         if d["session"] == ALLGEMEIN:
             d["session"] = ""
-        rest = [x for x in (d.get("sessionen") or []) if x and x != d["session"]]
+        # die bisherige Haupt-Session wird ersetzt, weitere (z. B. von der KI) bleiben
+        rest = [x for x in (d.get("sessionen") or []) if x and x != d["session"] and x != alte_haupt]
         d["sessionen"] = ([d["session"]] if d["session"] else []) + rest
     if "sessionen" in daten:   # mehrere Sessions (Liste von ids); erste = Haupt-Session
         gueltig = {x["id"] for x in sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])} - {ALLGEMEIN}
@@ -771,11 +806,19 @@ def screenshots_zuordnen(audit_id: str) -> dict:
     mein = next((k for n, k in team if n == ich), team[0][1] if team else "")
     n = 0
     for d in _items(audit_id, "eigendatei"):
-        if d.get("art") != "screenshot" or _session_von_hand(d) or d.get("session_quelle") == "ki":
+        if d.get("art") != "screenshot" or _session_von_hand(d):
             continue
-        sid = _session_zur_zeit(aufnahmezeit(d), ss, mein) or (_session_raten(d.get("thema") or "", ss) if d.get("thema") else "")
-        if sid and sid != d.get("session"):
-            d["session"], d["sessionen"] = sid, [sid]
+        zsid = _session_zur_zeit(aufnahmezeit(d), ss, mein)
+        if d.get("session_quelle") == "ki":
+            ids = _eindeutig([zsid] + screenshot_sessions(d))
+            if ids and (ids != (d.get("sessionen") or []) or ids[0] != d.get("session") or d.get("session_zeit") != zsid):
+                d["session"], d["sessionen"], d["session_zeit"] = ids[0], ids, zsid
+                _speichern(audit_id, d["_id"], _ohne_id(d))
+                n += 1
+            continue
+        sid = zsid or (_session_raten(d.get("thema") or "", ss) if d.get("thema") else "")
+        if sid and (sid != d.get("session") or d.get("sessionen") != [sid]):
+            d["session"], d["sessionen"], d["session_zeit"] = sid, [sid], zsid
             _speichern(audit_id, d["_id"], _ohne_id(d))
             n += 1
     if n:

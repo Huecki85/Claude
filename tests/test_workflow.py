@@ -1654,7 +1654,10 @@ Audit spätestens am: 19.08.2027
         eigennotizen.datei_aendern(aid, r["neu"][0], {"thema": "Firewallregeln"})
         self.assertEqual(sorted(x.name for x in (folder / "Screenshots").iterdir()), [f"{heute}_Firewallregeln.png"])
         # zweiter mit gleichem Thema -> (2)
-        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+        # derselbe Screenshot noch einmal: nicht doppelt (Ben, 15.12.2026)
+        self.assertEqual(eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "y.png", "daten": png}])["doppelt"], ["y.png"])
+        png2 = base64.b64encode(b"\x89PNG\r\n\x1a\nTEST2").decode()
+        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png2}])
         eigennotizen.datei_aendern(aid, r2["neu"][0], {"thema": "Firewallregeln"})
         self.assertEqual(sorted(x.name for x in (folder / "Screenshots").iterdir()),
                          [f"{heute}_Firewallregeln (2).png", f"{heute}_Firewallregeln.png"])
@@ -1765,13 +1768,15 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                             {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
                             {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
         ss = eigennotizen.uebersicht(aid)["sessions"]
-        buf = io.BytesIO(); Image.new("RGB", (40, 20), "red").save(buf, "PNG")
-        png = base64.b64encode(buf.getvalue()).decode()
+        def bild(farbe):
+            buf = io.BytesIO(); Image.new("RGB", (40, 20), farbe).save(buf, "PNG")
+            return base64.b64encode(buf.getvalue()).decode()
+        png = bild("red")
         # macOS-Name mit Uhrzeit 10:15 -> Session 2; manuell zugeordneter bleibt; Ablage ohne Zeit -> bleibt allgemein
         r1 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Bildschirmfoto 2027-02-10 um 10.15.02.png", "daten": png}],
                                           session=ss[1]["id"], automatisch=True)
-        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-05-00.png", "daten": png}], session=ss[2]["id"])
-        r3 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": png}])
+        r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-05-00.png", "daten": bild("blue")}], session=ss[2]["id"])
+        r3 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "x.png", "daten": bild("green")}])
         # Ben (14.12.): nicht die gerade gewählte Session, sondern vorläufig nach Aufnahmezeit (danach KI nach Inhalt)
         sc0 = {d["_id"]: d for d in eigennotizen.uebersicht(aid)["dateien"] if d["art"] == "screenshot"}
         self.assertEqual(sc0[r1["neu"][0]]["session"], ss[2]["id"])
@@ -1808,7 +1813,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(t.split("\n"), ["Lieferantenbewertung erläutert.", "Firewall-Regelwerk wurde eingesehen.", "Bild: a.png",
                                          "Schulungen geplant.", "Bild: b.png"])
         with zipfile.ZipFile(p) as z:
-            self.assertEqual(len([x for x in z.namelist() if x.startswith("word/media/")]), 1)   # gleiches Bild nur einmal
+            self.assertEqual(len([x for x in z.namelist() if x.startswith("word/media/")]), 2)
             self.assertEqual(z.read("word/document.xml").decode().count("<w:drawing>"), 2)
         audits.sync_all(aid)
         self.assertEqual(audits.list_pending(aid), [])
@@ -3522,6 +3527,60 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual(v3["Organisation"]["wert"], "Muster GmbH")
         self.assertEqual(v3["ZA_DatumAuditleiter"]["wert"], "2027-02-11")
         self.assertEqual(wd3.get_docvars().get("ZAListe"), "ZA-100")
+
+    def test_81_screenshots_zeitstempel_und_ki_je_session_einmal(self):
+        import base64, io
+        from unittest import mock
+        from PIL import Image
+        from app import eigennotizen, ki
+        vals = {**VALS, "Standard1": "ISO 27001", "Auditleiter": "Benjamin Hücker"}
+        aid = new_confirmed(("A00F213 - Notizen Sessions.docx",), vals)
+        audits.create_audit_folder(aid)
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "beginn": "09:00", "zeilen": [
+                            {"prozess": "Zugriffssteuerung", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Lieferantenmanagement", "dauer": 60, "auditor": "BH"},
+                            {"prozess": "Kryptografie", "dauer": 60, "auditor": "BH"}]}), 1, db.now(), db.now()))
+        ss = eigennotizen.uebersicht(aid)["sessions"]
+        nr = {s["nr"]: s["id"] for s in ss[1:]}
+
+        def bild(farbe):
+            buf = io.BytesIO(); Image.new("RGB", (30, 20), farbe).save(buf, "PNG")
+            return base64.b64encode(buf.getvalue()).decode()
+        with mock.patch.object(eigennotizen, "benennen_im_hintergrund"):
+            r = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-10-15-00.png", "daten": bild("red")}])
+        iid = r["neu"][0]
+        # KI: inhaltlich 1.1 und 1.3 (1.3 doppelt) – Zeitstempel sagt 1.2: alle drei, 1.2 zuerst, jede nur einmal
+        with mock.patch.object(ki, "screenshot_analyse", return_value={"name": "Firewall", "sessions": ["1.1", "1.3", "1.3"],
+                                                                        "stichworte": []}):
+            eigennotizen.screenshot_benennen(aid, iid)
+        d = {x["_id"]: x for x in eigennotizen.uebersicht(aid)["dateien"]}[iid]
+        self.assertEqual(eigennotizen.screenshot_sessions(d), [nr["1.2"], nr["1.1"], nr["1.3"]])
+        self.assertEqual(d["session_quelle"], "ki")
+        # Bestand: nur von der KI zugeordnet → Zeit-Session wird beim Öffnen vorn ergänzt, KI-Session bleibt
+        with mock.patch.object(eigennotizen, "benennen_im_hintergrund"):
+            r2 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Screenshot 2027-02-10-09-10-00.png", "daten": bild("blue")}])
+        alt = eigennotizen._eintrag(aid, r2["neu"][0], "eigendatei")
+        alt.update({"session": nr["1.3"], "sessionen": [nr["1.3"], nr["1.3"]], "session_quelle": "ki"})
+        eigennotizen._speichern(aid, r2["neu"][0], eigennotizen._ohne_id(alt))
+        d2 = {x["_id"]: x for x in eigennotizen.uebersicht(aid)["dateien"]}[r2["neu"][0]]
+        self.assertEqual(d2["sessionen"], [nr["1.1"], nr["1.3"]])
+        # von Hand gewählt: bleibt unangetastet
+        eigennotizen.datei_aendern(aid, r2["neu"][0], {"sessionen": [nr["1.3"]]})
+        eigennotizen.uebersicht(aid)
+        self.assertEqual(eigennotizen.screenshot_sessions(eigennotizen._eintrag(aid, r2["neu"][0], "eigendatei")), [nr["1.3"]])
+        # derselbe Screenshot erneut abgelegt (z. B. per Ziehen und über macOS): nur einmal
+        r3 = eigennotizen.dateien_ablegen(aid, "screenshot", [{"name": "Kopie.png", "daten": bild("red")}])
+        self.assertEqual((r3["neu"], r3["doppelt"]), ([], ["Kopie.png"]))
+        # Notizen-Dokument: je Session jedes Bild nur einmal, auch bei inhaltsgleichen Dateien aus älteren Versionen
+        a = eigennotizen._eintrag(aid, iid, "eigendatei")
+        kopie = {**eigennotizen._ohne_id(a), "datei": "screenshot/kopie.png", "hash": ""}
+        (eigennotizen.ordner(aid) / "screenshot" / "kopie.png").write_bytes((eigennotizen.ordner(aid) / a["datei"]).read_bytes())
+        eigennotizen._neu(aid, "eigendatei", kopie)
+        z = planung.screenshot_zeilen(aid)
+        self.assertEqual(len(z[nr["1.2"]]), 1)
+        self.assertEqual(len(z[nr["1.3"]]), 2)   # rotes (KI) und blaues (von Hand) Bild
 
 
 if __name__ == "__main__":
