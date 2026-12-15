@@ -292,6 +292,29 @@ async function ladeAuditListe() {
     `<option value="${a.id}">${esc(a.organisation || "(ohne Organisation)")} – ${esc(a.auditname || "Entwurf")}</option>`).join("");
 }
 
+/* Status direkt dort umstellen, wo er steht (Ben, 15.12.2026); vor dem Anlegen des Auditordners nur Anzeige */
+function statusAuswahl(a) {
+  const liste = (S.cfg && S.cfg.listen && S.cfg.listen.auditstatus) || [];
+  const cls = a.phase === "angelegt" ? "ok" : "warn";
+  if (a.phase !== "angelegt" || !liste.length)
+    return `<span class="badge ${cls}" title="Der Status lässt sich erst nach dem Anlegen des Auditordners umstellen.">${esc(a.status)}</span>`;
+  const opts = liste.includes(a.status) ? liste : [a.status, ...liste];
+  return `<select class="status-wahl badge ${cls}" data-status-id="${a.id}" title="Status umstellen">${opts.map(x =>
+    `<option ${x === a.status ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+}
+
+function statusAuswahlVerbinden(root, nachher) {
+  $$("[data-status-id]", root).forEach(sel => {
+    sel.onclick = ev => ev.stopPropagation();
+    sel.onchange = async ev => {
+      ev.stopPropagation();
+      const r = await tryApi("POST", `/api/audits/${sel.dataset.statusId}/status`, { status: sel.value }, `Status: ${sel.value}`);
+      if (r && S.audit && S.audit.id === r.id) { S.audit = r; zeigeAktiv(); }
+      if (nachher) nachher(r);
+    };
+  });
+}
+
 function zeigeAktiv() {
   const el = $("#active-audit");
   const sel = $("#audit-switch");
@@ -299,7 +322,8 @@ function zeigeAktiv() {
   const sd = S.audit.stammdaten;
   el.hidden = false;
   el.innerHTML = `Aktives Audit: <b>${esc(sd.Organisation || "(ohne Organisation)")}</b> · ${esc(sd.Auditname || "Entwurf")}`
-    + (sd.Von ? ` · ${deDatum(sd.Von)}–${deDatum(sd.Bis)}` : "") + ` · <span class="badge">${esc(S.audit.status)}</span>`;
+    + (sd.Von ? ` · ${deDatum(sd.Von)}–${deDatum(sd.Bis)}` : "") + ` · ${statusAuswahl(S.audit)}`;
+  statusAuswahlVerbinden(el);
   sel.value = S.audit.id;
   document.title = `${sd.Organisation || "Entwurf"} – Auditmanager`;
 }
@@ -343,12 +367,13 @@ async function renderUebersicht(filter = {}) {
         <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
         <td>${a.von ? deDatum(a.von) + " – " + deDatum(a.bis) : ""}</td><td>${esc(a.standard === "---" ? "" : a.standard)}</td>
         <td>${esc(a.za)}</td>
-        <td><span class="badge ${a.phase === "angelegt" ? "ok" : "warn"}">${esc(a.status)}</span>
+        <td>${statusAuswahl(a)}
           ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
         <td class="muted">${deZeit(a.updated_at)}</td>
         <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-loeschen="${a.id}" title="Audit löschen (mit Rückfrage)">✕</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Keine Audits gefunden.</div>`;
     $$("#liste tr[data-id]").forEach(tr => (tr.onclick = () => (location.hash = `#/audit/${tr.dataset.id}`)));
+    statusAuswahlVerbinden($("#liste"), () => ladeAuditListe());
     $$("#liste [data-loeschen]").forEach(b => b.onclick = async ev => {
       ev.stopPropagation();
       const a = liste.find(x => x.id === b.dataset.loeschen);
