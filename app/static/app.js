@@ -3157,9 +3157,9 @@ function tabStammdaten(t) {
   const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
   t.innerHTML = `
     ${angelegt ? `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>` : ""}
-    <div class="card"><div class="row"><div><h3 style="margin:0">${zertstelle() === "DQS" ? (angelegt ? "Mit der DQS-Bestellung abgleichen" : "Aus der DQS-Bestellung vorbefüllen") : angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
+    <div class="card"><div class="row"><div><h3 style="margin:0">${zertstelle() === "DQS" ? (angelegt ? "DQS-Bestellung und JAT einlesen" : "Aus DQS-Bestellung und JAT vorbefüllen") : angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
       <div class="muted klein">${zertstelle() === "DQS"
-        ? "Bestellung der DQS (PDF „Bestellung B…DQS-…“). Alle Angaben werden ausgewertet und gespeichert; die Bestellung wird im Auditordner abgelegt (vor dem Anlegen: beim Anlegen)."
+        ? "Bestellung der DQS (PDF „Bestellung B…DQS-…“) und JAT („Justification of audit time“). Alle Angaben werden ausgewertet und gespeichert; die Dateien werden im Auditordner abgelegt (vor dem Anlegen: beim Anlegen)."
         : `Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
       Die Dateien werden nur gelesen und nicht in den Auditordner kopiert.`} Fehlende oder widersprüchliche Angaben werden nicht geraten.
       ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
@@ -3216,9 +3216,41 @@ function tabStammdaten(t) {
 
 // DQS-Bestellung (Ben, 15.12.2026): alle ausgewerteten Angaben anzeigen – sie werden später noch gebraucht
 async function zeigeDqsBestellungen(box) {
-  let liste;
-  try { liste = await api("GET", `/api/audits/${S.audit.id}/dqs-bestellungen`); } catch (e) { return; }
-  if (!liste.length) { box.innerHTML = ""; return; }
+  let u_;
+  try { u_ = await api("GET", `/api/audits/${S.audit.id}/dqs-unterlagen`); } catch (e) { return; }
+  const liste = u_.bestellungen, jats = u_.jat, az = u_.auditzeit;
+  if (!liste.length && !jats.length) { box.innerHTML = ""; return; }
+  const pt = v => v == null ? "–" : String(Math.round(v * 100) / 100).replace(".", ",") + " PT";
+  // Dashboard (Ben, 15.12.2026): passt die Auditzeit der JAT zur Gesamtauditzeit der Bestellung?
+  const dash = `<div class="card dqs-dash" style="border-left:6px solid ${az.status === "ok" ? "var(--ok, #2e7d32)" : az.status === "abweichung" ? "var(--err, #c62828)" : "#999"}">
+    <h3 style="margin-top:0">Auditzeit: JAT ↔ Bestellung
+      <span class="badge ${az.status === "ok" ? "ok" : az.status === "abweichung" ? "err" : ""}">${az.status === "ok" ? "passt" : az.status === "abweichung" ? "weicht ab" : "noch nicht prüfbar"}</span></h3>
+    ${az.zeilen.length ? `<div class="muted klein">${esc(az.zyklus_name || "")}${az.auftragsart ? ` (Bestellung: ${esc(az.auftragsart)})` : ""}</div>
+    <table class="kompakt"><thead><tr><th></th><th style="text-align:right">JAT</th><th style="text-align:right">Bestellung</th><th style="text-align:right">Differenz</th><th></th></tr></thead><tbody>
+    ${az.zeilen.map(z => `<tr${z.name === "Gesamtauditzeit" ? ' style="font-weight:bold"' : ""}><td>${esc(z.name)}</td><td style="text-align:right">${pt(z.jat)}</td>
+      <td style="text-align:right">${pt(z.bestellung)}</td><td style="text-align:right">${z.differenz ? (z.differenz > 0 ? "+" : "") + pt(z.differenz) : "–"}</td>
+      <td>${z.ok ? "✓" : "⚠"}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${az.hinweise.map(h => `<div class="muted klein">${esc(h)}</div>`).join("")}</div>`;
+  const jatHtml = jats.map(j => {
+    const zeilen = [
+      ["Calc-No. / Version", [j.calc_nr, j.version].filter(Boolean).join(" / ")],
+      ["Erstellt / geprüft", [j.erstellt, j.geprueft].filter(Boolean).join(" · ")],
+      ["Ref. No. / Name / Ort", [j.ref_nr, j.name, j.ort].filter(Boolean).join(" · ")],
+      ["Geltungsbereich (laut JAT)", j.geltungsbereich], ["Branche", [j.branche, j.weitere_branchen].filter(Boolean).join("; ")],
+      ["Standards", (j.standards || []).map(x => `${x.standard}: ${x.mitarbeiter} MA (effektiv ${x.mitarbeiter_effektiv}), Risiko/Komplexität ${x.risiko_komplexitaet}, ${x.akkreditierung}, ${x.akkreditierte_stelle}`).join("; ")],
+      ["Faktoren", (j.faktoren || []).map(x => `${x.standard}: ${x.zu_abschlag_prozent ?? "–"} %, kombiniert ${x.kombiniert_prozent ?? "–"} %, Corporate scheme ${x.corporate_scheme || "–"}${x.aat_pt ? ", AAT " + pt(x.aat_pt) : ""}`).join("; ")],
+      ["Berechnete Dauer", (j.dauer || []).map(x => `${x.art === "iaf_100" ? "IAF 100 %" : "Berechnet"} ${x.standard}: Erst ${x.erst}${x.erst_offsite != null ? ` (off-site ${x.erst_offsite} %)` : ""}, Überwachung ${x.ueberwachung}, Rezert. ${x.rezert}`).join("; ")],
+      ["Kommentare", [j.kommentar_anpassung, j.erklaerung_mitarbeiter, j.erklaerung_risiko].filter(Boolean).join(" · ")],
+      ["Weitere Angaben", [j.akkreditiert ? "DQS akkreditiert: " + j.akkreditiert : "", j.auditoren_verfuegbar ? "Auditoren verfügbar: " + j.auditoren_verfuegbar : "", j.integriertes_ms ? "Integriertes MS: " + j.integriertes_ms : "", j.umstellungsaudit ? "Umstellungsaudit: " + j.umstellungsaudit : "", j.transferaudit ? "Transferaudit: " + j.transferaudit : "", j.auditrhythmus ? "Rhythmus: " + j.auditrhythmus : ""].filter(Boolean).join(" · ")],
+      ["Ablage", j.abgelegt === "auditordner" ? "Auditordner: " + j.ablage : "wird beim Anlegen in den Auditordner gelegt"],
+    ].filter(([, v]) => v);
+    return `<details class="gruppe"><summary>JAT ${esc(j.calc_nr || j.datei || "")}</summary><div class="card" style="margin:0">
+      <table class="kompakt"><tbody>${zeilen.map(([k, v]) => `<tr><th style="width:200px;text-align:left">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+      <h4>Auditzeit je Zyklus</h4><table class="kompakt"><thead><tr><th>Standard</th><th>Bereich</th><th>Jahr</th><th>Zyklus</th><th style="text-align:right">IAF 100 %</th><th style="text-align:right">PT</th><th style="text-align:right">Off-site</th></tr></thead><tbody>
+      ${(j.zyklus || []).map(z => `<tr><td>${esc(z.standard)}</td><td>${esc(z.bereich)}</td><td>${esc(z.jahr)}</td><td>${esc(z.zyklus)}</td>
+        <td style="text-align:right">${pt(z.iaf_pt)}</td><td style="text-align:right">${pt(z.pt)}</td><td style="text-align:right">${z.offsite_prozent != null ? z.offsite_prozent + " %" : ""}</td></tr>`).join("")}
+      </tbody></table></div></details>`;
+  }).join("");
   const eur = v => v == null ? "" : v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
   const zahl = v => v == null ? "" : String(v).replace(".", ",");
   box.innerHTML = liste.map(b => {
@@ -3247,7 +3279,8 @@ async function zeigeDqsBestellungen(box) {
         <td class="klein">${esc([x.lieferdatum ? "Lieferung: " + x.lieferdatum : "", x.berichtssprache ? "Berichtssprache: " + x.berichtssprache : ""].filter(Boolean).join(" · "))}</td></tr>`).join("")}
       ${b.positionssumme_eur != null ? `<tr><td></td><td colspan="4"><b>Positionssumme</b></td><td style="text-align:right"><b>${eur(b.positionssumme_eur)}</b></td><td></td></tr>` : ""}
       </tbody></table></div></details>`;
-  }).join("");
+  }).join("") + jatHtml;
+  box.insertAdjacentHTML("afterbegin", dash);
 }
 
 async function speichereFelder(werte, na) {

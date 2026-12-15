@@ -4237,6 +4237,45 @@ Auditsprache: Deutsch
         self.assertEqual(len(db_.liste(aid)), 1)
         self.assertFalse((Path(r["ordner"]) / "B100001DQS-1 (2).pdf").exists())
 
+    def test_98_dqs_jat_abgleich(self):
+        """JAT (Ben, 15.12.2026): Auditzeit der JAT gegen die Gesamtauditzeit der Bestellung."""
+        from app import dqs_bestellung as db_, dqs_jat
+        self.assertEqual(dqs_jat._datum("07/02/2026"), "2026-07-02")
+        self.assertEqual(dqs_jat._zyklus_aus_auditart("Erstzertifizierung"), "E")
+        self.assertEqual(dqs_jat._zyklus_aus_auditart("2. Überwachungsaudit"), "F2")
+        self.assertEqual(dqs_jat._zyklus_aus_auditart("Re-Zertifizierungsaudit"), "W")
+        self.assertTrue(dqs_jat.ist_jat("Application review & Justification of audit time\nCalc-No. 1"))
+        aid = audits.create_draft("DQS")["id"]
+        self.assertEqual(dqs_jat.abgleich(aid, {})["status"], "unvollstaendig")
+        best = {"bestellnummer": "B1DQS-1", "positionen": [
+            {"phase": "stufe1", "menge": 2.0, "einheit": "PT", "von": "2026-10-05", "auftragsart": "Erstzertifizierung"},
+            {"phase": "audit", "menge": 5.0, "einheit": "PT", "von": "2026-12-07", "auftragsart": "Erstzertifizierung"},
+            {"phase": "bericht", "menge": 1.0, "einheit": "PT"}]}
+        db_.speichern(aid, "B1DQS-1.pdf", b"%PDF best", best)
+        jat = {"calc_nr": "0001_1", "zyklus": [
+            {"standard": "ISMS22", "stufe1": True, "jahr": "2026", "zyklus": "E", "pt": 2.0, "offsite_prozent": -15.0},
+            {"standard": "ISMS22", "stufe1": False, "jahr": "2026", "zyklus": "E", "pt": 5.0, "offsite_prozent": -20.0},
+            {"standard": "ISMS22", "stufe1": False, "jahr": "2027", "zyklus": "F1", "pt": 2.5, "offsite_prozent": -20.0}]}
+        e = dqs_jat.speichern(aid, "0001_1_JustificationOfAuditTime.pdf", b"%PDF jat", jat)
+        self.assertEqual(e["abgelegt"], "wartet")
+        r = dqs_jat.abgleich(aid, {})
+        self.assertEqual(r["status"], "ok")
+        self.assertEqual([(z["name"], z["jat"], z["bestellung"]) for z in r["zeilen"]],
+                         [("Stufe 1 / Systemanalyse", 2.0, 2.0), ("Audit", 5.0, 5.0), ("Gesamtauditzeit", 7.0, 7.0)])
+        self.assertTrue(any("1 PT" in h for h in r["hinweise"]))
+        best["positionen"][1]["menge"] = 4.0
+        db_.speichern(aid, "B1DQS-1.pdf", b"%PDF best", best)
+        r = dqs_jat.abgleich(aid, {})
+        self.assertEqual((r["status"], r["zeilen"][-1]["differenz"]), ("abweichung", -1.0))
+        # beim Anlegen kommen Bestellung und JAT in den Auditordner
+        audits.update_stammdaten(aid, {"Organisation": "Beispiel AG", "Standard1": "ISO 27001",
+                                       "Auditart1": "Zertifizierungsaudit", "Auditleiter": "Max", "Von": "2026-12-07",
+                                       "Bis": "2026-12-09"})
+        audits.confirm(aid)
+        o = Path(audits.create_audit_folder(aid)["ordner"])
+        self.assertTrue((o / "0001_1_JustificationOfAuditTime.pdf").exists() and (o / "B1DQS-1.pdf").exists())
+        self.assertEqual(dqs_jat.liste(aid)[0]["abgelegt"], "auditordner")
+
     @unittest.skipUnless(shutil.which("soffice"), "LibreOffice für die PDF-Erzeugung nicht installiert")
     def test_95_co_auditor_pdf_mit_tabelle_und_bildern(self):
         import io, subprocess

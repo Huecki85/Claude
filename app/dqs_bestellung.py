@@ -282,8 +282,9 @@ def _kopieren(data: bytes, ziel: Path) -> Path | None:
     return ziel
 
 
-def speichern(audit_id: str, datei: str, data: bytes, d: dict) -> dict:
-    """Datensatz speichern (je Bestellnummer ein Eintrag) und Datei ablegen."""
+def speichern(audit_id: str, datei: str, data: bytes, d: dict, kind: str = KIND, schluessel: str = "bestellnummer",
+              titel: str = "DQS-Bestellung") -> dict:
+    """Datensatz speichern (je Bestellnummer bzw. Schlüssel ein Eintrag) und Datei ablegen."""
     from . import audits
     a = audits.get_audit(audit_id)
     name = Path(datei).name or "Bestellung.pdf"
@@ -296,23 +297,23 @@ def speichern(audit_id: str, datei: str, data: bytes, d: dict) -> dict:
         _kopieren(data, _warte_ordner(audit_id) / name)
         ablage, wo = name, "wartet"
     eintrag = {**d, "datei": name, "ablage": ablage, "abgelegt": wo, "eingelesen": db.now()}
-    nr = d.get("bestellnummer") or name
+    nr = d.get(schluessel) or name
     with db.tx() as con:
-        rows = con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind=?", (audit_id, KIND)).fetchall()
-        alt = next((r for r in rows if (db.pj(r["data"], {}).get("bestellnummer") or db.pj(r["data"], {}).get("datei")) == nr), None)
+        rows = con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind=?", (audit_id, kind)).fetchall()
+        alt = next((r for r in rows if (db.pj(r["data"], {}).get(schluessel) or db.pj(r["data"], {}).get("datei")) == nr), None)
         if alt:
             con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?",
                         (db.j(eintrag), db.now(), alt["id"], audit_id))
         else:
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (audit_id, KIND, db.j(eintrag), len(rows) + 1, db.now(), db.now()))
-        db.log(con, audit_id, "DQS-Bestellung eingelesen", f"{nr} ({'im Auditordner' if wo == 'auditordner' else 'wird beim Anlegen in den Auditordner gelegt'})")
+                        (audit_id, kind, db.j(eintrag), len(rows) + 1, db.now(), db.now()))
+        db.log(con, audit_id, f"{titel} eingelesen", f"{nr} ({'im Auditordner' if wo == 'auditordner' else 'wird beim Anlegen in den Auditordner gelegt'})")
     return eintrag
 
 
-def liste(audit_id: str) -> list[dict]:
+def liste(audit_id: str, kind: str = KIND) -> list[dict]:
     return [{**db.pj(r["data"], {}), "_id": r["id"]} for r in db.conn().execute(
-        "SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY position, id", (audit_id, KIND))]
+        "SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY position, id", (audit_id, kind))]
 
 
 def nach_anlegen(audit_id: str, folder: Path) -> list[str]:
@@ -329,7 +330,8 @@ def nach_anlegen(audit_id: str, folder: Path) -> list[str]:
             if ziel.exists() and ziel.read_bytes() == data:
                 p.unlink()  # nur die Wartekopie im Datenordner; die Bestellung liegt jetzt im Auditordner
     with db.tx() as con:
-        for r in con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind=?", (audit_id, KIND)).fetchall():
+        for r in con.execute("SELECT id, data FROM items WHERE audit_id=? AND kind IN (?, ?)",
+                             (audit_id, KIND, "dqsjat")).fetchall():
             d = db.pj(r["data"], {})
             if d.get("abgelegt") == "wartet":
                 d["abgelegt"] = "auditordner"
