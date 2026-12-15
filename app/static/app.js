@@ -3221,6 +3221,16 @@ async function quellenEinlesen(files) {
     dateien.push({ name: f.name, daten: btoa(bin) });
   }
   const r = await tryApi("POST", `/api/audits/${S.audit.id}/quellen`, { dateien });
+  // Ben (15.12.2026): ein Auditplan liefert nur die Auditsessions (vorhandene Planung erst nach Rückfrage ersetzen)
+  if (r.plan) {
+    let p = r.plan;
+    if (p.rueckfrage && confirm(p.rueckfrage)) {
+      const plaene = dateien.filter(d => r.hinweise.some(h => h.startsWith(d.name + ": Auditplan")));
+      p = await tryApi("POST", `/api/audits/${S.audit.id}/planung/uebernehmen`, { dateien: plaene, ersetzen: true });
+    }
+    if (p && !p.rueckfrage) toast(`Auditplan: nur die Auditsessions übernommen – ${p.tage} Audittag(e), ${p.sitzungen} Zeile(n)`
+      + (p.umsetzung && p.umsetzung.length ? `, Daten in den Auditzeitraum gelegt: ${p.umsetzung.join(", ")}` : "") + ".", false, 10000);
+  }
   S.audit = r.audit;
   renderAudit();
   if (r.auswirkung) zeigeAuswirkung(r.auswirkung);

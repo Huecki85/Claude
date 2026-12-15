@@ -3793,5 +3793,47 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual((r["ersetzt"], len(planung.tage(ziel))), (2, 2))
         self.assertEqual(len(planung._items(ziel, "plansicherung")[0]["tage"]), 2)
 
+    def test_87_auditplan_ist_keine_stammdatenquelle(self):
+        import base64, io
+        from app import uebernahme
+        aid = new_confirmed(("A00F206 - Auditplan-2.docx",), VALS)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j({"datum": "2027-02-10", "zeilen": [{"von": "09:00", "bis": "10:00", "ort": "Eröffnung"}]}),
+                         1, db.now(), db.now()))
+        audits.sync_all(aid)
+        roh = (folder / "A00F206 - Auditplan-2.docx").read_bytes()
+        self.assertTrue(uebernahme.ist_auditplan("A00F206 - Auditplan-2.docx", roh))
+        # früher: Auditplan eines anderen Unternehmens als Quelle eingelesen → Widersprüche, entschiedene Werte wieder offen
+        a = audits.get_audit(aid)
+        alt_quellen = dict(a["quellen"])
+        audits.apply_candidates(aid, [{"feld": "Organisation", "wert": "Andere GmbH", "datei": "Plan anders.docx", "fundstelle": "Formularfeld"},
+                                      {"feld": "Sprache", "wert": "Deutsch", "datei": "Plan anders.docx", "fundstelle": "Formularfeld"}], [])
+        q = audits.get_audit(aid)["quellen"]
+        self.assertTrue(q["Organisation"]["konflikt"])
+        self.assertEqual(sorted(audits.quelle_entfernen(aid, "Plan anders.docx")), ["Organisation", "Sprache"])
+        a = audits.get_audit(aid)
+        self.assertEqual(a["stammdaten"]["Organisation"], "Muster GmbH")   # Werte bleiben
+        self.assertFalse(a["quellen"]["Organisation"].get("konflikt"))
+        self.assertNotIn("Plan anders.docx", {k["datei"] for k in a["kandidaten"]})
+        self.assertEqual(set(a["quellen"]), set(alt_quellen) | {"Organisation"})
+        # jetzt: Auditplan in der Stammdaten-Ablage → nur Sessions, Stammdaten unberührt
+        vorher = audits.get_audit(aid)
+        r = server.post_sources(None, {"dateien": [{"name": "A00F206 - Auditplan-2.docx", "daten": base64.b64encode(roh).decode()}]}, {}, aid)
+        self.assertIn("rueckfrage", r["plan"])
+        self.assertEqual(r["uebernommen"] + r["konflikte"], [])
+        nachher = audits.get_audit(aid)
+        self.assertEqual((nachher["stammdaten"], nachher["quellen"], nachher["kandidaten"]),
+                         (vorher["stammdaten"], vorher["quellen"], vorher["kandidaten"]))
+        # einmalige Bereinigung beim Start
+        audits.apply_candidates(aid, [{"feld": "Sprache", "wert": "Englisch", "datei": "A00F206 - Auditplan-2.docx", "fundstelle": "Formularfeld"}], [])
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Sprache"], "Englisch")
+        self.assertTrue(uebernahme.auditplan_quellen_bereinigen() >= 1)
+        a = audits.get_audit(aid)
+        self.assertEqual(a["stammdaten"].get("Sprache"), "Deutsch")   # Wert kam nur aus dem Plan: Vorbelegung wiederhergestellt
+        self.assertNotIn("Sprache", a["quellen"])
+        self.assertEqual(uebernahme.auditplan_quellen_bereinigen(), 0)
+
 if __name__ == "__main__":
     unittest.main()

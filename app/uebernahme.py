@@ -414,3 +414,41 @@ def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False)
     audits.write_snapshot(audit_id)
     return {"tage": len(tage), "sitzungen": sum(len(t["zeilen"]) for t in tage), "ersetzt": len(betroffen),
             "umsetzung": umsetzung}
+
+
+def ist_auditplan(name: str, roh: bytes) -> bool:
+    """Ausgefüllter Auditplan (Plan-Tabellen „Nr./Uhrzeit“)? Er liefert nur Auditsessions, nie Stammdaten (Ben, 15.12.2026)."""
+    ext = Path(name).suffix.lower()
+    try:
+        if ext in (".docx", ".docm"):
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / f"plan{ext}"
+                p.write_bytes(roh)
+                return bool(planung.finde_plaene(wordsync.WordDoc(p)))
+        if ext == ".pdf":
+            return bool(_plan_pdf(roh))
+    except Exception:
+        return False
+    return False
+
+
+MIGRATION = "auditplan_quellen_v1"
+
+
+def auditplan_quellen_bereinigen() -> int:
+    """Einmalig: Auditpläne, die früher als Stammdatenquelle eingelesen wurden, aus der Herkunft nehmen (Werte bleiben)."""
+    from . import config
+    marke = config.data_dir() / f".{MIGRATION}"
+    if marke.exists():
+        return 0
+    n = 0
+    for r in db.conn().execute("SELECT id, kandidaten FROM audits").fetchall():
+        dateien = {k.get("datei") for k in db.pj(r["kandidaten"], []) if isinstance(k, dict)}
+        plan_dateien = sorted(d for d in dateien if d and re.search(r"(?i)auditplan", d))
+        for datei in plan_dateien:
+            audits.quelle_entfernen(r["id"], datei)
+            n += 1
+        if plan_dateien:
+            audits.entschiedene_konflikte_schliessen(r["id"])
+    marke.write_text(db.now())
+    return n

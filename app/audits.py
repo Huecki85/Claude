@@ -666,6 +666,12 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
             cur_c = wordsync.canonical(f, current)
             if (q.get("bestaetigt") or q.get("manuell")) and all(k_ == cur_c for k_ in distinct):
                 continue  # vom Benutzer entschieden und Quelle stimmt überein
+            if q.get("bestaetigt") or q.get("manuell"):
+                # schon entschieden: nur ein neues Dokument mit einem noch unbekannten Wert öffnet den Widerspruch wieder
+                neu = {wordsync.canonical(f, c["wert"]) for c in candidates if c["feld"] == key}
+                bekannt = {wordsync.canonical(f, x.get("wert")) for x in q.get("alternativen") or []} | {cur_c}
+                if neu <= bekannt:
+                    continue
             vorbelegt = "vorbelegung" in f and current == f["vorbelegung"]
             if len(distinct) == 1:
                 c = next(iter(distinct.values()))
@@ -674,7 +680,8 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
                 if frei:
                     sd[key] = c["wert"]
                     quellen[key] = {"wert": c["wert"], "datei": c["datei"], "fundstelle": c["fundstelle"],
-                                    "konflikt": False, "alternativen": cands}
+                                    "konflikt": False, "alternativen": cands,
+                                    "vorher": q["vorher"] if "vorher" in q and q.get("datei") == c["datei"] else current}
                     uebernommen.append(key)
                 else:
                     quellen[key] = {"wert": current, "datei": "manuelle Eingabe", "fundstelle": "",
@@ -704,6 +711,83 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
         write_snapshot(audit_id)
     res["audit"] = get_audit(audit_id)
     return res
+
+
+def quelle_entfernen(audit_id: str, datei: str) -> list[str]:
+    """Ein Quelldokument wieder aus der Stammdaten-Herkunft nehmen (Ben, 15.12.2026: ein Auditplan aus einem verbundenen
+    Audit darf nie Stammdatenquelle sein). Werte bleiben unverändert; entfernt werden seine Kandidaten, Herkunftsangaben
+    und die Widersprüche, die erst durch dieses Dokument entstanden sind. Stimmt der aktuelle Wert mit einer verbleibenden
+    Quelle überein, gilt er wieder als entschieden; sonst als manuelle Eingabe. Rückgabe: betroffene Felder."""
+    fmap = fields()
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        sd, quellen = dict(a["stammdaten"]), dict(a["quellen"])
+        kand = [k for k in a["kandidaten"] if k.get("datei") != datei]
+        betroffen, geaendert = [], []
+        for key, q in list(quellen.items()):
+            alts = q.get("alternativen") or []
+            if q.get("datei") != datei and not any(x.get("datei") == datei for x in alts):
+                continue
+            betroffen.append(key)
+            f = fmap.get(key, {})
+            rest = [x for x in alts if x.get("datei") not in (datei, "bisheriger Eintrag")]
+            hatte_eintrag = any(x.get("datei") == "bisheriger Eintrag" for x in alts) or q.get("datei") == "manuelle Eingabe"
+            cur = wordsync.canonical(f, sd.get(key)) if f else str(sd.get(key))
+            gleich = next((x for x in rest if (wordsync.canonical(f, x.get("wert")) if f else str(x.get("wert"))) == cur), None)
+            if q.get("datei") == datei and "vorher" in q and wordsync.canonical(f, sd.get(key)) == wordsync.canonical(f, q.get("wert")) \
+                    and not any((wordsync.canonical(f, x.get("wert")) if f else str(x.get("wert"))) == cur for x in rest):
+                # Wert kam nur aus diesem Dokument: vorherigen Wert wiederherstellen
+                sd[key] = q["vorher"]
+                geaendert.append(key)
+                cur = wordsync.canonical(f, sd.get(key)) if f else str(sd.get(key))
+                gleich = next((x for x in rest if (wordsync.canonical(f, x.get("wert")) if f else str(x.get("wert"))) == cur), None)
+            if not rest and not hatte_eintrag:
+                quellen.pop(key)
+            elif gleich:
+                verschieden = {(wordsync.canonical(f, x.get("wert")) if f else str(x.get("wert"))) for x in rest}
+                quellen[key] = {"wert": sd.get(key), "datei": gleich.get("datei", ""), "fundstelle": gleich.get("fundstelle", ""),
+                                "konflikt": False, "alternativen": rest, **({"bestaetigt": True} if len(verschieden) > 1 else {})}
+            else:
+                quellen[key] = {"wert": sd.get(key), "datei": "manuelle Eingabe", "fundstelle": "", "konflikt": False,
+                                "manuell": True, "alternativen": rest}
+        with db.tx() as con:
+            con.execute("UPDATE audits SET stammdaten=?, quellen=?, kandidaten=?, updated_at=? WHERE id=?",
+                        (db.j(sd), db.j(quellen), db.j(kand), db.now(), audit_id))
+            db.log(con, audit_id, "Quelldokument aus den Stammdaten entfernt", f"{datei}: {len(betroffen)} Feld(er) bereinigt"
+                   + (f", wiederhergestellt: {', '.join(geaendert)}" if geaendert else ""))
+    if geaendert and a["phase"] == "angelegt":
+        sync_all(audit_id)   # mit Sicherung vor jedem Schreiben
+    write_snapshot(audit_id)
+    return betroffen
+
+
+def entschiedene_konflikte_schliessen(audit_id: str) -> list[str]:
+    """Angelegtes Audit: Stammdaten waren beim Bestätigen widerspruchsfrei. Widersprüche, die ein späteres Einlesen
+    wieder geöffnet hat, obwohl der gültige Wert einer der Quellen entspricht, gelten wieder als entschieden."""
+    fmap = fields()
+    with audit_lock(audit_id):
+        a = get_audit(audit_id)
+        if a["phase"] != "angelegt":
+            return []
+        quellen, out = dict(a["quellen"]), []
+        for key, q in quellen.items():
+            f = fmap.get(key)
+            if not f or not q.get("konflikt"):
+                continue
+            cur = wordsync.canonical(f, a["stammdaten"].get(key))
+            gleich = next((x for x in q.get("alternativen") or [] if x.get("datei") != "bisheriger Eintrag"
+                           and wordsync.canonical(f, x.get("wert")) == cur), None)
+            if gleich:
+                quellen[key] = {**q, "wert": a["stammdaten"].get(key), "datei": gleich.get("datei", ""),
+                                "fundstelle": gleich.get("fundstelle", ""), "konflikt": False, "bestaetigt": True}
+                out.append(key)
+        if out:
+            with db.tx() as con:
+                con.execute("UPDATE audits SET quellen=?, updated_at=? WHERE id=?", (db.j(quellen), db.now(), audit_id))
+                db.log(con, audit_id, "Wieder geöffnete Widersprüche geschlossen", ", ".join(out))
+    if out:
+        write_snapshot(audit_id)
+    return out
 
 
 def choose_candidate(audit_id: str, key: str, wert: str, datei: str, fundstelle: str) -> dict:

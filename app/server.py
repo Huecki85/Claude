@@ -231,16 +231,28 @@ def post_sources(h, body, q, aid):
     files = body.get("dateien", [])
     allc, notes = [], []
     fdefs = config.field_defs()
+    plaene = []
     for f in files:
         data = base64.b64decode(f.get("daten", ""))
         if len(data) > MAX_UPLOAD:
             notes.append(f"{f.get('name')}: Datei zu groß.")
             continue
+        if uebernahme.ist_auditplan(f.get("name", ""), data):
+            # Ben (15.12.2026): ein Auditplan liefert nur die Auditsessions, nie Stammdaten
+            plaene.append({"name": f.get("name", "Auditplan.docx"), "daten": f.get("daten", "")})
+            notes.append(f"{f.get('name')}: Auditplan – nicht als Stammdatenquelle gelesen, nur die Auditsessions werden übernommen.")
+            continue
         c, n = extract.extract(f.get("name", "Datei"), data, fdefs)
         allc.extend(c)
         notes.extend(n)
+    plan = uebernahme.plan_uebernehmen(aid, plaene) if plaene else None
+    if plaene and not allc:   # nur Auditpläne: Stammdaten bleiben unberührt
+        return {"uebernommen": [], "vorausgefuellt": [], "konflikte": [], "hinweise": notes, "plan": plan,
+                "audit": _detail(aid), "kandidaten": []}
     allc = audits.standards_zuordnen(aid, allc)
     res = audits.apply_candidates(aid, allc, notes)
+    if plan:
+        res["plan"] = plan
     if res.get("sync"):
         res["auswirkung"] = audits.betroffene_dokumente(aid, res["uebernommen"] + res["vorausgefuellt"], res["sync"])
     res["audit"] = _detail(aid)
@@ -1383,6 +1395,10 @@ def main():
     screenshots.beobachter_starten()
     unterschriften.hintergrund_starten()
     bild96.hintergrund_starten()   # vorhandene Screenshots einmalig auf 96 ppi
+    try:
+        uebernahme.auditplan_quellen_bereinigen()   # einmalig: Auditpläne nicht mehr als Stammdatenquelle
+    except Exception as e:  # Start nicht blockieren
+        print(f"Bereinigung der Auditplan-Quellen fehlgeschlagen: {e}")
     if not args.kein_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
