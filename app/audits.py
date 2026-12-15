@@ -13,7 +13,7 @@ import threading
 from datetime import date, datetime
 from pathlib import Path
 
-from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder
+from . import bericht, feldberechnung, config, db, dokfelder, planung, standorte, wordsync, teamfelder, zusatzaufwand
 
 MANAGED_DIR = ".auditmanager"
 TEMPLATE_SUFFIXES = {".docx", ".dotx", ".doc", ".dot", ".docm", ".xlsx", ".xls", ".xlsm",
@@ -67,7 +67,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "12"  # 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+SYNC_VERSION = "13"  # 15.12.2026: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -1306,6 +1306,10 @@ def doc_values(a: dict) -> tuple[dict, dict]:
     dv = {}
     for name, tpl in c.get("dokumentvariablen", {}).items():
         dv[name] = _render_docvar(tpl, ctx)
+    # „Stand:“ in Kopfzeilen (z. B. Anlage Zusatzaufwand): Bearbeitungsdatum, sonst letzter Audittag
+    if "Stand" not in dv:
+        d = wordsync.parse_date(str(sd.get("AStandEingabe") or sd.get("Bis") or sd.get("Von") or ""))
+        dv["Stand"] = d.strftime("%d.%m.%Y") if d else "Leer"
     return vals, dv
 
 
@@ -1410,6 +1414,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             if m_:
                 struktur.append(m_)
         m_ = teamfelder.datumsfelder_benennen(wd)
+        if m_:
+            struktur.append(m_)
+        m_ = zusatzaufwand.felder_einfuegen(wd)
         if m_:
             struktur.append(m_)
         n_karten = standorte.karten_ergaenzen(wd, len(standorte.weitere(a["stammdaten"])))
@@ -1561,7 +1568,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         cur_dv = wd.get_docvars()
         dv_changes = {k: v for k, v in docvars.items() if cur_dv.get(k) != v
                       and (k in cur_dv or wd.docvar_fields.get(k) or not wd.header_has_docvars)}
-        need_header = c.get("kopfzeile_ergaenzen", True) and not wd.header_has_docvars
+        need_header = c.get("kopfzeile_ergaenzen", True) and (not wd.header_has_docvars or bool(wd.kopfzeile_luecken()))
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
         karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields)
         tab_resolved += karten_resolved
@@ -1875,7 +1882,7 @@ def _doc_anchors(path: Path) -> tuple[set, set]:
             names = set(wd.formfields) | set(wd.sdts)
             dvs = set(wd.docvar_fields)
             if not wd.header_has_docvars and cfg().get("kopfzeile_ergaenzen", True):
-                dvs |= {"Organisation", "ZAListe"}  # Kopfzeile wird ergänzt
+                dvs |= {"Organisation", "ZAListe", "Stand"}  # Kopfzeile wird ergänzt
         except Exception:
             pass
         _anchor_cache[key] = (names, dvs)

@@ -3472,6 +3472,57 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         # Freigabeprotokoll-Muster: Felder ab „Veto-Vorprüfung“ gehören dem Veto-Prüfer
         self.assertIn("^Veto-Vorprüfung", config.load()["fremde_abschnitte"])
 
+    def test_80_anlage_zusatzaufwand_felder_und_kopfzeile(self):
+        from app import dokfelder
+        fixtures.anlage_zusatzaufwand(TMP / "vorlagen" / "Anlage_Zusatzaufwand.docx")
+        aid = new_confirmed(("Anlage_Zusatzaufwand.docx",))
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        pfad = folder / "Anlage_Zusatzaufwand.docx"
+        wd = wordsync.WordDoc(pfad)
+        fm = audits.fields()
+        abl = config.load()["abgeleitete_felder"]
+        v = wordsync.read_values(wd, fm, abl)
+        self.assertEqual(v["Organisation"]["wert"], "Muster GmbH")
+        self.assertEqual(v["Strasse"]["wert"], "Hauptstr. 1")
+        self.assertEqual(v["PLZ"]["wert"], "12345")
+        self.assertEqual(v["Ort"]["wert"], "Musterstadt")
+        self.assertEqual(v["Auditbeauftragter"]["wert"], "Frau Beispiel")
+        self.assertEqual(v["ZA_DatumVorOrt"]["wert"], "2027-02-10")
+        self.assertEqual(v["ZA_NameAuditleiter"]["wert"], "Ben")
+        for n in ("ZA_NCBearbeitung", "ZA_Nachaudit", "ZA_Allgemein", "ZA_Einweisung", "ZA_AnzahlNC", "ZA_StundenNC",
+                  "ZA_StundenNachaudit", "ZA_StundenAllgemein", "ZA_DatumOrganisation", "ZA_NameOrganisation"):
+            self.assertIn(n, wd.formfields)
+        text = wordsync._runs_text(wd.doc.element.body)
+        self.assertNotIn("□", text)
+        self.assertIn("Im Audit vor Ort am 10.02.2027 wurden", text)
+        # Kopfzeile: Organisation, Audits (ZA) und Stand
+        dv = wd.get_docvars()
+        self.assertEqual(dv["ZAListe"], "ZA-100")
+        self.assertEqual(dv["Stand"], "11.02.2027")
+        self.assertEqual(set(wd.docvar_fields) & {"Organisation", "ZAListe", "Stand"}, {"Organisation", "ZAListe", "Stand"})
+        self.assertEqual(wd.kopfzeile_luecken(), [])
+        # im Reiter sichtbar, mit sprechenden Beschriftungen
+        f = {x["name"]: x for x in dokfelder.felder(pfad)}
+        self.assertEqual(f["ZA_NCBearbeitung"]["label"], "Zusatzaufwand: eine NC-Bearbeitung")
+        self.assertEqual(f["ZA_StundenNC"]["abschnitt"], "Notwendiger Zusatzaufwand")
+        # erneuter Abgleich legt nichts doppelt an
+        doc_id = [d for d in audits.list_documents(aid) if d["rel_path"].endswith("Anlage_Zusatzaufwand.docx")][0]["id"]
+        audits.sync_document(aid, doc_id)
+        wd2 = wordsync.WordDoc(pfad)
+        self.assertEqual(len(wd2.formfields["ZA_AnzahlNC"]), 1)
+        self.assertEqual(len(wd2.docvar_fields["ZAListe"]), 1)
+        # bestehendes Dokument ohne Felder (Stand vor dieser Version): Felder kommen beim Abgleich dazu und werden gefüllt
+        pfad.unlink()
+        fixtures.anlage_zusatzaufwand(pfad)
+        with db.tx() as con:
+            con.execute("UPDATE documents SET last_written=? WHERE id=?", (db.j({"Land": "Deutschland"}), doc_id))
+        audits.sync_document(aid, doc_id)
+        wd3 = wordsync.WordDoc(pfad)
+        v3 = wordsync.read_values(wd3, fm, abl)
+        self.assertEqual(v3["Organisation"]["wert"], "Muster GmbH")
+        self.assertEqual(v3["ZA_DatumAuditleiter"]["wert"], "2027-02-11")
+        self.assertEqual(wd3.get_docvars().get("ZAListe"), "ZA-100")
+
 
 if __name__ == "__main__":
     unittest.main()

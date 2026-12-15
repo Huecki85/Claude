@@ -21,7 +21,10 @@
   (sonst Meldung mit aktuellem Stand), nie bei Tabellen/Bildern im Bereich. Außerdem die Transfer-Checkliste A00F500 im
   Transferaudit (`app/transfer.py`): sie hat keine Formularfelder; Zellen und Kontrollkästchen werden über die
   Beschriftung ihrer Tabelle/Zeile gefunden. Das Dokument wird bei jeder Ausgabe aus einer Kopie der Vorlage neu erzeugt
-  (vorhandene Fassung vorher gesichert; in Word geänderte Fassung nur nach Rückfrage ersetzt). Die übrigen Ausnahmen nur schreiben, wenn
+  (vorhandene Fassung vorher gesichert; in Word geänderte Fassung nur nach Rückfrage ersetzt). Außerdem die Anlage Zusatzaufwand (`app/zusatzaufwand.py`, Wunsch Ben 15.12.2026): die Vorlage hat fast keine
+  Formularfelder; in die Kopie im Auditordner werden an den leeren Eingabestellen (erkannt an der Beschriftung der
+  Zeile) einmalig benannte Formularfelder eingefügt, „□“ bzw. „-“ weichen dem Feld; sonstiger Text bleibt unverändert.
+  Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der
   Oberfläche (`audits.loeschen`): der Ordner wird nur entfernt, wenn seine Kennung `.auditmanager/audit-id` zu genau diesem

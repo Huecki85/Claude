@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from . import config, wordsync
+from . import zusatzaufwand
 
 W = wordsync.W
 _cache: dict = {}
@@ -223,6 +224,10 @@ def felder(path: Path) -> list[dict]:
             if ctx and ctx != d["label"] and ctx != name:
                 d["label"] = f"{ctx}: {d['label']}"
         d["abschnitt"] = _section_for(ff.begin_run, body)
+        za = zusatzaufwand.beschriftung(name)
+        if za:
+            d["label"], d["abschnitt"] = za
+            status = None
         if status and status != d["label"]:
             d["hilfe"] = status
         out[name] = d

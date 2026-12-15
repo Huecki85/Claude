@@ -1400,6 +1400,10 @@
     }
   ],
   "abgeleitete_felder": {
+    "ZA_DatumVorOrt": "Von",
+    "ZA_DatumAuditleiter": "Bis",
+    "ZA_NameAuditleiter": "Auditleiter",
+    "ZA_NameOrganisation": "Auditbeauftragter",
     "Auditteam1": "Auditleiter",
     "Auditteam2": "Auditor1",
     "Auditteam3": "Auditor2",

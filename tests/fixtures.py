@@ -442,3 +442,45 @@ def transfercheckliste(path: Path):
     t = doc.add_table(rows=2, cols=3)
     t.cell(1, 0).text = "Ort / Datum"; t.cell(1, 2).text = "Name Freigeber"
     doc.save(str(path))
+
+
+def anlage_zusatzaufwand(path: Path):
+    """Nachbau der Struktur „Anlage Zusatzaufwand“: leere Zellen, „□“, Tabulatorlinien, nur „Land“ als Feld."""
+    doc = Document()
+    hdr = doc.sections[0].header
+    t = hdr.add_table(rows=4, cols=2, width=doc.sections[0].page_width - doc.sections[0].left_margin - doc.sections[0].right_margin)
+    t.cell(0, 0).text = "Zusatzaufwand"
+    for i, lab in enumerate(("Organisation", "Audits (ZA):", "Stand:"), start=1):
+        t.cell(i, 0).text = lab
+    b = doc.add_table(rows=0, cols=2)
+
+    def zeile(a, c=""):
+        r = b.add_row()
+        r.cells[0].text = a
+        r.cells[1].text = c
+        return r
+    zeile("Stammdaten der Organisation")
+    zeile("Name der Organisation")
+    zeile("Straße")
+    r = zeile("PLZ / Ort / Land", "/ ")
+    _cell_runs(r.cells[1], _formtext("Land", "Deutschland"))
+    zeile("Ansprechpartner")
+    zeile("Begründung des Zusatzaufwand")
+    zeile("Im Audit vor Ort am  wurden Abweichungen festgestellt, welche")
+    zeile("□", "eine NC Bearbeitung")
+    zeile("□", "ein Nachaudit")
+    zeile("□", "Zusatzaufwand allgemein (z.B. durch Schulungen)")
+    zeile("  □", "Einweisung in interne Verfahren der Organisation")
+    n = doc.add_table(rows=0, cols=3)
+    for werte in (("Notwendiger Zusatzaufwand", "", ""), ("Tätigkeit", "Anzahl der NCs", "1h Aufwand pro NC"),
+                  ("NC Bearbeitung", "\t", ""), ("Nachaudit", "-", ""), ("Zusatzaufwand allgemein", "", "")):
+        r = n.add_row()
+        for i, w in enumerate(werte):
+            r.cells[i].text = w
+    u = doc.add_table(rows=2, cols=2)
+    for i, rolle in enumerate(("Unterschrift Auditteamleiter", "Unterschrift Vertreter der Organisation")):
+        c = u.cell(i, 0)
+        c.text = "\tDatum:\t"
+        c.add_paragraph("\tName:\t")
+        u.cell(i, 1).text = rolle
+    doc.save(path)

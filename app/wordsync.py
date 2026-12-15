@@ -42,6 +42,7 @@ HEADER_LABELS = {  # Beschriftung in der Kopfzeilentabelle -> Dokumentvariable
     "audits(za)": "ZAListe",
     "audits (za)": "ZAListe",
     "audit(za)": "ZAListe",
+    "stand": "Stand",
 }
 EDITABLE_SUFFIXES = {".docx"}
 CONVERT_SUFFIXES = {".dotx"}
@@ -616,24 +617,33 @@ class WordDoc:
         return changed
 
     # ---- Kopfzeile
+    def kopfzeile_luecken(self) -> list:
+        """Leere Wertzellen neben bekannten Beschriftungen (Organisation, Audits (ZA), Stand) in allen Kopfzeilen."""
+        out = []
+        for part, root in _parts(self.doc):
+            if "header" not in part:
+                continue
+            for tr in root.iter(W("w:tr")):
+                cells = tr.findall(W("w:tc"))
+                if len(cells) < 2:
+                    continue
+                label = re.sub(r"\s+", " ", _runs_text(cells[0])).strip().lower().rstrip(":").strip()
+                var = HEADER_LABELS.get(label) or HEADER_LABELS.get(label.replace(" ", ""))
+                if var and not _runs_text(cells[1]).strip() and not any(
+                        DOCVAR_RE.match(f.get(W("w:instr")) or "") for f in cells[1].iter(W("w:fldSimple"))):
+                    out.append((cells, var))
+        return out
+
     def ensure_standard_header(self, title: str) -> str | None:
-        """Ergänzt die Standard-Audit-Kopfzeile (Organisation / Audits (ZA)).
+        """Ergänzt die Standard-Audit-Kopfzeile (Organisation / Audits (ZA) / Stand).
         Rückgabe: Beschreibung der Änderung oder None, wenn bereits vorhanden."""
-        if self.header_has_docvars:
+        luecken = self.kopfzeile_luecken()
+        if self.header_has_docvars and not luecken:
             return None
-        sec = self.doc.sections[0]
-        hdr = sec.header
-        hdr.is_linked_to_previous = False
-        el = hdr._element
         # 1) Vorhandene Kopfzeilentabelle mit leeren Wertzellen ergänzen
         filled = []
-        for tr in el.iter(W("w:tr")):
-            cells = tr.findall(W("w:tc"))
-            if len(cells) < 2:
-                continue
-            label = re.sub(r"\s+", " ", _runs_text(cells[0])).strip().lower()
-            var = HEADER_LABELS.get(label) or HEADER_LABELS.get(label.replace(" ", ""))
-            if var and not _runs_text(cells[1]).strip():
+        for cells, var in luecken:
+            if True:  # noqa: SIM108 (Einrückung wie zuvor)
                 p = cells[1].find(W("w:p"))
                 if p is None:
                     p = etree.SubElement(cells[1], W("w:p"))
@@ -648,6 +658,12 @@ class WordDoc:
         if filled:
             self._scan()
             return "Kopfzeile ergänzt (vorhandene Tabelle): " + ", ".join(filled)
+        if self.header_has_docvars:
+            return None
+        sec = self.doc.sections[0]
+        hdr = sec.header
+        hdr.is_linked_to_previous = False
+        el = hdr._element
         # 2) Keine passende Struktur: Standard-Kopfzeile einfügen
         el.insert(0, _standard_header_table(title))
         self._scan()
