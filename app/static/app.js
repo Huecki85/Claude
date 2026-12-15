@@ -502,6 +502,7 @@ const PROMPT_ORTE = {
   notizen_konsolidieren: ["meinenotizen", "#mn-konsolidieren"],
   vorschlaege_konsolidieren: ["meinenotizen", "#mn-fs-zusammen"],
   vorjahr_auswerten: ["vorjahr", "[data-vjaus]", "Die Stelle erscheint, sobald ein Vorjahresbericht abgelegt ist."],
+  notizen_uebernahme: ["meinenotizen", "#mn-ue-zone", ""],
   conotizen_auswerten: ["coauditoren", "[data-coaus]", "Die Stelle erscheint, sobald Notizen eines Co-Auditors abgelegt sind."],
   bnetza_zuordnung: ["bnetza", "[data-pruefen]"],
   bnetza_27019: ["bnetza", "[data-pruefen]"],
@@ -598,6 +599,7 @@ async function renderPrompts() {
     ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
+      ["notizen_uebernahme", "Notizen aus verbundenem Audit übernehmen", "Ablagefeld „Aus verbundenem Audit übernehmen“ unter „Meine Notizen“ und bei den Co-Auditoren: Inhalte den Sessions dieses Audits zuordnen und inhaltsgleich umformulieren (Inhalt und Wesen bleiben, Sätze werden umgestellt).", true],
       ["notizen_konsolidieren", "Konsolidieren", "Knopf „Konsolidieren“: Notizen umsortieren, doppelte Feststellungen zusammenfassen.", true],
       ["vorschlaege_konsolidieren", "Mögliche Feststellungen zusammenführen", "„Meine Notizen“ → Mögliche Feststellungen, Knopf „⇄ Zusammenführen“: nur die noch nicht validierten Feststellungen werden gegeneinander abgeglichen und überlappende zusammengeführt (über alle Sessions). Übernommen wird erst nach deiner Bestätigung.", true],
       ["vorjahr_auswerten", "Auditbericht des Vorjahres lesen", "Reiter „Vorjahresfeststellungen“: nur wenn im Bericht-PDF keine Feststellungstabellen erkannt werden – die KI listet VP, Anmerkungen und NC im Wortlaut.", true],
@@ -1343,14 +1345,23 @@ async function tabTeilnehmer(t) {
       <button class="sekundaer" id="tn-neu">+ Teilnehmer</button></div>
     <p class="muted klein">Gesprächspartner und Teilnehmer der Eröffnungs- und Abschlussbesprechung. Name und Funktion werden in die Teilnehmerliste übernommen
       (die Unterschriftsspalten bleiben leer) und stehen in der Auditplanung als Gesprächspartner zur Auswahl.</p>
+    <div class="dropzone" id="tn-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
+      <span class="dz-text">Aus verbundenem Audit übernehmen: ausgefüllte Teilnehmerliste (Word oder PDF) hierher ziehen oder klicken – Name und Funktion werden 1:1 übernommen, die Stammdaten bleiben die dieses Audits.</span></div>
     ${team.length ? `<div class="card"><h3 style="margin-top:0">Auditteam <span class="muted klein">aus dem Stammdatenblatt – wird automatisch in die Teilnehmerliste übernommen</span></h3>
       <table><thead><tr><th>Name</th><th>Funktion</th></tr></thead><tbody>
       ${team.map(([n, f]) => `<tr><td>${esc(n)}</td><td>${esc(f)}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div class="card">${liste.length ? `<table><thead><tr><th>Name</th><th>Abteilung / Bereich bzw. Funktion</th><th></th></tr></thead><tbody>
-      ${liste.map(x => `<tr data-id="${x._id}"><td><input data-k="name" value="${esc(x.name || "")}"></td>
+      ${liste.map(x => `<tr data-id="${x._id}"><td><input data-k="name" value="${esc(x.name || "")}">${x.aus_verbundenem_audit ? `<span class="muted klein" title="aus ${esc(x.aus_verbundenem_audit)}">aus verbundenem Audit</span>` : ""}</td>
         <td><input data-k="funktion" value="${esc(x.funktion || "")}"></td>
         <td><button type="button" class="klein ghost" data-weg="${x._id}" title="Löschen">✕</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Noch keine Teilnehmer erfasst.</div>`}</div>`;
+  ablageEinrichten($("#tn-ue-zone"), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/teilnehmer/uebernehmen`, { dateien: await dateienAlsBase64(files) }); }
+    catch (e) { return toast(e.message, true, 9000); }
+    toast(`${r.neu} Teilnehmer übernommen` + (r.uebersprungen.length ? ` · übersprungen: ${r.uebersprungen.join(", ")}` : "") + ".", false, 9000);
+    planSync(); tabTeilnehmer(t);
+  });
   $("#tn-neu").onclick = async () => {
     await api("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: { name: "", funktion: "" } });
     await tabTeilnehmer(t);
@@ -2076,6 +2087,7 @@ async function tabMeineNotizen(t) {
   const n = notizVon(cur.id);
   const offen = D.vorschlaege.filter(v => v.status === "offen");
   const transkripte = D.dateien.filter(d => d.art === "transkript");
+  const uebernahmen = D.dateien.filter(d => d.art === "uebernahme");
   if (S.mnOhneValidierte === undefined) S.mnOhneValidierte = localStorage.getItem("mnOhneValidierte") === "1";
   const fsListe = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => !(S.mnOhneValidierte && v.status === "validiert"));
   const offenHier = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => v.status === "offen").length;
@@ -2101,6 +2113,17 @@ async function tabMeineNotizen(t) {
           <td class="klein">${(d.sessions || []).length ? "zugeordnet: " + d.sessions.map(sid => esc((sessions.find(s => s.id === sid) || {}).nr || "allgemein")).join(", ") : ""}</td>
           <td style="text-align:right"><button type="button" class="klein" data-analyse="${d._id}">${d.analysiert_am ? "Erneut auswerten" : "Auswerten"}</button></td></tr>`).join("")}</tbody></table>`
         : ""}
+    </div>
+    <div class="card mn-transkripte">
+      <div class="row"><h3 style="margin:0">Aus verbundenem Audit übernehmen</h3><span class="muted klein">Notizen eines formal getrennten, gemeinsam auditierten Unternehmens – Stammdaten bleiben die dieses Audits</span></div>
+      <div class="dropzone mn-zone" id="mn-ue-zone" tabindex="0"><input type="file" accept=".docx,.pdf" multiple hidden>
+        <span class="dz-text">Ausgefülltes Notizen-Dokument (Word oder PDF) hierher ziehen oder klicken – die KI ordnet die Inhalte den Sessions dieses Audits zu und formuliert sie inhaltsgleich um</span></div>
+      ${uebernahmen.length ? `<table class="mn-tr"><tbody>${uebernahmen.map(d => `<tr data-datei="${d._id}">
+          <td style="width:32px"><button type="button" class="klein ghost" data-dweg="${d._id}" title="Datei löschen (Papierkorb der App; unveränderte übernommene Texte werden aus den Sessions entfernt)">✕</button></td>
+          <td><a href="/api/audits/${a.id}/eigene/datei/${d._id}" target="_blank">${esc(d.name)}</a><br>
+            <span class="muted klein">${d.fehler ? esc(d.fehler) : (d.text || "").length + " Zeichen"}${d.analysiert_am ? ` · übernommen ${esc(deDatum(d.analysiert_am))}${d.modus === "claude" ? " (Claude)" : " (lokale KI)"}` : ""}</span></td>
+          <td class="klein">${(d.sessions || []).length ? "zugeordnet: " + d.sessions.map(sid => esc((sessions.find(s => s.id === sid) || {}).nr || "allgemein")).join(", ") : ""}</td>
+          <td style="text-align:right"><button type="button" class="klein" data-uebern="${d._id}">${d.analysiert_am ? "Erneut übernehmen" : "Übernehmen"}</button></td></tr>`).join("")}</tbody></table>` : ""}
     </div>
     <div class="mn-layout">
       <aside class="card mn-sessions">
@@ -2269,6 +2292,22 @@ async function tabMeineNotizen(t) {
   };
   { const g = $(".mn-bgruppe.aktiv"), l = $("#mn-bildleiste"); if (g && l) l.scrollTop = g.offsetTop - l.offsetTop - 8; }
   ablageEinrichten($("#mn-tr-zone"), f => ablegen("transkript", f));
+  const uebernehmen = (id, name) => apiJob("POST", `/api/audits/${a.id}/eigene/uebernahme/${id}/auswerten`, {}, `Notizen übernehmen: ${name}`, `uebernahme-${id}`)
+    .then(r => { toast(`Notizen aus verbundenem Audit übernommen: ${r.sessions} Session(s)${r.allgemein ? " und Allgemein" : ""}. ${(r.hinweise || []).join(" ")}`, false, 9000); neu(); planSync(); })
+    .catch(e => { toast(e.message, true, 10000); neu(); });
+  ablageEinrichten($("#mn-ue-zone"), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/eigene/dateien`, { art: "uebernahme", dateien: await dateienAlsBase64(files) }); }
+    catch (e) { return toast(e.message, true, 8000); }
+    if (r.abgelehnt.length) toast(`Bitte Word (.docx) oder PDF – ignoriert: ${r.abgelehnt.join(", ")}`, true, 8000);
+    r.neu.forEach(id => uebernehmen(id, files.length === 1 ? files[0].name : "Notizen"));
+    setTimeout(neu, 300);
+  });
+  $$("[data-uebern]", t).forEach(b => {
+    if (jobLaeuft(`uebernahme-${b.dataset.uebern}`)) { b.disabled = true; b.textContent = "Wird übernommen …"; }
+    b.onclick = () => { b.disabled = true; b.textContent = "Wird übernommen …";
+      uebernehmen(b.dataset.uebern, (D.dateien.find(d => String(d._id) === b.dataset.uebern) || {}).name || "Notizen"); };
+  });
   if (_mnPaste) document.removeEventListener("paste", _mnPaste);
   _mnPaste = e => {
     if (S.tab !== "meinenotizen" || !$("#mn-sc-zone")) return;
@@ -3594,7 +3633,9 @@ async function tabCoAuditoren(t) {
         ${c.email ? `<a class="klein" href="mailto:${esc(c.email)}">✉ ${esc(c.email)}</a>` : `<span class="muted klein">keine E-Mail im Stammdatenblatt</span>`}</div>
       <div class="dropzone co-zone" tabindex="0" data-co="${esc(c.name)}"><input type="file" multiple hidden>
         <span class="dz-text">Notizen von ${esc(c.kuerzel)} hierher ziehen oder klicken – Word, PDF, Text, RTF, Excel … (auch sein ausgefülltes Notizen-Exemplar)</span></div>
-      ${c.dateien.length ? `<ul class="co-dateien">${c.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>
+      <div class="dropzone co-zone" tabindex="0" data-co="${esc(c.name)}" data-verbunden="1"><input type="file" accept=".docx,.pdf,.doc,.rtf,.txt" multiple hidden>
+        <span class="dz-text">Aus verbundenem Audit übernehmen: Notizen von ${esc(c.kuerzel)} aus dem Audit des verbundenen Unternehmens (Word oder PDF) – Zuordnung zu den Sessions dieses Audits, Inhalt bleibt, Sätze werden umgestellt</span></div>
+      ${c.dateien.length ? `<ul class="co-dateien">${c.dateien.map(f => `<li><span>📄 ${esc(f.name)}</span>${f.verbunden ? `<span class="badge info" title="Aus dem Audit eines verbundenen Unternehmens – wird beim Auswerten inhaltsgleich umformuliert">verbundenes Audit</span>` : ""}
         <span class="muted klein">${f.analysiert_am ? `ausgewertet ${esc(deDatum(String(f.analysiert_am).slice(0, 10)))} · ${(f.sessions || []).length} Session(s)` : "noch nicht ausgewertet"}</span>
         <span class="spacer"></span><button class="klein sekundaer" data-coaus="${f._id}" ${jobLaeuft("co-" + f._id) ? "disabled" : ""}>${jobLaeuft("co-" + f._id) ? "läuft …" : f.analysiert_am ? "Neu auswerten" : "Auswerten"}</button>
         <button class="klein ghost" data-codel="${f._id}" title="Datei entfernen (wiederherstellbar)">✕</button></li>`).join("")}</ul>` : ""}
@@ -3617,13 +3658,13 @@ async function tabCoAuditoren(t) {
   };
   t.innerHTML = `<div class="zf-layout">
     <div><div class="row"><h2 style="margin:0">Co-Auditoren-Notizen</h2><span class="spacer"></span><span class="muted klein">${esc(kiTxt)}</span></div>
-      <p class="muted klein" style="margin:4px 0 12px">Der Text der Co-Auditoren wird nicht umformuliert: Er steht wörtlich in der Spalte „Beschreibung“ ihres Notizen-Dokuments bei der passenden Session. Die Zuordnung kannst du unten je Abschnitt ändern.</p>
+      <p class="muted klein" style="margin:4px 0 12px">Der Text der Co-Auditoren wird nicht umformuliert (außer bei Notizen aus einem verbundenen Audit): Er steht wörtlich in der Spalte „Beschreibung“ ihres Notizen-Dokuments bei der passenden Session. Die Zuordnung kannst du unten je Abschnitt ändern.</p>
       ${d.coauditoren.map(karte).join("")}</div>
     <aside class="zf-seite"><div class="card co-dash"><h3 style="margin:0 0 6px">Sessions laut Auditplan</h3>${d.coauditoren.map(dash).join("")}</div></aside></div>`;
   $$(".co-zone", t).forEach(zone => ablageEinrichten(zone, async files => {
     const name = zone.dataset.co;
     let r;
-    try { r = await api("POST", `/api/audits/${a.id}/co/dateien`, { auditor: name, dateien: await dateienAlsBase64(files) }); }
+    try { r = await api("POST", `/api/audits/${a.id}/co/dateien`, { auditor: name, verbunden: !!zone.dataset.verbunden, dateien: await dateienAlsBase64(files) }); }
     catch (e) { return toast(e.message, true, 8000); }
     if (r.abgelehnt.length) toast(`Nicht unterstütztes Format: ${r.abgelehnt.join(", ")}`, true, 8000);
     r.neu.forEach(id => auswerten(id, files.length === 1 ? files[0].name : "Notizen"));
@@ -3631,7 +3672,7 @@ async function tabCoAuditoren(t) {
   }));
   const auswerten = (id, name) => {
     apiJob("POST", `/api/audits/${a.id}/co/dateien/${id}/auswerten`, {}, `Co-Notizen auswerten: ${name}`, `co-${id}`)
-      .then(r => { toast(`Ausgewertet: ${r.sessions} Session(s) zugeordnet, ${r.vorschlaege} mögliche Feststellung(en)${r.ohne_notizen ? `, ${r.ohne_notizen} Session(s) noch ohne Notizen` : ""}.`, false, 8000); neu(); })
+      .then(r => { toast(`Ausgewertet: ${r.sessions} Session(s) zugeordnet, ${r.vorschlaege} mögliche Feststellung(en)${r.ohne_notizen ? `, ${r.ohne_notizen} Session(s) noch ohne Notizen` : ""}. ${(r.hinweise || []).filter(h => !h.startsWith("Ohne KI")).join(" ")}`, false, 9000); neu(); })
       .catch(e => { toast(e.message, true, 10000); neu(); });
     setTimeout(neu, 300);
   };

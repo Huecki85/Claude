@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -864,6 +864,16 @@ def post_eigene_analysieren(h, body, q, aid, iid):
     return eigennotizen.analysieren(aid, int(iid))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/eigene/uebernahme/(?P<iid>\d+)/auswerten")
+def post_eigene_uebernahme(h, body, q, aid, iid):
+    return uebernahme.notizen_auswerten(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/teilnehmer/uebernehmen")
+def post_teilnehmer_uebernehmen(h, body, q, aid):
+    return uebernahme.teilnehmer_uebernehmen(aid, body.get("dateien") or [])
+
+
 @route("PUT", r"/api/audits/(?P<aid>\w+)/eigene/vorschlaege/(?P<iid>\d+)")
 def put_eigener_vorschlag(h, body, q, aid, iid):
     return eigennotizen.vorschlag_aendern(aid, int(iid), body)
@@ -937,7 +947,7 @@ def get_co(h, body, q, aid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/co/dateien")
 def post_co_dateien(h, body, q, aid):
-    return coauditoren.ablegen(aid, str(body.get("auditor") or ""), body.get("dateien") or [])
+    return coauditoren.ablegen(aid, str(body.get("auditor") or ""), body.get("dateien") or [], bool(body.get("verbunden")))
 
 
 @route("DELETE", r"/api/audits/(?P<aid>\w+)/co/dateien/(?P<iid>\d+)")

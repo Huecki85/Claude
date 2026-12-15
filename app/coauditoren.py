@@ -132,7 +132,9 @@ def ordner(audit_id: str) -> Path:
     return p
 
 
-def ablegen(audit_id: str, auditor: str, dateien: list[dict]) -> dict:
+def ablegen(audit_id: str, auditor: str, dateien: list[dict], verbunden: bool = False) -> dict:
+    """verbunden=True: Notizen aus dem Audit eines verbundenen Unternehmens (Ben, 15.12.2026) – bei der Auswertung
+    wird der Text je Session zusätzlich inhaltsgleich umformuliert."""
     c, _ = _co(audit_id, auditor)
     neu, abgelehnt = [], []
     for f in dateien:
@@ -146,7 +148,8 @@ def ablegen(audit_id: str, auditor: str, dateien: list[dict]) -> dict:
         with open(ordner(audit_id) / datei, "xb") as fh:
             fh.write(roh)
         neu.append(eigennotizen._neu(audit_id, "codatei", {"auditor": c["name"], "kuerzel": c["kuerzel"], "name": name,
-                                                            "datei": f"co/{datei}", "abgelegt": db.now()}))
+                                                            "datei": f"co/{datei}", "abgelegt": db.now(),
+                                                            **({"verbunden": True} if verbunden else {})}))
     return {"neu": neu, "abgelehnt": abgelehnt}
 
 
@@ -297,6 +300,18 @@ def auswerten(audit_id: str, iid: int) -> dict:
             continue
         sid = sid if sid in gueltig else ALLGEMEIN
         je.setdefault(sid, []).append(b["text"].strip())
+    if d.get("verbunden"):   # aus einem verbundenen Audit: Inhalt bleibt, Sätze werden umgestellt (Ben, 15.12.2026)
+        if ki.status("notizen_uebernahme")["bereit"]:
+            for k, (sid, zeilen) in enumerate(list(je.items()), 1):
+                fortschritt.melden(f"{c['kuerzel']}: Notizen werden umformuliert ({k} von {len(je)}) …", k - 1, len(je))
+                try:
+                    je[sid] = [ki.notiz_umformulieren("\n".join(zeilen))]
+                except ki.KiFehler as e:
+                    hinweise.append(f"Umformulieren nicht möglich ({e}) – Wortlaut übernommen.")
+                    break
+        else:
+            hinweise.append("Für das Umformulieren der Notizen aus dem verbundenen Audit ist keine KI gewählt "
+                            "(Seite Prompts, „Notizen aus verbundenem Audit übernehmen“) – Wortlaut übernommen.")
     with db.tx() as con:
         for x in planung._items(audit_id, "conotiz"):
             if str(x.get("quelle")) == str(iid):

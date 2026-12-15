@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -801,6 +801,41 @@ SCHEMA_CO = _obj({
     "feststellungen": {"type": "array", "items": _obj({"absaetze": {"type": "array", "items": {"type": "integer"}}, "zitat": _S,
                                                         "einstufung": _S, "normbezug": _S, "session": _S})}})
 SCHEMA_ABGLEICH = _obj({"ergebnisse": {"type": "array", "items": _obj({"id": {"type": "integer"}, "gleich": _S})}})
+
+
+# ------------------------------------------------------------------ Übernahme aus einem verbundenen Audit (Ben, 15.12.2026)
+SCHEMA_UEBERNAHME = _obj({"sessions": {"type": "array", "items": _obj({"id": _S, "notiz": _S,
+                                                                        "dokumente": {"type": "array", "items": _S}})}})
+SCHEMA_UMFORM = _obj({"text": _S})
+UMFORM_REGEL = ("Inhalt, Aussage und Wesen bleiben exakt erhalten: nichts weglassen, nichts hinzufügen, keine Bewertung ändern; "
+                "Fakten, Zahlen, Daten, Dokument-, System- und Rollenbezeichnungen unverändert übernehmen. Nur Satzbau, "
+                "Reihenfolge innerhalb der Sätze und Wortwahl ändern, damit der Text wie eine eigenständige, neue Notiz wirkt.")
+
+
+def notizen_uebernehmen(text: str, sessions: list[dict], abschnitt: str = "") -> dict:
+    """Notizen aus dem Audit eines verbundenen Unternehmens: Inhalte den Sessions dieses Audits zuordnen und
+    inhaltsgleich umformulieren."""
+    p = ("Sessions des aktuellen Audits (id, Session-Nr., Thema, Datum, Zeit, Auditoren):\n"
+         f"{json.dumps(sessions, ensure_ascii=False)}\n\n"
+         "Aufgabe: " + (prompt("notizen_uebernahme") or "Ordne die Notizen den Sessions zu und formuliere sie inhaltsgleich um.") + "\n"
+         + UMFORM_REGEL + "\n"
+         "Feld id = id aus der Sessionliste (ohne passende Session: „allgemein“). Feld dokumente: eingesehene Dokumente, je "
+         f"Dokument „Name in der Version xy vom TT.MM.JJJJ“; ohne konkretes Datum „Name ({TAGESAKTUELL})“.\n"
+         'JSON-Format: {"sessions": [{"id": "...", "notiz": "...", "dokumente": ["..."]}]}\n'
+         + (f"Dies ist {abschnitt} der Notizen.\n" if abschnitt else "")
+         + f"\nNOTIZEN AUS DEM VERBUNDENEN AUDIT:\n{text}")
+    return frage(system(), p, "notizen_uebernahme", SCHEMA_UEBERNAHME)
+
+
+def notiz_umformulieren(text: str) -> str:
+    """Eine Notiz inhaltsgleich umformulieren (Co-Auditoren-Notizen aus einem verbundenen Audit)."""
+    p = ("Formuliere die folgende Auditnotiz neu. " + UMFORM_REGEL + " Absätze beibehalten.\n"
+         'JSON-Format: {"text": "..."}\n\nNOTIZ:\n' + text)
+    r = frage(system(), p, "notizen_uebernahme", SCHEMA_UMFORM) or {}
+    neu = str(r.get("text") or "").strip()
+    if not neu:
+        raise KiFehler("Die KI hat keinen umformulierten Text geliefert.")
+    return neu
 
 
 def co_auswerten(absaetze: list[tuple[int, str]], sessions: list[dict], standards: list[str], einstufungen: list[str],

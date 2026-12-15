@@ -21,7 +21,8 @@ from pathlib import Path
 from . import audits, bericht, config, db, fortschritt, ki, normkatalog, planung, wordsync
 
 ARTEN = {"screenshot": (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"),
-         "transkript": (".txt", ".md", ".vtt", ".srt", ".docx", ".pdf", ".json")}
+         "transkript": (".txt", ".md", ".vtt", ".srt", ".docx", ".pdf", ".json"),
+         "uebernahme": (".docx", ".pdf")}   # Notizen aus dem Audit eines verbundenen Unternehmens (Ben, 15.12.2026)
 ALLGEMEIN = "allgemein"
 
 
@@ -201,7 +202,7 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             fh.write(roh)
         thema = Path(name).stem if art == "transkript" else ""
         d = {"art": art, "datei": f"{art}/{datei}", "name": name, "thema": thema,
-             "session": "" if art == "transkript" else (session or _session_raten(Path(name).stem, ss)), "abgelegt": db.now()}
+             "session": "" if art in ("transkript", "uebernahme") else (session or _session_raten(Path(name).stem, ss)), "abgelegt": db.now()}
         if art == "screenshot":
             # Ben (14.12.): nicht einfach die gerade gewählte Session – die KI ordnet nach Inhalt zu (auch mehreren);
             # bis dahin vorläufig nach Aufnahmezeit, sonst die gewählte
@@ -209,9 +210,13 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             d["hash"] = h
             if f.get("aufnahme"):
                 d["aufnahme"] = str(f["aufnahme"])
-        if art == "transkript":
+        if art in ("transkript", "uebernahme"):
             try:
-                d["text"] = transkript_text(name, roh)
+                if art == "uebernahme":
+                    from . import uebernahme
+                    d["text"] = uebernahme.notizen_text(name, roh)
+                else:
+                    d["text"] = transkript_text(name, roh)
             except Exception as e:  # Datei bleibt erhalten, Text kann fehlen
                 d["text"], d["fehler"] = "", f"Text konnte nicht gelesen werden: {e}"
         if art == "screenshot":
@@ -473,7 +478,7 @@ def loeschen(audit_id: str, iid: int) -> dict:
             ziel.mkdir(parents=True, exist_ok=True)
             verschoben = ziel / f"{Path(d['datei']).stem}_{Path(d['name']).name}"
             shutil.move(str(quelle), str(verschoben))
-    if d["_kind"] == "eigendatei" and d.get("art") == "transkript":
+    if d["_kind"] == "eigendatei" and d.get("art") in ("transkript", "uebernahme"):
         _transkript_teile_entfernen(audit_id, iid)
     if d["_kind"] == "eigendatei" and d.get("art") == "screenshot":
         from . import screenshots
