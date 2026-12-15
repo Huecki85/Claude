@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, dqs_bestellung, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -249,6 +249,17 @@ def post_sources(h, body, q, aid):
             plaene.append({"name": f.get("name", "Auditplan.docx"), "daten": f.get("daten", "")})
             notes.append(f"{f.get('name')}: Auditplan – nicht als Stammdatenquelle gelesen, nur die Auditsessions werden übernommen.")
             continue
+        if audits.stelle_von(aid) == "DQS":
+            # Ben (15.12.2026): DQS-Bestellung – alles auswerten und speichern, Datei in den Auditordner
+            best = dqs_bestellung.als_kandidaten(f.get("name", "Bestellung.pdf"), data)
+            if best:
+                c, d_ = best
+                e_ = dqs_bestellung.speichern(aid, f.get("name", "Bestellung.pdf"), data, d_)
+                allc.extend(c)
+                notes.append(f"{f.get('name')}: DQS-Bestellung {d_.get('bestellnummer', '')} ausgewertet und gespeichert – "
+                             + ("im Auditordner abgelegt." if e_["abgelegt"] == "auditordner"
+                                else "wird beim Anlegen des Audits in den Auditordner gelegt."))
+                continue
         c, n = extract.extract(f.get("name", "Datei"), data, fdefs)
         allc.extend(c)
         notes.extend(n)
@@ -265,6 +276,12 @@ def post_sources(h, body, q, aid):
     res["audit"] = _detail(aid)
     res["kandidaten"] = allc
     return res
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-bestellungen")
+def get_dqs_bestellungen(h, body, q, aid):
+    audits.get_audit(aid)
+    return dqs_bestellung.liste(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/quelle-waehlen")

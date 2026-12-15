@@ -4165,6 +4165,78 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                 self.assertEqual(audits.template_root("DQS"), neu / "DQS")
                 self.assertEqual(audits.template_root(), neu / "TNC")
 
+    def test_97_dqs_bestellung(self):
+        """DQS-Bestellung (Ben, 15.12.2026): alles auswerten, speichern, Stammdaten vorbefüllen, PDF in den Auditordner."""
+        from app import dqs_bestellung as db_
+        text = """DQS GmbH | Musterweg 1 | 60433 Frankfurt am Main
+Unsere Zeichen ABC, Tel.: +49 69 1234-5678 Frankfurt a.M,
+E-Mail kontakt@example.org 01.09.2026
+Unternehmen: Beispiel AG, Hauptstraße 5 12345 Musterstadt
+Bestellung B100001DQS-1
+Auftrag zur Begutachtung
+Regelwerk(e) ISO / IEC 27001:2022
+Auftragsnummer: A100001DQS Kreditorennummer: 11112222 AZ Standort: 99887766
+Pos. Beschreibung Regelwerk Menge Einheit Betrag EUR 110
+1,00 Systemanalyse ISMS22 2,00 PT 1.800,00
+Erstzertifizierung
+AZ/Standort: 99887766
+Beispiel AG
+Hauptstraße 5
+12345 Musterstadt
+Regelwerk: ISO / IEC 27001:2022
+Termin: 05.10.2026-06.10.2026
+Auditleiter: Max Prüfer
+2,00 Audit ISMS22 3,00 PT 2.700,00
+Erstzertifizierung
+AZ/Standort: 99887766
+Regelwerk: ISO / IEC 27001:2022
+Termin: 07.12.2026-09.12.2026
+Auditleiter: Max Prüfer
+Positionssumme 4.500,00 EUR
+Auditleiter/Auditoren-Nr.: Max Prüfer, 12345678
+Telefon, E-Mail: +49 170 1111111, max@example.org
+Stand Basisdaten: 40 Mitarbeiter gesamt, 01.07.2026
+AZ/Standort: 99887766, Beispiel AG, Musterstadt, EAC 33
+Kenntnisse des Audit-Teams
+Name Regelwerk Codegruppe Akkred.: Branchenkennung
+Max Prüfer ISMS22 EAC DAkkS: 33
+Ansprechpartner beim Kunden: Frau Erika Muster, Email: erika@example.org, Tel.: +49 30 123456
+Auditsprache: Deutsch
+"""
+        self.assertTrue(db_.ist_bestellung(text))
+        d = db_.auswerten(text)
+        self.assertEqual(d["bestellnummer"], "B100001DQS-1")
+        self.assertEqual(d["kreditorennummer"], "11112222")
+        self.assertEqual(d["dqs_telefon"], "+49 69 1234-5678")
+        self.assertEqual([p["phase"] for p in d["positionen"]], ["stufe1", "audit"])
+        self.assertEqual(d["positionen"][1]["menge"], 3.0)
+        self.assertEqual(d["positionssumme_eur"], 4500.0)
+        self.assertEqual(d["mitarbeiter"], 40)
+        self.assertEqual(d["auditteam"][0]["branchen"], "33")
+        self.assertEqual(d["ansprechpartner"]["name"], "Frau Erika Muster")
+        c, recs = db_.kandidaten(d, "B100001DQS-1.pdf")
+        w = {x["feld"]: x["wert"] for x in c}
+        self.assertEqual((w["Organisation"], w["DQSAZ"], w["Von"], w["Bis"], w["Stufe1Von"]),
+                         ("Beispiel AG", "99887766", "2026-12-07", "2026-12-09", "2026-10-05"))
+        self.assertEqual(recs[0], {"std": "ISO 27001", "ausgabe": "2022", "auditart": "Zertifizierungsaudit",
+                                   "datei": "B100001DQS-1.pdf", "quelle": "„Regelwerk(e)“"})
+        # Speichern vor dem Anlegen: Wartekopie, beim Anlegen in den Auditordner
+        aid = audits.create_draft("DQS")["id"]
+        e = db_.speichern(aid, "B100001DQS-1.pdf", b"%PDF-1.4 test", d)
+        self.assertEqual(e["abgelegt"], "wartet")
+        audits.apply_candidates(aid, audits.standards_zuordnen(aid, c + [
+            {"feld": "@standard", "wert": r, "datei": "B100001DQS-1.pdf", "fundstelle": ""} for r in recs]), [])
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual((sd["Standard1"], sd["Auditart1"], sd["Auditleiter"]), ("ISO 27001", "Zertifizierungsaudit", "Max Prüfer"))
+        audits.confirm(aid)
+        r = audits.create_audit_folder(aid)
+        self.assertEqual((Path(r["ordner"]) / "B100001DQS-1.pdf").read_bytes(), b"%PDF-1.4 test")
+        self.assertEqual(db_.liste(aid)[0]["abgelegt"], "auditordner")
+        # erneut eingelesen: gleiche Datei wird nicht doppelt abgelegt, der Eintrag aktualisiert
+        db_.speichern(aid, "B100001DQS-1.pdf", b"%PDF-1.4 test", d)
+        self.assertEqual(len(db_.liste(aid)), 1)
+        self.assertFalse((Path(r["ordner"]) / "B100001DQS-1 (2).pdf").exists())
+
     @unittest.skipUnless(shutil.which("soffice"), "LibreOffice für die PDF-Erzeugung nicht installiert")
     def test_95_co_auditor_pdf_mit_tabelle_und_bildern(self):
         import io, subprocess

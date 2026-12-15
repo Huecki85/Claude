@@ -3569,7 +3569,9 @@
     "Auditbeauftragter",
     "EMail",
     "Telefon",
+    "Sprache",
     "DQSAZ",
+    "Auftragsnummer",
     "Standard1",
     "Stand1",
     "Auditart1",
@@ -3594,6 +3596,8 @@
     "Stufe1Von",
     "Stufe1Bis",
     "Standort",
+    "Mitarbeiter",
+    "Vorgabe_EAC",
     "Vereinbarungen"
   ]
 }

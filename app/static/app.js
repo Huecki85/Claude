@@ -3157,9 +3157,11 @@ function tabStammdaten(t) {
   const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
   t.innerHTML = `
     ${angelegt ? `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>` : ""}
-    <div class="card" ${zertstelle() === "DQS" ? "hidden" : ""}><div class="row"><div><h3 style="margin:0">${angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
-      <div class="muted klein">Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
-      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert. Fehlende oder widersprüchliche Angaben werden nicht geraten.
+    <div class="card"><div class="row"><div><h3 style="margin:0">${zertstelle() === "DQS" ? (angelegt ? "Mit der DQS-Bestellung abgleichen" : "Aus der DQS-Bestellung vorbefüllen") : angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
+      <div class="muted klein">${zertstelle() === "DQS"
+        ? "Bestellung der DQS (PDF „Bestellung B…DQS-…“). Alle Angaben werden ausgewertet und gespeichert; die Bestellung wird im Auditordner abgelegt (vor dem Anlegen: beim Anlegen)."
+        : `Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
+      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert.`} Fehlende oder widersprüchliche Angaben werden nicht geraten.
       ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
 </div>
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Quelldokumente hierher ziehen oder klicken zum Auswählen">
@@ -3169,6 +3171,7 @@ function tabStammdaten(t) {
         <input type="file" id="quellen" multiple hidden accept="${QUELL_ENDUNGEN.join(",")}"></div>
       <div id="dz-liste"></div>
       <div id="quellen-ergebnis"></div></div>
+    ${zertstelle() === "DQS" ? `<div id="dqs-best"></div>` : ""}
     ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
        ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
        <div class="grid">${fs.map(f => feldHtml(f, sd, a.quellen, p)).join("")}</div></details>`).join("")}
@@ -3205,9 +3208,46 @@ function tabStammdaten(t) {
     renderAudit();
   });
   if ($("#dropzone")) dropzoneEinrichten();
+  if ($("#dqs-best")) zeigeDqsBestellungen($("#dqs-best"));
   standorteBinden(t);
   if (!angelegt) ladeVorlagen($("#vorlagen"), false);
   renderPruefung();
+}
+
+// DQS-Bestellung (Ben, 15.12.2026): alle ausgewerteten Angaben anzeigen – sie werden später noch gebraucht
+async function zeigeDqsBestellungen(box) {
+  let liste;
+  try { liste = await api("GET", `/api/audits/${S.audit.id}/dqs-bestellungen`); } catch (e) { return; }
+  if (!liste.length) { box.innerHTML = ""; return; }
+  const eur = v => v == null ? "" : v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+  const zahl = v => v == null ? "" : String(v).replace(".", ",");
+  box.innerHTML = liste.map(b => {
+    const u = b.unternehmen || {}, ap = b.ansprechpartner || {};
+    const zeilen = [
+      ["Bestellung", `${b.bestellnummer || ""}${b.bestelldatum ? " vom " + deDatum(b.bestelldatum) : ""}`],
+      ["Auftragsnummer", b.auftragsnummer], ["Kreditorennummer", b.kreditorennummer], ["AZ Standort", b.az_standort],
+      ["Unternehmen", [u.name, u.strasse, [u.plz, u.ort].filter(Boolean).join(" ")].filter(Boolean).join(", ")],
+      ["Regelwerk(e)", (b.regelwerke || []).join(", ")],
+      ["Ansprechpartner Kunde", [ap.name, ap.email, ap.telefon].filter(Boolean).join(" · ")],
+      ["Auditleiter", [b.auditleiter, b.auditoren_nr ? "Auditoren-Nr. " + b.auditoren_nr : "", b.auditor_telefon, b.auditor_email].filter(Boolean).join(" · ")],
+      ["Basisdaten", [b.mitarbeiter != null ? b.mitarbeiter + " Mitarbeiter" : "", b.stand_basisdaten ? "Stand " + deDatum(b.stand_basisdaten) : "", b.eac ? "EAC " + b.eac : ""].filter(Boolean).join(", ")],
+      ["Auditsprache", b.auditsprache], ["Zertifizierungsstelle", b.zertifizierungsstelle],
+      ["DQS-Ansprechpartner", [b.dqs_zeichen, b.dqs_telefon, b.dqs_email].filter(Boolean).join(" · ")],
+      ["Auditteam", (b.auditteam || []).map(x => `${x.name} (${x.regelwerk_code}, ${x.codegruppe} ${x.akkreditierung}: ${x.branchen})`).join("; ")],
+      ["Ablage", b.abgelegt === "auditordner" ? "Auditordner: " + b.ablage : "wird beim Anlegen in den Auditordner gelegt"],
+    ].filter(([, v]) => v);
+    return `<details class="gruppe" open><summary>DQS-Bestellung ${esc(b.bestellnummer || b.datei || "")}</summary>
+      <div class="card" style="margin:0">
+      <table class="kompakt"><tbody>${zeilen.map(([k, v]) => `<tr><th style="width:200px;text-align:left">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</tbody></table>
+      <h4>Positionen</h4>
+      <table class="kompakt"><thead><tr><th>Pos.</th><th>Beschreibung</th><th>Auftragsart</th><th>Termin</th><th>Menge</th><th>Betrag</th><th>Weitere Angaben</th></tr></thead><tbody>
+      ${(b.positionen || []).map(x => `<tr><td>${esc(x.pos)}</td><td>${esc(x.beschreibung)} <span class="muted klein">${esc(x.regelwerk_code || "")}</span></td>
+        <td>${esc(x.auftragsart || "")}</td><td>${esc(x.termin || "")}</td><td>${esc(zahl(x.menge))} ${esc(x.einheit || "")}</td>
+        <td style="text-align:right;white-space:nowrap">${eur(x.betrag_eur)}</td>
+        <td class="klein">${esc([x.lieferdatum ? "Lieferung: " + x.lieferdatum : "", x.berichtssprache ? "Berichtssprache: " + x.berichtssprache : ""].filter(Boolean).join(" · "))}</td></tr>`).join("")}
+      ${b.positionssumme_eur != null ? `<tr><td></td><td colspan="4"><b>Positionssumme</b></td><td style="text-align:right"><b>${eur(b.positionssumme_eur)}</b></td><td></td></tr>` : ""}
+      </tbody></table></div></details>`;
+  }).join("");
 }
 
 async function speichereFelder(werte, na) {

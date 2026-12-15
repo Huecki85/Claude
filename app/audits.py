@@ -1296,6 +1296,10 @@ def create_audit_folder(audit_id: str) -> dict:
         rel_paths = [r["rel_path"] for r in db.conn().execute(
             "SELECT rel_path FROM selections WHERE audit_id=? AND selected=1 AND status='ausgewählt'", (audit_id,))]
         result = copy_templates(audit_id, rel_paths)
+        from . import dqs_bestellung
+        abgelegt = dqs_bestellung.nach_anlegen(audit_id, folder)  # vorher eingelesene DQS-Bestellung in den Ordner
+        if abgelegt:
+            _log(audit_id, "DQS-Bestellung im Auditordner abgelegt", ", ".join(abgelegt))
         write_snapshot(audit_id)
         return {"audit": get_audit(audit_id), "ordner": str(folder), **result}
 
