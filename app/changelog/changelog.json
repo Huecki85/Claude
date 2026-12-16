@@ -1,6 +1,69 @@
 {
- "stand": "2026-12-16T12:47",
+ "stand": "2026-12-16T15:05",
  "eintraege": [
+  {
+   "hash": "3343e69",
+   "datum": "2026-12-16T15:05",
+   "titel": "Rückgängig-Knopf: jede Änderung im Audit (Einträge, Stammdaten, entfernte Dateien) lässt sich schrittweise zurücknehmen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/abrechnung.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/coauditoren.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 88,
+     "minus": 0
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/rueckgaengig.py",
+     "plus": 150,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 28,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 37,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 40,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "157dc70",
    "datum": "2026-12-16T12:47",
