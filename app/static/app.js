@@ -5261,14 +5261,18 @@ async function tabAudittrail(t) {
       ${f.bezug ? `<span class="muted klein">${esc(f.bezug)}</span>` : ""}
       ${f.hinweis && f.quelle === "recherche" ? `<div class="klein muted">${esc(f.hinweis)}</div>` : ""}
       <span class="at-akt">${aktionen("frage", f)}</span></li>`;
-  const sichtbar = x => F.erledigte || x.status === "offen";
+  // Schlagwortsuche (Ben, 16.12.2026): alle Wörter müssen vorkommen, Groß-/Kleinschreibung egal
+  const worte = String(F.suche || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const passt = x => !worte.length || worte.every(w => [x.titel, x.beschreibung, x.zitat, x.frage, x.bezug, x.hinweis, x.normbezug, x.einstufung,
+    x.dokument_name, x.ort, AT_ART[x.art], sessText(x.session)].filter(Boolean).join(" ").toLowerCase().includes(w));
+  const sichtbar = x => (F.erledigte || x.status === "offen") && passt(x);
   const sessBlock = (sid, kopf, meta) => {
     // Kategorie-Filter (Klick auf die Kacheln): nur Fragen oder nur Befunde einer Art, Sessions ohne Treffer entfallen
     const befArt = !F.kat ? "offen" : F.kat === "fragen" ? "" : F.kat;
     const fr = !F.kat || F.kat === "fragen" ? fragen.filter(f => f.session === sid && sichtbar(f)) : [];
     const op = befArt ? befunde.filter(b => b.art === befArt && b.session === sid && sichtbar(b)) : [];
     const alle = fragen.filter(f => f.session === sid);
-    if ((sid === "allgemein" || F.kat) && !fr.length && !op.length) return "";
+    if ((sid === "allgemein" || F.kat || worte.length) && !fr.length && !op.length) return "";
     return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
         <span class="muted klein">${alle.filter(f => f.status !== "offen").length}/${alle.length} besprochen</span>
         ${sid !== "allgemein" ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
@@ -5303,6 +5307,7 @@ async function tabAudittrail(t) {
         <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "checked" : ""}> Besprochene zeigen</label></div>
         <p class="muted klein" style="margin:8px 0 0">Fragen: ${kiTxt("audittrail_fragen")} · Recherche: ${kiTxt("audittrail_recherche")}${D.ki.audittrail_recherche && D.ki.audittrail_recherche.anbieter === "claude" && D.internet ? " mit Internet" : " ohne Internet"} · Dokumente: ${kiTxt("audittrail_dokumente")} (Auswahl auf der Seite „Prompts“). Etwa eine Frage je ${6} Minuten Sessiondauer. Abgehakte, eigene und bearbeitete Fragen bleiben beim Neuerstellen erhalten.</p></div>
       ${!D.sessions.length ? `<div class="hinweis">Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor. Bitte zuerst die Auditplanung füllen.</div>` : ""}
+      ${worte.length && !F.kat ? `<div class="hinweis klein at-filter">Suche „${esc(F.suche)}“: ${befunde.filter(sichtbar).length} Befund(e), ${fragen.filter(sichtbar).length} Frage(n). <a href="#" id="at-suche-weg">Suche löschen</a></div>` : ""}
       ${F.kat ? `<div class="hinweis klein at-filter">Gefiltert: nur ${{ fragen: "Fragen", offen: "offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "mögliche Feststellungen" }[F.kat]}${F.erledigte ? "" : " (ohne besprochene)"}. <a href="#" data-atkat="">Alle zeigen</a></div>` : ""}
       ${sessBlock("allgemein", "Allgemein / ohne Session")}
       ${sicht.map(s => sessBlock(s.id, `${esc(s.nr)} · ${esc(s.thema || "–")}`,
@@ -5316,6 +5321,8 @@ async function tabAudittrail(t) {
         <div data-atkat="offen" class="${offenN(zaehl(befunde, "offen")) ? "warn" : ""} ${F.kat === "offen" ? "aktiv" : ""}" title="Nur offene Prüfpunkte zeigen"><b>${offenN(zaehl(befunde, "offen"))}</b><span>offene Prüfpunkte</span></div>
         <div data-atkat="inkonsistenz" class="${offenN(zaehl(befunde, "inkonsistenz")) ? "warn" : ""} ${F.kat === "inkonsistenz" ? "aktiv" : ""}" title="Nur Inkonsistenzen zeigen"><b>${offenN(zaehl(befunde, "inkonsistenz"))}</b><span>Inkonsistenzen</span></div>
         <div data-atkat="feststellung" class="${offenN(zaehl(befunde, "feststellung")) ? "err" : ""} ${F.kat === "feststellung" ? "aktiv" : ""}" title="Nur mögliche Feststellungen zeigen"><b>${offenN(zaehl(befunde, "feststellung"))}</b><span>mögliche Feststellungen</span></div></div>
+      <div class="row at-suche"><input type="search" id="at-suche" placeholder="🔍 Schlagwortsuche in offenen Punkten, Befunden und Fragen" value="${esc(F.suche || "")}">
+        ${worte.length ? `<span class="klein muted">${befunde.filter(sichtbar).length} Befund(e), ${fragen.filter(sichtbar).length} Frage(n)</span>` : ""}</div>
       ${F.kat ? `<div class="row klein at-filter">Filter: <b>${{ fragen: "Fragen", offen: "Offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "Mögliche Feststellungen" }[F.kat]}</b> (links im Trail und hier)<span class="spacer"></span><button type="button" class="mini sekundaer" data-atkat="">✕ Alle zeigen</button></div>` : `<p class="muted klein" style="margin:0 0 6px">Klick auf eine Kachel filtert Trail und Dashboard nach dieser Kategorie.</p>`}
       <h3>Dokumente der Organisation</h3>
       <div class="row klein" style="gap:8px">Ablage für: <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="vorab" ${(F.phase || "vorab") === "vorab" ? "checked" : ""}> vor dem Audit</label>
@@ -5355,6 +5362,16 @@ async function tabAudittrail(t) {
   $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
   $("#at-erl", t).onchange = e => { F.erledigte = e.target.checked; neu(); };
   $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
+  const such = $("#at-suche", t);
+  let suchTimer;
+  such.oninput = () => {
+    clearTimeout(suchTimer);
+    suchTimer = setTimeout(async () => {
+      const pos = such.selectionStart; F.suche = such.value; await neu();
+      const n = $("#at-suche", t); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+    }, 250);
+  };
+  if ($("#at-suche-weg", t)) $("#at-suche-weg", t).onclick = e => { e.preventDefault(); F.suche = ""; neu(); };
   $$("[data-atkat]", t).forEach(k => k.onclick = e => { e.preventDefault(); const w = k.dataset.atkat; F.kat = w && F.kat !== w ? w : ""; neu(); });
   $$("input[name=at-phase]", t).forEach(r => r.onchange = () => { F.phase = r.value; });
   const lauf = async (btn, fn) => { btn.disabled = true; const alt = btn.textContent; btn.textContent = "läuft …"; try { await fn(); } catch (e) { toast(e.message, true, 10000); } finally { btn.disabled = false; btn.textContent = alt; } neu(); };

@@ -722,3 +722,4 @@ button.at-weg { background: #fff; color: var(--rot); border-color: #e3b4ae; }
 .mp-tab textarea { min-width: 160px; font-size: 12px; } .mp-tab td { vertical-align: top; } .mp-tab textarea.auto { color: var(--grau); }
 .mp-tab select { min-width: 70px; } .mp-tab textarea[data-mpf="referenz_eigen"] { min-width: 280px; }
 .logo-datei { border: 1px solid var(--rand); border-radius: 8px; padding: 6px; text-align: center; max-width: 170px; } .logo-datei img { max-width: 150px; max-height: 80px; display: block; margin: 0 auto 4px; } .logo-symbol { font-size: 34px; }
+.at-suche { gap: 8px; align-items: center; margin: 0 0 8px; } .at-suche input { flex: 1; }
