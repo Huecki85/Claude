@@ -864,29 +864,114 @@ def alle_validieren(audit_id: str) -> dict:
     return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt, "umgehaengt": umgehaengt}
 
 
+def _dok_basis(name) -> str:
+    """Dateiname ohne Kopie-Zusatz („ (1)“, „ Kopie“) und ohne Endung – Kopien derselben Datei gelten als ein Dokument."""
+    n = str(name or "").lower().rsplit(".", 1)[0]
+    n = re.sub(r"(\s*\(\d+\)|\s+kopie(\s*\d+)?|\s+copy(\s*\d+)?)+$", "", n)
+    return _k(n)
+
+
+def _fundstelle(b: dict) -> str:
+    n = str(b.get("dokument_name") or "")
+    return f"{n} · S. {b['seite']}" if n and b.get("seite") else n
+
+
+def _titel_gleich(x: dict, y: dict) -> bool:
+    tx, ty = _k(x.get("titel")), _k(y.get("titel"))
+    if not tx or not ty:
+        return False
+    if tx == ty:
+        return True
+    import difflib
+    sm = difflib.SequenceMatcher(None, tx, ty, autojunk=False)
+    if sm.real_quick_ratio() < 0.8 or sm.quick_ratio() < 0.8:
+        return False
+    if sm.ratio() >= 0.85:
+        return True
+    # gleiche Wörter (eines enthält das andere, mind. 3 Wörter) und derselbe Normpunkt
+    wx, wy = _worte(tx), _worte(ty)
+    return len(min(wx, wy, key=len)) >= 3 and (wx <= wy or wy <= wx) and bool(norm_tokens(x.get("normbezug")) & norm_tokens(y.get("normbezug")))
+
+
+def _ist_dublette(k: dict, b: dict) -> bool:
+    if k.get("art") != b.get("art"):
+        return False
+    if _titel_gleich(k, b):
+        return True
+    zk, zb = _k(k.get("zitat")), _k(b.get("zitat"))
+    if not zk or not zb or min(len(zk), len(zb)) < 0.9 * max(len(zk), len(zb)):
+        return False
+    import difflib
+    sm = difflib.SequenceMatcher(None, zk, zb, autojunk=False)
+    if sm.quick_ratio() >= 0.9 and sm.ratio() >= 0.9:
+        # gleiches Zitat: aus einer Kopie desselben Dokuments oder mit ähnlicher Überschrift
+        return _dok_basis(k.get("dokument_name")) == _dok_basis(b.get("dokument_name")) or _aehnlich(k.get("titel"), b.get("titel")) >= 0.5
+    return False
+
+
+_DUB_STAND: dict = {}
+
+
+def _dubletten_bei_aenderung(audit_id: str) -> int:
+    """Wie _dubletten, aber nur, wenn sich seit dem letzten Lauf Befunde geändert haben (spart Zeit bei jedem Öffnen)."""
+    befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    stand = hash(tuple((b["_id"], b.get("status"), b.get("art"), b.get("titel"), b.get("zitat"), b.get("notiz")) for b in befunde))
+    if _DUB_STAND.get(audit_id) == stand:
+        return 0
+    n = _dubletten(audit_id, befunde)
+    _DUB_STAND[audit_id] = hash(tuple((b["_id"], b.get("status"), b.get("art"), b.get("titel"), b.get("zitat"), b.get("notiz"))
+                                      for b in befunde if b.get("status") != "geloescht"))
+    return n
+
+
 def _dubletten(audit_id: str, befunde: list[dict] | None = None) -> int:
-    """Doppelte Befunde (gleiche Art, gleicher Inhalt, auch über Dokumente hinweg) ausblenden („auch in: …“)."""
+    """Ben (15./16.12.2026): Doppelte Befunde zusammenfassen – gleiche Art und gleiche bzw. fast gleiche Überschrift, oder
+    gleiches Zitat (auch aus Kopien wie „… (1).pdf“), auch über Dokumente hinweg. Behalten wird der Punkt, an dem Ben schon
+    gearbeitet hat (Feststellung, abgehakt, Vermerk, Screenshot), sonst der älteste. Die anderen werden ausgeblendet; ihre
+    Fundstellen kommen unter „auch in: …“, Vermerk und Screenshots wandern zum behaltenen Punkt. Gespeichert wird nur,
+    was sich ändert."""
+    import json as _json
     if befunde is None:
         befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
-    doppelt = 0
+    vorher = {b["_id"]: _json.dumps(_ohne_id(b), sort_keys=True, ensure_ascii=False) for b in befunde}
+    bilder = _screenshots_je_befund(audit_id)
+    rang = {"feststellung": 0, "besprochen": 1, "offen": 2}
+    doppelt, umzuhaengen = 0, {}
     behalten: list[dict] = []
-    rang = {"feststellung": 0, "offen": 1, "besprochen": 2}
-    for b in sorted(befunde, key=lambda x: (rang.get(x.get("status"), 1), x["_id"])):
-        gleich = next((k for k in behalten if k.get("art") == b.get("art") and (
-            _aehnlich(k.get("titel"), b.get("titel")) >= 0.85
-            or (b.get("zitat") and _aehnlich(k.get("zitat"), b.get("zitat")) >= 0.9 and _aehnlich(k.get("titel"), b.get("titel")) >= 0.5))), None)
-        if gleich and b.get("status") != "feststellung":
-            b["status"], b["dublette_von"] = "geloescht", gleich["_id"]
-            if not norm_tokens(gleich.get("normbezug")) and norm_tokens(b.get("normbezug")):
-                gleich["normbezug"] = b["normbezug"]
-            weitere = gleich.setdefault("auch_in", [])
-            if b.get("dokument_name") and b["dokument_name"] != gleich.get("dokument_name") and b["dokument_name"] not in weitere:
-                weitere.append(b["dokument_name"])
-            doppelt += 1
-        else:
+    for b in sorted(befunde, key=lambda x: (rang.get(x.get("status"), 2), not (x.get("notiz") or bilder.get(x["_id"])), x["_id"])):
+        gleich = next((k for k in behalten if _ist_dublette(k, b)), None)
+        if not gleich or b.get("status") == "feststellung":
             behalten.append(b)
+            continue
+        b["status"], b["dublette_von"] = "geloescht", gleich["_id"]
+        if not norm_tokens(gleich.get("normbezug")) and norm_tokens(b.get("normbezug")):
+            gleich["normbezug"] = b["normbezug"]
+            gleich.pop("normbezug_auto", None)
+        weitere = gleich.setdefault("auch_in", [])
+        for f in [_fundstelle(b)] + list(b.get("auch_in") or []):
+            gleiche_stelle = f == _fundstelle(gleich) or (_dok_basis(f.split(" · S. ")[0]) == _dok_basis(gleich.get("dokument_name"))
+                                                          and f.split(" · S. ")[1:] == _fundstelle(gleich).split(" · S. ")[1:])
+            if f and not gleiche_stelle and f not in weitere:
+                weitere.append(f)
+        if not weitere:
+            gleich.pop("auch_in")
+        nb = str(b.get("notiz") or "").strip()
+        if nb and nb not in str(gleich.get("notiz") or ""):
+            gleich["notiz"] = (str(gleich.get("notiz") or "").rstrip() + "\n" + nb).strip()
+        if bilder.get(b["_id"]):
+            umzuhaengen[b["_id"]] = gleich["_id"]
+        doppelt += 1
     for b in befunde:
-        eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+        if _json.dumps(_ohne_id(b), sort_keys=True, ensure_ascii=False) != vorher[b["_id"]]:
+            eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+    if umzuhaengen:
+        ziel = {b["_id"]: b for b in befunde}
+        for d in eigennotizen._items(audit_id, "eigendatei"):
+            if d.get("art") == "screenshot" and d.get("befund") in umzuhaengen:
+                k = ziel[umzuhaengen[d["befund"]]]
+                s = "" if k.get("session") == ALLGEMEIN else (k.get("session") or "")
+                d["befund"], d["session"], d["sessionen"] = k["_id"], s, [s] if s else []
+                eigennotizen._speichern(audit_id, d["_id"], _ohne_id(d))
     return doppelt
 
 
@@ -899,6 +984,7 @@ def uebersicht(audit_id: str) -> dict:
     ab = abschluss_sessions(audit_id, sd)
     # neue Regelversion: alle Befunde einmalig; danach bei jedem Aufruf offene Punkte aus vergangenen Sessions weiterschieben
     zuordnung_nachziehen(audit_id, ss, jetzt=datetime.now(), abschluss=ab)
+    _dubletten_bei_aenderung(audit_id)   # Ben (16.12.2026): Dubletten beim Öffnen zusammenfassen, nicht erst beim Validieren
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]

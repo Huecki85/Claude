@@ -4684,7 +4684,8 @@ Auditsprache: Deutsch
         v = audittrail.alle_validieren(aid)
         bs = audittrail.uebersicht(aid)["befunde"]
         self.assertEqual(len(bs), vorher - v["doppelt"])
-        self.assertTrue(any("Leitlinie Kopie.pdf" in (b.get("auch_in") or []) for b in bs))
+        # Ben (16.12.2026): eine Kopie derselben Datei ist keine weitere Fundstelle
+        self.assertFalse(any("Leitlinie Kopie" in f for b in bs for f in (b.get("auch_in") or [])))
         self.assertTrue(any(b["status"] == "feststellung" for b in bs))   # umgewandelte bleiben
         audittrail.dokument_loeschen(aid, zweit[0])
         audittrail.dokument_loeschen(aid, neu[0])
@@ -5124,6 +5125,31 @@ Auditsprache: Deutsch
         self.assertIn("diff --git", server.get_changelog_code(None, {}, {}, e["hash"])["code"])
         with self.assertRaises(audits.Fehler):
             server.get_changelog_code(None, {}, {}, "0000000")
+
+    def test_119_audittrail_dubletten_zusammengefasst(self):
+        """Ben (16.12.2026): gleiche oder fast gleiche Überschriften (auch aus „… (1).pdf“) werden zu einem Punkt
+        zusammengefasst, mit allen Fundstellen; das geschieht beim Öffnen automatisch."""
+        from app import audittrail, eigennotizen
+        aid = new_confirmed()
+        neu = lambda **k: eigennotizen._neu(aid, "atbefund", {"status": "offen", "session": "s", "art": "offen",
+                                                              "zuordnung_v": audittrail.ZUORDNUNG_V, **k})
+        z = "Awareness jährlich für alle Mitarbeitenden, Beiträge im Weekly"
+        a = neu(titel="Nachweis der jährlichen IS-Schulung", zitat=z, normbezug="ISO 27001 7.2",
+                dokument_name="programm (1).pdf", seite=10, dokument=1, nr=3)
+        b = neu(titel="Nachweis der jährlichen IS-Schulung", zitat=z, normbezug="ISO 27001 7.2",
+                dokument_name="programm.pdf", seite=10, dokument=2, nr=3, notiz="Liste gesehen")
+        c = neu(titel="Nachweis der jährlichen Schulung", zitat="Protokoll wird nachgereicht", normbezug="ISO 27001 7.2",
+                dokument_name="kennzahlen.pdf", seite=7, dokument=3, nr=1)
+        d = neu(titel="Nachweis der Wirksamkeit der Managementbewertung", normbezug="ISO 27001 9.3",
+                dokument_name="programm.pdf", seite=7, dokument=2, nr=1)
+        e = neu(titel="Nachweis der jährlichen IS-Schulung", art="feststellung", dokument_name="x.pdf", seite=1)
+        self.assertEqual(audittrail._dok_basis("Plan (1).pdf"), audittrail._dok_basis("plan.pdf"))
+        self.assertEqual(audittrail._dubletten(aid), 2)
+        st = lambda i: eigennotizen._eintrag(aid, i, "atbefund")
+        self.assertEqual([st(i)["status"] for i in (a, b, c, d, e)], ["geloescht", "offen", "geloescht", "offen", "offen"])
+        self.assertEqual(st(b)["auch_in"], ["kennzahlen.pdf · S. 7"])   # Kopie „(1)“ mit gleicher Seite ist keine neue Fundstelle
+        self.assertEqual(st(a)["dublette_von"], b)
+        self.assertEqual(audittrail._dubletten(aid), 0)
 
 if __name__ == "__main__":
     unittest.main()
