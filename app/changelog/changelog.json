@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-16T16:30",
+ "stand": "2026-12-16T19:51",
  "eintraege": [
+  {
+   "hash": "dbdb914",
+   "datum": "2026-12-16T19:51",
+   "titel": "Feststellungen: im KI-Text genannte Kapitel/Controls automatisch übernehmen (Hauptbezug + weitere betroffene Controls), Nacharbeit TNC und DQS",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 20,
+     "minus": 4
+    },
+    {
+     "pfad": "app/fs_norm.py",
+     "plus": 108,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 9,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 9,
+     "minus": 3
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 40,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "0bc4203",
    "datum": "2026-12-16T16:30",
