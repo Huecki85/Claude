@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-16T12:03",
+ "stand": "2026-12-16T12:14",
  "eintraege": [
+  {
+   "hash": "4913ee1",
+   "datum": "2026-12-16T12:14",
+   "titel": "Audittrail: offene Punkte älterer Berichte gegen neuere Berichte desselben Themas abgleichen, umgesetzte als „zu validieren“ mit Fundstelle kennzeichnen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 148,
+     "minus": 6
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 11,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 28,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "b4026cf",
    "datum": "2026-12-16T12:03",
