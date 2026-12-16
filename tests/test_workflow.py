@@ -5282,5 +5282,43 @@ Auditsprache: Deutsch
         self.assertEqual(cfg["bericht_tabellen"]["Anm"], ["Anmerkung"])
         self.assertNotIn("Hinweis", config.load()["listen"]["einstufung"])
 
+    def test_125_audittrail_erstellen_je_session_und_fortsetzen(self):
+        """Ben (16.12.2026): „Audittrail erstellen“ brach mit der lokalen KI nach langer Zeit ab. Jetzt eine Session je
+        KI-Anfrage, Zeitlimit einer Session → Vorlagefragen, abgebrochener Lauf wird fortgesetzt."""
+        from app import eigennotizen, audittrail, ki
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Trail GmbH", "Standard1": "ISO 27001", "Auditart1": "Überwachungsaudit",
+                                       "Auditleiter": "Max Prüfer", "Von": "2027-05-03", "Bis": "2027-05-03"})
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-05-03", "stufe1": False, "beginn": "09:00", "zeilen": [
+            {"prozess": "Kontext und ISMS", "dauer": 60, "auditor": "MP"},
+            {"prozess": "Führungs- und Steuerungsprozess", "dauer": 60, "auditor": "MP"},
+            {"prozess": "Leistungsbewertung und Verbesserung", "dauer": 60, "auditor": "MP"}]})
+        ss = audittrail.sessions(aid, audits.get_audit(aid)["stammdaten"])
+        self.assertEqual(len(ss), 3)
+        an = {"bereit": True, "anbieter": "lokal", "text": ""}
+        aufrufe = []
+
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            sid = next(s["id"] for s in ss if f'"id": "{s["id"]}"' in prompt)
+            aufrufe.append(sid)
+            if sid == ss[1]["id"]:
+                raise ki.KiFehler("Ollama hat 600 s lang nichts geliefert")
+            if sid == ss[2]["id"] and len(aufrufe) < 4:
+                raise RuntimeError("Abbruch (z. B. App beendet)")
+            return {"fragen": [{"session": sid, "frage": f"KI-Frage {sid}?", "bezug": ""}]}
+        with mock.patch.object(ki, "frage", frage), mock.patch.object(ki, "status", return_value=an), \
+                mock.patch.object(ki, "wahl", return_value="aus"):
+            with self.assertRaises(RuntimeError):
+                audittrail.erstellen(aid)
+            self.assertEqual(aufrufe, [s["id"] for s in ss])   # je Session eine Anfrage
+            D = audittrail.uebersicht(aid)
+            self.assertTrue(any(f["frage"] == f"KI-Frage {ss[0]['id']}?" for f in D["fragen"]))   # sofort gespeichert
+            self.assertTrue(any(f["session"] == ss[1]["id"] and f["quelle"] == "vorlage" for f in D["fragen"]))
+            r = audittrail.erstellen(aid)   # fortsetzen: nur Session 3
+        self.assertEqual(aufrufe[3:], [ss[2]["id"]])
+        self.assertTrue(any("Fortgesetzt: 2 von 3" in h for h in r["hinweise"]))
+        D = audittrail.uebersicht(aid)
+        self.assertTrue(any(f["frage"] == f"KI-Frage {ss[2]['id']}?" for f in D["fragen"]))
+
 if __name__ == "__main__":
     unittest.main()

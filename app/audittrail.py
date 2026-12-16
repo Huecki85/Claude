@@ -22,7 +22,7 @@ import json
 import re
 import shutil
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import audits, bericht, config, db, eigennotizen, fortschritt, ki, normkatalog, planung
@@ -247,53 +247,85 @@ def erstellen(audit_id: str, session_ids: list | None = None, mit_recherche: boo
                                                          "auf der Seite „Prompts“ Claude mit 🌐 wählen)") + ".")
         except audits.Fehler as e:
             hinweise.append(f"Recherche nicht möglich: {e}")
+    # Ben (16.12.2026): „Audittrail erstellen“ lief mit der lokalen KI sehr lange und brach dann ab (Zeitlimit, alles
+    # verloren). Jetzt: eine Session je KI-Anfrage, Ergebnis sofort gespeichert, Fehler einer Session → Vorlagefragen
+    # für diese Session, und ein abgebrochener Lauf wird beim nächsten Klick fortgesetzt (fertige Sessions übersprungen).
     st = ki.status(Z_FRAGEN)
-    neue, modus = [], "vorlage"
-    if st["bereit"]:
-        modus = st["anbieter"]
-        rech = _recherche_text(audit_id)
-        einst = bericht.einstufungen(sd)
-        gruppen = [ss[i:i + 5] for i in range(0, len(ss), 5)]
-        for k, g in enumerate(gruppen, 1):
-            fortschritt.melden(f"Fragen für Sessions {g[0].get('nr')}–{g[-1].get('nr')} …", k - 1, len(gruppen))
-            liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema"), "dauer_min": s["dauer"],
-                      "anzahl_fragen": s["anzahl"], "inhalte": s["inhalt"], "normbezug": s["norm"],
-                      "gespraechspartner": s.get("partner"), "bereich": s.get("ort")} for s in g]
-            p = ("STAMMDATEN\n" + _kontext(sd) + (f"\n\nRECHERCHE ZUM UNTERNEHMEN\n{rech}" if rech else "")
-                 + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
-                 + "Sessions (id, Nr., Thema, Dauer in Minuten, gewünschte Anzahl Fragen, Inhalte, Normbezug):\n"
-                 + json.dumps(liste, ensure_ascii=False) + "\n\nAufgabe: " + (ki.prompt(Z_FRAGEN) or FRAGEN_STANDARD) + "\n"
-                 "Je Session genau so viele Fragen wie in anzahl_fragen angegeben. Feld session = id aus der Liste, Feld "
-                 "bezug = Norm und Kapitel/Control der Frage (z. B. „ISO 27001 A.5.15“), sonst leer.\n"
-                 'JSON-Format: {"fragen": [{"session": "...", "frage": "...", "bezug": "..."}]}')
+    modus = st["anbieter"] if st["bereit"] else "vorlage"
+    lauf = _lauf(audit_id, [s["id"] for s in ss], modus)
+    erledigt = set(lauf.get("erledigt") or [])
+    if erledigt:
+        hinweise.append(f"Fortgesetzt: {len(erledigt)} von {len(ss)} Session(s) waren aus dem abgebrochenen Lauf schon fertig.")
+    rech = _recherche_text(audit_id) if st["bereit"] else ""
+    n, ki_fehler = 0, []
+    offen = [s for s in ss if s["id"] not in erledigt]
+    for k, s in enumerate(offen, 1):
+        fortschritt.melden(f"Fragen für Session {s.get('nr') or ''} {s.get('thema') or ''} ({k} von {len(offen)}) …", k - 1, len(offen))
+        fragen, quelle = None, "vorlage"
+        if st["bereit"]:
             try:
-                r = ki.frage(ki.system(), p, Z_FRAGEN, SCHEMA_FRAGEN) or {}
+                fragen = _ki_fragen(sd, s, rech)
+                quelle = "ki"
             except ki.KiFehler as e:
-                raise audits.Fehler(f"KI: {e}")
-            ids = {s["id"]: s for s in g}
-            nrn = {s.get("nr"): s["id"] for s in g}
-            je = {}
-            for x in r.get("fragen") or []:
-                sid = str((x or {}).get("session") or "")
-                sid = sid if sid in ids else nrn.get(sid, "")
-                if sid and str(x.get("frage") or "").strip():
-                    je.setdefault(sid, []).append({"session": sid, "frage": x["frage"], "bezug": x.get("bezug") or ""})
-            for s in g:   # Session ohne Antwort der KI: Vorlage
-                neue += je.get(s["id"]) or [{**f, "session": s["id"], "quelle": "vorlage"} for f in fragen_lokal(s)]
-    else:
-        for s in ss:
-            neue += [{**f, "session": s["id"], "quelle": "vorlage"} for f in fragen_lokal(s)]
+                ki_fehler.append(f"{s.get('nr') or s.get('thema')}: {e}")
+        if not fragen:
+            fragen, quelle = [{**f, "session": s["id"]} for f in fragen_lokal(s)], "vorlage"
+        _fragen_ersetzen(audit_id, {s["id"]}, "vorlage", [])   # alte unbearbeitete Fragen beider Quellen ersetzen
+        _fragen_ersetzen(audit_id, {s["id"]}, "ki", [])
+        n += _fragen_ersetzen(audit_id, {s["id"]}, quelle, fragen)
+        erledigt.add(s["id"])
+        _lauf_speichern(audit_id, lauf, erledigt)
+    _lauf_ende(audit_id, lauf)
+    if not st["bereit"]:
         hinweise.append("Ohne KI: Fragen aus den Inhalten der Themen und den Titeln der Controls.")
-    ids = {s["id"] for s in ss}
-    _fragen_ersetzen(audit_id, ids, "vorlage", [])   # alte unbearbeitete Fragen beider Quellen ersetzen
-    n = _fragen_ersetzen(audit_id, ids, "ki", [f for f in neue if f.get("quelle") != "vorlage"])
-    weg = {(f.get("session"), _k(f.get("frage"))) for f in _items(audit_id, "atfrage")}
-    for f in neue:
-        if f.get("quelle") == "vorlage" and (f["session"], _k(f["frage"])) not in weg:
-            eigennotizen._neu(audit_id, "atfrage", {"session": f["session"], "frage": f["frage"], "bezug": f.get("bezug") or "",
-                                                     "hinweis": "", "quelle": "vorlage", "status": "offen", "am": db.now()})
-            n += 1
+    if ki_fehler:
+        hinweise.append(f"KI ohne Ergebnis für {len(ki_fehler)} Session(s), dort Vorlagefragen: " + "; ".join(ki_fehler[:3])
+                        + (" …" if len(ki_fehler) > 3 else ""))
     return {"fragen": n, "sessions": len(ss), "modus": modus, "hinweise": hinweise}
+
+
+def _ki_fragen(sd: dict, s: dict, rech: str) -> list[dict]:
+    """Fragen für EINE Session von der KI (kleine Anfrage, damit die lokale KI im Zeitlimit bleibt)."""
+    liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema"), "dauer_min": s["dauer"],
+              "anzahl_fragen": s["anzahl"], "inhalte": s["inhalt"], "normbezug": s["norm"],
+              "gespraechspartner": s.get("partner"), "bereich": s.get("ort")}]
+    p = ("STAMMDATEN\n" + _kontext(sd) + (f"\n\nRECHERCHE ZUM UNTERNEHMEN\n{rech}" if rech else "")
+         + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
+         + "Session (id, Nr., Thema, Dauer in Minuten, gewünschte Anzahl Fragen, Inhalte, Normbezug):\n"
+         + json.dumps(liste, ensure_ascii=False) + "\n\nAufgabe: " + (ki.prompt(Z_FRAGEN) or FRAGEN_STANDARD) + "\n"
+         f"Genau {s['anzahl']} Fragen für diese Session. Feld session = id der Session, Feld "
+         "bezug = Norm und Kapitel/Control der Frage (z. B. „ISO 27001 A.5.15“), sonst leer.\n"
+         'JSON-Format: {"fragen": [{"session": "...", "frage": "...", "bezug": "..."}]}')
+    r = ki.frage(ki.system(), p, Z_FRAGEN, SCHEMA_FRAGEN) or {}
+    return [{"session": s["id"], "frage": str(x.get("frage")).strip(), "bezug": x.get("bezug") or ""}
+            for x in r.get("fragen") or [] if isinstance(x, dict) and str(x.get("frage") or "").strip()]
+
+
+def _lauf(audit_id: str, ids: list, modus: str) -> dict:
+    """Letzter Lauf von „Audittrail erstellen“: gleicher Umfang, nicht fertig, jünger als ein Tag → fortsetzen."""
+    alt = next(iter(_items(audit_id, "atlauf")), None)
+    jetzt = datetime.now()
+    if alt and not alt.get("fertig") and sorted(alt.get("sessions") or []) == sorted(ids) and alt.get("modus") == modus:
+        try:
+            if jetzt - datetime.fromisoformat(str(alt.get("start"))[:19]) < timedelta(days=1):
+                return alt
+        except ValueError:
+            pass
+    daten = {"sessions": ids, "modus": modus, "start": jetzt.isoformat(timespec="seconds"), "erledigt": [], "fertig": False}
+    if alt:
+        eigennotizen._speichern(audit_id, alt["_id"], daten)
+        return {**daten, "_id": alt["_id"]}
+    return {**daten, "_id": eigennotizen._neu(audit_id, "atlauf", daten)}
+
+
+def _lauf_speichern(audit_id: str, lauf: dict, erledigt: set) -> None:
+    lauf["erledigt"] = sorted(erledigt)
+    eigennotizen._speichern(audit_id, lauf["_id"], _ohne_id(lauf))
+
+
+def _lauf_ende(audit_id: str, lauf: dict) -> None:
+    lauf["fertig"] = True
+    eigennotizen._speichern(audit_id, lauf["_id"], _ohne_id(lauf))
 
 
 # ------------------------------------------------------------------ Dokumente: Text mit Fundstellen
