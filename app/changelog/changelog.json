@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-16T15:19",
+ "stand": "2026-12-16T15:28",
  "eintraege": [
+  {
+   "hash": "334a411",
+   "datum": "2026-12-16T15:28",
+   "titel": "Audittrail erstellen: eine Session je KI-Anfrage, Ergebnis sofort gespeichert, Vorlagefragen bei KI-Fehler, abgebrochener Lauf wird fortgesetzt",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 75,
+     "minus": 43
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 38,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "359b883",
    "datum": "2026-12-16T15:19",
