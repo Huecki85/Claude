@@ -5700,7 +5700,7 @@ function atFeststellungDialog(art, x, D, fertig) {
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const daten = { einstufung: $("#atf-e", form).value, sachverhalt: $("#atf-sv", form).value.trim(), normbezug: $("#atf-nb", form).value.trim(), nachweis: $("#atf-nw", form).value.trim() };
-    try { await api("POST", `/api/audits/${a.id}/audittrail/${art}/${x._id}/feststellung`, daten); toast("Als Feststellung übernommen (Reiter Feststellungen)."); planSync(); fertig(); }
+    try { await apiJob("POST", `/api/audits/${a.id}/audittrail/${art}/${x._id}/feststellung`, daten, "In Feststellung umwandeln (KI formuliert)", `atfs-${x._id}`); toast("Als Feststellung übernommen (Reiter Feststellungen): eigener Text und KI-Fassung."); planSync(); fertig(); }
     catch (e) { toast(e.message, true, 8000); }
   };
   dlg.showModal();

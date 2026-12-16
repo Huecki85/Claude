@@ -53,20 +53,39 @@ def _prozess(punkte: list[str], prozesse: list[dict]) -> dict | None:
     return None
 
 
+def _liste(audit_id: str) -> dict:
+    try:
+        return dqs_prozesse.aufbauen(audit_id)
+    except Exception:   # Prozessliste unvollständig – Thema dann aus „Bereich / Prozess“
+        return {"prozesse": [], "standard": dqs_prozesse.STANDARD_NAME["iso27001"]}
+
+
+def prozess_name(audit_id: str, kriterium: str) -> str:
+    punkte, _ = _referenzen(kriterium)
+    p = _prozess(punkte, _liste(audit_id).get("prozesse") or [])
+    return p.get("prozess") if p else ""
+
+
 def felder(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
-    try:
-        pl = dqs_prozesse.aufbauen(audit_id)
-    except Exception:   # Prozessliste unvollständig – Thema dann aus „Bereich / Prozess“
-        pl = {"prozesse": [], "standard": dqs_prozesse.STANDARD_NAME["iso27001"]}
+    pl = _liste(audit_id)
+    namen = {str(q.get("prozess") or "").strip().lower(): q for q in pl.get("prozesse") or []}
     out = []
     for x in report.items(audit_id, "feststellung"):
         punkte, sonst = _referenzen(x.get("kriterium"))
-        p = _prozess(punkte, pl.get("prozesse") or [])
+        p = namen.get(str(x.get("bereich") or "").strip().lower()) or _prozess(punkte, pl.get("prozesse") or [])
+        neu = False
+        if p and not x.get("bereich_manuell") and x.get("bereich") != p.get("prozess"):
+            # Ben (16.12.2026): Bereich/Prozess der Feststellung = Thema/Prozess im DQS-Formular
+            x["bereich"], neu = p["prozess"], True
+        if x.get("aus_vorschlag") and not x.get("rohtext") and x.get("sachverhalt"):
+            x["rohtext"], neu = x["sachverhalt"], True   # übernommener Text als „Mein Text“ (für „Mit KI formulieren“)
+        if neu:
+            _bereich_speichern(audit_id, x)
         std = str(x.get("standard") or "")
         standard = pl.get("standard") if (not std or "27001" in std or re.search(r"1a|1b|enwg|itsikat", std, re.I)) else std
         werte = {
-            "thema": (p.get("prozess") if p else "") or str(x.get("bereich") or ""),
+            "thema": str(x.get("bereich") or "") if x.get("bereich_manuell") else ((p.get("prozess") if p else "") or str(x.get("bereich") or "")),
             "standard": standard or "",
             "referenz": punkte[0] if punkte else "",
             "weitere": "; ".join(punkte[1:] + sonst),
@@ -78,3 +97,10 @@ def felder(audit_id: str) -> dict:
                     "felder": [{"key": k, "label": l, "pflicht": pf, "wert": werte[k]} for k, l, pf in ABSCHNITT1],
                     "fehlt": [l for k, l, pf in ABSCHNITT1 if pf and not werte[k]]})
     return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC"}
+
+
+def _bereich_speichern(audit_id: str, x: dict) -> None:
+    from . import db
+    with db.tx() as con:
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='feststellung'",
+                    (db.j({k: v for k, v in x.items() if not k.startswith("_")}), db.now(), x["_id"], audit_id))

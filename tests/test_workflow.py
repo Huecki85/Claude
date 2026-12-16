@@ -5196,5 +5196,31 @@ Auditsprache: Deutsch
         self.assertTrue(w["thema"] and w["standard"])
         self.assertEqual(d["fehlt"], [])
 
+    def test_122_dqs_umwandeln_mit_ki_und_prozess(self):
+        """Ben (16.12.2026): Umwandeln aus dem Audittrail – übernommener Text in „Mein Text“, KI-Fassung im Sachverhalt;
+        bei DQS ist Bereich/Prozess der Prozess der DQS-Prozessliste, ein von Hand geänderter Bereich bleibt."""
+        from app import audittrail, eigennotizen, dqs_feststellungen, ki, report
+        aid = new_confirmed()
+        audits.set_zertstelle(aid, "DQS")
+        b = eigennotizen._neu(aid, "atbefund", {"art": "feststellung", "status": "offen", "titel": "Eskalation",
+                                                "dokument_name": "betrieb.pdf", "ort": "S. 4", "session": ""})
+        bereit = {"bereit": True, "anbieter": "lokal"}
+        with mock.patch.object(ki, "status", return_value=bereit), \
+                mock.patch.object(ki, "formulieren", return_value="KI-Fassung der Feststellung.") as f:
+            res = audittrail.in_feststellung(None, aid, "befund", b, {"einstufung": "Verbesserungspotenzial (VP)",
+                "sachverhalt": "Eskalation unvollständig beschrieben.", "normbezug": "ISO 27001 A.5.24"}, server.post_item)
+        self.assertTrue(f.called)
+        x = next(i for i in report.items(aid, "feststellung") if i["_id"] == res["feststellung_id"])
+        self.assertEqual((x["rohtext"], x["sachverhalt"]), ("Eskalation unvollständig beschrieben.", "KI-Fassung der Feststellung."))
+        name = dqs_feststellungen.prozess_name(aid, "ISO 27001 A.5.24")
+        self.assertTrue(name)
+        self.assertEqual(x["bereich"], name)
+        d = dqs_feststellungen.felder(aid)["feststellungen"][0]
+        self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "thema"), name)
+        self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "feststellung"), "KI-Fassung der Feststellung.")
+        server.put_item(None, {"daten": {**{k: v for k, v in x.items() if not k.startswith("_")}, "bereich": "Mein Prozess"}}, {}, aid, str(x["_id"]))
+        d = dqs_feststellungen.felder(aid)["feststellungen"][0]
+        self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "thema"), "Mein Prozess")
+
 if __name__ == "__main__":
     unittest.main()

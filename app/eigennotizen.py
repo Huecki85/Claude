@@ -905,9 +905,24 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
         nb = normkatalog.vorschlag(v.get("sachverhalt") or "", bericht._standards(a["stammdaten"]))["normbezug"]
     treffer = sorted((nb.find(x), x) for x in planung.standards(a["stammdaten"]) if x and x in nb)
     std = treffer[0][1] if treffer else ""
-    daten = {"nr": str(nr), "einstufung": _einstufung(v.get("einstufung"), bericht.einstufungen(a["stammdaten"])),
-             "standard": std, "kriterium": nb, "bereich": (s or {}).get("thema") or "",
-             "sachverhalt": ki.ohne_transkript(v.get("sachverhalt") or ""), "nachweis": nachweis, "aus_vorschlag": iid}
+    einst = _einstufung(v.get("einstufung"), bericht.einstufungen(a["stammdaten"]))
+    bereich = (s or {}).get("thema") or ""
+    if (a.get("zertstelle") or "TNC") == "DQS":   # Ben (16.12.2026): Prozess wie in der DQS-Prozessliste
+        from . import dqs_feststellungen
+        bereich = dqs_feststellungen.prozess_name(audit_id, nb) or bereich
+    sv = ki.ohne_transkript(v.get("sachverhalt") or "")
+    daten = {"nr": str(nr), "einstufung": einst, "standard": std, "kriterium": nb, "bereich": bereich,
+             "sachverhalt": sv, "nachweis": nachweis, "aus_vorschlag": iid}
+    if v.get("modus") == "audittrail":
+        # Ben (16.12.2026): wie im Dialog – übernommener Text in „Mein Text“, KI-Fassung gemäß Prompt der Einstufung
+        daten["rohtext"] = sv
+        if ki.status(f"feststellung_{einst}").get("bereit"):
+            try:
+                daten["sachverhalt"] = ki.formulieren("feststellung", sv, {"einstufung": einst, "normbezug": nb, "bereich": bereich}, audit_id)
+            except ki.KiFehler as e:
+                daten["ki_hinweis"] = f"KI-Formulierung nicht möglich: {e}"
+        else:
+            daten["ki_hinweis"] = "Keine KI für diese Einstufung gewählt – Sachverhalt = übernommener Text."
     res = post_item(h, {"art": "feststellung", "daten": daten}, {}, audit_id)
     v["status"], v["feststellung_id"] = "validiert", res.get("id")
     _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})

@@ -734,6 +734,9 @@ def put_item(h, body, q, aid, iid):
     for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
         if k in old:
             data[k] = old[k]
+    if _item(aid, int(iid))["kind"] == "feststellung":   # Bens eigener Bereich/Prozess bleibt (Ben, 16.12.2026)
+        if old.get("bereich_manuell") or (old.get("bereich") or "") != (data.get("bereich") or old.get("bereich") or ""):
+            data["bereich_manuell"] = True
     kind = _item(aid, int(iid))["kind"]
     nk_doc = None
     if kind == "feststellung" and old.get("nk_datei") and not bericht.is_nc(data):
