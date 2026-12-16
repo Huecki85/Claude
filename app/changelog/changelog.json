@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-16T11:56",
+ "stand": "2026-12-16T12:03",
  "eintraege": [
+  {
+   "hash": "b4026cf",
+   "datum": "2026-12-16T12:03",
+   "titel": "Audittrail: doppelte Prüfpunkte automatisch zusammengefasst (gleiche/fast gleiche Überschrift, Kopien „(1)“, gleiches Zitat), Fundstellen mit Seite, Vermerk und Screenshots wandern mit",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 103,
+     "minus": 17
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 27,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "9862f7e",
    "datum": "2026-12-16T11:56",
