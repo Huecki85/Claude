@@ -5237,7 +5237,8 @@ async function tabAudittrail(t) {
   const F = S.at || (S.at = { meine: false, stufe: "", erledigte: true, max: false, kat: "" });
   const hatS1 = D.sessions.some(s => s.stufe1);
   if (hatS1 && !F.stufe) F.stufe = "s1";
-  const sicht = D.sessions.filter(s => (!F.meine || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
+  const sicht = D.sessions.filter(s => (!F.meine || s.abschluss || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
+  const istAbschluss = sid => !!(D.sessions.find(x => x.id === sid) || {}).abschluss;
   const fragen = D.fragen, befunde = D.befunde;
   const sessText = sid => { const s = D.sessions.find(x => x.id === sid); return s ? `${s.nr} ${s.thema}` : "Allgemein"; };
   const kiTxt = z => { const k = D.ki[z] || {}; return k.bereit ? (k.anbieter === "claude" ? "Claude" : "lokale KI") : "ohne KI"; };
@@ -5253,6 +5254,7 @@ async function tabAudittrail(t) {
           ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
+          ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
           <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div></div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
@@ -5272,10 +5274,10 @@ async function tabAudittrail(t) {
     const fr = !F.kat || F.kat === "fragen" ? fragen.filter(f => f.session === sid && sichtbar(f)) : [];
     const op = befArt ? befunde.filter(b => b.art === befArt && b.session === sid && sichtbar(b)) : [];
     const alle = fragen.filter(f => f.session === sid);
-    if ((sid === "allgemein" || F.kat || worte.length) && !fr.length && !op.length) return "";
+    if ((sid === "allgemein" || istAbschluss(sid) || F.kat || worte.length) && !fr.length && !op.length) return "";
     return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
         <span class="muted klein">${alle.filter(f => f.status !== "offen").length}/${alle.length} besprochen</span>
-        ${sid !== "allgemein" ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
+        ${sid !== "allgemein" && !istAbschluss(sid) ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
       ${meta || ""}
       ${op.map(b => befundHtml(b, true)).join("")}
       ${fr.length ? `<ol class="at-fragen">${fr.map(frageHtml).join("")}</ol>` : ""}
@@ -5311,7 +5313,7 @@ async function tabAudittrail(t) {
       ${F.kat ? `<div class="hinweis klein at-filter">Gefiltert: nur ${{ fragen: "Fragen", offen: "offene Prüfpunkte", inkonsistenz: "Inkonsistenzen", feststellung: "mögliche Feststellungen" }[F.kat]}${F.erledigte ? "" : " (ohne besprochene)"}. <a href="#" data-atkat="">Alle zeigen</a></div>` : ""}
       ${sessBlock("allgemein", "Allgemein / ohne Session")}
       ${sicht.map(s => sessBlock(s.id, `${esc(s.nr)} · ${esc(s.thema || "–")}`,
-        `<div class="muted klein">${esc(s.datum ? s.datum.split("-").reverse().join(".") : "")} ${esc(s.zeit || "")} · ${s.dauer || "?"} min · ${(s.kuerzel || []).map(esc).join(", ")}${s.partner ? " · " + esc(s.partner) : ""}${s.norm ? `<br>${esc(s.norm)}` : ""}</div>`)).join("")}
+        `<div class="muted klein">${esc(s.datum ? s.datum.split("-").reverse().join(".") : "")} ${esc(s.zeit || "")} · ${s.dauer || "?"} min · ${(s.kuerzel || []).map(esc).join(", ")}${s.partner ? " · " + esc(s.partner) : ""}${s.norm ? `<br>${esc(s.norm)}` : ""}${s.abschluss ? `<br>Offene Punkte, für die keine passende Session mehr kommt.` : ""}</div>`)).join("")}
     </div>
     <aside class="at-dash card" id="at-dash">
       <div class="row"><h2 style="margin:0">Dashboard</h2><span class="spacer"></span>

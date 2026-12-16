@@ -4956,5 +4956,54 @@ Auditsprache: Deutsch
         r2 = audittrail.ablegen(aid, [{"name": "a (1).txt", "daten": roh}])
         self.assertEqual((len(r["neu"]), r2["neu"], r2["doppelt"]), (1, [], ["a (1).txt"]))
 
+    def test_112_audittrail_zuordnung_streng_und_zeitslot(self):
+        """Ben (16.12.2026): nur Sessions, deren Controls den Normbezug abdecken (6.1 ≠ 6.3, 6.1.3 → 6.1); offene Punkte aus
+        vergangenen Sessions wandern in kommende passende Sessions, sonst in die Abschlussbesprechung."""
+        from datetime import datetime
+        from unittest import mock
+        from app import audittrail, eigennotizen
+        ss = [{"id": "k", "nr": "3.3", "thema": "Kontext und ISMS", "norm": "ISO 27001 4.1, 4.2, 4.3, 4.4, 6.3, 7.5, 8.1",
+               "datum": "2026-12-16", "zeit": "09:30 - 11:00"},
+              {"id": "r", "nr": "4.2", "thema": "Risikomanagement", "norm": "ISO 27001:2022 6.1; 8.2; 8.3; A.5.09",
+               "datum": "2026-12-17", "zeit": "09:00 - 12:00"},
+              {"id": "l1", "nr": "3.7", "thema": "Leistungsbewertung", "norm": "ISO 27001 9.1, 9.2",
+               "datum": "2026-12-16", "zeit": "14:00 - 15:30"},
+              {"id": "l2", "nr": "5.3", "thema": "Leistungsbewertung II", "norm": "ISO 27001 9.1",
+               "datum": "2026-12-18", "zeit": "09:00 - 10:00"},
+              {"id": "x", "nr": "3.4", "thema": "Nur SoA", "norm": "ISO 27001 6.1.3", "datum": "2026-12-16", "zeit": "11:00 - 12:00"}]
+        ab = [{"id": "abs", "nr": "5.8", "thema": "Abschlussbesprechung", "datum": "2026-12-18", "zeit": "15:45 - 16:15", "vorlage": "abschluss"}]
+        n = audittrail.session_nach_norm
+        self.assertEqual(n({"normbezug": "ISO 27001 Kap. 6.1"}, ss, "k"), "r")            # 6.1 ≠ 6.3, nicht 6.1.3
+        self.assertEqual(n({"normbezug": "ISO/IEC 27001 Kap. 6.1.3"}, ss, "k"), "x")      # 6.1.3 passt zu 6.1.3 und 6.1: frühere Session
+        self.assertEqual(n({"normbezug": "ISO/IEC 27001 Kap. 6.1.3"}, ss[:4], "k"), "r")  # 6.1.3 gehört zu 6.1
+        self.assertEqual(n({"normbezug": "ISO 27001 Kap. 8.1"}, ss, "k"), "k")
+        self.assertEqual(n({"normbezug": "ISO 27001 Kap. 5.1"}, ss, "k"), "allgemein")    # keine Session deckt 5.1 ab
+        frueh, spaet, ende = datetime(2026, 12, 16, 10, 0), datetime(2026, 12, 16, 16, 0), datetime(2026, 12, 19, 9, 0)
+        self.assertEqual(n({"normbezug": "Kap. 8.1"}, ss, "k", frueh, ab), "k")           # Slot läuft noch
+        self.assertEqual(n({"normbezug": "Kap. 8.1"}, ss, "k", spaet, ab), "abs")         # nichts Passendes mehr → Abschluss
+        self.assertEqual(n({"normbezug": "Kap. 9.1"}, ss, "l1", spaet, ab), "l2")         # weiter in die nächste 9.1-Session
+        self.assertEqual(n({"normbezug": "Kap. 9.1", "status": "besprochen"}, ss, "l1", spaet, ab), "l1")
+        self.assertEqual(n({"normbezug": ""}, ss, "k", spaet, ab), "abs")                 # ohne Norm, Slot vorbei
+        self.assertEqual(n({"normbezug": "Kap. 8.1"}, ss, "abs", ende, ab), "abs")        # bleibt am Ende in der Abschlussbesprechung
+        aid = new_confirmed()
+        i1 = eigennotizen._neu(aid, "atbefund", {"art": "offen", "titel": "Risikobehandlung", "normbezug": "ISO 27001 Kap. 6.1",
+                                                 "session": "k", "status": "offen", "dokument": 1, "zuordnung_v": 1})
+        i2 = eigennotizen._neu(aid, "atbefund", {"art": "offen", "titel": "Hotfixes", "normbezug": "ISO 27001 Kap. 8.1",
+                                                 "session": "k", "status": "offen", "dokument": 1, "zuordnung_v": 1})
+
+        class Uhr(datetime):
+            jetzt = frueh
+            @classmethod
+            def now(cls, tz=None):
+                return cls.jetzt
+        with mock.patch.object(audittrail, "sessions", return_value=ss), \
+                mock.patch.object(audittrail, "abschluss_sessions", return_value=ab), mock.patch.object(audittrail, "datetime", Uhr):
+            d = audittrail.uebersicht(aid)
+            self.assertEqual([eigennotizen._eintrag(aid, i, "atbefund")["session"] for i in (i1, i2)], ["r", "k"])
+            self.assertTrue(any(s.get("abschluss") and s["id"] == "abs" for s in d["sessions"]))
+            Uhr.jetzt = spaet
+            audittrail.uebersicht(aid)
+            self.assertEqual([eigennotizen._eintrag(aid, i, "atbefund")["session"] for i in (i1, i2)], ["r", "abs"])
+
 if __name__ == "__main__":
     unittest.main()

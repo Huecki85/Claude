@@ -501,7 +501,11 @@ def _stelle_finden(st: list[dict], nummern: list, zitat: str) -> tuple[int | Non
 # Ben: Ein offener Punkt mit „9.1“ gehört nicht in „Kontext und ISMS“, sondern in „Leistungsbewertung und Verbesserung“.
 # Die Session wird gegen die Kapitel/Controls der Sessions im Auditplan abgeglichen.
 
-ZUORDNUNG_V = 1
+# Ben (16.12.2026, 2. Rückmeldung): Ein Punkt gehört nur in eine Session, deren Kapitel/Controls (Kopf der Session) seinen
+# Normbezug abdecken: 6.1 ≠ 6.3, 6.1.3 gehört zu 6.1 (nicht umgekehrt). Offene Punkte aus Sessions, deren Zeitslot vorbei
+# ist, wandern in eine noch kommende passende Session, sonst in die Abschlussbesprechung.
+
+ZUORDNUNG_V = 2
 _KAPITEL = re.compile(r"(?<![\d.])(10|[4-9])\.(\d{1,2})(?:\.(\d{1,2}))?(?![\d])")
 _CONTROL = re.compile(r"\bA\s?\.?\s?(\d{1,2})\.(\d{1,2})\b")
 
@@ -517,55 +521,136 @@ def norm_tokens(text: str) -> set[str]:
 
 
 def _session_tokens(s: dict) -> set[str]:
+    """Kapitel/Controls, die im Kopf der Session stehen (Normangabe laut Auditplan)."""
+    t = norm_tokens(s.get("norm") or "")
+    if t:
+        return t
     roh = s.get("norm_roh") or {}
-    werte = " ".join(" ".join(str(x) for x in v) for v in roh.values()) if isinstance(roh, dict) else str(roh)
-    return norm_tokens(str(s.get("norm") or "") + " " + werte)
+    if isinstance(roh, dict):
+        return norm_tokens(" ".join(str(x) for k in ("ISO 27001", "ISO 27019") for x in roh.get(k) or []))
+    return norm_tokens(str(roh))
 
 
 def _passt(t: str, u: str) -> bool:
-    return t == u or t.startswith(u + ".") or u.startswith(t + ".")
+    """Deckt der Session-Eintrag u den Normbezug t ab? 6.1.3 unter 6.1 ja, 6.1 unter 6.1.3 oder 6.3 nein."""
+    return t == u or t.startswith(u + ".")
 
 
-def session_nach_norm(b: dict, ss: list[dict], sid: str) -> str:
-    """Session für einen Befund: die bisherige, wenn sie den Normbezug abdeckt, sonst die Session des Auditplans mit den
-    meisten passenden Kapiteln/Controls (bei Stufe 1/2 bevorzugt dieselbe Stufe). Ohne Normangabe bleibt sie."""
+def _zeitpunkt(s: dict, ende: bool) -> datetime | None:
+    try:
+        d = date.fromisoformat(str(s.get("datum") or "")[:10])
+    except ValueError:
+        return None
+    m = re.findall(r"(\d{1,2})[:.](\d{2})", str(s.get("zeit") or ""))
+    if ende:
+        h, mi = (int(m[1][0]), int(m[1][1])) if len(m) >= 2 else (23, 59)
+    else:
+        h, mi = (int(m[0][0]), int(m[0][1])) if m else (0, 0)
+    return datetime(d.year, d.month, d.day, min(h, 23), min(mi, 59))
+
+
+def vorbei(s: dict, jetzt: datetime) -> bool:
+    e = _zeitpunkt(s, True)
+    return e is not None and e <= jetzt
+
+
+def abschluss_sessions(audit_id: str, sd: dict) -> list[dict]:
+    """Abschlussbesprechung(en) laut Auditplan (Ablauf-Themen mit Textvorlage „abschluss“)."""
+    return [s for s in eigennotizen.sessions(audit_id, sd) if s.get("vorlage") == "abschluss"]
+
+
+def _abschluss(ab: list[dict], stufe1, jetzt: datetime | None) -> dict | None:
+    if not ab:
+        return None
+    kommend = [s for s in ab if jetzt is None or not vorbei(s, jetzt)]
+    if kommend:
+        kommend.sort(key=lambda s: (0 if stufe1 is None or bool(s.get("stufe1")) == stufe1 else 1,
+                                    _zeitpunkt(s, False) or datetime.max))
+        return kommend[0]
+    return max(ab, key=lambda s: _zeitpunkt(s, True) or datetime.min)
+
+
+def session_nach_norm(b: dict, ss: list[dict], sid: str, jetzt: datetime | None = None,
+                      abschluss: list[dict] | None = None) -> str:
+    """Session für einen Befund.
+    - Normbezug vorhanden: die bisherige Session, wenn ihre Kapitel/Controls ihn abdecken, sonst die Session mit den meisten
+      Treffern (bei Stufe 1/2 bevorzugt dieselbe Stufe, dann die früheste). Deckt keine Session ihn ab: „Allgemein“.
+    - Mit jetzt (nur für offene Punkte): Sessions, deren Zeitslot vorbei ist, scheiden aus. Gibt es keine kommende passende
+      Session mehr, kommt der Punkt in die Abschlussbesprechung."""
     toks = norm_tokens(b.get("normbezug"))
-    if not toks:
-        toks = norm_tokens(" ".join(str(b.get(k) or "") for k in ("titel", "zitat")))
-    if not toks or not ss:
-        return sid
+    offen = jetzt is not None and b.get("status", "offen") == "offen"
+    ab = abschluss or []
+    ab_ids = {s["id"] for s in ab}
+    alt = next((s for s in ss if s["id"] == sid), None) or next((s for s in ab if s["id"] == sid), None)
+    stufe = bool(alt.get("stufe1")) if alt is not None else None
+
     def treffer(s):
         st = s.get("_tok")
         if st is None:
             st = s["_tok"] = _session_tokens(s)
         return sum(1 for t in toks if any(_passt(t, u) for u in st))
-    alt = next((s for s in ss if s["id"] == sid), None)
-    if alt is not None and treffer(alt):
+
+    def noch(s):
+        return not offen or not vorbei(s, jetzt)
+
+    def ins_abschluss():
+        z = _abschluss(ab, stufe, jetzt)
+        return z["id"] if z else sid
+
+    if not toks:   # ohne Normangabe bleibt die Session; ist sie vorbei, geht der offene Punkt in die Abschlussbesprechung
+        if offen and alt is not None and sid not in ab_ids and vorbei(alt, jetzt):
+            return ins_abschluss()
+        if offen and sid in ab_ids:
+            return ins_abschluss()
         return sid
-    kand = [(treffer(s), s) for s in ss]
-    kand = [(n, s) for n, s in kand if n]
-    if not kand:
+    if not ss:
         return sid
-    stufe = bool(alt.get("stufe1")) if alt is not None else None
-    kand.sort(key=lambda x: (-x[0], 0 if stufe is None or bool(x[1].get("stufe1")) == stufe else 1))
+    if alt is not None and sid not in ab_ids and treffer(alt) and noch(alt):
+        return sid
+    passend = [(treffer(s), s) for s in ss]
+    passend = [(n, s) for n, s in passend if n]
+    if not passend:
+        return ALLGEMEIN   # keine Session im Plan deckt den Normbezug ab
+    kand = [(n, s) for n, s in passend if noch(s)]
+    if not kand:   # nur vergangene Sessions passen: offener Punkt bleibt für die Abschlussbesprechung
+        return ins_abschluss()
+    kand.sort(key=lambda x: (-x[0], 0 if stufe is None or bool(x[1].get("stufe1")) == stufe else 1,
+                             _zeitpunkt(x[1], False) or datetime.max))
     return kand[0][1]["id"]
 
 
-def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool = False) -> int:
-    """Bestehende Befunde einmalig (bzw. alle=True bei „Alle validieren“) gegen den Auditplan abgleichen."""
+def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool = False,
+                         jetzt: datetime | None = None, abschluss: list[dict] | None = None) -> int:
+    """Befunde gegen den Auditplan abgleichen: neue Regelversion (zuordnung_v) oder alle=True („Alle validieren“) für alle,
+    sonst nur offene Punkte nach der Uhrzeit (jetzt). Gespeichert wird nur, was sich ändert."""
+    sd = None
+    if ss is None or abschluss is None:
+        sd = audits.get_audit(audit_id)["stammdaten"]
     if ss is None:
-        ss = sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])
+        ss = sessions(audit_id, sd)
+    if abschluss is None:
+        abschluss = abschluss_sessions(audit_id, sd)
     n = 0
     for b in _items(audit_id, "atbefund"):
-        if not alle and b.get("zuordnung_v") == ZUORDNUNG_V:
+        if b.get("status") == "geloescht":
             continue
-        neu = session_nach_norm(b, ss, str(b.get("session") or ALLGEMEIN))
-        if neu != b.get("session"):
-            b["session_vorher"] = b.get("session")
+        voll = alle or b.get("zuordnung_v") != ZUORDNUNG_V
+        if not voll and (jetzt is None or b.get("status", "offen") != "offen"):
+            continue
+        alt = str(b.get("session") or ALLGEMEIN)
+        # von Ben selbst umgehängte Punkte: nur noch nach der Uhrzeit weiterschieben, nicht nach dem Normbezug
+        neu = session_nach_norm({**b, "normbezug": ""} if b.get("session_manuell") else b, ss, alt, jetzt, abschluss)
+        if neu == alt and b.get("zuordnung_v") == ZUORDNUNG_V:
+            continue
+        if neu != alt:
+            b["session_vorher"] = alt
             b["session"] = neu
+            b["verschoben_am"] = db.now()
             n += 1
         b["zuordnung_v"] = ZUORDNUNG_V
         eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+    for s in ss:
+        s.pop("_tok", None)
     return n
 
 
@@ -578,6 +663,7 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
     if not st:
         raise audits.Fehler("Im Dokument wurde kein Text gefunden (gescanntes PDF?).")
     ss = sessions(audit_id, sd)
+    ab = abschluss_sessions(audit_id, sd)
     einst = [e for e in bericht.einstufungen(sd) if not ki.ist_positiv(e)]
     status = ki.status(Z_DOKUMENTE)
     befunde, modus = [], "stichwort"
@@ -645,7 +731,7 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
         s = nach_nr.get(nr) or {}
         sid = str(b.get("session") or "")
         sid = sid if sid in gueltig else nrn.get(sid, ALLGEMEIN)
-        sid = session_nach_norm({"normbezug": b.get("normbezug"), "titel": titel, "zitat": b.get("zitat")}, ss, sid)
+        sid = session_nach_norm({"normbezug": b.get("normbezug")}, ss, sid, datetime.now(), ab)
         eigennotizen._neu(audit_id, "atbefund", {"zuordnung_v": ZUORDNUNG_V,
             "dokument": iid, "dokument_name": d["name"], "art": art, "titel": titel,
             "beschreibung": str(b.get("beschreibung") or "").strip(), "zitat": str(b.get("zitat") or "").strip(),
@@ -711,7 +797,7 @@ def alle_validieren(audit_id: str) -> dict:
         b.update(neu)
         geprueft += 1
     doppelt = _dubletten(audit_id, befunde)
-    umgehaengt = zuordnung_nachziehen(audit_id, alle=True)
+    umgehaengt = zuordnung_nachziehen(audit_id, alle=True, jetzt=datetime.now())
     return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt, "umgehaengt": umgehaengt}
 
 
@@ -745,17 +831,19 @@ def uebersicht(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     ss = sessions(audit_id, sd)
-    if any(b.get("zuordnung_v") != ZUORDNUNG_V for b in _items(audit_id, "atbefund")):
-        zuordnung_nachziehen(audit_id, ss)   # bestehende Befunde einmalig gegen den Auditplan abgleichen
-        for s in ss:
-            s.pop("_tok", None)
+    ab = abschluss_sessions(audit_id, sd)
+    # neue Regelversion: alle Befunde einmalig; danach bei jedem Aufruf offene Punkte aus vergangenen Sessions weiterschieben
+    zuordnung_nachziehen(audit_id, ss, jetzt=datetime.now(), abschluss=ab)
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
     dokumente = _items(audit_id, "atdokument")
     rech = next(iter(_items(audit_id, "atrecherche")), None)
     return {"sessions": [{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
-                                                 "dauer", "anzahl", "norm", "label")} for s in ss],
+                                                 "dauer", "anzahl", "norm", "label")} for s in ss]
+                        + [{**{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
+                                                      "label")}, "dauer": _minuten(s.get("zeit")), "norm": "", "abschluss": True}
+                           for s in ab],
             "fragen": fragen, "befunde": befunde, "dokumente": dokumente, "recherche": rech, "mein": mein,
             "einstufungen": bericht.einstufungen(sd),
             "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE)},
@@ -778,6 +866,8 @@ def aendern(audit_id: str, art: str, iid: int, daten: dict) -> dict:
             if k == "status" and v not in ("offen", "besprochen", "geloescht"):
                 raise audits.Fehler("Ungültiger Status.")
             x[k] = str(v or "") if k != "status" else v
+            if k == "session" and kind == "atbefund":
+                x["session_manuell"] = True
             if k == "frage":
                 x["bearbeitet"] = True
     if daten.get("status") == "besprochen":
