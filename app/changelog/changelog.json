@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-16T15:28",
+ "stand": "2026-12-16T16:08",
  "eintraege": [
+  {
+   "hash": "ca68201",
+   "datum": "2026-12-16T16:08",
+   "titel": "Feststellungen: KI-Sachverhalt automatisch im Hintergrund, Mein Text mit Ausgangstext nachgetragen, eigene Änderungen bleiben",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 202,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 26,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 21,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 53,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "334a411",
    "datum": "2026-12-16T15:28",
