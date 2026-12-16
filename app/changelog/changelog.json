@@ -1,6 +1,59 @@
 {
- "stand": "2026-12-16T19:51",
+ "stand": "2026-12-16T20:21",
  "eintraege": [
+  {
+   "hash": "cc8c344",
+   "datum": "2026-12-16T20:21",
+   "titel": "Wissensablage: Normen, Gesetze, Whitepaper lokal ablegen, Volltextsuche, Fundstellen im Feststellungsdialog, Suchgrundlage für KI (Feststellungen, Audittrail)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 17,
+     "minus": 0
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 68,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 189,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "app/wissen.py",
+     "plus": 741,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_wissen.py",
+     "plus": 120,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "dbdb914",
    "datum": "2026-12-16T19:51",
