@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-16T12:17",
+ "stand": "2026-12-16T12:33",
  "eintraege": [
+  {
+   "hash": "c96710e",
+   "datum": "2026-12-16T12:33",
+   "titel": "Audittrail: beim Umwandeln in eine Feststellung ist „Objektiver Nachweis“ mit der Fundstelle vorbelegt",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "4ea20f6",
    "datum": "2026-12-16T12:17",
