@@ -723,3 +723,6 @@ button.at-weg { background: #fff; color: var(--rot); border-color: #e3b4ae; }
 .mp-tab select { min-width: 70px; } .mp-tab textarea[data-mpf="referenz_eigen"] { min-width: 280px; }
 .logo-datei { border: 1px solid var(--rand); border-radius: 8px; padding: 6px; text-align: center; max-width: 170px; } .logo-datei img { max-width: 150px; max-height: 80px; display: block; margin: 0 auto 4px; } .logo-symbol { font-size: 34px; }
 .at-suche { gap: 8px; align-items: center; margin: 0 0 8px; } .at-suche input { flex: 1; }
+
+.at-notiz { width: 100%; margin-top: 4px; min-height: 26px; resize: vertical; border: 1px dashed var(--rand); background: rgba(255,255,255,.7); font-family: inherit; }
+.at-notiz:focus { border-style: solid; background: #fff; }

@@ -5255,7 +5255,8 @@ async function tabAudittrail(t) {
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
           ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
-          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div></div>
+          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
+          <textarea class="klein at-notiz" rows="1" data-atnotiz="${b._id}" placeholder="✎ Vermerk zur Abarbeitung …" title="Vermerk zur Abarbeitung (wird beim Verlassen des Felds gespeichert)">${esc(b.notiz || "")}</textarea></div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
       <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
@@ -5265,7 +5266,7 @@ async function tabAudittrail(t) {
       <span class="at-akt">${aktionen("frage", f)}</span></li>`;
   // Schlagwortsuche (Ben, 16.12.2026): alle Wörter müssen vorkommen, Groß-/Kleinschreibung egal
   const worte = String(F.suche || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const passt = x => !worte.length || worte.every(w => [x.titel, x.beschreibung, x.zitat, x.frage, x.bezug, x.hinweis, x.normbezug, x.einstufung,
+  const passt = x => !worte.length || worte.every(w => [x.titel, x.beschreibung, x.zitat, x.frage, x.bezug, x.hinweis, x.normbezug, x.einstufung, x.notiz,
     x.dokument_name, x.ort, AT_ART[x.art], sessText(x.session)].filter(Boolean).join(" ").toLowerCase().includes(w));
   const sichtbar = x => (F.erledigte || x.status === "offen") && passt(x);
   const sessBlock = (sid, kopf, meta) => {
@@ -5342,6 +5343,19 @@ async function tabAudittrail(t) {
   </div>`;
   // Bedienung
   const put = async (art, id, daten) => { try { await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, daten); } catch (e) { toast(e.message, true); } };
+  // Ben (16.12.2026): Vermerk zur Abarbeitung je Prüfpunkt, gespeichert beim Verlassen des Felds
+  $$("[data-atnotiz]", t).forEach(ta => {
+    const hoch = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    if (ta.value) hoch();
+    ta.oninput = hoch;
+    ta.onchange = async () => {
+      const b = befunde.find(x => String(x._id) === ta.dataset.atnotiz);
+      await put("befund", ta.dataset.atnotiz, { notiz: ta.value });
+      if (b) b.notiz = ta.value;
+      $$(`[data-atnotiz="${ta.dataset.atnotiz}"]`, t).forEach(x => { if (x !== ta) { x.value = ta.value; } });
+      toast("Vermerk gespeichert.");
+    };
+  });
   $$("[data-athaken]", t).forEach(cb => cb.onchange = async () => { const [art, id] = cb.dataset.athaken.split(","); await put(art, id, { status: cb.checked ? "besprochen" : "offen" }); neu(); });
   $$("[data-atweg]", t).forEach(b => b.onclick = async () => { const [art, id] = b.dataset.atweg.split(","); await put(art, id, { status: "geloescht" }); toast("Gelöscht."); neu(); });
   $$("[data-atfs]", t).forEach(b => b.onclick = () => {
