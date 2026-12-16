@@ -2416,6 +2416,7 @@ async function tabMeineNotizen(t) {
           ${cur.vorlage ? `<div class="hinweis"><b>Textvorlage ${cur.vorlage === "eroeffnung" ? "Eröffnungsgespräch" : "Abschlussgespräch"}</b> <span class="muted klein">(steht in jedem Audit im Notizen-Dokument; ändern unter <a href="#/einstellungen" data-einst-link>Einstellungen → Auditplanung</a>; was du unten ergänzt, kommt dahinter)</span>
             <div class="klein" style="white-space:pre-wrap;margin-top:6px">${esc(cur.vorlage_text || "")}</div></div>`
             : cur.ablauf ? `<p class="muted klein">Ablauf-Thema – hierfür sind keine Auditnotizen nötig.</p>` : ""}
+          <div id="mn-at"></div>
           <label>Auditnotizen <span class="muted klein">(Auswertungen der Transkripte landen hier und können bearbeitet werden; fließen mit Dokumenten und Screenshots in die Session-Tabelle deines Notizen-Dokuments)</span><textarea id="mn-notiz" rows="16" placeholder="Freitext: Was wurde besprochen, welche Regelungen bestehen, was wurde gezeigt …">${esc(n.notiz)}</textarea></label>
           <div class="row klein" style="gap:8px;margin:-2px 0 8px"><button type="button" class="klein sekundaer" id="mn-ki-notiz">✨ Neutral formulieren</button>
             <span class="muted" id="mn-ki-info">Stichpunkte → neutrale Auditnotiz (Prompt „Notizen“ auf der Startseite)</span></div>
@@ -2536,6 +2537,37 @@ async function tabMeineNotizen(t) {
     const n = (await api("GET", `/api/audits/${a.id}/eigene`)).notizen.find(x => x.session === sid);
     if (n && document.body.contains(ta) && document.activeElement !== ta && cur.id === sid) ta.value = n.dokumente || "";
   };
+  // Ben (16.12.2026): Punkte aus dem Audittrail dieser Session in den Auditnotizen zeigen und dort abhaken
+  (async () => {
+    const box = $("#mn-at");
+    if (!box || cur.id === "allgemein") return;
+    let A;
+    try { A = await api("GET", `/api/audits/${a.id}/audittrail`); } catch (e) { return; }
+    if (S.mnSession !== cur.id || !document.body.contains(box)) return;
+    const bef = (A.befunde || []).filter(b => b.session === cur.id && b.status !== "geloescht");
+    const fr = (A.fragen || []).filter(f => f.session === cur.id && f.status !== "geloescht");
+    if (!bef.length && !fr.length) return;
+    const artTxt = { offen: "Offener Prüfpunkt", inkonsistenz: "Inkonsistenz", feststellung: "Mögliche Feststellung" };
+    const offenN = () => [...bef, ...fr].filter(x => x.status === "offen").length;
+    const zeile = (art, x, text, extra) => `<li class="${x.status !== "offen" ? "erledigt" : ""}">
+        <input type="checkbox" data-mnat="${art},${x._id}" ${x.status !== "offen" ? "checked" : ""} ${x.status === "feststellung" ? "disabled" : ""} title="Besprochen">
+        <span>${text}${extra ? ` <span class="muted klein">${extra}</span>` : ""}</span></li>`;
+    const offen = S.mnAtOffen !== false;
+    box.innerHTML = `<details class="mn-at" ${offen ? "open" : ""}><summary><b>Audittrail dieser Session</b> <span class="badge ${offenN() ? "warn" : "ok"}" id="mn-at-zahl">${offenN()} offen</span>
+        <span class="muted klein">· abhaken, während du schreibst (wirkt auch im Reiter „Audittrail“)</span></summary>
+      ${bef.length ? `<ul class="mn-at-liste">${bef.map(b => zeile("befund", b, `<span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${artTxt[b.art] || b.art}</span> <b>${esc(b.titel)}</b>${b.frage ? `<br><span class="klein">❓ ${esc(b.frage)}</span>` : ""}${b.notiz ? `<br><span class="klein">✎ ${esc(b.notiz)}</span>` : ""}`, esc(b.normbezug || ""))).join("")}</ul>` : ""}
+      ${fr.length ? `<ol class="mn-at-liste">${fr.map(f => zeile("frage", f, esc(f.frage), esc(f.bezug || ""))).join("")}</ol>` : ""}</details>`;
+    $("details", box).ontoggle = e => { S.mnAtOffen = e.target.open; };
+    $$("[data-mnat]", box).forEach(cb => cb.onchange = async () => {
+      const [art, id] = cb.dataset.mnat.split(",");
+      const status = cb.checked ? "besprochen" : "offen";
+      try { await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, { status }); } catch (e) { toast(e.message, true); cb.checked = !cb.checked; return; }
+      const x = (art === "befund" ? bef : fr).find(y => String(y._id) === id);
+      if (x) x.status = status;
+      cb.closest("li").classList.toggle("erledigt", cb.checked);
+      const z = $("#mn-at-zahl", box); z.textContent = `${offenN()} offen`; z.className = `badge ${offenN() ? "warn" : "ok"}`;
+    });
+  })();
   $("#mn-ki-notiz").onclick = async () => {
     const ta = $("#mn-notiz"), info = $("#mn-ki-info"), btn = $("#mn-ki-notiz");
     if (!ta.value.trim()) return toast("Bitte zuerst Stichpunkte notieren.", true);
@@ -5255,7 +5287,7 @@ async function tabAudittrail(t) {
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
           ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
-          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · ${esc(b.normbezug)}` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
+          <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · <span title="${b.normbezug_auto ? "Normpunkt von der App ermittelt (am besten zutreffend)" : "Normbezug aus der Prüfung"}">${esc(b.normbezug)}${b.normbezug_auto ? " (ermittelt)" : ""}</span>` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
           <textarea class="klein at-notiz" rows="1" data-atnotiz="${b._id}" placeholder="✎ Vermerk zur Abarbeitung …" title="Vermerk zur Abarbeitung (wird beim Verlassen des Felds gespeichert)">${esc(b.notiz || "")}</textarea></div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}

@@ -5005,5 +5005,26 @@ Auditsprache: Deutsch
             audittrail.uebersicht(aid)
             self.assertEqual([eigennotizen._eintrag(aid, i, "atbefund")["session"] for i in (i1, i2)], ["r", "abs"])
 
+    def test_113_audittrail_normpunkt_ermitteln(self):
+        """Ben (16.12.2026): Prüfpunkte ohne Normbezug bekommen den am besten zutreffenden Normpunkt und damit die richtige Session."""
+        from unittest import mock
+        from app import audittrail, eigennotizen
+        ss = [{"id": "k", "nr": "3.3", "thema": "Kontext und ISMS", "norm": "ISO 27001 4.1, 4.3, 6.3, 7.5, 8.1"},
+              {"id": "r", "nr": "4.2", "thema": "Risikomanagement", "norm": "ISO 27001 6.1; 8.2; 8.3"},
+              {"id": "l", "nr": "3.7", "thema": "Leistungsbewertung", "norm": "ISO 27001 9.1, 9.2"}]
+        e = audittrail.norm_ermitteln
+        self.assertEqual(e({"titel": "Unvollständige Risikobehandlung", "beschreibung": "Ein Plan zur Risikobehandlung fehlt.",
+                            "dokument_name": "2026-07-23_a5.35_bericht.pdf"}, ss), "ISO 27001 6.1")
+        self.assertEqual(e({"titel": "Offener Punkt", "beschreibung": "Stand offen.", "dokument_name": "2026-12-10_kap9.1_kennzahlen.pdf"}, ss),
+                         "ISO 27001 9.1")
+        self.assertEqual(e({"titel": "Kennzahl laut Kap. 9.1 fehlt"}, ss), "ISO 27001 9.1")
+        aid = new_confirmed()
+        i = eigennotizen._neu(aid, "atbefund", {"art": "offen", "titel": "Archivierung", "beschreibung": "Regel zur Archivierung unklar.",
+                                                "normbezug": "", "session": "l", "status": "offen", "dokument": 1, "zuordnung_v": 2})
+        with mock.patch.object(audittrail, "sessions", return_value=ss), mock.patch.object(audittrail, "abschluss_sessions", return_value=[]):
+            audittrail.uebersicht(aid)
+        b = eigennotizen._eintrag(aid, i, "atbefund")
+        self.assertEqual((b["normbezug"], b["normbezug_auto"], b["session"]), ("ISO 27001 7.5", True, "k"))
+
 if __name__ == "__main__":
     unittest.main()

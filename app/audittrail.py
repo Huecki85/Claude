@@ -505,7 +505,7 @@ def _stelle_finden(st: list[dict], nummern: list, zitat: str) -> tuple[int | Non
 # Normbezug abdecken: 6.1 ≠ 6.3, 6.1.3 gehört zu 6.1 (nicht umgekehrt). Offene Punkte aus Sessions, deren Zeitslot vorbei
 # ist, wandern in eine noch kommende passende Session, sonst in die Abschlussbesprechung.
 
-ZUORDNUNG_V = 2
+ZUORDNUNG_V = 3
 _KAPITEL = re.compile(r"(?<![\d.])(10|[4-9])\.(\d{1,2})(?:\.(\d{1,2}))?(?![\d])")
 _CONTROL = re.compile(r"\bA\s?\.?\s?(\d{1,2})\.(\d{1,2})\b")
 
@@ -529,6 +529,42 @@ def _session_tokens(s: dict) -> set[str]:
     if isinstance(roh, dict):
         return norm_tokens(" ".join(str(x) for k in ("ISO 27001", "ISO 27019") for x in roh.get(k) or []))
     return norm_tokens(str(roh))
+
+
+_DOK_KAP = re.compile(r"(?i)(?<![a-z0-9])kap(?:itel)?[ ._-]?((?:10|[4-9])\.\d{1,2}(?:\.\d{1,2})?)(?![\d])")
+_DOK_CTRL = re.compile(r"(?i)(?<![a-z0-9])a[ ._-]?(\d{1,2})\.(\d{1,2})(?![\d])")
+
+
+def _dok_tokens(name: str) -> list[str]:
+    """Normpunkt aus dem Dateinamen, z. B. „2026-12-10_kap9.1_kennzahlen.pdf“ → 9.1, „…_a5.29_bia.pdf“ → A.5.29."""
+    n = str(name or "")
+    out = [m.group(1) for m in _DOK_KAP.finditer(n)]
+    out += [f"A.{int(m.group(1))}.{int(m.group(2))}" for m in _DOK_CTRL.finditer(n)]
+    return out
+
+
+def norm_ermitteln(b: dict, ss: list[dict]) -> str:
+    """Ben (16.12.2026): Jeder Prüfpunkt bekommt den am besten zutreffenden Normpunkt, wenn die Prüfung keinen geliefert hat.
+    Reihenfolge: Kapitel/Controls im Titel, in der Beschreibung oder Frage; Stichwortkatalog (normkatalog) über Titel,
+    Beschreibung, Zitat und Frage; Normpunkt im Dateinamen. Bevorzugt wird ein Punkt, den eine Session im Plan abdeckt."""
+    kand: list[str] = []
+    for t in sorted(norm_tokens(" ".join(str(b.get(k) or "") for k in ("titel", "beschreibung", "frage")))):
+        kand.append(t)
+    try:
+        v = normkatalog.vorschlag(" ".join(str(b.get(k) or "") for k in ("titel", "beschreibung", "zitat", "frage")),
+                                  {1: "ISO/IEC 27001:2022"})
+        for x in v.get("je_standard") or []:
+            kand += [x.get("kapitel")] + [a.get("kapitel") for a in x.get("alternativen") or []]
+    except Exception:
+        pass
+    kand += _dok_tokens(b.get("dokument_name"))
+    kand = [str(k) for k in kand if k and str(k)[0] in "A456789" or str(k).startswith("10")]
+    kand = [k for k in kand if norm_tokens(k)]
+    if not kand:
+        return ""
+    abgedeckt = [k for k in kand if any(_passt(t, u) for t in norm_tokens(k) for s in ss for u in _session_tokens(s))]
+    code = (abgedeckt or kand)[0]
+    return f"ISO 27001 {code}"
 
 
 def _passt(t: str, u: str) -> bool:
@@ -637,10 +673,17 @@ def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool
         voll = alle or b.get("zuordnung_v") != ZUORDNUNG_V
         if not voll and (jetzt is None or b.get("status", "offen") != "offen"):
             continue
+        geaendert = False
+        if voll and not norm_tokens(b.get("normbezug")):
+            nb = norm_ermitteln(b, ss)
+            if nb:
+                b["normbezug"] = (str(b.get("normbezug") or "").strip() + "; " if str(b.get("normbezug") or "").strip() else "") + nb
+                b["normbezug_auto"] = True
+                geaendert = True
         alt = str(b.get("session") or ALLGEMEIN)
         # von Ben selbst umgehängte Punkte: nur noch nach der Uhrzeit weiterschieben, nicht nach dem Normbezug
         neu = session_nach_norm({**b, "normbezug": ""} if b.get("session_manuell") else b, ss, alt, jetzt, abschluss)
-        if neu == alt and b.get("zuordnung_v") == ZUORDNUNG_V:
+        if neu == alt and b.get("zuordnung_v") == ZUORDNUNG_V and not geaendert:
             continue
         if neu != alt:
             b["session_vorher"] = alt
@@ -687,8 +730,8 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
                  "Aufgabe: " + (ki.prompt(Z_DOKUMENTE) or DOKUMENTE_STANDARD) + "\n"
                  "Feld art: „feststellung“, „inkonsistenz“ oder „offen“ (offener Prüfpunkt). Feld stellen: Nummern der "
                  "Absätze in eckigen Klammern. Feld zitat: die Textstelle WÖRTLICH aus dem Dokument (höchstens 2 Sätze). "
-                 "Feld einstufung nur bei art feststellung (aus der Liste), sonst leer. Feld normbezug: Standard + Kapitel/"
-                 "Control. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte – "
+                 "Feld einstufung nur bei art feststellung (aus der Liste), sonst leer. Feld normbezug (Pflicht, nie leer): "
+                 "Standard + das am besten zutreffende Kapitel/Control, z. B. „ISO 27001 9.1“ oder „ISO 27001 A.5.29“. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte – "
                  "die Session, deren Normkapitel/Controls den Normbezug enthalten (z. B. 9.1 → Session mit 9.1), sonst "
                  "„allgemein“. Feld frage: Auditfrage, mit der der Punkt im Audit geklärt wird. Keine positiven "
                  "Feststellungen. Nichts erfinden; findest du nichts, bleibt die Liste leer.\n"
@@ -731,14 +774,20 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
         s = nach_nr.get(nr) or {}
         sid = str(b.get("session") or "")
         sid = sid if sid in gueltig else nrn.get(sid, ALLGEMEIN)
-        sid = session_nach_norm({"normbezug": b.get("normbezug")}, ss, sid, datetime.now(), ab)
+        normbezug, nb_auto = str(b.get("normbezug") or "").strip(), False
+        if not norm_tokens(normbezug):   # Ben (16.12.): ohne Normpunkt den am besten zutreffenden ermitteln
+            nb = norm_ermitteln({"titel": titel, "beschreibung": b.get("beschreibung"), "zitat": b.get("zitat"),
+                                 "frage": b.get("frage"), "dokument_name": d["name"]}, ss)
+            if nb:
+                normbezug, nb_auto = (normbezug + "; " if normbezug else "") + nb, True
+        sid = session_nach_norm({"normbezug": normbezug}, ss, sid, datetime.now(), ab)
         eigennotizen._neu(audit_id, "atbefund", {"zuordnung_v": ZUORDNUNG_V,
             "dokument": iid, "dokument_name": d["name"], "art": art, "titel": titel,
             "beschreibung": str(b.get("beschreibung") or "").strip(), "zitat": str(b.get("zitat") or "").strip(),
             "zitat_belegt": belegt, "nr": nr, "weitere": [x for x in nummern if x != nr and x in nach_nr],
             "seite": s.get("seite"), "ort": s.get("ort") or "",
             "einstufung": eigennotizen._einstufung(b.get("einstufung"), einst) if art == "feststellung" else "",
-            "normbezug": str(b.get("normbezug") or "").strip(), "session": sid,
+            "normbezug": normbezug, "normbezug_auto": nb_auto, "session": sid,
             "frage": str(b.get("frage") or "").strip(), "status": "offen", "modus": modus, "am": db.now()})
         bleiben.add(_k(titel))
         n += 1
@@ -814,6 +863,8 @@ def _dubletten(audit_id: str, befunde: list[dict] | None = None) -> int:
             or (b.get("zitat") and _aehnlich(k.get("zitat"), b.get("zitat")) >= 0.9 and _aehnlich(k.get("titel"), b.get("titel")) >= 0.5))), None)
         if gleich and b.get("status") != "feststellung":
             b["status"], b["dublette_von"] = "geloescht", gleich["_id"]
+            if not norm_tokens(gleich.get("normbezug")) and norm_tokens(b.get("normbezug")):
+                gleich["normbezug"] = b["normbezug"]
             weitere = gleich.setdefault("auch_in", [])
             if b.get("dokument_name") and b["dokument_name"] != gleich.get("dokument_name") and b["dokument_name"] not in weitere:
                 weitere.append(b["dokument_name"])

@@ -726,3 +726,11 @@ button.at-weg { background: #fff; color: var(--rot); border-color: #e3b4ae; }
 
 .at-notiz { width: 100%; margin-top: 4px; min-height: 26px; resize: vertical; border: 1px dashed var(--rand); background: rgba(255,255,255,.7); font-family: inherit; }
 .at-notiz:focus { border-style: solid; background: #fff; }
+
+.mn-at { border: 1px solid #e0a100; border-left-width: 4px; border-radius: 6px; background: #fffaeb; padding: 6px 10px; margin: 0 0 10px; }
+.mn-at summary { cursor: pointer; }
+.mn-at[open] { max-height: 340px; overflow: auto; }
+.mn-at-liste { margin: 6px 0 2px; padding-left: 20px; }
+ul.mn-at-liste { list-style: none; padding-left: 0; }
+.mn-at-liste li { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.mn-at-liste li.erledigt > span { text-decoration: line-through; color: var(--grau); }
