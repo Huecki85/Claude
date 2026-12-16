@@ -5320,5 +5320,58 @@ Auditsprache: Deutsch
         D = audittrail.uebersicht(aid)
         self.assertTrue(any(f["frage"] == f"KI-Frage {ss[2]['id']}?" for f in D["fragen"]))
 
+    def test_126_feststellung_ki_text_automatisch(self):
+        """Ben (16.12.2026): Der KI-Sachverhalt entsteht automatisch, sobald eine Feststellung in der Liste liegt;
+        „Mein Text“ bekommt den Ausgangstext. Eigene Änderungen am Sachverhalt bleiben."""
+        import time
+        from app import fs_ki, ki, server, report
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "KI GmbH", "Standard1": "ISO 27001"})
+        post = lambda d: server.post_item(None, {"art": "feststellung", "daten": d}, {}, aid)["id"]
+        bereit = {"bereit": True, "anbieter": "lokal"}
+        aufrufe = []
+
+        def formulieren(art, text, kontext=None, audit_id=""):
+            aufrufe.append(text)
+            if "Fehler" in text:
+                raise ki.KiFehler("Zeitlimit")
+            return f"KI({kontext['einstufung']}): {text}"
+
+        def warten():
+            for _ in range(200):
+                if not fs_ki.laeuft(aid):
+                    return
+                time.sleep(0.02)
+        lesen = lambda i: next(x for x in report.items(aid, "feststellung") if x["_id"] == i)
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            a = post({"nr": "1", "einstufung": "Anmerkung", "sachverhalt": "Prozess für Verdachtsfälle vorhanden."})
+            warten()
+        self.assertEqual(lesen(a)["rohtext"], "Prozess für Verdachtsfälle vorhanden.")   # ohne KI: nur „Mein Text“
+        self.assertEqual(aufrufe, [])
+        with mock.patch.object(ki, "status", return_value=bereit), mock.patch.object(ki, "formulieren", formulieren):
+            b = post({"nr": "2", "einstufung": "Anmerkung", "rohtext": "roh", "sachverhalt": "schon formuliert"})
+            c = post({"nr": "3", "einstufung": "Verbesserungspotenzial (VP)", "sachverhalt": "Fehler beim Formulieren"})
+            warten()
+            fs_ki.anstossen(aid, warten=True)
+            A, B, C = lesen(a), lesen(b), lesen(c)
+            self.assertEqual(A["sachverhalt"], "KI(Anmerkung): Prozess für Verdachtsfälle vorhanden.")
+            self.assertEqual(A["sachverhalt_vorher"], "Prozess für Verdachtsfälle vorhanden.")
+            self.assertEqual(B["sachverhalt"], "schon formuliert")
+            self.assertEqual(C["sachverhalt"], "Fehler beim Formulieren")
+            self.assertIn("Zeitlimit", C["ki_hinweis"])
+            self.assertEqual(aufrufe.count("Fehler beim Formulieren"), 1)   # kein neuer Versuch vor 30 min
+            # Ben ändert „Mein Text“ → neu formuliert; ändert er den Sachverhalt selbst → bleibt
+            d = {k: v for k, v in A.items() if k not in ("_id", "ki_quelle")}
+            server.put_item(None, {"daten": {**d, "rohtext": "neuer Text"}}, {}, aid, str(a))
+            warten()
+            self.assertEqual(lesen(a)["sachverhalt"], "KI(Anmerkung): neuer Text")
+            d = {k: v for k, v in lesen(a).items() if k not in ("_id", "ki_quelle")}
+            server.put_item(None, {"daten": {**d, "sachverhalt": "Mein eigener Sachverhalt"}}, {}, aid, str(a))
+            warten()
+            n = len(aufrufe)
+            fs_ki.anstossen(aid, warten=True)
+            self.assertEqual(lesen(a)["sachverhalt"], "Mein eigener Sachverhalt")
+            self.assertEqual(len(aufrufe), n)
+
 if __name__ == "__main__":
     unittest.main()

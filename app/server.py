@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -698,7 +698,16 @@ def get_items(h, body, q, aid):
     if kind == "audittag":
         from . import dqs_plan
         dqs_plan.nachziehen(aid)   # früher eingelesene DQS-Pläne: Anrechenbar/Standort ergänzen (Ben, 15.12.2026)
+    if kind == "feststellung":
+        fs_ki.anstossen(aid)       # KI-Fassung fehlender Sachverhalte im Hintergrund (Ben, 16.12.2026)
     return report.items(aid, kind)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/feststellungen/ki-status")
+def get_fs_ki_status(h, body, q, aid):
+    """Läuft die automatische KI-Formulierung der Feststellungen gerade? (für das Nachladen der Liste)"""
+    audits.get_audit(aid)
+    return {"laeuft": fs_ki.laeuft(aid)}
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/eintraege")
@@ -710,6 +719,9 @@ def post_item(h, body, q, aid):
     if kind not in ITEM_KINDS:
         raise audits.Fehler("Unbekannte Art.")
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
+    if kind == "feststellung" and str(data.get("rohtext") or "").strip() and str(data.get("sachverhalt") or "").strip() \
+            and fs_ki._n(data["rohtext"]) != fs_ki._n(data["sachverhalt"]) and not data.get("ki_hinweis"):
+        data["ki_quelle"] = fs_ki.quelle(data)   # Sachverhalt schon formuliert (Dialog) → nicht noch einmal
     with db.tx() as con:
         pos = con.execute("SELECT COALESCE(MAX(position),0)+1 FROM items WHERE audit_id=? AND kind=?", (aid, kind)).fetchone()[0]
         cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
@@ -717,7 +729,10 @@ def post_item(h, body, q, aid):
         con.execute("UPDATE audits SET updated_at=? WHERE id=?", (db.now(), aid))
         db.log(con, aid, f"Eintrag angelegt ({kind})")
     audits.write_snapshot(aid)
-    return {"id": cur.lastrowid, **_live(aid, kind, cur.lastrowid)}
+    res = {"id": cur.lastrowid, **_live(aid, kind, cur.lastrowid)}
+    if kind == "feststellung":
+        fs_ki.anstossen(aid)
+    return res
 
 
 def _item(aid, iid):
@@ -739,6 +754,13 @@ def put_item(h, body, q, aid, iid):
     if _item(aid, int(iid))["kind"] == "feststellung":   # Bens eigener Bereich/Prozess bleibt (Ben, 16.12.2026)
         if old.get("bereich_manuell") or (old.get("bereich") or "") != (data.get("bereich") or old.get("bereich") or ""):
             data["bereich_manuell"] = True
+        # KI-Fassung (Ben, 16.12.2026): ändert Ben den Sachverhalt selbst, bleibt er; sonst gehört er weiter zu ki_quelle
+        for k in ("ki_quelle", "ki_fehler"):
+            if k in old and k not in data:
+                data[k] = old[k]
+        if fs_ki._n(data.get("sachverhalt")) != fs_ki._n(old.get("sachverhalt")) and fs_ki._n(data.get("sachverhalt")):
+            data["ki_quelle"] = fs_ki.quelle(data)
+            data.pop("ki_hinweis", None)
     kind = _item(aid, int(iid))["kind"]
     nk_doc = None
     if kind == "feststellung" and old.get("nk_datei") and not bericht.is_nc(data):
@@ -753,6 +775,8 @@ def put_item(h, body, q, aid, iid):
     entfernt = audits.dokument_entfernen(aid, nk_doc["id"]) if nk_doc else None
     audits.write_snapshot(aid)
     res = {"ok": True, **_live(aid, kind, int(iid))}
+    if kind == "feststellung":
+        fs_ki.anstossen(aid)
     if entfernt and "auswirkung" in res:
         res["auswirkung"]["entfernt"] = [entfernt["datei"]]
         res["auswirkung"]["hinweise"].append(

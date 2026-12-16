@@ -4375,7 +4375,7 @@ async function tabEintraege(kind, t = $("#tab")) {
       : `<div class="leer">Noch keine Einträge.</div>`}</div>
     ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
     ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
-  if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); }
+  if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); fsKiBeobachten(t); }
   if (kind === "feststellung" && zertstelle() === "DQS") dqsFeststellungen($("#dqs-fs-box", t));
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
@@ -4391,6 +4391,26 @@ async function tabEintraege(kind, t = $("#tab")) {
     if (S.audit.phase === "angelegt") ladeDokReiter();
     tabEintraege(kind);
   });
+}
+
+/* Ben (16.12.2026): Der KI-Sachverhalt entsteht automatisch im Hintergrund. Solange das läuft, steht ein Hinweis
+   über der Tabelle; danach wird die Liste neu geladen (nicht, solange ein Dialog offen ist). */
+async function fsKiBeobachten(t) {
+  const a = S.audit;
+  let st; try { st = await api("GET", `/api/audits/${a.id}/feststellungen/ki-status`); } catch (e) { return; }
+  if (!st.laeuft) return;
+  const h = document.createElement("div");
+  h.className = "hinweis klein"; h.id = "fs-ki-laeuft"; h.style.marginTop = "8px";
+  h.innerHTML = `<span class="jobs-spinner"></span> KI formuliert die Sachverhalte im Hintergrund (Prompt der jeweiligen Einstufung). Die Liste aktualisiert sich danach von selbst.`;
+  const card = t.querySelector(".card"); if (card) card.before(h);
+  if (typeof jobsPruefen === "function") jobsPruefen();
+  const warte = async () => {
+    if (!S.audit || S.audit.id !== a.id || S.tab !== "feststellung" || !document.body.contains(h)) return;
+    try { st = await api("GET", `/api/audits/${a.id}/feststellungen/ki-status`); } catch (e) { st = { laeuft: true }; }
+    if (st.laeuft || $("#modal").open) { setTimeout(warte, 4000); return; }
+    tabEintraege("feststellung", t);
+  };
+  setTimeout(warte, 4000);
 }
 
 /* DQS (Ben, 16.12.2026): je Feststellung die blauen Felder („Vom Auditor einzugeben“) des Formulars „Neuen Eintrag
