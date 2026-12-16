@@ -203,6 +203,7 @@ def init() -> None:
     c.executescript(SCHEMA)
     _local.undo_bereit = False
     _undo_trigger(c)
+    _hinweis_zu_anmerkung(c)
     cols = {r[1] for r in c.execute("PRAGMA table_info(documents)")}
     if "werte" not in cols:  # Werte, die nur dieses Dokument betreffen (Dokument-Reiter)
         c.execute("ALTER TABLE documents ADD COLUMN werte TEXT NOT NULL DEFAULT '{}'")
@@ -294,3 +295,26 @@ def audit_dict(row: sqlite3.Row) -> dict:
     d["na"] = pj(d.get("na") or "[]", [])
     d["archived"] = bool(d["archived"])
     return d
+
+
+def _hinweis_zu_anmerkung(c: sqlite3.Connection) -> int:
+    """Ben (16.12.2026): Einstufung „Hinweis“ gibt es nicht mehr – in allen Audits zu „Anmerkung“ zusammenführen
+    (Feststellungen, Vorschläge, Co-Auditoren-Vorschläge, Audittrail usw.)."""
+    n = 0
+    for r in c.execute("SELECT id, data FROM items WHERE data LIKE '%Hinweis%'").fetchall():
+        try:
+            d = json.loads(r["data"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(d, dict):
+            continue
+        geaendert = False
+        for k in ("einstufung", "einstufung_vorher", "einstufung_alt"):
+            if str(d.get(k) or "").strip().lower() == "hinweis":
+                d[k], geaendert = "Anmerkung", True
+        if geaendert:
+            c.execute("UPDATE items SET data=? WHERE id=?", (json.dumps(d, ensure_ascii=False), r["id"]))
+            n += 1
+    if n:
+        c.commit()
+    return n

@@ -137,7 +137,7 @@ def pruefen(audit_id: str) -> dict:
         if not text or ki.wahl(zweck) == "aus":
             continue
         fortschritt.melden(f"Text prüfen: Feststellung {x.get('nr') or n}", n, len(fs))
-        anweisung = ki.prompt(zweck) or ki.prompt("feststellung_Hinweis") or "Formuliere die Feststellung auditfest."
+        anweisung = ki.prompt(zweck) or ki.prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
         p = (f"ANWEISUNG FÜR FESTSTELLUNGEN DER EINSTUFUNG „{einst}“:\n{anweisung}\n\n"
              f"KONTEXT:\nNormbezug: {x.get('kriterium') or '–'}\nBereich: {x.get('bereich') or '–'}\nNachweis: {x.get('nachweis') or '–'}\n\n"
              f"TEXT DER FESTSTELLUNG:\n{text}\n\n"

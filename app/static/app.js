@@ -2836,7 +2836,7 @@ async function tabMeineNotizen(t) {
     if (r.auswirkung) zeigeEintragAuswirkung("Feststellung übernommen", r.auswirkung); else toast("Als Feststellung übernommen.");
   });
   $("#mn-vor-neu").onclick = async () => {
-    await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Hinweis", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
+    await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Anmerkung", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
     await neu(); const l = $$(".mn-vor textarea", t).pop(); if (l) l.focus();
   };
   $("#mn-fs-zusammen").onclick = async () => {

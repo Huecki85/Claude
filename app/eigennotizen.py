@@ -599,10 +599,10 @@ def _einstufung(e: str, liste: list[str]) -> str:
     for kandidat, muster in (("NC A (major)", r"major|nc a|\bha\b|haupt"), ("NC B (minor)", r"minor|nc b|neben|\bna\b"),
                              ("Identifizierte Schwachstelle (IS)", r"schwachstelle|\bis\b"),
                              ("Verbesserungspotenzial (VP)", r"verbesser|vp|empfehl|schwachstelle|\bis\b"),
-                             ("Positive Feststellung", r"positiv|stärke"), ("Hinweis", r"hinweis"), ("Anmerkung", r"anmerk|hinweis")):
+                             ("Positive Feststellung", r"positiv|stärke"), ("Anmerkung", r"anmerk|hinweis")):
         if re.search(muster, el) and kandidat in liste:
             return kandidat
-    for rueckfall in ("Anmerkung", "Hinweis"):
+    for rueckfall in ("Anmerkung",):
         if rueckfall in liste:
             return rueckfall
     return liste[0] if liste else e

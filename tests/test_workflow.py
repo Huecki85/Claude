@@ -1873,7 +1873,9 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertIn("Anmerkung", e)
         self.assertNotIn("Hinweis", e)
         self.assertNotIn("Identifizierte Schwachstelle (IS)", e)
-        self.assertIn("Hinweis", bericht.einstufungen({**sd, "Auditart1": "Zertifizierungsaudit"}))
+        # Ben (16.12.2026): „Hinweis“ gibt es nicht mehr, auch nicht im Stufe-1-Verfahren
+        self.assertNotIn("Hinweis", bericht.einstufungen({**sd, "Auditart1": "Zertifizierungsaudit"}))
+        self.assertIn("Identifizierte Schwachstelle (IS)", bericht.einstufungen({**sd, "Auditart1": "Zertifizierungsaudit"}))
         self.assertEqual(eigennotizen._einstufung("Hinweis", e), "Anmerkung")
         self.assertEqual(eigennotizen._einstufung("Identifizierte Schwachstelle", e), "Verbesserungspotenzial (VP)")
         self.assertEqual(server._detail(aid)["einstufungen"], e)
@@ -5261,6 +5263,24 @@ Auditsprache: Deutsch
         self.assertEqual(eigennotizen._eintrag(aid, iid)["name"], "notiz.txt")
         with self.assertRaises(audits.Fehler):
             rueckgaengig.zuruecknehmen(aid)
+
+    def test_124_hinweis_wird_anmerkung(self):
+        """Ben (16.12.2026): Einstufung „Hinweis“ in bestehenden Audits zu „Anmerkung“; gespeicherte Einstellungen umgestellt."""
+        aid = new_confirmed()
+        r = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Hinweis", "sachverhalt": "x"}}, {}, aid)
+        self.assertEqual(db._hinweis_zu_anmerkung(db.conn()), 1)
+        x = next(i for i in bericht._items(aid, "feststellung") if i["_id"] == r["id"])
+        self.assertEqual(x["einstufung"], "Anmerkung")
+        self.assertEqual(db._hinweis_zu_anmerkung(db.conn()), 0)
+        cfg = {"listen": {"einstufung": ["NC A (major)", "Anmerkung", "Hinweis"]},
+               "ki_prompts": {"feststellung_Hinweis": "Mein eigener Prompt"}, "ki_auswahl": {"feststellung_Hinweis": "claude"},
+               "bericht_tabellen": {"Anm": ["Anmerkung", "Hinweis"]}}
+        config._ohne_hinweis(cfg)
+        self.assertEqual(cfg["listen"]["einstufung"], ["NC A (major)", "Anmerkung"])
+        self.assertEqual(cfg["ki_prompts"], {"feststellung_Anmerkung": "Mein eigener Prompt"})
+        self.assertEqual(cfg["ki_auswahl"], {"feststellung_Anmerkung": "claude"})
+        self.assertEqual(cfg["bericht_tabellen"]["Anm"], ["Anmerkung"])
+        self.assertNotIn("Hinweis", config.load()["listen"]["einstufung"])
 
 if __name__ == "__main__":
     unittest.main()

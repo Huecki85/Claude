@@ -59,11 +59,11 @@ def is_nc_a(x: dict) -> bool:
     return _norm(x.get("einstufung")).startswith("nc a")
 
 
-NUR_STUFE1 = ("hinweis", "identifizierte")
+NUR_STUFE1 = ("identifizierte",)   # „Hinweis“ gibt es nicht mehr, nur „Anmerkung“ (Ben, 16.12.2026)
 
 
 def einstufungen(sd: dict | None = None) -> list[str]:
-    """Erlaubte Einstufungen. Hinweis und identifizierte Schwachstelle gibt es ausschließlich im Stufe-1-Verfahren
+    """Erlaubte Einstufungen. Identifizierte Schwachstelle gibt es ausschließlich im Stufe-1-Verfahren
     (Ben, 14.12.2026); sonst Verbesserungspotenzial, positive Feststellung, Anmerkung und NC."""
     liste = list(config.load().get("listen", {}).get("einstufung") or [])
     if sd is None:
@@ -343,7 +343,7 @@ def tabellen_zeilen(audit_id: str) -> dict[str, list[list[str]]]:
     for key, einst in c.get("bericht_tabellen", {}).items():
         muster = [_norm(e) for e in (einst if isinstance(einst, list) else [einst])]
         if key == "Anm" and _norm("Anmerkung") not in muster:
-            muster.append(_norm("Anmerkung"))  # Tabelle „Anmerkungen“: Anmerkung (und im Stufe-1-Verfahren Hinweis)
+            muster.append(_norm("Anmerkung"))  # Tabelle „Anmerkungen“
         rows = []
         for x in fs:
             if any(_norm(x.get("einstufung")).startswith(m) for m in muster):

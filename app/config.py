@@ -116,7 +116,33 @@ def load() -> dict:
                         cfg[k] = v
         except (OSError, json.JSONDecodeError):
             pass
+    _ohne_hinweis(cfg)
     return cfg
+
+
+ALTER_HINWEIS_PROMPT = "Formuliere einen Hinweis bzw. eine Anmerkung: kurz und sachlich."
+
+
+def _ohne_hinweis(cfg: dict) -> None:
+    """Ben (16.12.2026): keine Einstufung „Hinweis“ mehr – nur noch „Anmerkung“ (auch in gespeicherten Einstellungen)."""
+    listen = cfg.get("listen") or {}
+    e = [x for x in listen.get("einstufung") or [] if str(x).strip().lower() != "hinweis"]
+    if e and "Anmerkung" not in e:
+        pos = next((i + 1 for i, x in enumerate(e) if str(x).lower().startswith("positiv")), len(e))
+        e.insert(pos, "Anmerkung")
+    if "einstufung" in listen:
+        listen["einstufung"] = e
+    for k in ("ki_prompts", "ki_auswahl", "ki_internet"):
+        d = cfg.get(k)
+        if isinstance(d, dict) and "feststellung_Hinweis" in d:
+            alt = d.pop("feststellung_Hinweis")
+            if k != "ki_prompts":
+                d.setdefault("feststellung_Anmerkung", alt)   # KI-Wahl für Hinweise gilt für Anmerkungen
+            elif str(alt or "").strip() not in ("", ALTER_HINWEIS_PROMPT) and                     d.get("feststellung_Anmerkung") in (None, "", "Formuliere eine Anmerkung: kurz und sachlich."):
+                d["feststellung_Anmerkung"] = alt   # eigener Hinweis-Prompt wird der Anmerkungs-Prompt
+    bt = cfg.get("bericht_tabellen") or {}
+    if isinstance(bt.get("Anm"), list):
+        bt["Anm"] = [x for x in bt["Anm"] if str(x).strip().lower() != "hinweis"] or ["Anmerkung"]
 
 
 def save(changes: dict) -> dict:

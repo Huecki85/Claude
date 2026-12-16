@@ -1376,7 +1376,6 @@
       "Verbesserungspotenzial (VP)",
       "Positive Feststellung",
       "Anmerkung",
-      "Hinweis",
       "Identifizierte Schwachstelle (IS)"
     ],
     "pruefstatus": [
@@ -1533,8 +1532,7 @@
     "VP": "Verbesserungspotenzial",
     "PA": "Positive",
     "Anm": [
-      "Anmerkung",
-      "Hinweis"
+      "Anmerkung"
     ],
     "IS": "Identifizierte Schwachstelle"
   },
@@ -2002,9 +2000,9 @@
     "uebersetzen": "Übersetze die folgenden deutschen Texte aus Auditdokumenten (Auditbericht, Nichtkonformitäten, Zertifikatsbestellung) ins Englische. Fachsprache der Zertifizierung verwenden (z. B. Verbesserungspotenzial = opportunity for improvement, Nichtkonformität = nonconformity, Geltungsbereich = scope). Inhalt, Zahlen, Daten, Normkapitel, Dokument- und Eigennamen unverändert übernehmen; nichts hinzufügen oder weglassen; Absätze und Zeilenumbrüche beibehalten.",
     "feststellungen_abgleich": "Gleiche die Feststellungen eines Audits gegeneinander ab. Finde Feststellungen, die denselben Sachverhalt beschreiben (doppelt erfasst oder inhaltlich überlappend), und fasse jede solche Gruppe zu einer Feststellung zusammen. Nichts erfinden, nichts weglassen, was nur in einer der Feststellungen steht.",
     "standorte_auslesen": "Lies aus dem Screenshot der Auditzeitkalkulation alle Standorte ab und lege je Standort eine Zeile an: Firmierung bzw. Bezeichnung, Straße, PLZ, Ort, Land, Anzahl Personen am Standort und Auditzeit (gesamt und, wenn ausgewiesen, je Standard). Hauptsitz/Zentrale kennzeichnen. Übernimm Werte unverändert.",
-    "vorjahr_auswerten": "Lies den Auditbericht des vorangegangenen Audits und liste alle Verbesserungspotenziale (VP), Anmerkungen/Hinweise (Anm) und Nichtkonformitäten (NC) mit Nummer, Wortlaut, Bereich/Prozess und Normbezug. Übernimm den Text wörtlich.",
+    "vorjahr_auswerten": "Lies den Auditbericht des vorangegangenen Audits und liste alle Verbesserungspotenziale (VP), Anmerkungen (Anm; in älteren Berichten auch „Hinweis“) und Nichtkonformitäten (NC) mit Nummer, Wortlaut, Bereich/Prozess und Normbezug. Übernimm den Text wörtlich.",
     "notizen_uebernahme": "Die Notizen stammen aus dem Audit eines verbundenen Unternehmens, das formal getrennt ist, aber faktisch gemeinsam auditiert wurde. 1) Ordne die Inhalte thematisch den passenden Sessions des aktuellen Audits zu (ohne passende Session: id „allgemein“); Sessions ohne Inhalt weglassen. 2) Formuliere die Notizen je Session neu: Sätze umstellen und anders formulieren, sodass sie wie neue, eigenständige Notizen aussehen. Der Inhalt und das Wesen der Notizen dürfen sich nicht verändern. 3) Liste je Session die eingesehenen Dokumente.",
-    "conotizen_auswerten": "Die Notizen stammen von einem Co-Auditor des Auditteams. 1) Ordne jeden Absatz der passenden Session des Co-Auditors laut Auditplan zu (nur über die Absatznummern – der Text wird nicht verändert; Absätze ohne passende Session: „allgemein“). 2) Erkenne mögliche Feststellungen (Abweichungen, Verbesserungspotenziale, Hinweise, positive Aspekte): gib die Absatznummern an, die sie belegen, die genaue Textstelle des Co-Auditors (wörtlich), die Einstufung aus der Liste und den Normbezug je betroffenem Standard.",
+    "conotizen_auswerten": "Die Notizen stammen von einem Co-Auditor des Auditteams. 1) Ordne jeden Absatz der passenden Session des Co-Auditors laut Auditplan zu (nur über die Absatznummern – der Text wird nicht verändert; Absätze ohne passende Session: „allgemein“). 2) Erkenne mögliche Feststellungen (Abweichungen, Verbesserungspotenziale, Anmerkungen, positive Aspekte): gib die Absatznummern an, die sie belegen, die genaue Textstelle des Co-Auditors (wörtlich), die Einstufung aus der Liste und den Normbezug je betroffenem Standard.",
     "screenshot_benennen": "Sieh dir den Screenshot aus einem Audit an und gib ihm einen kurzen, sprechenden Namen (3–6 Wörter, Deutsch), der sagt, was zu sehen ist – z. B. „Risikobewertung Lieferanten Excel“, „Firewall-Regelwerk Übersicht“, „Organigramm IT“. Konkrete Dokument-, System- oder Prozessbezeichnungen aus dem Bild verwenden. Keine Personennamen, keine Datumsangaben.",
     "allgemein": "Du bist erfahrener Zertifizierungsauditor (ISO/IEC 17021-1, ISO/IEC 27006). Du schreibst sachlich, neutral, in der dritten Person und im Präteritum, ohne Wertungen über Personen und ohne Namen von Gesprächspartnern (nur Funktionen). Du erfindest nichts: nur, was im Material steht.",
     "feststellung_NC A (major)": "Formuliere eine Hauptabweichung (NC A, major) auditfest: 1) Anforderung (Norm + Kapitel/Annex), 2) Sachverhalt mit objektivem Nachweis, 3) warum die Anforderung nicht erfüllt ist und warum die Wirksamkeit des Managementsystems grundsätzlich in Frage steht. Keine Lösungsvorschläge.",
@@ -2012,7 +2010,7 @@
     "feststellung_Verbesserungspotenzial (VP)": "Formuliere ein Verbesserungspotenzial: kurz, konstruktiv, ohne Abweichung zu unterstellen, mit Bezug auf Norm/Kapitel, wo sinnvoll. Keine Beratung (keine konkrete Lösung vorgeben).",
     "feststellung_Identifizierte Schwachstelle (IS)": "Formuliere eine identifizierte Schwachstelle: beschreibe das Risiko bzw. die Schwäche sachlich, ohne Abweichung festzustellen, mit Bezug auf Norm/Kapitel, wo sinnvoll.",
     "feststellung_Positive Feststellung": "Formuliere eine positive Feststellung: konkret, sachlich, was gut umgesetzt ist und woran es erkennbar war.",
-    "feststellung_Hinweis": "Formuliere einen Hinweis bzw. eine Anmerkung: kurz und sachlich.",
+    "feststellung_Anmerkung": "Formuliere eine Anmerkung: kurz und sachlich.",
     "notiz_formulieren": "Formuliere die Stichpunkte als neutrale Auditnotiz: was wurde besprochen, welche Regelungen bestehen, welche Nachweise wurden eingesehen. Stichpunkte nur ausformulieren, nichts ergänzen.",
     "notizen_transkript": "1) Ordne die Inhalte thematisch den passenden Sessions zu (Inhalte ohne passende Session: id „allgemein“). 2) Schreibe je betroffener Session eine neutrale Auditnotiz (was wurde besprochen, welche Nachweise wurden gezeigt/eingesehen, welche Regelungen bestehen) und liste die eingesehenen Dokumente. Sessions ohne Inhalt im Transkript weglassen. 3) Liste mögliche Feststellungen mit Sachverhalt, Einstufung (aus der Liste), Normbezug (Standard + Kapitel/Annex, falls erkennbar), Beleg aus dem Transkript und der id der Session.",
     "vorschlaege_konsolidieren": "Konsolidiere die noch nicht validierten möglichen Feststellungen aus den Auditnotizen. Führe Feststellungen, die denselben Sachverhalt beschreiben oder sich inhaltlich überschneiden, zu einer Feststellung zusammen – auch über Sessions hinweg. Behalte dabei alle Fakten und objektiven Nachweise aus jeder zusammengeführten Feststellung, nichts erfinden. Wähle bei unterschiedlichen Einstufungen die schwerere, vereinige die Normbezüge je Standard und formuliere neutral und auditfest. Feststellungen ohne Überschneidung bleiben einzeln stehen.",

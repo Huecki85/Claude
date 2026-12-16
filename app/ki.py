@@ -686,7 +686,7 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
     kontext = kontext or {}
     if art == "feststellung":
         einst = str(kontext.get("einstufung") or "").strip()
-        anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Hinweis") or "Formuliere die Feststellung auditfest."
+        anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
     else:
         anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
     ktext = "\n".join(f"{k}: {v}" for k, v in kontext.items() if str(v or "").strip())
@@ -995,5 +995,5 @@ def stichwort_vorschlaege(text: str) -> list[dict]:
             continue
         gesehen.add(k)
         sv = re.sub(r"^((ach|also|ja|naja|ähm?|und)\b[,\s]*)+", "", s, flags=re.I)
-        out.append({"sachverhalt": sv[:1].upper() + sv[1:], "einstufung": "Hinweis", "normbezug": "", "beleg": s})
+        out.append({"sachverhalt": sv[:1].upper() + sv[1:], "einstufung": "Anmerkung", "normbezug": "", "beleg": s})
     return out[:25]
