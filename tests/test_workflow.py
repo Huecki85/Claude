@@ -5089,5 +5089,29 @@ Auditsprache: Deutsch
         audittrail.aendern(aid, "befund", iid, {"session": "s2"})                     # Screenshot geht mit
         self.assertEqual(eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")["session"], "s2")
 
+    def test_117_audittrail_pruefpunkt_verknuepft_und_schliesst_mit(self):
+        """Ben (16.12.2026): zugehörige Inkonsistenzen/mögliche Feststellungen werden mit dem offenen Prüfpunkt geschlossen;
+        „ISO 27001 5.18“ / „Control 5.22“ sind Anhang-A-Controls."""
+        from app import audittrail, eigennotizen
+        self.assertEqual(audittrail.norm_tokens("ISO 27001 5.18"), {"A.5.18"})
+        self.assertEqual(audittrail.norm_tokens("ISO/IEC 27001:2022 Control 5.22"), {"A.5.22"})
+        self.assertEqual(audittrail.norm_tokens("ISO 27001 Kap. 6.1.3; 8.2"), {"6.1.3", "8.2"})
+        aid = new_confirmed()
+        neu = lambda **k: eigennotizen._neu(aid, "atbefund", {"status": "offen", "session": "s", "zuordnung_v": audittrail.ZUORDNUNG_V, **k})
+        o = neu(art="offen", titel="Nachweis der Access Reviews", beschreibung="Der Nachweis der jährlichen Access Reviews fehlt.",
+                normbezug="ISO 27001 5.18", dokument=1, nr=4)
+        f1 = neu(art="feststellung", titel="Access Reviews nicht nachgewiesen", beschreibung="Jährliche Access Reviews ohne Nachweis.",
+                 normbezug="ISO 27001 A.5.18", dokument=2, nr=9)
+        f2 = neu(art="inkonsistenz", titel="Abweichende Version", beschreibung="Zwei Versionen genannt.", dokument=1, nr=4)
+        f3 = neu(art="feststellung", titel="Backup ungetestet", beschreibung="Wiederherstellung nie getestet.", normbezug="A.8.13", dokument=3, nr=1)
+        audittrail.verknuepfen(aid)
+        self.assertEqual(eigennotizen._eintrag(aid, o, "atbefund")["zugehoerig"], sorted([f1, f2]))
+        r = audittrail.aendern(aid, "befund", o, {"status": "besprochen"})
+        self.assertEqual(r["mitgeschlossen"], 2)
+        st = lambda i: eigennotizen._eintrag(aid, i, "atbefund")["status"]
+        self.assertEqual((st(f1), st(f2), st(f3)), ("besprochen", "besprochen", "offen"))
+        audittrail.aendern(aid, "befund", o, {"status": "offen"})
+        self.assertEqual((st(f1), st(f2)), ("offen", "offen"))
+
 if __name__ == "__main__":
     unittest.main()

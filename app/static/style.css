@@ -739,3 +739,5 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .at-vermerk .at-notiz { flex: 1; }
 .at-bilder { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .at-bilder img { height: 64px; border: 1px solid var(--rand); border-radius: 4px; background: #fff; }
+
+.at-link { color: #7a5a00; margin-top: 2px; }

@@ -505,18 +505,31 @@ def _stelle_finden(st: list[dict], nummern: list, zitat: str) -> tuple[int | Non
 # Normbezug abdecken: 6.1 ≠ 6.3, 6.1.3 gehört zu 6.1 (nicht umgekehrt). Offene Punkte aus Sessions, deren Zeitslot vorbei
 # ist, wandern in eine noch kommende passende Session, sonst in die Abschlussbesprechung.
 
-ZUORDNUNG_V = 3
+ZUORDNUNG_V = 4
 _KAPITEL = re.compile(r"(?<![\d.])(10|[4-9])\.(\d{1,2})(?:\.(\d{1,2}))?(?![\d])")
 _CONTROL = re.compile(r"\bA\s?\.?\s?(\d{1,2})\.(\d{1,2})\b")
 
 
+_KLAUSELN = {"4.1", "4.2", "4.3", "4.4", "5.1", "5.2", "5.3", "6.1", "6.2", "6.3", "7.1", "7.2", "7.3", "7.4", "7.5",
+             "8.1", "8.2", "8.3", "9.1", "9.2", "9.3", "10.1", "10.2"}
+_CONTROL_WORT = re.compile(r"(?i)(control|maßnahme|massnahme|anhang|annex)\W{0,3}$")
+
+
 def norm_tokens(text: str) -> set[str]:
-    """Kapitel („9.1“, „7.5.3“) und Anhang-A-Controls („A.5.31“, auch „A.5.01“) aus einem Text."""
+    """Kapitel („9.1“, „7.5.3“) und Anhang-A-Controls („A.5.31“, auch „A.5.01“) aus einem Text.
+    Ben (16.12.2026): „Control 5.22“ oder „ISO 27001 5.18“ ohne „A.“ sind Anhang-A-Controls – erkannt am Wort davor
+    oder daran, dass es kein Kapitel 5.18 gibt."""
     t = str(text or "")
     out = {f"A.{int(m.group(1))}.{int(m.group(2))}" for m in _CONTROL.finditer(t)}
     rest = _CONTROL.sub(" ", t)
     for m in _KAPITEL.finditer(rest):
-        out.add(".".join(str(int(x)) for x in m.groups() if x))
+        teile = [str(int(x)) for x in m.groups() if x]
+        k2 = ".".join(teile[:2])
+        vor = rest[max(0, m.start() - 16):m.start()]
+        if teile[0] in ("5", "6", "7", "8") and len(teile) == 2 and (_CONTROL_WORT.search(vor) or k2 not in _KLAUSELN):
+            out.add("A." + k2)
+        else:
+            out.add(".".join(teile))
     return out
 
 
@@ -889,6 +902,7 @@ def uebersicht(audit_id: str) -> dict:
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    verknuepfen(audit_id, befunde)
     bilder = _screenshots_je_befund(audit_id)
     for b in befunde:
         b["screenshots"] = bilder.get(b["_id"], [])
@@ -903,6 +917,85 @@ def uebersicht(audit_id: str) -> dict:
             "einstufungen": bericht.einstufungen(sd),
             "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE)},
             "internet": ki.internet(Z_RECHERCHE)}
+
+
+# Ben (16.12.2026): Welche Inkonsistenzen und möglichen Feststellungen gehören zu welchem offenen Prüfpunkt? Wird der
+# Prüfpunkt geschlossen (abgehakt), werden die zugehörigen mit geschlossen; wird er wieder geöffnet, auch sie.
+
+def _worte(t: str) -> set:
+    return {w[:7] for w in re.findall(r"[a-zäöüß0-9]{4,}", str(t or "").lower())}
+
+
+def _merkmale(b: dict) -> tuple:
+    m = b.get("_mm")
+    if m is None:
+        m = b["_mm"] = (_worte(" ".join(str(b.get(k) or "") for k in ("titel", "beschreibung", "zitat"))), norm_tokens(b.get("normbezug")))
+    return m
+
+
+def _passen_zusammen(o: dict, f: dict) -> bool:
+    if o.get("dokument") and o.get("dokument") == f.get("dokument") and o.get("nr") and o.get("nr") == f.get("nr"):
+        return True   # dieselbe Fundstelle
+    (wo, no), (wf, nf) = _merkmale(o), _merkmale(f)
+    if not wo or not wf:
+        return False
+    j = len(wo & wf) / len(wo | wf)
+    gleiche_norm = bool(no & nf)
+    return j >= 0.45 or (gleiche_norm and j >= 0.2)
+
+
+def verknuepfen(audit_id: str, befunde: list[dict] | None = None) -> int:
+    """Jede Inkonsistenz/mögliche Feststellung dem passenden offenen Prüfpunkt zuordnen (Feld gehoert_zu = Prüfpunkt-id,
+    beim Prüfpunkt Liste zugehoerig). Gespeichert wird nur, was sich ändert."""
+    if befunde is None:
+        befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    pp = [b for b in befunde if b.get("art") == "offen"]
+    neu_zu: dict = {}
+    for f in befunde:
+        if f.get("art") == "offen":
+            continue
+        z = next((o["_id"] for o in pp if _passen_zusammen(o, f)), None)
+        neu_zu[f["_id"]] = z
+    zugehoerig: dict = {}
+    for fid, z in neu_zu.items():
+        if z:
+            zugehoerig.setdefault(z, []).append(fid)
+    n = 0
+    for b in befunde:
+        if b.get("art") == "offen":
+            alt, neu = b.get("zugehoerig") or [], sorted(zugehoerig.get(b["_id"], []))
+            if alt != neu:
+                b["zugehoerig"] = neu
+                eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b)); n += 1
+        else:
+            if b.get("gehoert_zu") != neu_zu.get(b["_id"]):
+                b["gehoert_zu"] = neu_zu.get(b["_id"])
+                eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b)); n += 1
+    for b in befunde:
+        b.pop("_mm", None)
+    return n
+
+
+def _mit_schliessen(audit_id: str, o: dict, status: str) -> int:
+    """Status eines offenen Prüfpunkts an die zugehörigen Befunde weitergeben (nicht an schon umgewandelte)."""
+    n = 0
+    for fid in o.get("zugehoerig") or []:
+        try:
+            f = eigennotizen._eintrag(audit_id, int(fid), "atbefund")
+        except Exception:
+            continue
+        if f.get("status") in ("feststellung", "geloescht"):
+            continue
+        if status == "besprochen" and f.get("status") == "offen":
+            f["status"], f["geschlossen_mit"] = "besprochen", o["_id"]
+        elif status == "offen" and f.get("geschlossen_mit") == o["_id"]:
+            f["status"] = "offen"
+            f.pop("geschlossen_mit", None)
+        else:
+            continue
+        eigennotizen._speichern(audit_id, int(fid), _ohne_id(f))
+        n += 1
+    return n
 
 
 def screenshot_zum_befund(audit_id: str, iid: int, dateien: list[dict] | None = None,
@@ -992,7 +1085,10 @@ def aendern(audit_id: str, art: str, iid: int, daten: dict) -> dict:
     if daten.get("status") == "besprochen":
         x["besprochen_am"] = db.now()
     eigennotizen._speichern(audit_id, iid, _ohne_id(x))
-    return {"ok": True}
+    mit = 0
+    if kind == "atbefund" and x.get("art") == "offen" and daten.get("status") in ("besprochen", "offen"):
+        mit = _mit_schliessen(audit_id, {**x, "_id": iid}, daten["status"])
+    return {"ok": True, "mitgeschlossen": mit}
 
 
 def frage_neu(audit_id: str, session: str, frage: str) -> dict:

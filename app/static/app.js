@@ -5293,6 +5293,8 @@ async function tabAudittrail(t) {
           ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
+          ${(b.zugehoerig || []).length ? `<div class="klein at-link" title="Wird dieser Prüfpunkt abgehakt, werden diese mit geschlossen">⇄ dazu gehören: ${b.zugehoerig.map(id => { const x = befunde.find(y => y._id === id); return x ? `${AT_ART[x.art]} „${esc(x.titel)}“${x.status !== "offen" ? " ✓" : ""}` : ""; }).filter(Boolean).join("; ")}</div>` : ""}
+          ${b.gehoert_zu ? (x => x ? `<div class="klein at-link">⇄ gehört zu offenem Prüfpunkt „${esc(x.titel)}“${b.geschlossen_mit ? " (mit ihm geschlossen)" : ""}</div>` : "")(befunde.find(y => y._id === b.gehoert_zu)) : ""}
           ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
           <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · <span title="${b.normbezug_auto ? "Normpunkt von der App ermittelt (am besten zutreffend)" : "Normbezug aus der Prüfung"}">${esc(b.normbezug)}${b.normbezug_auto ? " (ermittelt)" : ""}</span>` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
           <div class="row at-vermerk" style="gap:6px;align-items:flex-start" data-atbild="${b._id}">
@@ -5313,9 +5315,11 @@ async function tabAudittrail(t) {
   const sichtbar = x => (F.erledigte || x.status === "offen") && passt(x);
   const sessBlock = (sid, kopf, meta) => {
     // Kategorie-Filter (Klick auf die Kacheln): nur Fragen oder nur Befunde einer Art, Sessions ohne Treffer entfallen
-    const befArt = !F.kat ? "offen" : F.kat === "fragen" ? "" : F.kat;
+    // ohne Filter alle Befunde (offene Prüfpunkte, Inkonsistenzen, mögliche Feststellungen) – Ben, 16.12.2026
     const fr = !F.kat || F.kat === "fragen" ? fragen.filter(f => f.session === sid && sichtbar(f)) : [];
-    const op = befArt ? befunde.filter(b => b.art === befArt && b.session === sid && sichtbar(b)) : [];
+    const rang = { offen: 0, inkonsistenz: 1, feststellung: 2 };
+    const op = F.kat === "fragen" ? [] : befunde.filter(b => (!F.kat || b.art === F.kat) && b.session === sid && sichtbar(b))
+      .sort((x, y) => (rang[x.art] ?? 3) - (rang[y.art] ?? 3));
     const alle = fragen.filter(f => f.session === sid);
     if ((sid === "allgemein" || istAbschluss(sid) || F.kat || worte.length) && !fr.length && !op.length) return "";
     return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
@@ -5349,7 +5353,7 @@ async function tabAudittrail(t) {
         <span class="spacer"></span>
         ${hatS1 ? `<span class="row" style="gap:4px">${[["s1", "Stufe 1"], ["s2", "Stufe 2"], ["alle", "Alle"]].map(([k, l]) => `<button type="button" class="mini ${F.stufe === k ? "" : "sekundaer"}" data-atstufe="${k}">${l}</button>`).join("")}</span>` : ""}
         <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-meine" ${F.meine ? "checked" : ""}> nur meine Sessions</label>
-        <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "checked" : ""}> Besprochene zeigen</label></div>
+        <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "" : "checked"} title="Blendet abgehakte (auch mit einem Prüfpunkt geschlossene) und in Feststellungen umgewandelte Einträge aus – in Trail und Dashboard"> Abgeschlossene und Feststellungen ausblenden</label></div>
         <p class="muted klein" style="margin:8px 0 0">Fragen: ${kiTxt("audittrail_fragen")} · Recherche: ${kiTxt("audittrail_recherche")}${D.ki.audittrail_recherche && D.ki.audittrail_recherche.anbieter === "claude" && D.internet ? " mit Internet" : " ohne Internet"} · Dokumente: ${kiTxt("audittrail_dokumente")} (Auswahl auf der Seite „Prompts“). Etwa eine Frage je ${6} Minuten Sessiondauer. Abgehakte, eigene und bearbeitete Fragen bleiben beim Neuerstellen erhalten.</p></div>
       ${!D.sessions.length ? `<div class="hinweis">Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor. Bitte zuerst die Auditplanung füllen.</div>` : ""}
       ${worte.length && !F.kat ? `<div class="hinweis klein at-filter">Suche „${esc(F.suche)}“: ${befunde.filter(sichtbar).length} Befund(e), ${fragen.filter(sichtbar).length} Frage(n). <a href="#" id="at-suche-weg">Suche löschen</a></div>` : ""}
@@ -5425,7 +5429,14 @@ async function tabAudittrail(t) {
       toast("Vermerk gespeichert.");
     };
   });
-  $$("[data-athaken]", t).forEach(cb => cb.onchange = async () => { const [art, id] = cb.dataset.athaken.split(","); await put(art, id, { status: cb.checked ? "besprochen" : "offen" }); neu(); });
+  $$("[data-athaken]", t).forEach(cb => cb.onchange = async () => {
+    const [art, id] = cb.dataset.athaken.split(",");
+    try {
+      const r = await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, { status: cb.checked ? "besprochen" : "offen" });
+      if (r && r.mitgeschlossen) toast(`${r.mitgeschlossen} zugehörige(r) Befund(e) ${cb.checked ? "mit geschlossen" : "wieder geöffnet"}.`);
+    } catch (e) { toast(e.message, true); }
+    neu();
+  });
   $$("[data-atweg]", t).forEach(b => b.onclick = async () => { const [art, id] = b.dataset.atweg.split(","); await put(art, id, { status: "geloescht" }); toast("Gelöscht."); neu(); });
   $$("[data-atfs]", t).forEach(b => b.onclick = () => {
     const [art, id] = b.dataset.atfs.split(",");
@@ -5445,7 +5456,7 @@ async function tabAudittrail(t) {
   });
   $$("[data-atstufe]", t).forEach(b => b.onclick = () => { F.stufe = b.dataset.atstufe; neu(); });
   $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
-  $("#at-erl", t).onchange = e => { F.erledigte = e.target.checked; neu(); };
+  $("#at-erl", t).onchange = e => { F.erledigte = !e.target.checked; neu(); };
   $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
   const such = $("#at-suche", t);
   let suchTimer;
