@@ -461,9 +461,16 @@ def post_ki_formulieren(h, body, q, aid):
     if not st.get("bereit"):
         raise audits.Fehler("Keine KI bereit: " + str(st.get("text") or "") + " (Auswahl je Prompt auf der Seite „Prompts“.)")
     try:
-        return {"text": ki.formulieren(art, text, kontext, aid), "anbieter": st.get("anbieter")}
+        neu = ki.formulieren(art, text, kontext, aid)
     except ki.KiFehler as e:
         raise audits.Fehler(str(e))
+    res = {"text": neu, "anbieter": st.get("anbieter")}
+    if art == "feststellung":   # im Text genannte Kapitel/Controls: Hauptbezug + weitere (Ben, 16.12.2026)
+        from . import fs_norm
+        k, w = fs_norm.zusammenfuehren(kontext.get("normbezug"), str(body.get("weitere") or ""), neu,
+                                       fs_norm.standards(audits.get_audit(aid).get("stammdaten") or {}))
+        res["norm"] = {"kriterium": k, "weitere": w}
+    return res
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/fuellstand")
@@ -755,7 +762,7 @@ def put_item(h, body, q, aid, iid):
         if old.get("bereich_manuell") or (old.get("bereich") or "") != (data.get("bereich") or old.get("bereich") or ""):
             data["bereich_manuell"] = True
         # KI-Fassung (Ben, 16.12.2026): ändert Ben den Sachverhalt selbst, bleibt er; sonst gehört er weiter zu ki_quelle
-        for k in ("ki_quelle", "ki_fehler"):
+        for k in ("ki_quelle", "ki_fehler", "norm_aus"):
             if k in old and k not in data:
                 data[k] = old[k]
         if fs_ki._n(data.get("sachverhalt")) != fs_ki._n(old.get("sachverhalt")) and fs_ki._n(data.get("sachverhalt")):

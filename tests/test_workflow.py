@@ -5406,5 +5406,45 @@ Auditsprache: Deutsch
         self.assertTrue(x["sachverhalt"].startswith("Gemäß ISO/IEC 27001 A.8.8"))
         self.assertEqual(x["sachverhalt_vorher"], geruest)
 
+    def test_128_normbezuege_aus_ki_text(self):
+        """Ben (16.12.2026): Die im KI-Sachverhalt genannten Kapitel/Controls werden automatisch übernommen:
+        Hauptbezug (Normbezug) + Feld für weitere betroffene Controls – TNC und DQS, auch für bestehende Feststellungen."""
+        from app import fs_ki, fs_norm, ki, server, report, dqs_feststellungen
+        t = ("Gemäß ISO/IEC 27001 Anhang A 8.8 sind Schwachstellen zu behandeln; betroffen ist auch Control 8.1 und Kapitel 7.5.3. "
+             "Im Dokument „2026-12-09_kap8.2_bericht.pdf“ (S. 12) stand macOS 26.7.3.")
+        self.assertEqual(fs_norm.zusammenfuehren("", "", t, ["ISO 27001"]), ("ISO 27001 A.8.8", "ISO 27001 A.8.1, 7.5.3"))
+        self.assertEqual(fs_norm.zusammenfuehren("ISO 27001 A.8.1", "ISO 27001 A.5.15; ITSiKat 1b ENR 5.15", t, ["ISO 27001", "ITSiKat"]),
+                         ("ISO 27001 A.8.1", "ISO 27001 A.5.15, A.8.8, 7.5.3; ITSiKat 1b ENR 5.15"))
+        self.assertEqual(fs_norm.zusammenfuehren("", "", "Lenkung nach Kapitel 8.4 und 7.1.5 fehlte.", ["ISO 9001"]), ("ISO 9001 8.4", "ISO 9001 7.1.5"))
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Norm GmbH", "Standard1": "ISO 27001"})
+        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "NC B (minor)", "rohtext": "roh",
+                                                                         "kriterium": "", "sachverhalt": t}}, {}, aid)["id"]
+        for _ in range(200):
+            if not fs_ki.laeuft(aid):
+                break
+            import time; time.sleep(0.02)
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            fs_ki.anstossen(aid, warten=True)
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual((x["kriterium"], x["kriterium_weitere"], x["standard"]), ("ISO 27001 A.8.8", "ISO 27001 A.8.1, 7.5.3", "ISO 27001"))
+        # Ben entfernt 7.5.3 von Hand → kommt nicht wieder, solange der Text gleich bleibt
+        d = {k: v for k, v in x.items() if k not in ("_id", "norm_aus", "ki_quelle")}
+        server.put_item(None, {"daten": {**d, "kriterium_weitere": "ISO 27001 A.8.1"}}, {}, aid, str(iid))
+        for _ in range(200):
+            if not fs_ki.laeuft(aid):
+                break
+            import time; time.sleep(0.02)
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            fs_ki.anstossen(aid, warten=True)
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual(x["kriterium_weitere"], "ISO 27001 A.8.1")
+        # DQS: Referenz = Hauptbezug, Weitere Referenzen = weitere Controls
+        with mock.patch.object(audits, "get_audit", wraps=audits.get_audit), \
+                mock.patch.object(dqs_feststellungen, "_liste", return_value={"prozesse": [], "standard": "ISO/IEC 27001:2022"}):
+            f = dqs_feststellungen.felder(aid)["feststellungen"][0]
+        w = {y["key"]: y["wert"] for y in f["felder"]}
+        self.assertEqual((w["referenz"], w["weitere"]), ("A.8.08", "A.8.01"))
+
 if __name__ == "__main__":
     unittest.main()

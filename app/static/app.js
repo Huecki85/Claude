@@ -4310,7 +4310,7 @@ function schema(kind) {
     notiz: { titel: "Notizen und Gesprächsprotokolle", felder: [["typ", "Art", "auswahl", L.notiztyp], ["datum", "Datum", "datum"], ["bereich", "Bereich / Prozess"], ["beteiligte", "Beteiligte"], ["text", "Notiz / Protokoll", "textarea"]], liste: ["typ", "datum", "bereich", "beteiligte", "text"] },
     pruefbereich: { titel: "Prüfbereiche, Kriterien und Checkliste", felder: [["bereich", "Bereich / Prozess"], ["standard", "Standard", "auswahl", standards, true], ["kriterium", "Kriterium / Normkapitel"], ["frage", "Anforderung / Prüffrage", "textarea"], ["status", "Ergebnis", "auswahl", L.pruefstatus], ["nachweis", "Nachweis / Dokumentverweis"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["bereich", "standard", "kriterium", "frage", "status"] },
     nachweis: { titel: "Nachweise und Dokumentverweise", felder: [["titel", "Nachweis / Dokument"], ["kriterium", "Bezug zum Kriterium"], ["datei", "Datei / Verweis (Pfad oder Bezeichnung)"], ["bemerkung", "Bemerkung", "textarea"]], liste: ["titel", "kriterium", "datei", "bemerkung"] },
-    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", S.audit.einstufungen || L.einstufung], ["standard", "Standard", "versteckt"], ["kriterium", "Normbezug", "versteckt"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["sachverhalt_vorher", "", "versteckt"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "bereich", "sachverhalt"] },
+    feststellung: { titel: "Feststellungen", felder: [["nr", "Nr."], ["einstufung", "Einstufung", "auswahl", S.audit.einstufungen || L.einstufung], ["standard", "Standard", "versteckt"], ["kriterium", "Hauptbezug", "versteckt"], ["kriterium_weitere", "Weitere betroffene Kapitel / Controls"], ["bereich", "Bereich / Prozess"], ["rohtext", "Mein Text (eigene Formulierung)", "textarea"], ["sachverhalt", "Sachverhalt – KI-angepasst (geht in die Auditdokumente)", "textarea"], ["sachverhalt_vorher", "", "versteckt"], ["nachweis", "Objektiver Nachweis", "textarea"]], liste: ["nr", "einstufung", "kriterium", "kriterium_weitere", "bereich", "sachverhalt"] },
     massnahme: { titel: "Maßnahmen", felder: [["feststellung", "Zu Feststellung", "feststellung"], ["massnahme", "Maßnahme", "textarea"], ["verantwortlich", "Verantwortlich"], ["frist", "Frist", "datum"], ["status", "Status", "auswahl", L.massnahmenstatus]], liste: ["feststellung", "massnahme", "verantwortlich", "frist", "status"] },
   }[kind];
 }
@@ -4446,7 +4446,7 @@ function normFelder(form) {
   if (!hk || !stds.length) return;
   const box = document.createElement("div");
   box.className = "feld breit nb-felder";
-  box.innerHTML = `<label>Standard und Normbezug <span class="muted klein">(je auditiertem Standard prüfen, ob die Feststellung ihn betrifft)</span></label>
+  box.innerHTML = `<label>Hauptbezug: Standard und Normbezug <span class="muted klein">(je auditiertem Standard prüfen, ob die Feststellung ihn betrifft; weitere Kapitel/Controls im Feld darunter)</span></label>
     ${stds.map((st, i) => `<div class="nb-feld"><label class="nb-std-wahl"><input type="checkbox" data-nbstd="${i}"> ${esc(st)}</label>
       <input data-nbwert="${i}" placeholder="Kapitel / Control, z. B. A.5.15 – leer lassen, wenn nicht betroffen"></div>`).join("")}`;
   const nach = form.querySelector('[name="einstufung"]').closest(".feld");
@@ -4543,9 +4543,15 @@ function kiFormulierenKnopf(form, auditId) {
     const btn = $("#ki-form", leiste), info = $("#ki-form-info", leiste);
     btn.disabled = true; info.textContent = automatisch ? `Einstufung geändert – KI formuliert für „${wert("einstufung")}“ neu … (Normbezug bleibt)` : "KI formuliert … (lokal kann das etwas dauern)";
     try {
-      const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: quelle,
+      const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: quelle, weitere: wert("kriterium_weitere"),
         kontext: { einstufung: wert("einstufung"), normbezug: wert("kriterium"), bereich: wert("bereich"), nachweis: wert("nachweis") } });
       ziel.value = r.text; ziel.dispatchEvent(new Event("input"));
+      // Ben (16.12.2026): im KI-Text genannte Kapitel/Controls übernehmen – Hauptbezug (falls leer) + weitere
+      if (r.norm) {
+        const hk = form.querySelector('[name="kriterium"]'), hw = form.querySelector('[name="kriterium_weitere"]');
+        if (hk && r.norm.kriterium && r.norm.kriterium !== hk.value) { if (form._nbSetzen) form._nbSetzen(r.norm.kriterium); else hk.value = r.norm.kriterium; }
+        if (hw && r.norm.weitere !== hw.value) { hw.value = r.norm.weitere; hw.classList.add("vorgeschlagen"); setTimeout(() => hw.classList.remove("vorgeschlagen"), 1200); }
+      }
       info.textContent = `formuliert (${r.anbieter || "KI"}) – bitte prüfen`;
     } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
     finally { btn.disabled = false; }

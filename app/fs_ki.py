@@ -16,7 +16,7 @@ import re
 import threading
 from datetime import datetime, timedelta
 
-from . import audits, db, ki
+from . import audits, db, fs_norm, ki
 
 _lock = threading.Lock()
 _laeuft: set = set()
@@ -85,12 +85,19 @@ def offen(d: dict) -> bool:
 
 def nachziehen(audit_id: str) -> dict:
     """Alle Feststellungen des Audits durchgehen; je offene eine KI-Anfrage, jede sofort gespeichert."""
-    geaendert, formuliert, fehler = False, 0, []
+    geaendert, formuliert, fehler, doku = False, 0, [], False
+    stds = _standards(audit_id)
     eintraege = _laden(audit_id)
     for iid, d in eintraege:
         if _vorbereiten(dict(d)) and _aendern(audit_id, iid, _vorbereiten):
             geaendert = True
         _vorbereiten(d)
+        # Normbezüge aus dem (KI-)Sachverhalt übernehmen: Hauptbezug + weitere (Ben, 16.12.2026)
+        vorher = d.get("kriterium")
+        if fs_norm.anwenden(dict(d), stds) and _aendern(audit_id, iid, lambda x: fs_norm.anwenden(x, stds)):
+            geaendert = True
+            fs_norm.anwenden(d, stds)
+            doku = doku or d.get("kriterium") != vorher
     todo = [(iid, d) for iid, d in eintraege if offen(d)]
     from . import fortschritt
     for i, (iid, d) in enumerate(todo):
@@ -118,6 +125,7 @@ def nachziehen(audit_id: str) -> dict:
                 if _n(jetzt.get("sachverhalt")) and _n(jetzt.get("sachverhalt")) != _n(neu):
                     jetzt["sachverhalt_vorher"] = jetzt.get("sachverhalt")
                 jetzt["sachverhalt"], jetzt["ki_quelle"] = neu, q
+                fs_norm.anwenden(jetzt, stds)
                 jetzt.pop("ki_fehler", None)
                 jetzt.pop("ki_hinweis", None)
                 ergebnis["ok"] = True
@@ -128,9 +136,16 @@ def nachziehen(audit_id: str) -> dict:
                 fehler.append(err)
             elif ergebnis.get("ok"):
                 formuliert += 1
-    if formuliert:
+    if formuliert or doku:
         _dokumente(audit_id)
     return {"formuliert": formuliert, "fehler": fehler, "geaendert": geaendert}
+
+
+def _standards(audit_id: str) -> list:
+    try:
+        return fs_norm.standards(audits.get_audit(audit_id).get("stammdaten") or {})
+    except Exception:
+        return []
 
 
 def _dokumente(audit_id: str) -> None:
@@ -149,7 +164,8 @@ def _dokumente(audit_id: str) -> None:
 
 def braucht_arbeit(audit_id: str) -> int:
     """Zahl der Einträge, bei denen etwas nachzutragen oder zu formulieren ist."""
-    return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d))
+    stds = _standards(audit_id)
+    return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds))
 
 
 def _mit_ki(audit_id: str) -> bool:

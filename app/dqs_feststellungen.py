@@ -73,6 +73,9 @@ def felder(audit_id: str) -> dict:
     out = []
     for x in report.items(audit_id, "feststellung"):
         punkte, sonst = _referenzen(x.get("kriterium"))
+        w_punkte, w_sonst = _referenzen(x.get("kriterium_weitere"))   # weitere betroffene Controls (Ben, 16.12.2026)
+        if not punkte and w_punkte:
+            punkte, w_punkte = w_punkte[:1], w_punkte[1:]
         p = namen.get(str(x.get("bereich") or "").strip().lower()) or _prozess(punkte, pl.get("prozesse") or [])
         neu = False
         if p and not x.get("bereich_manuell") and x.get("bereich") != p.get("prozess"):
@@ -88,7 +91,7 @@ def felder(audit_id: str) -> dict:
             "thema": str(x.get("bereich") or "") if x.get("bereich_manuell") else ((p.get("prozess") if p else "") or str(x.get("bereich") or "")),
             "standard": standard or "",
             "referenz": punkte[0] if punkte else "",
-            "weitere": "; ".join(punkte[1:] + sonst),
+            "weitere": "; ".join(dict.fromkeys(punkte[1:] + [c for c in w_punkte if c not in punkte] + sonst + w_sonst)),
             "feststellung": str(x.get("sachverhalt") or x.get("rohtext") or "").strip(),
             "nachweise": str(x.get("nachweis") or "").strip(),
         }
