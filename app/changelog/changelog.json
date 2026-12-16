@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-16T20:22",
+ "stand": "2026-12-16T20:38",
  "eintraege": [
+  {
+   "hash": "8f34356",
+   "datum": "2026-12-16T20:38",
+   "titel": "Normbezug: nur echte Normverweise aus Texten (nicht „Session 4.2“), KI-Ergebnis plausibilisiert und Unpassendes verworfen, „weitere“ neu aufgebaut, Formulieren bestimmt zuerst den Normbezug, ⏳ solange offen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 4,
+     "minus": 4
+    },
+    {
+     "pfad": "app/fs_norm.py",
+     "plus": 47,
+     "minus": 10
+    },
+    {
+     "pfad": "app/fs_normbezug.py",
+     "plus": 79,
+     "minus": 14
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 21,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 17,
+     "minus": 6
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 34,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "9a4daff",
    "datum": "2026-12-16T20:22",
