@@ -5661,12 +5661,14 @@ function atFeststellungDialog(art, x, D, fertig) {
   const dlg = $("#modal"), form = $("#modal-form");
   const einst = D.einstufungen || [];
   const vor = x.einstufung || einst.find(e => /verbesser/i.test(e)) || einst[0] || "";
+  // Ben (16.12.2026): Objektiver Nachweis gleich mit der Fundstelle (Dokument, Seite/Absatz, weitere Fundstellen)
+  const nw = art === "befund" && x.dokument_name ? `Eingesehen: ${x.dokument_name}${x.ort ? ", " + x.ort : ""}${(x.auch_in || []).length ? "; auch in: " + x.auch_in.join("; ") : ""}` : "";
   const sv = art === "befund" ? [x.beschreibung || x.titel, x.zitat ? `Im Dokument „${x.dokument_name}“ (${x.ort}): „${x.zitat}“` : ""].filter(Boolean).join("\n") : x.frage;
   form.innerHTML = `<h2 style="margin-top:0">In eine Feststellung umwandeln</h2>
     <label>Einstufung<select id="atf-e">${einst.map(e => `<option ${e === vor ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label>
     <label>Sachverhalt<textarea id="atf-sv" rows="6">${esc(sv)}</textarea></label>
     <label>Normbezug<input id="atf-nb" value="${esc(x.normbezug || x.bezug || "")}"></label>
-    <label>Objektiver Nachweis <span class="muted klein">(leer = Dokument und Fundstelle bzw. Session)</span><input id="atf-nw" value=""></label>
+    <label>Objektiver Nachweis <span class="muted klein">(vorbelegt mit der Fundstelle, änderbar)</span><input id="atf-nw" value="${esc(nw)}"></label>
     <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer" formnovalidate>Abbrechen</button><button value="ok">Als Feststellung übernehmen</button></div>`;
   dlg.returnValue = "";
   dlg.onclose = async () => {
