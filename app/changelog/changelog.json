@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-16T12:14",
+ "stand": "2026-12-16T12:17",
  "eintraege": [
+  {
+   "hash": "4ea20f6",
+   "datum": "2026-12-16T12:17",
+   "titel": "Audittrail: Seitenansicht der Fundstelle mit Zoom (Knöpfe, ⌘ + Mausrad), Lupe unter dem Mauszeiger, breiterem Fenster und schärferem Seitenbild",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 40,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 3,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "4913ee1",
    "datum": "2026-12-16T12:14",
