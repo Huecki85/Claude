@@ -437,7 +437,7 @@ def seite_bild(audit_id: str, iid: int, seite: int, nr: int | None = None) -> by
     with pdfplumber.open(str(p)) as pdf:
         if not 1 <= seite <= len(pdf.pages):
             raise audits.Fehler("Seite nicht gefunden.", 404)
-        im = pdf.pages[seite - 1].to_image(resolution=110)
+        im = pdf.pages[seite - 1].to_image(resolution=200)   # scharf genug für Zoom und Lupe (Ben, 16.12.2026)
         if bbox:
             x0, top, x1, bottom = bbox
             im.draw_rect((x0 - 3, top - 3, x1 + 3, bottom + 3), fill=(255, 220, 0, 70), stroke=(230, 150, 0), stroke_width=2)

@@ -5601,17 +5601,54 @@ async function atDokument(d, nr, seite) {
   const pdf = /\.pdf$/i.test(d.name || "") || st.some(s => s.seite);
   let ansicht = pdf && seite ? "seite" : "text", akt = seite || (st[0] && st[0].seite) || 1;
   const maxSeite = Math.max(1, ...st.map(s => s.seite || 1));
+  let zoom = +localStorage.atZoom || 1, lupe = !!localStorage.atLupe, lupeStark = 2.5;
   const zeichnen = () => {
     form.innerHTML = `<div class="at-viewer"><div class="row"><h2 style="margin:0">${esc(d.name)}</h2><span class="spacer"></span>
       ${pdf ? `<button type="button" class="mini ${ansicht === "text" ? "" : "sekundaer"}" data-av="text">Text</button><button type="button" class="mini ${ansicht === "seite" ? "" : "sekundaer"}" data-av="seite">Seite</button>` : ""}
       <a class="btn mini sekundaer" href="/api/audits/${a.id}/audittrail/dokumente/${d._id}/datei${pdf ? "#page=" + akt : ""}" target="_blank">Original öffnen</a>
       <button value="zu" class="mini">Schließen</button></div>
-      ${ansicht === "seite" ? `<div class="row" style="margin:6px 0"><button type="button" class="mini sekundaer" data-as="-1" ${akt <= 1 ? "disabled" : ""}>◀</button>
-          <span class="klein">Seite ${akt} von ${maxSeite}</span><button type="button" class="mini sekundaer" data-as="1" ${akt >= maxSeite ? "disabled" : ""}>▶</button></div>
-        <div class="at-seite"><img src="/api/audits/${a.id}/audittrail/dokumente/${d._id}/seite/${akt}${nr && (st.find(s => s.nr === nr) || {}).seite === akt ? "?nr=" + nr : ""}" alt="Seite ${akt}"></div>`
+      ${ansicht === "seite" ? `<div class="row" style="margin:6px 0;gap:6px"><button type="button" class="mini sekundaer" data-as="-1" ${akt <= 1 ? "disabled" : ""}>◀</button>
+          <span class="klein">Seite ${akt} von ${maxSeite}</span><button type="button" class="mini sekundaer" data-as="1" ${akt >= maxSeite ? "disabled" : ""}>▶</button>
+          <span class="spacer"></span>
+          <button type="button" class="mini sekundaer" data-az="-1" title="Verkleinern (⌘ + Mausrad)">−</button>
+          <button type="button" class="mini sekundaer" data-az="0" title="An die Fensterbreite anpassen">${zoom === 1 ? "Breite" : Math.round(zoom * 100) + " %"}</button>
+          <button type="button" class="mini sekundaer" data-az="1" title="Vergrößern (⌘ + Mausrad)">+</button>
+          <button type="button" class="mini ${lupe ? "" : "sekundaer"}" data-alupe title="Lupe: vergrößert die Stelle unter dem Mauszeiger (⌥ + Mausrad ändert die Stärke)">🔍 Lupe</button></div>
+        <div class="at-seite"><div class="at-lupe" hidden></div><img style="${zoom === 1 ? "" : `width:${zoom * 100}%;max-width:none`}" src="/api/audits/${a.id}/audittrail/dokumente/${d._id}/seite/${akt}${nr && (st.find(s => s.nr === nr) || {}).seite === akt ? "?nr=" + nr : ""}" alt="Seite ${akt}"></div>`
       : `<div class="at-text-ansicht">${st.map(s => `<p id="at-st-${s.nr}" class="${s.nr === nr ? "treffer" : ""}"><span class="muted klein">${esc(s.ort)}</span> ${esc(s.text)}</p>`).join("")}</div>`}</div>`;
     $$("[data-av]", form).forEach(b => b.onclick = () => { ansicht = b.dataset.av; zeichnen(); });
     $$("[data-as]", form).forEach(b => b.onclick = () => { akt += +b.dataset.as; zeichnen(); });
+    // Ben (16.12.2026): Seite vergrößern – Zoom-Knöpfe, ⌘/Strg + Mausrad und eine Lupe unter dem Mauszeiger
+    const box = $(".at-seite", form), img = box && $("img", box), lp = box && $(".at-lupe", box);
+    const zoomen = z => {
+      const alt = zoom; zoom = Math.min(5, Math.max(1, Math.round(z * 4) / 4));
+      if (zoom === alt) return;
+      const mx = (box.scrollLeft + box.clientWidth / 2) / box.scrollWidth, my = (box.scrollTop + box.clientHeight / 2) / box.scrollHeight;
+      localStorage.atZoom = zoom; zeichnen();
+      const nb = $(".at-seite", form);
+      const nachLaden = () => { nb.scrollLeft = mx * nb.scrollWidth - nb.clientWidth / 2; nb.scrollTop = my * nb.scrollHeight - nb.clientHeight / 2; };
+      const ni = $("img", nb); if (ni.complete) nachLaden(); else ni.onload = nachLaden;
+    };
+    $$("[data-az]", form).forEach(b => b.onclick = () => zoomen(+b.dataset.az === 0 ? 1 : zoom + (+b.dataset.az) * 0.5));
+    $$("[data-alupe]", form).forEach(b => b.onclick = () => { lupe = !lupe; localStorage.atLupe = lupe ? "1" : ""; zeichnen(); });
+    if (box) {
+      box.onwheel = e => {
+        if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomen(zoom * (e.deltaY < 0 ? 1.25 : 0.8)); }
+        else if (lupe && e.altKey && !lp.hidden) { e.preventDefault(); lupeStark = Math.min(6, Math.max(1.5, lupeStark + (e.deltaY < 0 ? 0.5 : -0.5))); zeigen(e); }
+      };
+      const zeigen = e => {
+        const r = img.getBoundingClientRect();
+        const x = e.clientX - r.left, y = e.clientY - r.top;
+        if (!lupe || x < 0 || y < 0 || x > r.width || y > r.height) { lp.hidden = true; return; }
+        const br = box.getBoundingClientRect(), g = 260;
+        lp.hidden = false;
+        lp.style.cssText = `width:${g}px;height:${g}px;left:${e.clientX - br.left + box.scrollLeft - g / 2}px;top:${e.clientY - br.top + box.scrollTop - g / 2}px;`
+          + `background-image:url("${img.src}");background-size:${r.width * lupeStark}px ${r.height * lupeStark}px;`
+          + `background-position:${-(x * lupeStark - g / 2)}px ${-(y * lupeStark - g / 2)}px`;
+      };
+      box.onmousemove = zeigen;
+      box.onmouseleave = () => { lp.hidden = true; };
+    }
     if (ansicht === "text" && nr) { const p = $(`#at-st-${nr}`, form); if (p) setTimeout(() => p.scrollIntoView({ block: "center" }), 30); }
   };
   zeichnen();

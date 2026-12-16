@@ -714,7 +714,9 @@ table.plan textarea[data-k=norm_dqs] { min-width: 320px; font-size: 13px; }
 .at-text-ansicht { max-height: 70vh; overflow: auto; margin-top: 8px; }
 .at-text-ansicht p { margin: 4px 0; padding: 3px 6px; border-radius: 4px; }
 .at-text-ansicht p.treffer { background: #fff1a8; outline: 2px solid #e0a100; }
-.at-seite { max-height: 72vh; overflow: auto; text-align: center; } .at-seite img { max-width: 100%; border: 1px solid var(--rand); }
+.at-seite { max-height: 72vh; overflow: auto; text-align: center; position: relative; } .at-seite img { max-width: 100%; border: 1px solid var(--rand); }
+dialog:has(.at-viewer) { width: min(1200px, 96vw); }
+.at-lupe { position: absolute; z-index: 5; pointer-events: none; border-radius: 50%; border: 3px solid #1d4f91; box-shadow: 0 4px 18px rgba(0,0,0,.35); background-color: #fff; background-repeat: no-repeat; }
 dialog:has(.at-viewer) { width: min(1000px, 94vw); }
 @media (max-width: 1000px) { .at-layout { grid-template-columns: 1fr; } .at-dash { position: static; max-height: none; } }
 button.mini, .btn.mini { padding: 2px 8px; font-size: 12px; }
