@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen
+from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -135,6 +135,73 @@ def get_changelog_code(h, body, q, kurz):
         raise audits.Fehler("Zu dieser Änderung liegt kein Code vor.", 404)
     with gzip.open(p, "rt", encoding="utf-8", errors="replace") as fh:
         return {"hash": kurz, "code": fh.read()}
+
+
+# ------------------------------------------------------------------ Wissensablage (Ben, 16.12.2026)
+# Normen, Gesetze, Whitepaper … lokal ablegen; Volltextsuche als Suchgrundlage für die KI (app/wissen.py)
+
+@route("GET", r"/api/wissen")
+def get_wissen(h, body, q):
+    return wissen.liste()
+
+
+@route("POST", r"/api/wissen/hochladen")
+def post_wissen_hochladen(h, body, q):
+    return wissen.hochladen(body.get("dateien") or [], body.get("angaben") or {})
+
+
+@route("POST", r"/api/wissen/abgleichen")
+def post_wissen_abgleichen(h, body, q):
+    return wissen.abgleichen(bool(body.get("neu_einlesen")))
+
+
+@route("GET", r"/api/wissen/suche")
+def get_wissen_suche(h, body, q):
+    text = (q.get("q") or [""])[0]
+    kat = [k for k in (q.get("kategorie") or []) if k]
+    dok = (q.get("dokument") or [""])[0]
+    return {"treffer": wissen.suchen(text, limit=int((q.get("limit") or ["25"])[0]), kategorien=kat or None,
+                                     dokument=int(dok) if dok.isdigit() else None, filter=(q.get("filter") or [""])[0]),
+            "kapitel": wissen.kapitel(text, filter=(q.get("filter") or [""])[0], kategorien=kat or None)}
+
+
+@route("POST", r"/api/wissen/suche")
+def post_wissen_suche(h, body, q):
+    """Wie GET, für lange Suchtexte (z. B. ganze Feststellung)."""
+    text = str(body.get("text") or "")
+    flt = str(body.get("filter") or "")
+    return {"treffer": wissen.suchen(text, limit=int(body.get("limit") or 8), filter=flt, je_dokument=int(body.get("je_dokument") or 0)),
+            "kapitel": wissen.kapitel(text, filter=flt)}
+
+
+@route("GET", r"/api/wissen/abschnitt/(?P<sid>\d+)")
+def get_wissen_abschnitt(h, body, q, sid):
+    return wissen.abschnitt(int(sid))
+
+
+@route("PUT", r"/api/wissen/(?P<did>\d+)")
+def put_wissen(h, body, q, did):
+    return wissen.aendern(int(did), body)
+
+
+@route("POST", r"/api/wissen/(?P<did>\d+)/entfernen")
+def post_wissen_entfernen(h, body, q, did):
+    return wissen.entfernen(int(did))
+
+
+@route("POST", r"/api/wissen/(?P<did>\d+)/oeffnen")
+def post_wissen_oeffnen(h, body, q, did):
+    return wissen.oeffnen(int(did), finder=bool(body.get("finder")))
+
+
+@route("POST", r"/api/wissen/ordner")
+def post_wissen_ordner(h, body, q):
+    return wissen.ordner_oeffnen()
+
+
+@route("PUT", r"/api/wissen-ki")
+def put_wissen_ki(h, body, q):
+    return wissen.ki_nutzung_speichern(body)
 
 
 @route("GET", r"/api/config")

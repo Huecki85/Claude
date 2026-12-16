@@ -751,7 +751,12 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
     else:
         anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
     ktext = "\n".join(f"- {k}: {v}" for k, v in kontext.items() if str(v or "").strip())
+    wtext = ""
+    if art == "feststellung":   # Wissensablage als Suchgrundlage (Ben, 16.12.2026)
+        from . import wissen
+        wtext = wissen.kontext_fuer("feststellung", text)
     p = (f"{anweisung}\n\n" + (f"ANGABEN ZUR FESTSTELLUNG (nur zur Information, nicht als Felder ausgeben):\n{ktext}\n\n" if ktext else "")
+         + (f"{wtext}\n\n" if wtext else "")
          + f"TEXT:\n{text}\n\n"
          'Gib nur den fertigen Text zurück. JSON-Format: {"text": "..."}')
     zweck = (f"feststellung_{str(kontext.get('einstufung') or '').strip()}" if art == "feststellung" else "notiz_formulieren")

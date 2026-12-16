@@ -366,6 +366,23 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
   im Auditordner. Liegen dort schon PDFs gleichen Namens, fragt die App: überschreiben (alte gesichert) oder beide behalten.
 
 
+## Wissensablage (Startseite → „Wissensablage“)
+
+Ablage für Normen, Gesetze, Leitfäden, Whitepaper und andere wichtige Dokumente (PDF, Word, Excel, Text, HTML).
+- Dateien liegen lokal im Ordner `Wissensablage` im Datenordner (Knopf „📁 Ablageordner öffnen“). Was im Finder dort
+  hineingelegt wird, nimmt „↻ Ordner neu einlesen“ auf. Gleiche Dateien werden nicht doppelt abgelegt, nichts wird
+  überschrieben; „✕“ verschiebt nach `.entfernt/` (wiederherstellbar).
+- Der Text wird je Seite gelesen (gescannte PDFs per Texterkennung) und an Überschriften wie „8.8 …“, „A.5.15 …“,
+  „§ 8a …“ in Fundstellen geteilt. Suchindex: `wissen.sqlite` im Datenordner (SQLite-Volltextsuche, neu aufbaubar).
+- Suche über alle Dokumente (Stichworte, ganzer Feststellungstext oder Kennung); „Passende Kapitel/Controls“ fasst die
+  Treffer je Überschrift zusammen.
+- Als Suchgrundlage für die KI: Auszüge aus Dokumenten mit Haken „KI“ gehen beim Formulieren von Feststellungen und bei
+  den Audittrail-Fragen mit in den Prompt (abschaltbar). Im Feststellungsdialog zeigt der Kasten „📚 Wissensablage“ die
+  passenden Kapitel/Controls; „＋“ übernimmt sie in „Weitere betroffene Kapitel / Controls“ (ISO 27002 5.x–8.x → ISO 27001 A.x).
+- Schnittstelle für andere Programmteile (`app/wissen.py`): `suchen()`, `kapitel()`, `ki_kontext()`, `kontext_fuer()`;
+  HTTP: `GET /api/wissen/suche?q=…&filter=27002`, `POST /api/wissen/suche {text, filter}`.
+- Normtexte sind urheberrechtlich geschützt: sie bleiben im Datenordner und gehören nicht ins Repository.
+
 ## Claude über das Claude-Abo
 
 Auf der Seite „Prompts“ wählst du je Einsatzfall „Lokale KI“, „Claude“ oder „Keine KI“. „Claude“ läuft standardmäßig über
