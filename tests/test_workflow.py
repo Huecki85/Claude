@@ -15,6 +15,7 @@ import fixtures  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="am-test-"))
 os.environ["AUDITMANAGER_DATA"] = str(TMP / "daten")
+os.environ["AUDITMANAGER_KEIN_FS_HINTERGRUND"] = "1"   # Feststellungen: KI/Normbezug nur, wenn ein Test es anstößt
 
 from app import audits, bericht, config, db, dokfelder, normkatalog, planung, server, standorte, wordsync  # noqa: E402
 
@@ -5345,7 +5346,7 @@ Auditsprache: Deutsch
         lesen = lambda i: next(x for x in report.items(aid, "feststellung") if x["_id"] == i)
         with mock.patch.object(ki, "status", return_value={"bereit": False}):
             a = post({"nr": "1", "einstufung": "Anmerkung", "sachverhalt": "Prozess für Verdachtsfälle vorhanden."})
-            warten()
+            fs_ki.anstossen(aid, warten=True)
         self.assertEqual(lesen(a)["rohtext"], "Prozess für Verdachtsfälle vorhanden.")   # ohne KI: nur „Mein Text“
         self.assertEqual(aufrufe, [])
         with mock.patch.object(ki, "status", return_value=bereit), mock.patch.object(ki, "formulieren", formulieren):
@@ -5363,7 +5364,7 @@ Auditsprache: Deutsch
             # Ben ändert „Mein Text“ → neu formuliert; ändert er den Sachverhalt selbst → bleibt
             d = {k: v for k, v in A.items() if k not in ("_id", "ki_quelle")}
             server.put_item(None, {"daten": {**d, "rohtext": "neuer Text"}}, {}, aid, str(a))
-            warten()
+            fs_ki.anstossen(aid, warten=True)
             self.assertEqual(lesen(a)["sachverhalt"], "KI(Anmerkung): neuer Text")
             d = {k: v for k, v in lesen(a).items() if k not in ("_id", "ki_quelle")}
             server.put_item(None, {"daten": {**d, "sachverhalt": "Mein eigener Sachverhalt"}}, {}, aid, str(a))
@@ -5445,6 +5446,58 @@ Auditsprache: Deutsch
             f = dqs_feststellungen.felder(aid)["feststellungen"][0]
         w = {y["key"]: y["wert"] for y in f["felder"]}
         self.assertEqual((w["referenz"], w["weitere"]), ("A.8.08", "A.8.01"))
+
+    def test_129_normbezug_fachlich_bestimmen(self):
+        """Ben (16.12.2026): Normbezug mit mehr Gehirnschmalz (ISO 27002): technischer Sachverhalt → A.8-Control als
+        Hauptbezug, weitere passende Controls/Kapitel; bestehende Feststellungen werden nachgearbeitet, Text neu formuliert."""
+        from app import fs_ki, fs_normbezug, ki, server, report
+        roh = ("Der Patchstand der macOS-Endgeräte ist unzureichend; nur 9 von 17 Geräten sind aktuell. Jamf meldet keine "
+               "verfügbaren Updates, obwohl die Versionen teils veraltet sind. Im Dokument „2026-12-09_a5.35_bericht.pdf“ (S. 12).")
+        e = fs_normbezug.lokal(roh, "ISO 27001")
+        self.assertEqual(e["haupt"], "A.8.8")
+        self.assertIn("A.8.1", e["weitere"])
+        self.assertNotIn("A.5.35", e["weitere"] + [e["haupt"]])
+        antwort = {"haupt": "8.8", "haupt_grund": "Patches fehlen",
+                   "weitere": [{"punkt": "A.8.1", "grund": "Endgeräte"}, {"punkt": "A.99.1", "grund": "ungültig"},
+                               {"punkt": "9.1", "grund": "Jamf-Überwachung"}]}
+        with mock.patch.object(ki, "frage", return_value=antwort), mock.patch.object(ki, "status", return_value={"bereit": True}):
+            k = fs_normbezug.mit_ki(roh, "ISO 27001", "NC B (minor)", "ISO 27001 A.8.1")
+        self.assertEqual((k["haupt"], k["weitere"]), ("A.8.8", ["A.8.1", "9.1"]))
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Patch GmbH", "Standard1": "ISO 27001"})
+        iid = server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "18", "einstufung": "NC B (minor)", "kriterium": "ISO 27001 A.8.1", "rohtext": roh,
+            "sachverhalt": "Nebenabweichung zur Verwaltung von Werten gemäß A.8.1."}}, {}, aid)["id"]
+        texte = []
+
+        def formulieren(art, text, kontext=None, audit_id=""):
+            texte.append(kontext.get("normbezug"))
+            return f"Gemäß {kontext.get('normbezug')}: Patches fehlen."
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            fs_ki.anstossen(aid, warten=True)        # ohne KI: lokal bestimmt
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual(x["kriterium"], "ISO 27001 A.8.8")
+        self.assertIn("A.8.1", x["kriterium_weitere"])
+        self.assertEqual(x["normbezug_v"]["modus"], "lokal")
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", return_value=antwort), \
+                mock.patch.object(ki, "formulieren", formulieren):
+            fs_ki.anstossen(aid, warten=True)        # KI da: neu bestimmt, Text zum neuen Hauptbezug formuliert
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual(x["normbezug_v"]["modus"], "ki")
+        self.assertEqual(x["sachverhalt"], "Gemäß ISO 27001 A.8.8: Patches fehlen.")
+        self.assertIn("9.1", x["kriterium_weitere"])
+        self.assertEqual(x["norm_gruende"]["A.8.8"], "Patches fehlen")
+        # Ben setzt den Hauptbezug selbst → bleibt, auch wenn sich der Text ändert
+        d = {k: v for k, v in x.items() if k not in ("_id", "normbezug_v", "ki_kriterium", "ki_quelle", "norm_gruende", "norm_aus")}
+        server.put_item(None, {"daten": {**d, "kriterium": "ISO 27001 A.8.19"}}, {}, aid, str(iid))
+        d = {k: v for k, v in next(f for f in report.items(aid, "feststellung") if f["_id"] == iid).items() if k != "_id"}
+        server.put_item(None, {"daten": {**d, "rohtext": roh + " Ergänzung."}}, {}, aid, str(iid))
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", return_value=antwort), \
+                mock.patch.object(ki, "formulieren", formulieren):
+            fs_ki.anstossen(aid, warten=True)
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual(x["kriterium"], "ISO 27001 A.8.19")
+        self.assertTrue(x["kriterium_manuell"])
 
 if __name__ == "__main__":
     unittest.main()

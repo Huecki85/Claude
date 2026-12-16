@@ -777,6 +777,23 @@ def get_items(h, body, q, aid):
     return report.items(aid, kind)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/feststellungen/normbezug")
+def post_fs_normbezug(h, body, q, aid):
+    """Normbezug fachlich bestimmen (Knopf im Dialog): Hauptbezug + weitere Controls/Kapitel mit Begründung."""
+    from . import fs_norm, fs_normbezug
+    a = audits.get_audit(aid)
+    stds = fs_norm.standards(a.get("stammdaten") or {})
+    text = str(body.get("rohtext") or "").strip() or str(body.get("sachverhalt") or "").strip()
+    if not text:
+        raise audits.Fehler("Bitte zuerst „Mein Text“ oder den Sachverhalt ausfüllen.")
+    erg = fs_normbezug.bestimmen(text, stds, str(body.get("einstufung") or ""), str(body.get("kriterium") or ""), aid)
+    if not erg or not erg.get("haupt"):
+        raise audits.Fehler("Kein passender Normpunkt gefunden (nur für ISO 27001 / 27019 / IT-Sicherheitskatalog).")
+    k, w = fs_normbezug.zusammensetzen(str(body.get("kriterium") or ""), str(body.get("weitere") or ""), erg)
+    return {"kriterium": k, "weitere": w, "gruende": erg.get("gruende") or {}, "modus": erg.get("modus"),
+            "hinweis": erg.get("fehler") or ""}
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/feststellungen/ki-status")
 def get_fs_ki_status(h, body, q, aid):
     """Läuft die automatische KI-Formulierung der Feststellungen gerade? (für das Nachladen der Liste)"""
@@ -829,11 +846,15 @@ def put_item(h, body, q, aid, iid):
         if old.get("bereich_manuell") or (old.get("bereich") or "") != (data.get("bereich") or old.get("bereich") or ""):
             data["bereich_manuell"] = True
         # KI-Fassung (Ben, 16.12.2026): ändert Ben den Sachverhalt selbst, bleibt er; sonst gehört er weiter zu ki_quelle
-        for k in ("ki_quelle", "ki_fehler", "norm_aus"):
+        for k in ("ki_quelle", "ki_fehler", "norm_aus", "ki_kriterium", "normbezug_v", "norm_gruende", "kriterium_manuell"):
             if k in old and k not in data:
                 data[k] = old[k]
+        # Hauptbezug von Ben geändert (andere Punkte, nicht nur Schreibweise) → bleibt, wird nicht neu bestimmt
+        if re.sub(r"\W", "", str(data.get("kriterium") or "").lower()) != re.sub(r"\W", "", str(old.get("kriterium") or "").lower()):
+            data["kriterium_manuell"] = True
         if fs_ki._n(data.get("sachverhalt")) != fs_ki._n(old.get("sachverhalt")) and fs_ki._n(data.get("sachverhalt")):
             data["ki_quelle"] = fs_ki.quelle(data)
+            data["ki_kriterium"] = data.get("kriterium") or ""
             data.pop("ki_hinweis", None)
     kind = _item(aid, int(iid))["kind"]
     nk_doc = None

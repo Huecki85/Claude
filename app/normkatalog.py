@@ -315,7 +315,12 @@ def vorschlag(text: str, standards: dict[int, str], c: dict | None = None, plan_
     standards: Spalte -> Standardname (wie im Stammdatenblatt bzw. bei „Sonstiges“ der Stand)."""
     from . import bericht
     c = c or config.load()
-    t = _n(text)
+    # Ben (16.12.2026): Dateinamen/Zitate/Versionen zählen nicht; technische Sachverhalte bevorzugen A.8
+    roh = re.sub(r"„[^“”\"]*[“”\"]|\S+\.(?:pdf|docx?|xlsx?|pptx?|md|txt)\b", " ", str(text or ""), flags=re.I)
+    t = _n(roh)
+    technisch = len(set(m.group(0) for m in re.finditer(r"patch|update|version|software|firmware|endger|server|client|konfigur|"
+                                                        r"firewall|netzwerk|backup|mdm|jamf|intune|macos|windows|linux|"
+                                                        r"schwachstelle|cve|verschluessel|antivir|malware", t))) >= 2
     je_standard = []
     for spalte, std in sorted(standards.items()):
         kaps = bericht.kapitelliste(std, c)
@@ -326,6 +331,8 @@ def vorschlag(text: str, standards: dict[int, str], c: dict | None = None, plan_
             p, gef = _treffer(t, kws)
             if p > 0 and titel.startswith(("ENR", "CLD")):
                 p *= 1.6  # sektorspezifische Maßnahme geht vor, wenn ihr Stichwort vorkommt
+            if p > 0 and technisch:
+                p *= 1.6 if code.startswith("A.8.") else (0.6 if not code.startswith("A.") else 1.0)
             if p > 0:
                 punkte.append((p, len(code), code, titel, gef))
         punkte.sort(key=lambda x: (-x[0], -x[1]))

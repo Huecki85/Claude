@@ -2,55 +2,50 @@
  "stand": "2026-12-16T20:21",
  "eintraege": [
   {
-   "hash": "cc8c344",
+   "hash": "44d6b1c",
    "datum": "2026-12-16T20:21",
-   "titel": "Wissensablage: Normen, Gesetze, Whitepaper lokal ablegen, Volltextsuche, Fundstellen im Feststellungsdialog, Suchgrundlage für KI (Feststellungen, Audittrail)",
+   "titel": "Feststellungen: Normbezug fachlich bestimmen (ISO 27002-Abgleich per KI, lokal mit technischem Vorrang und verwandten Controls), Nacharbeit und Neuformulierung, Knopf im Dialog",
    "text": "",
    "dateien": [
     {
-     "pfad": "README.md",
-     "plus": 17,
+     "pfad": "app/fs_ki.py",
+     "plus": 37,
+     "minus": 8
+    },
+    {
+     "pfad": "app/fs_normbezug.py",
+     "plus": 237,
      "minus": 0
     },
     {
-     "pfad": "app/audittrail.py",
-     "plus": 3,
-     "minus": 0
-    },
-    {
-     "pfad": "app/config.py",
+     "pfad": "app/ki.py",
      "plus": 1,
      "minus": 1
     },
     {
-     "pfad": "app/ki.py",
-     "plus": 5,
-     "minus": 0
+     "pfad": "app/normkatalog.py",
+     "plus": 8,
+     "minus": 1
     },
     {
      "pfad": "app/server.py",
-     "plus": 68,
+     "plus": 22,
      "minus": 1
     },
     {
      "pfad": "app/static/app.js",
-     "plus": 189,
+     "plus": 36,
      "minus": 1
     },
     {
-     "pfad": "app/static/style.css",
-     "plus": 12,
+     "pfad": "config/default_config.json",
+     "plus": 1,
      "minus": 0
     },
     {
-     "pfad": "app/wissen.py",
-     "plus": 741,
-     "minus": 0
-    },
-    {
-     "pfad": "tests/test_wissen.py",
-     "plus": 120,
-     "minus": 0
+     "pfad": "tests/test_workflow.py",
+     "plus": 55,
+     "minus": 2
     }
    ]
   },
