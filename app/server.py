@@ -527,6 +527,19 @@ def post_ki_formulieren(h, body, q, aid):
     st = ki.status(zweck)
     if not st.get("bereit"):
         raise audits.Fehler("Keine KI bereit: " + str(st.get("text") or "") + " (Auswahl je Prompt auf der Seite „Prompts“.)")
+    norm = None
+    if art == "feststellung" and body.get("norm_bestimmen"):
+        # Ben (16.12.2026): erst den Normbezug fachlich bestimmen, dann zum richtigen Hauptbezug formulieren
+        from . import fs_norm, fs_normbezug
+        stds = fs_norm.standards(audits.get_audit(aid).get("stammdaten") or {})
+        erg = fs_normbezug.bestimmen(text, stds, kontext.get("einstufung", ""), kontext.get("normbezug", ""), aid)
+        if erg and erg.get("haupt"):
+            k, w = fs_normbezug.zusammensetzen(kontext.get("normbezug", ""), str(body.get("weitere") or ""), erg, text)
+            norm = {"kriterium": k, "weitere": w, "gruende": erg.get("gruende") or {}, "verworfen": erg.get("verworfen") or [],
+                    "modus": erg.get("modus")}
+            kontext["normbezug"] = k
+            if w:
+                kontext["weitere Normbezüge"] = w
     try:
         neu = ki.formulieren(art, text, kontext, aid)
     except ki.KiFehler as e:
@@ -534,9 +547,9 @@ def post_ki_formulieren(h, body, q, aid):
     res = {"text": neu, "anbieter": st.get("anbieter")}
     if art == "feststellung":   # im Text genannte Kapitel/Controls: Hauptbezug + weitere (Ben, 16.12.2026)
         from . import fs_norm
-        k, w = fs_norm.zusammenfuehren(kontext.get("normbezug"), str(body.get("weitere") or ""), neu,
+        k, w = fs_norm.zusammenfuehren(kontext.get("normbezug"), (norm or {}).get("weitere", str(body.get("weitere") or "")), neu,
                                        fs_norm.standards(audits.get_audit(aid).get("stammdaten") or {}))
-        res["norm"] = {"kriterium": k, "weitere": w}
+        res["norm"] = {**(norm or {}), "kriterium": k, "weitere": w}
     return res
 
 
@@ -789,9 +802,9 @@ def post_fs_normbezug(h, body, q, aid):
     erg = fs_normbezug.bestimmen(text, stds, str(body.get("einstufung") or ""), str(body.get("kriterium") or ""), aid)
     if not erg or not erg.get("haupt"):
         raise audits.Fehler("Kein passender Normpunkt gefunden (nur für ISO 27001 / 27019 / IT-Sicherheitskatalog).")
-    k, w = fs_normbezug.zusammensetzen(str(body.get("kriterium") or ""), str(body.get("weitere") or ""), erg)
+    k, w = fs_normbezug.zusammensetzen(str(body.get("kriterium") or ""), str(body.get("weitere") or ""), erg, text)
     return {"kriterium": k, "weitere": w, "gruende": erg.get("gruende") or {}, "modus": erg.get("modus"),
-            "hinweis": erg.get("fehler") or ""}
+            "verworfen": erg.get("verworfen") or [], "hinweis": erg.get("fehler") or ""}
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/feststellungen/ki-status")
@@ -846,12 +859,15 @@ def put_item(h, body, q, aid, iid):
         if old.get("bereich_manuell") or (old.get("bereich") or "") != (data.get("bereich") or old.get("bereich") or ""):
             data["bereich_manuell"] = True
         # KI-Fassung (Ben, 16.12.2026): ändert Ben den Sachverhalt selbst, bleibt er; sonst gehört er weiter zu ki_quelle
-        for k in ("ki_quelle", "ki_fehler", "norm_aus", "ki_kriterium", "normbezug_v", "norm_gruende", "kriterium_manuell"):
+        for k in ("ki_quelle", "ki_fehler", "norm_aus", "ki_kriterium", "normbezug_v", "norm_gruende", "kriterium_manuell",
+                  "weitere_manuell", "norm_verworfen"):
             if k in old and k not in data:
                 data[k] = old[k]
         # Hauptbezug von Ben geändert (andere Punkte, nicht nur Schreibweise) → bleibt, wird nicht neu bestimmt
         if re.sub(r"\W", "", str(data.get("kriterium") or "").lower()) != re.sub(r"\W", "", str(old.get("kriterium") or "").lower()):
             data["kriterium_manuell"] = True
+        if re.sub(r"\W", "", str(data.get("kriterium_weitere") or "").lower()) != re.sub(r"\W", "", str(old.get("kriterium_weitere") or "").lower()):
+            data["weitere_manuell"] = True   # Bens eigene weitere Punkte bleiben bei der Neubestimmung
         if fs_ki._n(data.get("sachverhalt")) != fs_ki._n(old.get("sachverhalt")) and fs_ki._n(data.get("sachverhalt")):
             data["ki_quelle"] = fs_ki.quelle(data)
             data["ki_kriterium"] = data.get("kriterium") or ""

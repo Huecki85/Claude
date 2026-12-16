@@ -42,14 +42,51 @@ def _position(text: str, tok: str) -> int:
     return m.start() if m else len(text)
 
 
-def tokens(text: str, std: str) -> list[str]:
-    """Kapitel/Controls aus einem Text, in der Reihenfolge der ersten Nennung (Dateinamen, Versionen, Zitate ausgenommen)."""
-    t = _VERSION.sub(" ", _DATEI.sub(" ", str(text or "")))
-    if _ist_27001(std):
-        toks = audittrail.norm_tokens(t)
-    else:
-        toks = {".".join(str(int(x)) for x in m.groups() if x) for m in audittrail._KAPITEL.finditer(t)}
-    return sorted(toks, key=lambda x: (_position(t, x), planung._control_schluessel(x)))
+# Ben (16.12.2026): „Session 4.2“ landete als Kapitel 4.2 (interessierte Parteien) unter „weitere“. Aus freiem Text zählt
+# eine Nummer nur mit Normbezug davor (Kapitel, Control, Anhang A, ISO 27001 …) oder als Fortsetzung einer solchen Liste.
+_KONTEXT = re.compile(r"(?i)(kapitel|kap\.?|abschnitt|ziffer|klausel|clause|controls?|ma(?:ß|ss)nahmen?|anhang\s*a?|annex\s*a?|"
+                      r"normpunkt|normkapitel|normabschnitt|iso(?:/iec)?\s*\d{4,5}(?::\s*\d{4})?|din\s+en\s+iso\s*\d+|"
+                      r"gem(?:ä|ae)(?:ß|ss)|nach|siehe|vgl\.?)\W{0,6}$")
+_LISTE = re.compile(r"(?i)^[\s,;/–-]*(?:und|sowie|bzw\.?|oder|bis)?[\s,;/–-]*(?:a\s?\.?\s?)?$")
+
+
+def _maske(t: str, rx) -> str:
+    return rx.sub(lambda m: " " * len(m.group(0)), t)
+
+
+def tokens(text: str, std: str, streng: bool = False) -> list[str]:
+    """Kapitel/Controls aus einem Text, in der Reihenfolge der ersten Nennung (Dateinamen, Versionen, Zitate ausgenommen).
+    streng=True (freier Text): nur Nummern mit Normbezug davor bzw. in einer Aufzählung danach."""
+    t = _maske(_maske(str(text or ""), _DATEI), _VERSION)
+    ist = _ist_27001(std)
+    treffer = []   # (start, ende, token)
+    if ist:
+        for m in audittrail._CONTROL.finditer(t):
+            treffer.append((m.start(), m.end(), f"A.{int(m.group(1))}.{int(m.group(2))}"))
+    rest = _maske(t, audittrail._CONTROL) if ist else t
+    for m in audittrail._KAPITEL.finditer(rest):
+        teile = [str(int(x)) for x in m.groups() if x]
+        k2 = ".".join(teile[:2])
+        vor = rest[max(0, m.start() - 40):m.start()]
+        if ist and teile[0] in ("5", "6", "7", "8") and len(teile) == 2 and (
+                audittrail._CONTROL_WORT.search(vor) or k2 not in audittrail._KLAUSELN):
+            tok = "A." + k2
+        else:
+            tok = ".".join(teile)
+        treffer.append((m.start(), m.end(), tok))
+    treffer.sort()
+    out, letztes_ende = [], None
+    for a, e, tok in treffer:
+        if streng:
+            vor = t[max(0, a - 40):a]
+            explizit = tok.startswith("A.") and re.match(r"(?i)a\s?\.?", t[a:a + 2] or "") is not None
+            kette = letztes_ende is not None and a - letztes_ende <= 14 and _LISTE.match(t[letztes_ende:a])
+            if not (explizit or _KONTEXT.search(vor) or kette):
+                continue
+            letztes_ende = e
+        if tok not in out:
+            out.append(tok)
+    return out
 
 
 def _ziel_standard(stds: list[str]) -> str:
@@ -72,7 +109,7 @@ def _std_teil(teil: str, std: str) -> bool:
 def zusammenfuehren(kriterium: str, weitere: str, text: str, stds: list[str]) -> tuple[str, str]:
     """(Hauptbezug, weitere) nach Übernahme der im Text genannten Punkte."""
     std = _ziel_standard(stds)
-    gefunden = tokens(text, std) if std else []
+    gefunden = tokens(text, std, streng=True) if std else []
     kriterium, weitere = str(kriterium or "").strip(), str(weitere or "").strip()
     if not gefunden:
         return kriterium, weitere
@@ -93,7 +130,7 @@ def zusammenfuehren(kriterium: str, weitere: str, text: str, stds: list[str]) ->
 
 
 def stempel(text: str) -> str:
-    return hashlib.sha1(re.sub(r"\s+", " ", str(text or "")).strip().encode()).hexdigest()[:12]
+    return "v2" + hashlib.sha1(re.sub(r"\s+", " ", str(text or "")).strip().encode()).hexdigest()[:12]
 
 
 def anwenden(d: dict, stds: list[str]) -> bool:

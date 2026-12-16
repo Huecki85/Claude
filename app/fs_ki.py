@@ -107,9 +107,8 @@ def nachziehen(audit_id: str) -> dict:
     for i, (iid, d) in enumerate(nb_todo):
         fortschritt.melden(f"Normbezug bestimmen: Feststellung {d.get('nr') or iid}", i, len(nb_todo))
         text = str(d.get("rohtext") or d.get("sachverhalt") or "")
-        erg = fs_normbezug.bestimmen(text, stds, d.get("einstufung") or "", d.get("kriterium") or "", audit_id)
-        if not erg:
-            continue
+        erg = fs_normbezug.bestimmen(text, stds, d.get("einstufung") or "", d.get("kriterium") or "", audit_id) \
+            or {"modus": "ohne"}   # kein ISMS-Standard: nur merken
         vorher = (d.get("rohtext"), d.get("sachverhalt"), d.get("kriterium"))
 
         def nb_setzen(jetzt, erg=erg, vorher=vorher):
@@ -117,8 +116,9 @@ def nachziehen(audit_id: str) -> dict:
                 return False
             return fs_normbezug.anwenden(jetzt, stds, erg)
         if _aendern(audit_id, iid, nb_setzen):
-            geaendert = doku = True
+            geaendert = True
             fs_normbezug.anwenden(d, stds, erg)
+            doku = doku or d.get("kriterium") != vorher[2]
     todo = [(iid, d) for iid, d in eintraege if offen(d)]
     for i, (iid, d) in enumerate(todo):
         einst = _n(d.get("einstufung")) or "Anmerkung"

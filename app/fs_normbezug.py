@@ -18,7 +18,7 @@ import re
 
 from . import audittrail, fs_norm, ki, normkatalog
 
-NORM_V = 2
+NORM_V = 3   # 3: Plausibilitätsprüfung, „weitere“ neu aufgebaut (Ben: „was hat das mit interessierten Parteien zu tun?“)
 ZWECK = "normbezug_bestimmen"
 
 KLAUSELN = {"4.1", "4.2", "4.3", "4.4", "5.1", "5.2", "5.3", "6.1", "6.1.1", "6.1.2", "6.1.3", "6.2", "6.3", "7.1", "7.2",
@@ -45,7 +45,7 @@ VERWANDT = {
     "A.8.1": ["A.8.8", "A.8.7", "A.8.9", "A.5.9", "A.6.7"],
     "A.8.2": ["A.5.15", "A.5.18", "A.8.18", "A.8.5"], "A.8.3": ["A.5.15", "A.5.12"], "A.8.5": ["A.5.17", "A.8.2"],
     "A.8.7": ["A.8.8", "A.8.1", "A.6.3", "A.8.23"],
-    "A.8.8": ["A.8.1", "A.8.19", "A.8.32", "A.5.9", "A.8.9", "A.5.7", "9.1"],
+    "A.8.8": ["A.8.1", "A.8.9", "A.5.9", "A.8.32", "A.8.19", "A.5.7", "9.1"],
     "A.8.9": ["A.8.8", "A.8.32", "A.8.19", "A.5.37"], "A.8.10": ["A.5.34", "A.7.14", "A.5.33"],
     "A.8.12": ["A.5.12", "A.8.16", "A.5.14"], "A.8.13": ["A.5.30", "A.8.14", "A.5.33"], "A.8.14": ["A.5.30", "A.8.13"],
     "A.8.15": ["A.8.16", "A.8.17", "A.5.28"], "A.8.16": ["A.8.15", "A.5.25", "9.1"], "A.8.19": ["A.8.8", "A.8.32", "A.8.9"],
@@ -107,6 +107,26 @@ def _punkt(x: str, gueltig: dict) -> str:
     return ""
 
 
+def _evidenz(code: str, text_n: str) -> float:
+    """Stichwortbeleg eines Punkts im (normalisierten) Text."""
+    eintrag = normkatalog.ANHANG_A.get(code) or normkatalog.HS.get(code) or normkatalog.ENR_27019.get(code)
+    return normkatalog._treffer(text_n, eintrag[1])[0] if eintrag else 0.0
+
+
+def plausibel(code: str, text: str, haupt: str = "") -> bool:
+    """Gehört der Punkt fachlich zur Feststellung? Stichwortbeleg im Text, fachliche Verwandtschaft zum Hauptbezug
+    oder ausdrückliche Nennung im Text (mit Normbezug davor). Sonst wird er verworfen (z. B. 4.2 bei Patchständen)."""
+    if not code:
+        return False
+    if code == haupt:
+        return True
+    if _evidenz(code, normkatalog._n(_sauber(text))) > 0:
+        return True
+    if haupt and (code in VERWANDT.get(haupt, []) or haupt in VERWANDT.get(code, [])):
+        return True
+    return code in fs_norm.tokens(text, "ISO 27001", streng=True)
+
+
 def lokal(text: str, std: str) -> dict:
     """Hauptbezug und weitere Punkte ohne KI."""
     gueltig = _gueltig(std)
@@ -157,10 +177,16 @@ def mit_ki(text: str, std: str, einstufung: str = "", bisher: str = "", audit_id
         pass
     wtext = wissen.kontext_fuer("feststellung", _sauber(text), 4000)
     anweisung = ki.prompt(ZWECK) or STANDARD_PROMPT
-    p = (f"{anweisung}\n\n" + (f"{wtext}\n\n" if wtext else "") + f"EINSTUFUNG: {einstufung or '–'}\nBISHERIGER NORMBEZUG (kann falsch sein, z. B. Nummer der Fassung 2013): {bisher or '–'}\n"
-         f"MÖGLICHE PUNKTE (Vorauswahl der App, nicht abschließend):\n"
-         + "\n".join(f"- {c} {gueltig.get(c, '')}" for c in kandidaten[:16])
-         + f"\n\nSACHVERHALT:\n{_sauber(text)}\n\n"
+    katalog = "\n".join(f"{c} {t}" for c, t in sorted(gueltig.items(), key=lambda x: (x[0].startswith("A."), _schluessel(x[0]))) if t)
+    p = (f"{anweisung}\n\n" + (f"{wtext}\n\n" if wtext else "")
+         + "PRÜFSCHRITTE: 1) Worum geht es im Sachverhalt fachlich (Technik, Organisation, Personal, Physisch)? "
+           "2) Welcher Control-Zweck wird unmittelbar verfehlt? Das ist der Hauptbezug. 3) Welche weiteren Controls/Kapitel "
+           "sind tatsächlich mitbetroffen (nicht nur thematisch entfernt)? Kapitel 4.x (Kontext, interessierte Parteien, "
+           "Anwendungsbereich) nur, wenn der Sachverhalt genau davon handelt.\n\n"
+         + f"EINSTUFUNG: {einstufung or '–'}\nBISHERIGER NORMBEZUG (kann falsch sein, z. B. Nummer der Fassung 2013): {bisher or '–'}\n"
+         f"VORAUSWAHL DER APP (Stichworte, nicht abschließend): {', '.join(kandidaten[:12]) or '–'}\n\n"
+         f"GÜLTIGE PUNKTE (ISO/IEC 27001:2022, Titel):\n{katalog}\n\n"
+         + f"SACHVERHALT:\n{_sauber(text)}\n\n"
          'Controls mit „A.“ schreiben (z. B. A.8.8), Kapitel ohne (z. B. 9.1). JSON: '
          '{"haupt": "A.8.8", "haupt_grund": "…", "weitere": [{"punkt": "A.8.1", "grund": "…"}]}')
     r = ki.frage(ki.system(), p, ZWECK, SCHEMA) or {}
@@ -168,13 +194,40 @@ def mit_ki(text: str, std: str, einstufung: str = "", bisher: str = "", audit_id
     if not haupt:
         raise ki.KiFehler("Die KI hat keinen gültigen Normpunkt genannt.")
     gruende = {haupt: str(r.get("haupt_grund") or "").strip()}
+    verworfen = []
+    # Plausibilisierung: ein Hauptbezug ohne jeden Beleg im Text, während die Stichworte klar auf einen anderen Control
+    # zeigen, wird nicht übernommen (z. B. Organisatorisches bei einem technischen Sachverhalt).
+    tn = normkatalog._n(_sauber(text))
+    if vor["haupt"] and haupt != vor["haupt"] and _evidenz(haupt, tn) == 0 and _evidenz(vor["haupt"], tn) > 0 \
+            and haupt not in VERWANDT.get(vor["haupt"], []) and vor["haupt"] not in VERWANDT.get(haupt, []) \
+            and haupt not in fs_norm.tokens(text, "ISO 27001", streng=True):
+        verworfen.append(haupt)
+        gruende = {vor["haupt"]: (vor["gruende"].get(vor["haupt"]) or "") + f" (KI schlug {haupt} vor, ohne Beleg im Sachverhalt)"}
+        haupt = vor["haupt"]
     weitere = []
     for w in r.get("weitere") or []:
         c = _punkt((w or {}).get("punkt"), gueltig)
-        if c and c != haupt and c not in weitere:
+        if not c or c == haupt or c in weitere:
+            continue
+        grund = str((w or {}).get("grund") or "").strip()
+        # Ohne Beleg/Verwandtschaft nur mit echter Begründung und passender Art: bei technischen Sachverhalten
+        # technologische Controls oder Wirksamkeit/Verbesserung (6.1.3, 9.1, 10.2); Kapitel 4/5 nie ohne Beleg.
+        technisch = len(set(m.group(0).lower() for m in _TECHNIK.finditer(tn))) >= 2
+        art_passt = (c.startswith("A.8.") or c in ("6.1.3", "9.1", "10.2")) if technisch else not re.match(r"^[45]\.", c)
+        if not plausibel(c, text, haupt) and not (len(grund) >= 15 and art_passt):
+            verworfen.append(c)
+            continue
+        weitere.append(c)
+        gruende[c] = grund
+    for c in vor["weitere"]:   # Stichwortbelege der App, die die KI übersehen hat
+        if c != haupt and c not in weitere and _evidenz(c, tn) > 0:
             weitere.append(c)
-            gruende[c] = str((w or {}).get("grund") or "").strip()
-    return {"haupt": haupt, "weitere": weitere[:8], "gruende": gruende, "modus": "ki"}
+            gruende.setdefault(c, vor["gruende"].get(c, ""))
+    return {"haupt": haupt, "weitere": weitere[:8], "gruende": gruende, "modus": "ki", "verworfen": verworfen}
+
+
+def _schluessel(c: str) -> tuple:
+    return tuple(int(x) if x.isdigit() else 0 for x in c.replace("A.", "").split("."))
 
 
 def ki_bereit() -> bool:
@@ -201,8 +254,9 @@ def _teile(s: str) -> list:
     return [x.strip() for x in re.split(r"[;\n]+", str(s or "")) if x.strip()]
 
 
-def zusammensetzen(kriterium: str, weitere: str, erg: dict) -> tuple[str, str]:
-    """Hauptbezug ersetzen (andere Standards im Feld bleiben), bisherigen Hauptbezug und Bens weitere Punkte behalten."""
+def zusammensetzen(kriterium: str, weitere: str, erg: dict, text: str = "", weitere_manuell: bool = False) -> tuple[str, str]:
+    """Hauptbezug ersetzen (andere Standards im Feld bleiben). Bisheriger Hauptbezug und vorhandene weitere Punkte bleiben
+    nur, wenn sie fachlich passen (plausibel) – Bens eigene Einträge (weitere_manuell) bleiben immer."""
     std = erg.get("standard") or ""
     if not erg.get("haupt"):
         return kriterium or "", weitere or ""
@@ -212,8 +266,13 @@ def zusammensetzen(kriterium: str, weitere: str, erg: dict) -> tuple[str, str]:
     w_std = [c for x in _teile(weitere) if fs_norm._std_teil(x, std) for c in fs_norm.tokens(x, std)]
     w_andere = [x for x in _teile(weitere) if not fs_norm._std_teil(x, std)]
     liste = []
-    for c in erg.get("weitere", []) + alte_punkte + w_std:
+    for c in erg.get("weitere", []):
         if c != erg["haupt"] and c not in liste:
+            liste.append(c)
+    for c in alte_punkte + w_std:
+        if c == erg["haupt"] or c in liste:
+            continue
+        if (c in w_std and weitere_manuell) or not text or plausibel(c, text, erg["haupt"]):
             liste.append(c)
     k = "; ".join([f"{std} {erg['haupt']}"] + andere_k)
     w = "; ".join(([f"{std} {', '.join(liste)}"] if liste else []) + w_andere)
@@ -236,13 +295,19 @@ def offen(d: dict, ki_da: bool) -> bool:
 
 
 def anwenden(d: dict, stds: list, erg: dict) -> bool:
-    if not erg or not erg.get("haupt"):
+    if not erg:
         return False
-    k, w = zusammensetzen(d.get("kriterium"), d.get("kriterium_weitere"), erg)
+    if not erg.get("haupt"):   # nichts Passendes gefunden: merken, damit nicht bei jedem Öffnen neu gesucht wird
+        d["normbezug_v"] = {"v": NORM_V, "quelle": stempel(d), "modus": erg.get("modus")}
+        return True
+    text = "\n".join(str(d.get(x) or "") for x in ("rohtext", "sachverhalt"))
+    k, w = zusammensetzen(d.get("kriterium"), d.get("kriterium_weitere"), erg, text, bool(d.get("weitere_manuell")))
     d.setdefault("ki_kriterium", d.get("kriterium") or "")   # KI-Text zum bisherigen Bezug → wird neu formuliert
     d["kriterium"], d["kriterium_weitere"] = k, w
     if not str(d.get("standard") or "").strip():
         d["standard"] = erg.get("standard") or ""
     d["norm_gruende"] = erg.get("gruende") or {}
+    if erg.get("verworfen"):
+        d["norm_verworfen"] = erg["verworfen"]
     d["normbezug_v"] = {"v": NORM_V, "quelle": stempel(d), "modus": erg.get("modus")}
     return True

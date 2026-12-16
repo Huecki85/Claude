@@ -5499,5 +5499,39 @@ Auditsprache: Deutsch
         self.assertEqual(x["kriterium"], "ISO 27001 A.8.19")
         self.assertTrue(x["kriterium_manuell"])
 
+    def test_130_normbezug_plausibel(self):
+        """Ben (16.12.2026): „Was hat das mit interessierten Parteien zu tun?“ – „Session 4.2“ ist kein Kapitel; ein
+        KI-Vorschlag ohne Beleg im Sachverhalt wird verworfen, unpassende weitere Punkte fliegen raus."""
+        from app import fs_ki, fs_norm, fs_normbezug, ki, server, report
+        self.assertEqual(fs_norm.tokens("Dies wurde auf Seite 12 unter Session 4.2 dokumentiert (macOS 14.2).", "ISO 27001", streng=True), [])
+        self.assertEqual(fs_norm.tokens("Kapitel 7.5.2 und 7.5.3 sowie A.8.8 sind betroffen.", "ISO 27001", streng=True),
+                         ["7.5.2", "7.5.3", "A.8.8"])
+        roh = ("Der Patchstand der macOS-Endgeräte ist unzureichend; nur 9 von 17 Geräten befinden sich auf dem aktuellen Stand. "
+               "Zudem meldet Jamf fälschlicherweise keine verfügbaren Updates, obwohl die Versionen teils veraltet sind.")
+        sv = ("Es wurde eine Nebenabweichung im Bereich der Verwaltung von Werten gemäß ISO 27001 Anhang A.8.1 festgestellt. "
+              "Dies wurde im Dokument x.pdf auf Seite 12 unter Session 4.2 dokumentiert.")
+        unsinn = {"haupt": "4.2", "haupt_grund": "", "weitere": [{"punkt": "4.1", "grund": ""}, {"punkt": "A.8.1", "grund": "Endgeräte"},
+                                                               {"punkt": "A.8.16", "grund": "Jamf-Meldungen überwachen"}]}
+        with mock.patch.object(ki, "frage", return_value=unsinn):
+            e = fs_normbezug.mit_ki(roh, "ISO 27001", "NC B (minor)", "ISO 27001 A.8.1")
+        self.assertEqual(e["haupt"], "A.8.8")
+        self.assertIn("A.8.1", e["weitere"])
+        self.assertNotIn("4.1", e["weitere"])
+        self.assertIn("A.8.16", e["weitere"])   # technischer Control mit Begründung bleibt
+        self.assertIn("4.2", e["verworfen"])
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Patch GmbH", "Standard1": "ISO 27001"})
+        iid = server.post_item(None, {"art": "feststellung", "daten": {
+            "nr": "18", "einstufung": "NC B (minor)", "kriterium": "ISO 27001 A.8.1", "kriterium_weitere": "ISO 27001 4.2",
+            "rohtext": roh, "sachverhalt": sv}}, {}, aid)["id"]
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", return_value=unsinn), \
+                mock.patch.object(ki, "formulieren", lambda art, text, kontext=None, audit_id="": f"Gemäß {kontext['normbezug']} fehlen Patches."):
+            fs_ki.anstossen(aid, warten=True)
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertEqual(x["kriterium"], "ISO 27001 A.8.8")
+        self.assertNotIn("4.2", x["kriterium_weitere"])
+        self.assertIn("A.8.1", x["kriterium_weitere"])
+        self.assertEqual(x["sachverhalt"], "Gemäß ISO 27001 A.8.8 fehlen Patches.")
+
 if __name__ == "__main__":
     unittest.main()

@@ -4554,13 +4554,16 @@ async function tabEintraege(kind, t = $("#tab")) {
   const fs = kind === "massnahme" ? await api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`) : [];
   const fsName = id => { const f = fs.find(x => String(x._id) === String(id)); return f ? `${f.nr || ""} ${f.einstufung || ""} – ${(f.sachverhalt || "").slice(0, 40)}` : ""; };
   const anzeige = (k, v, typ) => typ === "datum" ? deDatum(v) : k === "feststellung" ? fsName(v) : String(v ?? "").slice(0, 160);
+  // Ben (16.12.2026): Normbezug wird im Hintergrund (neu) bestimmt → ⏳ an der Zeile, bis es fertig ist
+  const NORM_V = 3, nbOffen = x => kind === "feststellung" && !x.kriterium_manuell && (x.rohtext || x.sachverhalt)
+    && /27001|27019|sikat/i.test(Object.values(a.stammdaten || {}).join(" ")) && (!x.normbezug_v || x.normbezug_v.v !== NORM_V);
   const typen = Object.fromEntries(sc.felder.map(f => [f[0], f[2]]));
   t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2><span class="spacer"></span>
     ${kind === "feststellung" ? `<button class="sekundaer" id="fs-validieren" title="Alle Feststellungen gegeneinander abgleichen (Doppelte zusammenführen) und jeden Text gegen den Prompt seiner Einstufung prüfen">✓ Validieren</button>` : ""}
     <button id="neu">Neuer Eintrag</button></div>
     ${kind === "feststellung" ? `<div id="fs-val-box">${fsValidierungHtml()}</div>` : ""}
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
-    ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}</td>`).join("")}
+    ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}${k === "kriterium" && nbOffen(x) ? ` <span title="Normbezug wird im Hintergrund bestimmt">⏳</span>` : ""}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Noch keine Einträge.</div>`}</div>
     ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
@@ -4682,11 +4685,16 @@ function normBestimmenKnopf(form, auditId, daten) {
   const gruendeBox = document.createElement("div");
   gruendeBox.className = "klein muted nb-gruende";
   box.appendChild(gruendeBox);
-  const zeigen = g => {
+  const zeigen = (g, verworfen) => {
     const e = Object.entries(g || {}).filter(([, t]) => t);
-    gruendeBox.innerHTML = e.length ? `<details><summary>Begründung der Normbezüge (${e.length})</summary><ul>${e.map(([k, t]) => `<li><b>${esc(k)}</b>: ${esc(t)}</li>`).join("")}</ul></details>` : "";
+    const v = (verworfen || []).filter(Boolean);
+    gruendeBox.innerHTML = e.length || v.length ? `<details><summary>Begründung der Normbezüge (${e.length})</summary><ul>${e.map(([k, t]) => `<li><b>${esc(k)}</b>: ${esc(t)}</li>`).join("")}</ul>
+      ${v.length ? `<div>Verworfen (kein Bezug zum Sachverhalt): ${v.map(esc).join(", ")}</div>` : ""}</details>` : "";
   };
-  zeigen(daten && daten.norm_gruende);
+  form._nbGruende = zeigen;
+  zeigen(daten && daten.norm_gruende, daten && daten.norm_verworfen);
+  if (daten && daten._id && !daten.kriterium_manuell && (!daten.normbezug_v || daten.normbezug_v.v !== 3))
+    $("#nb-info", leiste).textContent = "⏳ wird gerade im Hintergrund neu bestimmt – oder jetzt mit ⚖ bestimmen";
   $("#nb-bestimmen", leiste).onclick = async () => {
     const wert = n => (form.querySelector(`[name="${n}"]`) || {}).value || "";
     const b = $("#nb-bestimmen", leiste), info = $("#nb-info", leiste);
@@ -4696,7 +4704,7 @@ function normBestimmenKnopf(form, auditId, daten) {
         einstufung: wert("einstufung"), kriterium: wert("kriterium"), weitere: wert("kriterium_weitere") });
       if (form._nbSetzen) form._nbSetzen(r.kriterium); else form.querySelector('[name="kriterium"]').value = r.kriterium;
       if (hw) { hw.value = r.weitere; hw.classList.add("vorgeschlagen"); setTimeout(() => hw.classList.remove("vorgeschlagen"), 1200); }
-      zeigen(r.gruende);
+      zeigen(r.gruende, r.verworfen);
       info.textContent = (r.modus === "ki" ? "bestimmt (KI) – bitte prüfen" : "bestimmt (lokal, Stichworte) – bitte prüfen") + (r.hinweis ? ` · ${r.hinweis}` : "");
     } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
     finally { b.disabled = false; }
@@ -4750,9 +4758,10 @@ function normVorschlag(form, auditId) {
 }
 
 /* Feststellung: eigenen Text mit dem Prompt der Einstufung umformulieren (Reiter „Prompts“ auf der Startseite) */
-function kiFormulierenKnopf(form, auditId) {
+function kiFormulierenKnopf(form, auditId, daten = {}) {
   const roh = form.querySelector('[name="rohtext"]'), ziel = form.querySelector('[name="sachverhalt"]');
   if (!roh || !ziel) return;
+  const hk0 = (form.querySelector('[name="kriterium"]') || {}).value || "";
   const leiste = document.createElement("div");
   leiste.className = "row klein"; leiste.style.cssText = "gap:8px;margin:-4px 0 4px";
   leiste.innerHTML = `<button type="button" class="klein sekundaer" id="ki-form">✨ Mit KI formulieren</button>
@@ -4767,6 +4776,7 @@ function kiFormulierenKnopf(form, auditId) {
     btn.disabled = true; info.textContent = automatisch ? `Einstufung geändert – KI formuliert für „${wert("einstufung")}“ neu … (Normbezug bleibt)` : "KI formuliert … (lokal kann das etwas dauern)";
     try {
       const r = await api("POST", `/api/audits/${auditId}/ki/formulieren`, { art: "feststellung", text: quelle, weitere: wert("kriterium_weitere"),
+        norm_bestimmen: !daten.kriterium_manuell && wert("kriterium") === hk0,
         kontext: { einstufung: wert("einstufung"), normbezug: wert("kriterium"), bereich: wert("bereich"), nachweis: wert("nachweis") } });
       ziel.value = r.text; ziel.dispatchEvent(new Event("input"));
       // Ben (16.12.2026): im KI-Text genannte Kapitel/Controls übernehmen – Hauptbezug (falls leer) + weitere
@@ -4774,6 +4784,7 @@ function kiFormulierenKnopf(form, auditId) {
         const hk = form.querySelector('[name="kriterium"]'), hw = form.querySelector('[name="kriterium_weitere"]');
         if (hk && r.norm.kriterium && r.norm.kriterium !== hk.value) { if (form._nbSetzen) form._nbSetzen(r.norm.kriterium); else hk.value = r.norm.kriterium; }
         if (hw && r.norm.weitere !== hw.value) { hw.value = r.norm.weitere; hw.classList.add("vorgeschlagen"); setTimeout(() => hw.classList.remove("vorgeschlagen"), 1200); }
+        if (r.norm.gruende && form._nbGruende) form._nbGruende(r.norm.gruende, r.norm.verworfen);
       }
       info.textContent = `formuliert (${r.anbieter || "KI"}) – bitte prüfen`;
     } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
