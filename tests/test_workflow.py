@@ -5113,5 +5113,17 @@ Auditsprache: Deutsch
         audittrail.aendern(aid, "befund", o, {"status": "offen"})
         self.assertEqual((st(f1), st(f2)), ("offen", "offen"))
 
+    def test_118_changelog(self):
+        """Ben (16.12.2026): Change Log auf der Startseite mit Code je Änderung (Dateien aus der Git-Historie erzeugt)."""
+        from app import server
+        d = server.get_changelog(None, {}, {})
+        if not d["eintraege"]:
+            self.skipTest("Change Log noch nicht erzeugt")
+        e = d["eintraege"][-1]
+        self.assertIn("erste Version", e["titel"])
+        self.assertIn("diff --git", server.get_changelog_code(None, {}, {}, e["hash"])["code"])
+        with self.assertRaises(audits.Fehler):
+            server.get_changelog_code(None, {}, {}, "0000000")
+
 if __name__ == "__main__":
     unittest.main()

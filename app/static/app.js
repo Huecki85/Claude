@@ -288,6 +288,8 @@ async function route() {
       if (h[1]) await renderTransfer(h[1]); else { location.hash = "#/"; return; }  // Transferaudits stehen in der Auditübersicht (Ben, 15.12.2026)
     } else if (h[0] === "einstellungen") {
       renderEinstellungen();
+    } else if (h[0] === "changelog") {
+      await renderChangelog();
     } else if (h[0] === "prompts") {
       await renderPrompts();
       if (h[1]) promptMarkieren(decodeURIComponent(h[1]));
@@ -457,7 +459,68 @@ async function renderUebersicht(filter = {}) {
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a>
-  <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a></nav>`;
+  <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a>
+  <a href="#/changelog" class="${aktiv === "changelog" ? "aktiv" : ""}">Change Log</a></nav>`;
+
+/* ================================================================ Startseite: Reiter „Change Log“ (Ben, 16.12.2026)
+   Alle Änderungen seit Projektbeginn (aus der Git-Historie erzeugt), je Eintrag der zugehörige Code. */
+async function renderChangelog() {
+  const m = app();
+  document.title = "Change Log – Auditmanager";
+  let D;
+  try { D = await api("GET", "/api/changelog"); } catch (e) { m.innerHTML = `<h1>Change Log</h1>` + startReiter("changelog") + `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const F = S.cl || (S.cl = { suche: "" });
+  const tage = {};
+  D.eintraege.forEach(e => (tage[e.datum.slice(0, 10)] = tage[e.datum.slice(0, 10)] || []).push(e));
+  const worte = F.suche.toLowerCase().split(/\s+/).filter(Boolean);
+  const passt = e => !worte.length || worte.every(w => [e.titel, e.text, e.hash, ...e.dateien.map(d => d.pfad)].join(" ").toLowerCase().includes(w));
+  const zeile = e => `<li class="cl-eintrag">
+      <div class="row" style="gap:8px;align-items:baseline"><span class="cl-zeit">${esc(e.datum.slice(11, 16))}</span>
+        <b style="flex:1">${esc(e.titel)}</b>
+        <button type="button" class="mini sekundaer" data-clcode="${esc(e.hash)}" title="Zugehörigen Code anzeigen">‹/› Code anzeigen</button></div>
+      ${e.text ? `<div class="klein cl-text">${esc(e.text)}</div>` : ""}
+      <div class="klein muted">${e.dateien.length} Datei(en): ${e.dateien.slice(0, 6).map(d => `${esc(d.pfad)} <span class="cl-plus">+${d.plus}</span> <span class="cl-minus">−${d.minus}</span>`).join(" · ")}${e.dateien.length > 6 ? " …" : ""} · ${esc(e.hash)}</div></li>`;
+  const tagListe = Object.keys(tage).sort().reverse().map(tg => {
+    const l = tage[tg].filter(passt);
+    return l.length ? `<div class="card"><h3 style="margin-top:0">${esc(deDatum(tg))} <span class="badge grau">${l.length}</span></h3><ul class="cl-liste">${l.map(zeile).join("")}</ul></div>` : "";
+  }).join("");
+  m.innerHTML = `<h1>Change Log</h1>` + startReiter("changelog") + `
+    <div class="card"><div class="row" style="gap:10px">
+      <span class="muted klein">${D.eintraege.length} Änderungen seit Projektbeginn${D.stand ? ` · Stand ${esc(deDatum(D.stand.slice(0, 10)))} ${esc(D.stand.slice(11, 16))}` : ""}</span><span class="spacer"></span>
+      <input type="search" id="cl-suche" placeholder="🔍 Suchen (z. B. Audittrail, abrechnung.py)" value="${esc(F.suche)}" style="max-width:340px"></div>
+      <p class="muted klein" style="margin:6px 0 0">Jede Änderung an der App mit Datum und Uhrzeit. „Code anzeigen“ zeigt, was sich im Programm geändert hat (grün hinzugefügt, rot entfernt).</p></div>
+    ${tagListe || `<p class="muted">Keine Einträge.</p>`}`;
+  const su = $("#cl-suche"); let tmr;
+  su.oninput = () => { clearTimeout(tmr); tmr = setTimeout(() => { F.suche = su.value; renderChangelog().then(() => { const x = $("#cl-suche"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }); }, 250); };
+  $$("[data-clcode]", m).forEach(b => b.onclick = () => codeZeigen(D.eintraege.find(e => e.hash === b.dataset.clcode)));
+}
+
+async function codeZeigen(e) {
+  let r;
+  try { r = await api("GET", `/api/changelog/${e.hash}/code`); } catch (err) { return toast(err.message, true); }
+  // Diff je Datei aufklappbar, Zeilen eingefärbt
+  const dateien = [];
+  let akt = null;
+  r.code.split("\n").forEach(z => {
+    if (z.startsWith("diff --git ")) { akt = { kopf: z.replace(/^diff --git a\/(.*?) b\/.*$/, "$1"), zeilen: [] }; dateien.push(akt); return; }
+    if (!akt || /^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to))/.test(z)) return;
+    akt.zeilen.push(z);
+  });
+  const MAX = 4000;
+  const html = d => d.zeilen.slice(0, MAX).map(z => `<span class="${z.startsWith("+") ? "cl-add" : z.startsWith("-") ? "cl-del" : z.startsWith("@@") ? "cl-hunk" : ""}">${esc(z)}</span>`).join("\n")
+    + (d.zeilen.length > MAX ? `\n<span class="cl-hunk">… ${d.zeilen.length - MAX} weitere Zeilen</span>` : "");
+  const dlg = document.createElement("dialog");
+  dlg.className = "cl-dialog";
+  dlg.innerHTML = `<div class="row" style="gap:8px;align-items:baseline"><h3 style="margin:0;flex:1">${esc(e.titel)}</h3>
+      <span class="muted klein">${esc(deDatum(e.datum.slice(0, 10)))} ${esc(e.datum.slice(11, 16))} · ${esc(e.hash)}</span>
+      <button type="button" class="sekundaer" data-zu>Schließen</button></div>
+    <div class="cl-code">${dateien.map((d, i) => `<details ${dateien.length <= 3 || i === 0 ? "open" : ""}><summary><b>${esc(d.kopf)}</b> <span class="cl-plus">+${d.zeilen.filter(z => z.startsWith("+")).length}</span> <span class="cl-minus">−${d.zeilen.filter(z => z.startsWith("-")).length}</span></summary><pre>${html(d)}</pre></details>`).join("") || `<p class="muted">Keine Codeänderung.</p>`}</div>`;
+  document.body.appendChild(dlg);
+  const zu = () => { dlg.close(); dlg.remove(); };
+  $("[data-zu]", dlg).onclick = zu;
+  dlg.addEventListener("cancel", zu);
+  dlg.showModal();
+}
 
 /* ================================================================ Startseite: Reiter „Einstellungen“ (Ben, 14.12.2026)
    Zuerst: Reihenfolge der Reiter im Audit (obere Reihe „Arbeitsblätter“), gilt für alle Audits (config reiter_reihenfolge). */

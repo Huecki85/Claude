@@ -741,3 +741,19 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .at-bilder img { height: 64px; border: 1px solid var(--rand); border-radius: 4px; background: #fff; }
 
 .at-link { color: #7a5a00; margin-top: 2px; }
+
+/* Change Log */
+.cl-liste { list-style: none; margin: 0; padding: 0; }
+.cl-eintrag { padding: 8px 0; border-top: 1px solid var(--rand); }
+.cl-eintrag:first-child { border-top: 0; }
+.cl-zeit { font-variant-numeric: tabular-nums; color: var(--grau); min-width: 42px; }
+.cl-text { white-space: pre-wrap; margin: 2px 0 2px 50px; }
+.cl-plus { color: #1a7f37; } .cl-minus { color: #cf222e; }
+.cl-dialog { width: min(1200px, 94vw); max-height: 90vh; }
+.cl-code { overflow: auto; max-height: 76vh; margin-top: 10px; }
+.cl-code details { border: 1px solid var(--rand); border-radius: 6px; margin: 6px 0; }
+.cl-code summary { padding: 4px 8px; cursor: pointer; background: #f6f8fa; }
+.cl-code pre { margin: 0; padding: 6px 8px; font-size: 12px; line-height: 1.45; overflow-x: auto; white-space: pre; }
+.cl-add { background: #e6ffec; display: inline-block; min-width: 100%; }
+.cl-del { background: #ffebe9; display: inline-block; min-width: 100%; }
+.cl-hunk { color: #6e7781; background: #f0f4ff; display: inline-block; min-width: 100%; }

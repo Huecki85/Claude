@@ -113,6 +113,28 @@ def post_job_gesehen(h, body, q, jid):
 
 # ------------------------------------------------------------------ Einstellungen
 
+# Change Log (Ben, 16.12.2026): erzeugt aus der Git-Historie (scripts/changelog_erzeugen.py), auf dem Mac nur gelesen
+CHANGELOG = Path(__file__).resolve().parent / "changelog"
+
+
+@route("GET", r"/api/changelog")
+def get_changelog(h, body, q):
+    try:
+        return json.loads((CHANGELOG / "changelog.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"stand": "", "eintraege": []}
+
+
+@route("GET", r"/api/changelog/(?P<kurz>[0-9a-f]{7,12})/code")
+def get_changelog_code(h, body, q, kurz):
+    import gzip
+    p = CHANGELOG / "diffs" / f"{kurz}.diff.gz"
+    if not p.is_file():
+        raise audits.Fehler("Zu dieser Änderung liegt kein Code vor.", 404)
+    with gzip.open(p, "rt", encoding="utf-8", errors="replace") as fh:
+        return {"hash": kurz, "code": fh.read()}
+
+
 @route("GET", r"/api/config")
 def get_config(h, body, q):
     c = config.load()
