@@ -810,6 +810,7 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
     eigennotizen._speichern(audit_id, iid, _ohne_id(d))
     if bereinigen:   # doppelte Befunde (auch aus anderen Dokumenten) gleich ausblenden
         _dubletten(audit_id)
+        umsetzung_pruefen(audit_id)
     return {"befunde": n, "modus": modus}
 
 
@@ -827,7 +828,8 @@ def alle_pruefen(audit_id: str) -> dict:
             fehler.append(f"{d['name']}: {e}")
     fortschritt.praefix("")
     _dubletten(audit_id)
-    return {"dokumente": len(doks), "befunde": n, "fehler": fehler}
+    zv = umsetzung_pruefen(audit_id)
+    return {"dokumente": len(doks), "befunde": n, "fehler": fehler, "zu_validieren": zv}
 
 
 def _aehnlich(a: str, b: str) -> float:
@@ -861,7 +863,8 @@ def alle_validieren(audit_id: str) -> dict:
         geprueft += 1
     doppelt = _dubletten(audit_id, befunde)
     umgehaengt = zuordnung_nachziehen(audit_id, alle=True, jetzt=datetime.now())
-    return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt, "umgehaengt": umgehaengt}
+    zv = umsetzung_pruefen(audit_id)
+    return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt, "umgehaengt": umgehaengt, "zu_validieren": zv}
 
 
 def _dok_basis(name) -> str:
@@ -916,11 +919,13 @@ def _dubletten_bei_aenderung(audit_id: str) -> int:
     """Wie _dubletten, aber nur, wenn sich seit dem letzten Lauf Befunde geändert haben (spart Zeit bei jedem Öffnen)."""
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
     stand = hash(tuple((b["_id"], b.get("status"), b.get("art"), b.get("titel"), b.get("zitat"), b.get("notiz")) for b in befunde))
+    stand = hash((stand, tuple((d["_id"], d.get("geprueft_am")) for d in _items(audit_id, "atdokument"))))
     if _DUB_STAND.get(audit_id) == stand:
-        return 0
+        return None
     n = _dubletten(audit_id, befunde)
-    _DUB_STAND[audit_id] = hash(tuple((b["_id"], b.get("status"), b.get("art"), b.get("titel"), b.get("zitat"), b.get("notiz"))
-                                      for b in befunde if b.get("status") != "geloescht"))
+    _DUB_STAND[audit_id] = hash((hash(tuple((b["_id"], b.get("status"), b.get("art"), b.get("titel"), b.get("zitat"), b.get("notiz"))
+                                           for b in befunde if b.get("status") != "geloescht")),
+                                 tuple((d["_id"], d.get("geprueft_am")) for d in _items(audit_id, "atdokument"))))
     return n
 
 
@@ -975,6 +980,142 @@ def _dubletten(audit_id: str, befunde: list[dict] | None = None) -> int:
     return doppelt
 
 
+# ------------------------------------------------------------------ Ältere offene Punkte im neueren Bericht umgesetzt?
+# Ben (16.12.2026): Werden mehrere Berichte zu einem Thema abgelegt, prüft die App, ob ein offener Punkt aus einem älteren
+# Dokument im neueren berücksichtigt bzw. umgesetzt wurde. Dann wird der Punkt „zu validieren“ (mit Fundstelle im neueren
+# Dokument). Er bleibt offen, bis Ben ihn im Audit bestätigt (abhakt).
+
+SCHEMA_ZV = ki._obj({"umgesetzt": {"type": "array", "items": ki._obj({"id": {"type": "integer"}, "stelle": {"type": "integer"},
+                                                                        "begruendung": ki._S})}})
+_UMGESETZT = re.compile(r"(?i)\b(umgesetzt|erledigt|abgeschlossen|behoben|geschlossen|implementiert|eingeführt|nachgereicht|"
+                        r"nachgewiesen|durchgeführt|aktualisiert|ergänzt|überarbeitet|erfolgt|vorgelegt|freigegeben|"
+                        r"liegt\s+(?:jetzt\s+|nun\s+)?vor|status:?\s*(?:erledigt|done|grün|abgeschlossen))\b")
+_NOCH_OFFEN = re.compile(r"(?i)\b(noch\s+(?:nicht|offen|ausstehend)|nicht\s+umgesetzt|in\s+(?:arbeit|bearbeitung|planung)|"
+                         r"ausstehend|offen\b|geplant\s+bis|wird\s+nachgereicht)")
+_DATUM_NAME = re.compile(r"(?<!\d)(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)(?!\d)")
+
+
+def _dok_datum(d: dict) -> str:
+    """Stand eines Dokuments: Datum im Dateinamen (2026-12-09_…), sonst der Zeitpunkt der Ablage."""
+    m = _DATUM_NAME.search(str(d.get("name") or ""))
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else str(d.get("abgelegt") or "")[:10]
+
+
+def _name_worte(name: str) -> set:
+    n = _DATUM_NAME.sub(" ", _dok_basis(name))
+    return {w for w in _worte(n) if not w.isdigit()}
+
+
+def gleiches_thema(a: dict, b: dict) -> bool:
+    """Zwei Dokumente gehören zum selben Thema: gleicher Normpunkt im Dateinamen (kap9.3, a5.35) oder ähnlicher Name."""
+    ta, tb = set(_dok_tokens(a.get("name"))), set(_dok_tokens(b.get("name")))
+    if ta and tb:
+        return bool(ta & tb)
+    wa, wb = _name_worte(a.get("name")), _name_worte(b.get("name"))
+    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.5
+
+
+def _kandidaten(b: dict, st: list[dict], n: int = 3) -> list[tuple]:
+    wb = _worte(" ".join(str(b.get(k) or "") for k in ("titel", "beschreibung", "zitat", "frage")))
+    if len(wb) < 3:
+        return []
+    out = []
+    for s in st:
+        ws = _worte(s.get("text"))
+        gem = len(wb & ws)
+        if gem >= 2:
+            out.append((gem / len(wb), s))
+    out.sort(key=lambda x: -x[0])
+    return out[:n]
+
+
+def umsetzung_pruefen(audit_id: str, mit_ki: bool = True) -> int:
+    """Offene Befunde älterer Dokumente gegen neuere Dokumente desselben Themas abgleichen. Gefunden → Feld
+    zu_validieren (Fundstelle im neueren Dokument). Mit KI entscheidet die KI über die besten Textstellen, ohne KI zählt
+    eine Textstelle mit denselben Stichworten und einem Wort wie „umgesetzt“, „erledigt“, „nachgereicht“.
+    Von Ben verworfene Hinweise (zv_verworfen) kommen nicht wieder. Gibt die Zahl neu markierter Punkte zurück."""
+    doks = [d for d in _items(audit_id, "atdokument") if d.get("status") == "geprueft"]
+    if len(doks) < 2:
+        return 0
+    befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") == "offen" and b.get("dokument")]
+    status = ki.status(Z_DOKUMENTE) if mit_ki else {"bereit": False}
+    texte: dict = {}
+
+    def text(did):
+        if did not in texte:
+            try:
+                texte[did] = stellen(audit_id, did)
+            except Exception:
+                texte[did] = []
+        return texte[did]
+
+    neu = 0
+    nach_id = {d["_id"]: d for d in doks}
+    for b in befunde:
+        alt = nach_id.get(int(b["dokument"])) if str(b.get("dokument")).isdigit() else None
+        if not alt:
+            continue
+        verworfen = set(b.get("zv_verworfen") or [])
+        neuere = [d for d in doks if d["_id"] != alt["_id"] and d["_id"] not in verworfen and _dok_datum(d) > _dok_datum(alt)
+                  and _dok_basis(d.get("name")) != _dok_basis(alt.get("name")) and gleiches_thema(alt, d)]
+        treffer = None
+        for d in sorted(neuere, key=_dok_datum, reverse=True):
+            kand = _kandidaten(b, text(d["_id"]))
+            if not kand:
+                continue
+            if status.get("bereit"):
+                p = ("Ein offener Punkt aus einem älteren Bericht und Textstellen aus einem NEUEREN Bericht zum selben Thema.\n"
+                     "Aufgabe: Entscheide, ob der neuere Bericht zeigt, dass der Punkt berücksichtigt bzw. umgesetzt wurde "
+                     "(z. B. Maßnahme erledigt, Nachweis nachgereicht, Dokument aktualisiert). Nur wenn das klar aus einer "
+                     "Textstelle hervorgeht, gib diese an; sonst bleibt die Liste leer. Nichts erfinden.\n"
+                     'JSON-Format: {"umgesetzt": [{"id": <id des Punkts>, "stelle": <Nr. der Textstelle>, "begruendung": "..."}]}\n\n'
+                     f"OFFENER PUNKT (id {b['_id']}, aus „{alt.get('name')}“): {b.get('titel')}: {b.get('beschreibung') or ''} "
+                     f"Zitat: „{b.get('zitat') or ''}“\n\nNEUERER BERICHT „{d.get('name')}“:\n"
+                     + "\n".join(f"[{s['nr']}] ({s.get('ort', '')}) {s['text']}" for _, s in kand))
+                try:
+                    r = ki.frage(ki.system(), p, Z_DOKUMENTE, SCHEMA_ZV) or {}
+                    gut = [x for x in r.get("umgesetzt") or [] if isinstance(x, dict) and any(s["nr"] == x.get("stelle") for _, s in kand)]
+                    if gut:
+                        s = next(s for _, s in kand if s["nr"] == gut[0]["stelle"])
+                        treffer = (d, s, str(gut[0].get("begruendung") or ""))
+                    else:
+                        continue
+                except ki.KiFehler:
+                    pass   # dann wie ohne KI
+            if not treffer:
+                for anteil, s in kand:
+                    t = str(s.get("text") or "")
+                    if anteil >= 0.3 and _UMGESETZT.search(t) and not _NOCH_OFFEN.search(t):
+                        treffer = (d, s, "")
+                        break
+            if treffer:
+                break
+        alt_zv = b.get("zu_validieren")
+        if treffer:
+            d, s, grund = treffer
+            zv = {"dokument": d["_id"], "dokument_name": d.get("name"), "nr": s["nr"], "seite": s.get("seite"),
+                  "ort": s.get("ort") or "", "text": str(s.get("text") or "")[:400], "begruendung": grund}
+            if not alt_zv or any(alt_zv.get(k) != zv[k] for k in ("dokument", "nr")):
+                zv["am"] = db.now()
+                b["zu_validieren"] = zv
+                eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+                neu += 0 if alt_zv else 1
+        elif alt_zv and alt_zv.get("dokument") not in nach_id:   # neueres Dokument entfernt
+            b.pop("zu_validieren")
+            eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+    return neu
+
+
+def zv_verwerfen(audit_id: str, iid: int) -> dict:
+    """Ben verwirft den Hinweis „zu validieren“; für dieses neuere Dokument kommt er nicht wieder."""
+    b = eigennotizen._eintrag(audit_id, iid, "atbefund")
+    zv = b.pop("zu_validieren", None)
+    if zv:
+        b.setdefault("zv_verworfen", []).append(zv.get("dokument"))
+        eigennotizen._speichern(audit_id, iid, _ohne_id(b))
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ Übersicht und Bearbeiten
 
 def uebersicht(audit_id: str) -> dict:
@@ -984,7 +1125,8 @@ def uebersicht(audit_id: str) -> dict:
     ab = abschluss_sessions(audit_id, sd)
     # neue Regelversion: alle Befunde einmalig; danach bei jedem Aufruf offene Punkte aus vergangenen Sessions weiterschieben
     zuordnung_nachziehen(audit_id, ss, jetzt=datetime.now(), abschluss=ab)
-    _dubletten_bei_aenderung(audit_id)   # Ben (16.12.2026): Dubletten beim Öffnen zusammenfassen, nicht erst beim Validieren
+    if _dubletten_bei_aenderung(audit_id) is not None:
+        umsetzung_pruefen(audit_id, mit_ki=False)   # Ben (16.12.2026): ältere offene Punkte im neueren Bericht umgesetzt?
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]

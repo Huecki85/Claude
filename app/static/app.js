@@ -5352,12 +5352,16 @@ async function tabAudittrail(t) {
   const befundHtml = (b, kurz) => `<div class="at-befund at-${b.art} ${b.status !== "offen" ? "erledigt" : ""}">
       <div class="row" style="gap:6px;align-items:flex-start">${haken("befund", b)}
         <div style="flex:1"><span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${AT_ART[b.art]}${b.einstufung ? " · " + esc(b.einstufung) : ""}</span>
+          ${b.zu_validieren && b.status === "offen" ? `<span class="badge info" title="Laut neuerem Bericht berücksichtigt bzw. umgesetzt – im Audit bestätigen und abhaken">zu validieren</span>` : ""}
           <b>${esc(b.titel)}</b>
           ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
           ${b.zitat ? `<div class="at-zitat klein">„${esc(b.zitat)}“${b.zitat_belegt === false ? ` <span class="muted" title="Das Zitat wurde im Text nicht wörtlich gefunden">(nicht wörtlich gefunden)</span>` : ""}</div>` : ""}
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
           ${(b.zugehoerig || []).length ? `<div class="klein at-link" title="Wird dieser Prüfpunkt abgehakt, werden diese mit geschlossen">⇄ dazu gehören: ${b.zugehoerig.map(id => { const x = befunde.find(y => y._id === id); return x ? `${AT_ART[x.art]} „${esc(x.titel)}“${x.status !== "offen" ? " ✓" : ""}` : ""; }).filter(Boolean).join("; ")}</div>` : ""}
           ${b.gehoert_zu ? (x => x ? `<div class="klein at-link">⇄ gehört zu offenem Prüfpunkt „${esc(x.titel)}“${b.geschlossen_mit ? " (mit ihm geschlossen)" : ""}</div>` : "")(befunde.find(y => y._id === b.gehoert_zu)) : ""}
+          ${b.zu_validieren ? (z => `<div class="klein at-zv">✓? Im neueren Bericht berücksichtigt: ${sprung(z)}${z.begruendung ? ` – ${esc(z.begruendung)}` : ""}
+            <div class="at-zitat">„${esc(z.text.length > 220 ? z.text.slice(0, 220) + " …" : z.text)}“</div>
+            <a href="#" class="muted" data-atzvweg="${b._id}" title="Hinweis verwerfen; für dieses Dokument kommt er nicht wieder">Hinweis verwerfen</a></div>`)(b.zu_validieren) : ""}
           ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
           <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · <span title="${b.normbezug_auto ? "Normpunkt von der App ermittelt (am besten zutreffend)" : "Normbezug aus der Prüfung"}">${esc(b.normbezug)}${b.normbezug_auto ? " (ermittelt)" : ""}</span>` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
           <div class="row at-vermerk" style="gap:6px;align-items:flex-start" data-atbild="${b._id}">
@@ -5374,7 +5378,7 @@ async function tabAudittrail(t) {
   // Schlagwortsuche (Ben, 16.12.2026): alle Wörter müssen vorkommen, Groß-/Kleinschreibung egal
   const worte = String(F.suche || "").toLowerCase().split(/\s+/).filter(Boolean);
   const passt = x => !worte.length || worte.every(w => [x.titel, x.beschreibung, x.zitat, x.frage, x.bezug, x.hinweis, x.normbezug, x.einstufung, x.notiz,
-    x.dokument_name, x.ort, AT_ART[x.art], sessText(x.session)].filter(Boolean).join(" ").toLowerCase().includes(w));
+    x.dokument_name, x.ort, AT_ART[x.art], sessText(x.session), x.zu_validieren ? "zu validieren " + x.zu_validieren.dokument_name : ""].filter(Boolean).join(" ").toLowerCase().includes(w));
   const sichtbar = x => (F.erledigte || x.status === "offen") && passt(x);
   const sessBlock = (sid, kopf, meta) => {
     // Kategorie-Filter (Klick auf die Kacheln): nur Fragen oder nur Befunde einer Art, Sessions ohne Treffer entfallen
@@ -5462,6 +5466,10 @@ async function tabAudittrail(t) {
     } catch (e) { toast(e.message, true, 8000); }
     return true;
   };
+  $$("[data-atzvweg]", t).forEach(l => l.onclick = async e => {
+    e.preventDefault();
+    try { await api("POST", `/api/audits/${a.id}/audittrail/befund/${l.dataset.atzvweg}/zv-verwerfen`, {}); neu(); } catch (er) { toast(er.message, true); }
+  });
   $$("[data-atsc]", t).forEach(b_ => b_.onclick = async () => {
     b_.disabled = true; b_.textContent = "…";
     try {
@@ -5552,11 +5560,11 @@ async function tabAudittrail(t) {
   }));
   if ($("#at-alle-pruefen", t)) $("#at-alle-pruefen", t).onclick = e => lauf(e.target, async () => {
     const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/alle-pruefen`, {}, "Audittrail: alle Dokumente prüfen", `atda-${a.id}`);
-    toast(`${r.dokumente} Dokument(e) geprüft, ${r.befunde} Befund(e).${r.fehler.length ? " Nicht geprüft: " + r.fehler.join("; ") : ""}`, !!r.fehler.length, 9000);
+    toast(`${r.dokumente} Dokument(e) geprüft, ${r.befunde} Befund(e)${r.zu_validieren ? `, ${r.zu_validieren} ältere(r) Punkt(e) laut neuerem Bericht umgesetzt (zu validieren)` : ""}.${r.fehler.length ? " Nicht geprüft: " + r.fehler.join("; ") : ""}`, !!r.fehler.length, 9000);
   });
   if ($("#at-alle-validieren", t)) $("#at-alle-validieren", t).onclick = e => lauf(e.target, async () => {
     const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/alle-validieren`, {}, "Audittrail: alle validieren", `atv-${a.id}`);
-    toast(`${r.geprueft} Befund(e) validiert: ${r.doppelt} doppelte zusammengeführt, ${r.umgehaengt || 0} anhand des Normbezugs einer anderen Session zugeordnet, ${r.nicht_belegt} Zitat(e) nicht wörtlich im Dokument gefunden.`, false, 9000);
+    toast(`${r.geprueft} Befund(e) validiert: ${r.doppelt} doppelte zusammengeführt, ${r.umgehaengt || 0} anhand des Normbezugs einer anderen Session zugeordnet, ${r.nicht_belegt} Zitat(e) nicht wörtlich im Dokument gefunden${r.zu_validieren ? `, ${r.zu_validieren} ältere(r) Punkt(e) laut neuerem Bericht umgesetzt (zu validieren)` : ""}.`, false, 9000);
   });
   $$("[data-atdokweg]", t).forEach(b => b.onclick = async () => {
     if (!confirm("Dokument aus dem Audittrail entfernen? Die Datei wird in den Ordner „entfernt“ verschoben (wiederherstellbar); offene Befunde dieses Dokuments entfallen.")) return;

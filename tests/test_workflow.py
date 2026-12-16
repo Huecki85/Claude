@@ -5151,5 +5151,33 @@ Auditsprache: Deutsch
         self.assertEqual(st(a)["dublette_von"], b)
         self.assertEqual(audittrail._dubletten(aid), 0)
 
+    def test_120_audittrail_aelterer_punkt_im_neueren_bericht_umgesetzt(self):
+        """Ben (16.12.2026): mehrere Berichte zu einem Thema – ist ein offener Punkt des älteren im neueren umgesetzt,
+        wird er „zu validieren“ (mit Fundstelle im neueren Bericht)."""
+        from app import audittrail, eigennotizen
+        aid = new_confirmed()
+        alt = eigennotizen._neu(aid, "atdokument", {"name": "2026-07-23_a5.35_internes-audit.pdf", "datei": "x1.pdf", "status": "geprueft"})
+        neu_ = eigennotizen._neu(aid, "atdokument", {"name": "2026-12-09_a5.35_bericht-internes-audit-teil-2.pdf", "datei": "x2.pdf", "status": "geprueft"})
+        fremd = eigennotizen._neu(aid, "atdokument", {"name": "2026-12-10_a8.13_backup.pdf", "datei": "x3.pdf", "status": "geprueft"})
+        texte = {alt: [{"nr": 1, "text": "Das Schulungsprotokoll der Awareness-Schulung fehlt noch.", "seite": 3, "ort": "S. 3"}],
+                 neu_: [{"nr": 1, "text": "Einleitung des Berichts.", "seite": 1, "ort": "S. 1"},
+                        {"nr": 2, "text": "Das Schulungsprotokoll der Awareness-Schulung wurde nachgereicht und geprüft.", "seite": 4, "ort": "S. 4"}],
+                 fremd: [{"nr": 1, "text": "Das Schulungsprotokoll der Awareness-Schulung wurde nachgereicht.", "seite": 1, "ort": "S. 1"}]}
+        b1 = eigennotizen._neu(aid, "atbefund", {"art": "offen", "status": "offen", "dokument": alt, "dokument_name": "alt.pdf",
+                                                 "titel": "Schulungsprotokoll Awareness-Schulung fehlt",
+                                                 "zitat": "Das Schulungsprotokoll der Awareness-Schulung fehlt noch."})
+        b2 = eigennotizen._neu(aid, "atbefund", {"art": "offen", "status": "offen", "dokument": alt, "dokument_name": "alt.pdf",
+                                                 "titel": "Risikobehandlungsplan ohne Freigabe der Geschäftsführung"})
+        self.assertTrue(audittrail.gleiches_thema({"name": "2026-07-23_a5.35_x.pdf"}, {"name": "2026-12-09_a5.35_y.pdf"}))
+        self.assertFalse(audittrail.gleiches_thema({"name": "2026-07-23_a5.35_x.pdf"}, {"name": "2026-12-10_a8.13_y.pdf"}))
+        with mock.patch.object(audittrail, "stellen", side_effect=lambda a, i: texte[i]):
+            self.assertEqual(audittrail.umsetzung_pruefen(aid, mit_ki=False), 1)
+            zv = eigennotizen._eintrag(aid, b1, "atbefund")["zu_validieren"]
+            self.assertEqual((zv["dokument"], zv["nr"], zv["seite"]), (neu_, 2, 4))
+            self.assertNotIn("zu_validieren", eigennotizen._eintrag(aid, b2, "atbefund"))
+            audittrail.zv_verwerfen(aid, b1)
+            self.assertEqual(audittrail.umsetzung_pruefen(aid, mit_ki=False), 0)   # verworfen kommt nicht wieder
+            self.assertNotIn("zu_validieren", eigennotizen._eintrag(aid, b1, "atbefund"))
+
 if __name__ == "__main__":
     unittest.main()

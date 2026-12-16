@@ -741,6 +741,7 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .at-bilder img { height: 64px; border: 1px solid var(--rand); border-radius: 4px; background: #fff; }
 
 .at-link { color: #7a5a00; margin-top: 2px; }
+.at-zv { color: #1d4f91; margin-top: 3px; padding: 3px 6px; background: #eef4fc; border-radius: 4px; }
 
 /* Change Log */
 .cl-liste { list-style: none; margin: 0; padding: 0; }
