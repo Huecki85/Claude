@@ -1,6 +1,13 @@
 {
- "stand": "2026-12-16T20:21",
+ "stand": "2026-12-16T20:22",
  "eintraege": [
+  {
+   "hash": "9a4daff",
+   "datum": "2026-12-16T20:22",
+   "titel": "Merge claude/audit-app (Normbezug fachlich bestimmen) in Wissensablage; Normbezug-KI nutzt abgelegte ISO 27002",
+   "text": "",
+   "dateien": []
+  },
   {
    "hash": "44d6b1c",
    "datum": "2026-12-16T20:21",
@@ -46,6 +53,59 @@
      "pfad": "tests/test_workflow.py",
      "plus": 55,
      "minus": 2
+    }
+   ]
+  },
+  {
+   "hash": "cc8c344",
+   "datum": "2026-12-16T20:21",
+   "titel": "Wissensablage: Normen, Gesetze, Whitepaper lokal ablegen, Volltextsuche, Fundstellen im Feststellungsdialog, Suchgrundlage für KI (Feststellungen, Audittrail)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 17,
+     "minus": 0
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 68,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 189,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "app/wissen.py",
+     "plus": 741,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_wissen.py",
+     "plus": 120,
+     "minus": 0
     }
    ]
   },
