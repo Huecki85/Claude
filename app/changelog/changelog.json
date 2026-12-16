@@ -1,6 +1,59 @@
 {
- "stand": "2026-12-16T15:05",
+ "stand": "2026-12-16T15:19",
  "eintraege": [
+  {
+   "hash": "359b883",
+   "datum": "2026-12-16T15:19",
+   "titel": "Einstufung „Hinweis“ entfällt: bestehende Hinweise werden zu Anmerkungen, Prompt und KI-Wahl gehen auf „Anmerkung“ über",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/bericht.py",
+     "plus": 3,
+     "minus": 3
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 26,
+     "minus": 0
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 24,
+     "minus": 0
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 4,
+     "minus": 6
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 21,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "3343e69",
    "datum": "2026-12-16T15:05",
