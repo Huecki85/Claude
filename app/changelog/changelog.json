@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-16T12:40",
+ "stand": "2026-12-16T12:47",
  "eintraege": [
+  {
+   "hash": "157dc70",
+   "datum": "2026-12-16T12:47",
+   "titel": "Feststellungen aus dem Audittrail: übernommener Text als „Mein Text“, KI-Fassung nach Prompt im Sachverhalt; DQS: Bereich/Prozess = Prozess der DQS-Prozessliste (eigene Änderung bleibt)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 32,
+     "minus": 6
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 18,
+     "minus": 3
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 26,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "f2c259f",
    "datum": "2026-12-16T12:40",
