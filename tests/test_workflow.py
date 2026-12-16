@@ -2939,7 +2939,10 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
                          (284.3, 170, 313.0, 4.0, "OpenStreetMap"))                 # 312,73 km → 313; 212,5 min → 4,0 h (aufgerundet)
         x = abrechnung.reise_speichern(aid, {**w, "datum": "2027-02-11"})
         self.assertEqual((x["reise_km"], x["reise_h"]), (626.0, 8.0))               # hin/rück, jeweils inkl. Aufschlag
-        abrechnung.entfernen(aid, next(r["id"] for r in x["reisen"] if r.get("datum") == "2027-02-11"), "reise")
+        self.assertEqual(sorted(r.get("richtung") for r in x["reisen"] if "Novotel" in r["ziel"] + r["start"]), ["hin", "rueck"])
+        for r in x["reisen"]:   # Ben (16.12.2026): Hin- und Rückweg stehen als zwei Fahrten da
+            if "Novotel" in r["ziel"] + r["start"]:
+                abrechnung.entfernen(aid, r["id"], "reise")
         config.save({"routendienst": ""})
         abrechnung.reise_speichern(aid, {**v, "datum": "2027-02-10"})
         u = abrechnung.reise_speichern(aid, {"datum": "2027-02-10", "start": "Kiel", "ziel": "Hamburg", "km": "95", "reisezeit_h": "1,25",
@@ -2972,11 +2975,13 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         r = abrechnung.excel_erzeugen(aid)
         x = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT]
         self.assertEqual((x["C10"].value, x["C11"].value, x["J7"].value, x["K7"].value, x["J11"].value, x["J17"].value, x["K18"].value, x["K25"].value),
-                         ("Anna Leit", "Bernd Zwei", 240, 95, 4, 200, 175, 12.5))
+                         ("Anna Leit", "Bernd Zwei", 120, 95, 2, 200, 175, 12.5))   # Hinweg; Rückweg eigene Zeile
+        self.assertEqual((x["J8"].value, x["J12"].value), (120, 2))
         self.assertIn("Aufteilung der Auditzeit", x["I29"].value)
         self.assertEqual(x["E29"].value, "=SUM(J7:O10)")                              # Formeln bleiben
         km = openpyxl.load_workbook(r["datei"])[abrechnung.BLATT_KM]
-        self.assertEqual((km["D4"].value, km["F4"].value, km["G5"].value), ("Bremen", 240, 95))
+        self.assertEqual((km["D4"].value, km["F4"].value), ("Bremen", 120))
+        self.assertEqual(sorted(str(km[f"D{i}"].value) for i in range(4, 8) if km[f"D{i}"].value), sorted(["Bremen", "Kiel", "Hamburg"]))
         abrechnung.excel_erzeugen(aid)                                                  # zweites Mal: alte Fassung gesichert
         self.assertTrue(list((ablage / ".sicherungen").rglob("Auditabrechnung*.xlsx")))
 
@@ -5025,6 +5030,39 @@ Auditsprache: Deutsch
             audittrail.uebersicht(aid)
         b = eigennotizen._eintrag(aid, i, "atbefund")
         self.assertEqual((b["normbezug"], b["normbezug_auto"], b["session"]), ("ISO 27001 7.5", True, "k"))
+
+    def test_114_reise_gleiche_strecke_gleiches_ergebnis_und_hin_rueck_getrennt(self):
+        """Ben (16.12.2026): gleiche Strecke (auch umgekehrt) = gleiches Ergebnis; Hin/Rück als zwei getrennte Fahrten."""
+        from unittest import mock
+        from app import abrechnung, config, ki, route
+        aid = new_confirmed()
+        config.save({"routendienst": "osm"})
+        werte = iter([{"km": 200.0, "fahrzeit_min": 150}, {"km": 150.0, "fahrzeit_min": 120}, {"km": 99.0, "fahrzeit_min": 60}])
+        with mock.patch.object(route, "berechnen", lambda a, b, d: next(werte)), mock.patch.object(ki, "wahl", return_value="aus"):
+            w = abrechnung.reise_berechnen("Am Anger 12a, 33818 Leopoldshöhe", "Konsul-Smidt-Straße 8p, 28217 Bremen")
+            x = abrechnung.reise_speichern(aid, {**w, "datum": "2026-12-14", "hin_rueck": True})
+            hin = [r for r in x["reisen"] if r.get("richtung") == "hin"]
+            rueck = [r for r in x["reisen"] if r.get("richtung") == "rueck"]
+            self.assertEqual((len(hin), len(rueck)), (1, 1))
+            self.assertEqual((rueck[0]["start"], rueck[0]["ziel"], rueck[0]["strecke_km"]), (hin[0]["ziel"], hin[0]["start"], hin[0]["strecke_km"]))
+            self.assertEqual(x["reise_km"], 2 * hin[0]["strecke_km"])
+            w2 = abrechnung.reise_berechnen("Konsul-Smidt-Str. 8p, 28217 Bremen", "Am Anger 12a, 33818 Leopoldshöhe")   # umgekehrt
+            self.assertTrue(w2.get("gemerkt"))
+            self.assertEqual((w2["strecke_km"], w2["reisezeit_h"]), (hin[0]["strecke_km"], hin[0]["reisezeit_h"]))
+            w3 = abrechnung.reise_berechnen("Bremen, Konsul-Smidt-Straße 8p", "Leopoldshöhe", neu=True)            # bewusst neu
+            self.assertFalse(w3.get("gemerkt"))
+        config.save({"routendienst": ""})
+
+    def test_115_auditordner_umbenannt_wird_wiedergefunden(self):
+        """Ben (16.12.2026): Auditordner im Finder umbenannt → die App findet ihn über .auditmanager/audit-id wieder."""
+        aid = new_confirmed()
+        f = Path(audits.create_audit_folder(aid)["ordner"])
+        neu = f.parent / "participants-123"
+        f.rename(neu)
+        a = audits.get_audit(aid)
+        self.assertEqual(Path(a["folder"]), neu)
+        self.assertEqual(Path(audits.get_audit(aid)["folder"]), neu)      # gemerkt
+        self.assertTrue((neu / audits.MANAGED_DIR / "audit-id").is_file())
 
 if __name__ == "__main__":
     unittest.main()

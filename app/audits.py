@@ -171,7 +171,45 @@ def get_audit(audit_id: str) -> dict:
     row = db.audit_row(audit_id)
     if row is None:
         raise Fehler("Audit nicht gefunden.", 404)
-    return db.audit_dict(row)
+    a = db.audit_dict(row)
+    if a.get("folder") and not Path(a["folder"]).exists():
+        neu = ordner_wiederfinden(a)
+        if neu:
+            a["folder"] = str(neu)
+    return a
+
+
+def ordner_wiederfinden(a: dict) -> Path | None:
+    """Ben (16.12.2026): Der Auditordner wurde im Finder umbenannt oder verschoben. Gesucht wird der Ordner mit der
+    Kennung dieses Audits (.auditmanager/audit-id) im bisherigen Kundenordner und in der Auditablage (zwei Ebenen).
+    Bei genau einem Treffer wird der neue Pfad gemerkt (protokolliert); an den Dateien ändert sich nichts."""
+    alt = Path(a["folder"])
+    orte = [alt.parent]
+    try:
+        root = config.expand(cfg()["audit_ablage"])
+        orte += [root] + [d for d in root.iterdir() if d.is_dir()]
+    except (OSError, KeyError, TypeError):
+        pass
+    treffer = []
+    for ort in orte:
+        try:
+            kinder = [d for d in ort.iterdir() if d.is_dir()]
+        except OSError:
+            continue
+        for d in kinder:
+            m = d / MANAGED_DIR / "audit-id"
+            try:
+                if m.is_file() and m.read_text(encoding="utf-8").strip() == a["id"] and d not in treffer:
+                    treffer.append(d)
+            except OSError:
+                continue
+    if len(treffer) != 1:
+        return None
+    neu = treffer[0]
+    with db.tx() as con:
+        con.execute("UPDATE audits SET folder=?, updated_at=? WHERE id=?", (str(neu), db.now(), a["id"]))
+        db.log(con, a["id"], "Auditordner wiedergefunden", f"{alt} → {neu} (im Finder umbenannt oder verschoben)")
+    return neu
 
 
 def audit_folder(a: dict) -> Path | None:

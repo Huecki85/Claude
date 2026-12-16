@@ -545,7 +545,11 @@ def uebersicht(audit_id: str) -> dict:
         else:
             offen += 1
     dash = [{"kategorie": k, "anzahl": anzahl[k], "netto": round(summen[k], 2)} for k in KATEGORIEN if anzahl[k]]
+    if hin_rueck_aufteilen(audit_id, sd):
+        pass
     reisen = _liste(audit_id, "reise")
+    for r in sorted(reisen, key=lambda x: -x["id"]):   # bisher eingetragene Strecken merken (neueste gilt)
+        strecke_merken(r, nur_neu=True)
     je = _je_auditor(audit_id, sd)
     _, einst = _einstellungen(audit_id)
     return {"belege": belege, "kategorien": KATEGORIEN, "dashboard": dash,
@@ -822,7 +826,58 @@ def _routendienst() -> str:
     return route.dienst()
 
 
-def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "", dienst: str = "") -> dict:
+# Ben (16.12.2026): Dieselbe Strecke (auch in Gegenrichtung) muss immer dasselbe Ergebnis haben. Jede übernommene Reise
+# wird je Strecke gemerkt (Datenordner/routen.json); „Berechnen“ liefert danach die gemerkten Werte.
+_ROUTEN_FELDER = ("km", "fahrzeit_min", "aufschlag_prozent", "aufschlag_km_prozent", "strecke_km", "reisezeit_h", "verkehr",
+                  "begruendung", "quelle")
+
+
+def _ort_key(x: str) -> str:
+    t = str(x or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"), ("str.", "strasse"), ("straße", "strasse")):
+        t = t.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "", t)
+
+
+def strecken_key(a: str, b: str) -> str:
+    return "|".join(sorted((_ort_key(a), _ort_key(b))))
+
+
+def _routen_datei() -> Path:
+    return config.data_dir() / "routen.json"
+
+
+def _routen() -> dict:
+    import json
+    try:
+        d = json.loads(_routen_datei().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def strecke_merken(r: dict, nur_neu: bool = False) -> None:
+    import json
+    if not r.get("start") or not r.get("ziel") or r.get("strecke_km") in (None, ""):
+        return
+    k = strecken_key(r["start"], r["ziel"])
+    if not k.strip("|"):
+        return
+    d = _routen()
+    if nur_neu and k in d:
+        return
+    d[k] = {**{f: r.get(f) for f in _ROUTEN_FELDER if r.get(f) not in (None, "")}, "am": db.now()}
+    try:
+        _routen_datei().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def strecke_gemerkt(start: str, ziel: str) -> dict | None:
+    return _routen().get(strecken_key(start, ziel))
+
+
+def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "", dienst: str = "", neu: bool = False) -> dict:
     """Strecke und Fahrzeit aus einem Routendienst (Apple Karten oder OpenStreetMap, einmalig von Ben gewählt), die KI
     (Einsatzfall reise_berechnen) nur für übliche Verkehrslage und Aufschläge. Mit „nur KI-Schätzung“ schätzt die KI
     alles. Nur Vorschlag – gespeichert wird erst, was Ben im Fenster übernimmt."""
@@ -830,6 +885,14 @@ def reise_berechnen(start: str, ziel: str, datum: str = "", uhrzeit: str = "", d
     start, ziel = str(start or "").strip(), str(ziel or "").strip()
     if not start or not ziel:
         raise Fehler("Bitte Start und Ziel angeben.")
+    g = None if neu else strecke_gemerkt(start, ziel)
+    if g and g.get("strecke_km") is not None:
+        return {"start": start, "ziel": ziel, "km": g.get("km", g["strecke_km"]), "fahrzeit_min": g.get("fahrzeit_min", 0),
+                "aufschlag_prozent": g.get("aufschlag_prozent", 0), "aufschlag_km_prozent": g.get("aufschlag_km_prozent", 0),
+                "strecke_km": g["strecke_km"], "reisezeit_h": g.get("reisezeit_h", 0),
+                "verkehr": str(g.get("verkehr") or ""), "begruendung": str(g.get("begruendung") or ""),
+                "quelle": f"Gemerkte Strecke (zuletzt übernommen am {str(g.get('am') or '')[:10]})", "dienst": "gemerkt",
+                "gefunden": "", "ki_aufschlag": False, "gemerkt": True}
     dienst = dienst if dienst in route.DIENSTE else route.dienst()
     if not dienst:
         return {"waehlen": True, "dienste": route.DIENSTE, "apple": route.apple_moeglich()}
@@ -891,6 +954,31 @@ def routendienst_setzen(d: str) -> dict:
     return {"routendienst": d}
 
 
+def _rueckweg(r: dict, sd: dict) -> dict:
+    """Rückweg zu einer Hinfahrt: Start und Ziel getauscht, gleiche Werte; Datum = letzter Audittag, wenn später."""
+    bis = str(sd.get("Bis") or "")[:10]
+    datum = r.get("datum") or ""
+    return {**{k: v for k, v in r.items() if k != "id"}, "start": r["ziel"], "ziel": r["start"], "hin_rueck": False,
+            "richtung": "rueck", "datum": bis if bis and str(datum) < bis else datum}
+
+
+def hin_rueck_aufteilen(audit_id: str, sd: dict) -> int:
+    """Bestehende Einträge „Hin- und Rückfahrt“ einmalig in Hin- und Rückweg aufteilen (Summen bleiben gleich)."""
+    n = 0
+    for r in _liste(audit_id, "reise"):
+        if not r.get("hin_rueck", True) or not r.get("start") or not r.get("ziel"):
+            continue
+        iid = r.pop("id")
+        r["hin_rueck"], r["richtung"] = False, "hin"
+        rueck = _rueckweg(r, sd)
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='reise'", (db.j(r), db.now(), iid, audit_id))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "reise", db.j(rueck), 0, db.now(), db.now()))
+        n += 1
+    return n
+
+
 def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
     a = audits.get_audit(audit_id)
     team = auditoren(a["stammdaten"])
@@ -922,7 +1010,16 @@ def reise_speichern(audit_id: str, d: dict, iid: int | None = None) -> dict:
     r.setdefault("auditor", ich(a["stammdaten"]))
     if not r.get("start") or not r.get("ziel"):
         raise Fehler("Bitte Start und Ziel angeben.")
+    rueck = None
+    if r.get("hin_rueck"):   # Ben (16.12.2026): Hin- und Rückweg als zwei getrennte Fahrten
+        r["hin_rueck"] = False
+        r["richtung"] = "hin"
+        rueck = _rueckweg(r, a["stammdaten"])
+    strecke_merken(r)
     with db.tx() as con:
+        if rueck:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, "reise", db.j(rueck), 0, db.now(), db.now()))
         if iid:
             con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='reise'", (db.j(r), db.now(), iid, audit_id))
         else:

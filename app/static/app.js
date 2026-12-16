@@ -4696,7 +4696,7 @@ async function abrechnungBereich(el, aid) {
           ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km inkl. Aufschlag</th><th class="zahl">Reisezeit inkl. Aufschlag</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
             ${D.reisen.map(r => { const f = r.hin_rueck === false ? 1 : 2; return `<tr class="klickbar" data-reise="${r.id}"><td>${r.datum ? deDatum(r.datum) : ""}</td><td>${esc(r.auditor || "")}</td>
               <td>${esc(r.start)} → ${esc(r.ziel)}${r.verkehr ? `<div class="klein muted">${esc(r.verkehr)}${r.aufschlag_km_prozent ? ` · Strecke +${r.aufschlag_km_prozent} %` : ""}${r.aufschlag_prozent ? ` · Zeit +${r.aufschlag_prozent} %` : ""}</div>` : ""}</td>
-              <td class="zahl">${h(kmAuf(r.strecke_km ?? r.km ?? 0) * f)}</td><td class="zahl">${h(hAuf(r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : ""}</td>
+              <td class="zahl">${h(kmAuf(r.strecke_km ?? r.km ?? 0) * f)}</td><td class="zahl">${h(hAuf(r.reisezeit_h || 0) * f)} h</td><td>${f === 2 ? "✓" : r.richtung === "hin" ? "Hinweg" : r.richtung === "rueck" ? "Rückweg" : ""}</td>
               <td><button type="button" class="klein ghost" data-reiseweg="${r.id}" title="Reise löschen">✕</button></td></tr>`; }).join("")}</tbody>
             <tfoot><tr><th colspan="3">Summe</th><th class="zahl">${h(D.reise_km)} km</th><th class="zahl">${h(D.reise_h)} h</th><th colspan="2"></th></tr></tfoot></table>`
             : `<p class="muted">Noch keine Reise. „＋ Reise eingeben“: Start und Ziel – der Routenplaner ermittelt Entfernung und Fahrzeit, die KI schlägt die Aufschläge für die übliche Verkehrslage vor.</p>`}
@@ -4881,7 +4881,7 @@ async function abrechnungBereich(el, aid) {
         <label>Start<input name="start" placeholder="z. B. Musterstraße 1, 20095 Hamburg" value="${esc(v.start || "")}"></label>
         <div class="rd-tausch"><button type="button" class="klein ghost" id="rd-tausch" title="Start und Ziel tauschen">⇅ tauschen</button></div>
         <label>Ziel<input name="ziel" value="${esc(v.ziel || "")}"></label>
-        <label class="rd-haken"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (Werte × 2)</label>
+        <label class="rd-haken"><input type="checkbox" name="hin_rueck" ${v.hin_rueck !== false ? "checked" : ""}> Hin- und Rückfahrt (als zwei Fahrten eintragen: Hinweg und Rückweg)</label>
         <div class="row" style="flex-wrap:wrap;gap:8px"><button type="button" id="rd-rechnen">🗺 Entfernung und Reisezeit berechnen</button>
           <span class="klein muted" id="rd-dienst"></span></div>
         <div class="klein muted" id="rd-status"></div>
@@ -4937,22 +4937,29 @@ async function abrechnungBereich(el, aid) {
         D.routendienst = b_.dataset.rdd; $("#rd-wahl", dlg).innerHTML = ""; dienstZeigen(); rechnen();
       });
     };
-    const rechnen = async () => {
+    const rechnen = async (neuBerechnen = false) => {
       const st = $("#rd-status", dlg); st.textContent = "⏳ Route wird berechnet …";
       try {
-        const e = await api("POST", "/api/abrechnung/reise-berechnen", { start: f("start").value, ziel: f("ziel").value, datum: f("datum").value });
+        const e = await api("POST", "/api/abrechnung/reise-berechnen", { start: f("start").value, ziel: f("ziel").value, datum: f("datum").value, neu: neuBerechnen === true });
         if (e.waehlen) { st.textContent = ""; return wahlZeigen(e.apple); }
         f("km").value = dez(e.km); f("fahrzeit_min").value = e.fahrzeit_min;
         f("aufschlag_prozent").value = e.aufschlag_prozent; f("aufschlag_km_prozent").value = e.aufschlag_km_prozent;
         f("verkehr").value = e.verkehr;
         neuRechnen();
+        if (e.gemerkt) {   // Ben (16.12.2026): gleiche Strecke = gleiches Ergebnis
+          f("strecke_km").value = dez(e.strecke_km); f("reisezeit_h").value = dez(e.reisezeit_h); summe();
+          st.innerHTML = `${esc(e.quelle)}: ${dez(e.strecke_km)} km, ${dez(e.reisezeit_h)} h inkl. Aufschlag – gleiche Strecke wie bisher (auch in Gegenrichtung). <a href="#" id="rd-neu">Neu berechnen</a>`;
+          $("#rd-neu", dlg).onclick = ev => { ev.preventDefault(); rechnen(true); };
+          dlg.dataset.quelle = e.quelle; dlg.dataset.begruendung = e.begruendung || "";
+          return;
+        }
         st.textContent = `${e.quelle}${e.gefunden ? ` (${e.gefunden})` : ""}: ${dez(e.km)} km, ${e.fahrzeit_min} min.`
           + (e.dienst !== "ki" ? (e.ki_aufschlag ? ` Aufschläge und Verkehrslage von der KI${e.begruendung ? ": " + e.begruendung : ""}.` : " Keine KI für die Aufschläge bereit – bitte selbst eintragen.") : "")
           + " Bitte prüfen.";
         dlg.dataset.quelle = e.quelle; dlg.dataset.begruendung = [e.gefunden, e.begruendung].filter(Boolean).join(" – ");
       } catch (err) { st.textContent = err.message; }
     };
-    $("#rd-rechnen", dlg).onclick = rechnen;
+    $("#rd-rechnen", dlg).onclick = () => rechnen(false);
     dienstZeigen(); summe();
     const zu = () => { dlg.close(); dlg.remove(); };
     $("[data-abbruch]", dlg).onclick = zu;
