@@ -704,7 +704,7 @@ def post_item(h, body, q, aid):
     audits.get_audit(aid)
     kind = body.get("art")
     if kind == "feststellung":
-        zf_wachsen.anstossen(aid)
+        _zf_anstossen(aid)
     if kind not in ITEM_KINDS:
         raise audits.Fehler("Unbekannte Art.")
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
@@ -729,7 +729,7 @@ def _item(aid, iid):
 def put_item(h, body, q, aid, iid):
     old = db.pj(_item(aid, int(iid))["data"], {})
     if _item(aid, int(iid))["kind"] == "feststellung":
-        zf_wachsen.anstossen(aid)
+        _zf_anstossen(aid)
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
     for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
         if k in old:
@@ -754,6 +754,13 @@ def put_item(h, body, q, aid, iid):
             f"Keine Nichtkonformität mehr: „{entfernt['datei']}“ wurde aus dem Auditordner entfernt"
             + (f" (wiederherstellbar unter {entfernt['verschoben_nach']})." if entfernt.get("verschoben_nach") else "."))
     return res
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs/feststellungen")
+def get_dqs_feststellungen(h, body, q, aid):
+    """DQS: blaue Felder des Formulars „Neuen Eintrag erstellen“ (Abschnitt 1 „Finding“) je Feststellung."""
+    from . import dqs_feststellungen
+    return dqs_feststellungen.felder(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/feststellungen/validieren")
@@ -791,7 +798,7 @@ def post_fs_zusammenfuehren(h, body, q, aid):
 def delete_item(h, body, q, aid, iid):
     r = _item(aid, int(iid))
     if r["kind"] == "feststellung":
-        zf_wachsen.anstossen(aid)
+        _zf_anstossen(aid)
     data = db.pj(r["data"], {})
     nk_doc = _nk_dokument(aid, data) if r["kind"] == "feststellung" else None
     if nk_doc:  # vorher prüfen: in Word geöffnet -> nichts löschen
@@ -1260,6 +1267,12 @@ def _nk_dokument(aid, data):
     return db.conn().execute("SELECT * FROM documents WHERE audit_id=? AND rel_path=?", (aid, nk)).fetchone()
 
 
+def _zf_anstossen(aid):
+    """Auditzusammenfassung (nur TNC) nach Änderungen an Feststellungen nachziehen."""
+    if (audits.get_audit(aid).get("zertstelle") or "TNC") != "DQS":
+        zf_wachsen.anstossen(aid)
+
+
 def _live(aid, kind, iid):
     """Feststellungen/Maßnahmen sofort in die Auditdokumente übertragen."""
     if kind not in ("feststellung", "massnahme"):
@@ -1270,7 +1283,7 @@ def _live(aid, kind, iid):
         return {"auswirkung": {"modus": "entwurf", "dokumente": [], "neu": [], "hinweise": [
             "Das Audit ist noch nicht angelegt. Die Einträge werden übertragen, sobald der Auditordner angelegt ist."]}}
     neu, hinweise = [], []
-    if kind == "feststellung" and iid:
+    if kind == "feststellung" and iid and (a.get("zertstelle") or "TNC") != "DQS":
         nk = bericht.nk_anlegen(aid, iid, folder, audits.template_root())
         if nk and nk.get("fehler"):
             hinweise.append(nk["fehler"])

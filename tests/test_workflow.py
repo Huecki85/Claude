@@ -5179,5 +5179,22 @@ Auditsprache: Deutsch
             self.assertEqual(audittrail.umsetzung_pruefen(aid, mit_ki=False), 0)   # verworfen kommt nicht wieder
             self.assertNotIn("zu_validieren", eigennotizen._eintrag(aid, b1, "atbefund"))
 
+    def test_121_dqs_feststellungen_abschnitt1(self):
+        """Ben (16.12.2026): DQS-Reiter Feststellungen – blaue Felder aus Abschnitt 1 „Finding“ des DQS-Formulars."""
+        from app import dqs_feststellungen
+        self.assertEqual(dqs_feststellungen._referenzen("ISO 27001 A.5.15, 9.1; ITSiKat 1b ENR 5.15"),
+                         (["9.1", "A.5.15"], ["ITSiKat 1b ENR 5.15"]))
+        aid = new_confirmed()
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Verbesserungspotenzial",
+            "standard": "ISO 27001", "kriterium": "ISO 27001 A.5.1; A.5.15", "bereich": "Zugriffssteuerung",
+            "sachverhalt": "Die Berechtigungen werden nicht regelmäßig überprüft.", "nachweis": "Eingesehen: Rollenmatrix, S. 3"}}, {}, aid)
+        d = dqs_feststellungen.felder(aid)["feststellungen"][0]
+        w = {x["key"]: x["wert"] for x in d["felder"]}
+        self.assertEqual((w["referenz"], w["weitere"]), ("A.5.01", "A.5.15"))
+        self.assertEqual(w["feststellung"], "Die Berechtigungen werden nicht regelmäßig überprüft.")
+        self.assertEqual(w["nachweise"], "Eingesehen: Rollenmatrix, S. 3")
+        self.assertTrue(w["thema"] and w["standard"])
+        self.assertEqual(d["fehlt"], [])
+
 if __name__ == "__main__":
     unittest.main()

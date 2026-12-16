@@ -760,3 +760,9 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .cl-add { background: #e6ffec; display: inline-block; min-width: 100%; }
 .cl-del { background: #ffebe9; display: inline-block; min-width: 100%; }
 .cl-hunk { color: #6e7781; background: #f0f4ff; display: inline-block; min-width: 100%; }
+
+/* DQS: Felder für „Neuen Eintrag erstellen“ (blau = vom Auditor einzugeben) */
+.dqs-eintrag { border-top: 1px solid var(--rand); padding: 10px 0 4px; }
+.dqs-feld { display: grid; grid-template-columns: 260px 1fr auto; gap: 8px; align-items: start; background: #eef4fc; padding: 6px 8px; margin: 4px 0; border-radius: 4px; }
+.dqs-label { text-align: right; } .dqs-label .pflicht { color: #c0392b; }
+.dqs-wert { background: #fff; border: 1px solid var(--rand); border-radius: 4px; padding: 4px 8px; white-space: pre-wrap; min-height: 1.6em; }

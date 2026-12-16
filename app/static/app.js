@@ -936,7 +936,7 @@ const TABS = [
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", feststellung: "Feststellungen", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
@@ -4336,8 +4336,10 @@ async function tabEintraege(kind, t = $("#tab")) {
     ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">Noch keine Einträge.</div>`}</div>
+    ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
     ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
   if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); }
+  if (kind === "feststellung" && zertstelle() === "DQS") dqsFeststellungen($("#dqs-fs-box", t));
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;
@@ -4351,6 +4353,30 @@ async function tabEintraege(kind, t = $("#tab")) {
     if (res && res.auswirkung) zeigeEintragAuswirkung(kind === "feststellung" ? "Feststellung gelöscht" : "Eintrag gelöscht", res.auswirkung);
     if (S.audit.phase === "angelegt") ladeDokReiter();
     tabEintraege(kind);
+  });
+}
+
+/* DQS (Ben, 16.12.2026): je Feststellung die blauen Felder („Vom Auditor einzugeben“) des Formulars „Neuen Eintrag
+   erstellen“ im DQS Audit-Manager – zunächst Abschnitt 1 „Finding“ –, jedes Feld mit Knopf zum Kopieren. */
+async function dqsFeststellungen(box) {
+  const a = S.audit;
+  let D;
+  try { D = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const fs = D.feststellungen;
+  box.innerHTML = `<div class="card dqs-fs" style="margin-top:12px"><h3 style="margin-top:0">Für den DQS Audit-Manager – 1. Finding</h3>
+    <p class="muted klein">Die blauen Felder aus „Neuen Eintrag erstellen“ je Feststellung. 📋 kopiert ein Feld, danach im DQS-Formular einfügen. Ändern geht über die Feststellung oben (Zeile anklicken).</p>
+    ${fs.length ? fs.map((f, i) => `<div class="dqs-eintrag">
+      <div class="row" style="gap:6px"><b>Feststellung ${esc(f.nr || i + 1)}</b>${f.einstufung ? `<span class="badge">${esc(f.einstufung)}</span>` : ""}
+        ${f.fehlt.length ? `<span class="badge warn" title="Pflichtfeld im DQS-Formular">fehlt: ${f.fehlt.map(esc).join(", ")}</span>` : ""}</div>
+      ${f.felder.map(x => `<div class="dqs-feld"><div class="dqs-label">${x.pflicht ? `<span class="pflicht">*</span> ` : ""}${esc(x.label)}:</div>
+        <div class="dqs-wert ${x.wert ? "" : "muted"}">${x.wert ? esc(x.wert) : "–"}</div>
+        <button type="button" class="mini sekundaer" data-dqskopie="${i},${x.key}" ${x.wert ? "" : "disabled"} title="In die Zwischenablage kopieren">📋</button></div>`).join("")}
+    </div>`).join("") : `<div class="leer">Noch keine Feststellungen.</div>`}</div>`;
+  $$("[data-dqskopie]", box).forEach(b => b.onclick = async () => {
+    const [i, k] = b.dataset.dqskopie.split(",");
+    const w = fs[+i].felder.find(x => x.key === k).wert;
+    try { await navigator.clipboard.writeText(w); b.textContent = "✓"; setTimeout(() => b.textContent = "📋", 1200); }
+    catch (e) { toast("Kopieren nicht möglich: " + e.message, true); }
   });
 }
 

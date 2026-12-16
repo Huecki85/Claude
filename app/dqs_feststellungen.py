@@ -1,0 +1,80 @@
+"""DQS-Audit: Feststellungen für das Formular „Neuen Eintrag erstellen“ im DQS Audit-Manager (Ben, 16.12.2026).
+
+Die Feststellungen selbst werden wie im TNC-Audit erfasst (Reiter „Feststellungen“: Einstufung, Normbezug, Sachverhalt,
+objektiver Nachweis, Validieren, Zusammenführen). Für die DQS werden daraus die blauen Felder („Vom Auditor einzugeben“)
+abgeleitet – zunächst Abschnitt 1 „Finding“:
+Thema/Prozess, Standard, Referenz, Weitere Referenzen (optional), Feststellung der Abweichung/des
+Verbesserungspotentials, Objektive Nachweise.
+"""
+from __future__ import annotations
+
+import re
+
+from . import audits, audittrail, dqs_prozesse, planung, report
+
+ABSCHNITT1 = [("thema", "Thema/Prozess", True), ("standard", "Standard", True), ("referenz", "Referenz", True),
+              ("weitere", "Weitere Referenzen (optional)", False),
+              ("feststellung", "Feststellung der Abweichung/des Verbesserungspotentials", True),
+              ("nachweise", "Objektive Nachweise", True)]
+
+
+def ist_dqs(audit_id: str) -> bool:
+    return (audits.get_audit(audit_id).get("zertstelle") or "TNC") == "DQS"
+
+
+def _ist_27001(teil: str) -> bool:
+    t = teil.lower()
+    return "27001" in t or not re.search(r"27019|itsikat|it-sikat|enwg|§|enr", t)
+
+
+def _referenzen(kriterium: str) -> tuple[list[str], list[str]]:
+    """Normbezug der Feststellung → (ISO-27001-Punkte in DQS-Schreibweise, sortiert; übrige Angaben wie 27019/IT-SiKat)."""
+    iso, sonst = [], []
+    for teil in [t.strip() for t in str(kriterium or "").split(";") if t.strip()]:
+        if _ist_27001(teil):
+            # Reihenfolge der Angaben bleibt (die erste ist die Referenz), innerhalb einer Angabe sortiert
+            iso += [c for c in sorted(audittrail.norm_tokens(teil), key=planung._control_schluessel) if c not in iso]
+        else:
+            sonst.append(teil)
+    return [dqs_prozesse.dqs_id(c) for c in iso], sonst
+
+
+def _prozess(punkte: list[str], prozesse: list[dict]) -> dict | None:
+    """Prozess der DQS-Prozessliste, dessen Referenz den ersten Normpunkt enthält (sonst einen weiteren)."""
+    for c in punkte:
+        n = dqs_prozesse.norm_id(c)
+        for p in prozesse:
+            if n in (p.get("iso27001") or []):
+                return p
+        k = n.rsplit(".", 1)[0] if re.fullmatch(r"\d+\.\d+\.\d+", n) else None   # 6.1.3 → Kapitel 6.1
+        for p in prozesse:
+            if k and k in (p.get("iso27001") or []):
+                return p
+    return None
+
+
+def felder(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    try:
+        pl = dqs_prozesse.aufbauen(audit_id)
+    except Exception:   # Prozessliste unvollständig – Thema dann aus „Bereich / Prozess“
+        pl = {"prozesse": [], "standard": dqs_prozesse.STANDARD_NAME["iso27001"]}
+    out = []
+    for x in report.items(audit_id, "feststellung"):
+        punkte, sonst = _referenzen(x.get("kriterium"))
+        p = _prozess(punkte, pl.get("prozesse") or [])
+        std = str(x.get("standard") or "")
+        standard = pl.get("standard") if (not std or "27001" in std or re.search(r"1a|1b|enwg|itsikat", std, re.I)) else std
+        werte = {
+            "thema": (p.get("prozess") if p else "") or str(x.get("bereich") or ""),
+            "standard": standard or "",
+            "referenz": punkte[0] if punkte else "",
+            "weitere": "; ".join(punkte[1:] + sonst),
+            "feststellung": str(x.get("sachverhalt") or x.get("rohtext") or "").strip(),
+            "nachweise": str(x.get("nachweis") or "").strip(),
+        }
+        out.append({"id": x["_id"], "nr": x.get("nr") or "", "einstufung": x.get("einstufung") or "",
+                    "prozess_nr": p.get("nr") if p else "",
+                    "felder": [{"key": k, "label": l, "pflicht": pf, "wert": werte[k]} for k, l, pf in ABSCHNITT1],
+                    "fehlt": [l for k, l, pf in ABSCHNITT1 if pf and not werte[k]]})
+    return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC"}
