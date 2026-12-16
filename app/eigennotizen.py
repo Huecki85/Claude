@@ -170,7 +170,8 @@ def notiz_speichern(audit_id: str, session: str, daten: dict) -> dict:
 
 # ------------------------------------------------------------------ Dateien
 
-def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "", automatisch: bool = False) -> dict:
+def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str = "", automatisch: bool = False,
+                    extra: dict | None = None) -> dict:
     """automatisch=True: Session nur vorläufig (z. B. Screenshot-Übernahme aus macOS) – „Alle auswerten“ darf sie
     anhand der Aufnahmezeit neu zuordnen. Eine beim Ablegen gewählte Session gilt sonst als bewusst gesetzt."""
     import base64
@@ -227,10 +228,13 @@ def dateien_ablegen(audit_id: str, art: str, dateien: list[dict], session: str =
             zsid = _session_zur_zeit(aufnahmezeit(d), ss, _mein_kuerzel(a["stammdaten"]))
             d["session"] = zsid or d["session"]
             d["sessionen"], d["session_zeit"] = ([d["session"]] if d["session"] else []), zsid
+        if extra:   # z. B. Screenshot zu einem Prüfpunkt im Audittrail: Name und Session stehen fest
+            d.update(extra)
         neu.append(_neu(audit_id, "eigendatei", d))
     if art == "screenshot" and neu:
         _auditkopien(audit_id)
-        benennen_im_hintergrund(audit_id, neu)
+        if not extra:
+            benennen_im_hintergrund(audit_id, neu)
     return {"neu": neu, "abgelehnt": abgelehnt, "doppelt": doppelt}
 
 

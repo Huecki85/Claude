@@ -5295,7 +5295,10 @@ async function tabAudittrail(t) {
           ${b.frage ? `<div class="klein">❓ ${esc(b.frage)}</div>` : ""}
           ${b.session_vorher && b.session_vorher !== b.session ? `<div class="klein muted" title="Automatisch verschoben (Normbezug bzw. Zeitslot vorbei)">↪ verschoben aus ${esc(sessText(b.session_vorher))}</div>` : ""}
           <div class="klein">${sprung(b)}${kurz ? "" : ` · ${esc(sessText(b.session))}`}${b.normbezug ? ` · <span title="${b.normbezug_auto ? "Normpunkt von der App ermittelt (am besten zutreffend)" : "Normbezug aus der Prüfung"}">${esc(b.normbezug)}${b.normbezug_auto ? " (ermittelt)" : ""}</span>` : ""}${(b.auch_in || []).length ? ` · <span class="muted">auch in: ${b.auch_in.map(esc).join(", ")}</span>` : ""}</div>
-          <textarea class="klein at-notiz" rows="1" data-atnotiz="${b._id}" placeholder="✎ Vermerk zur Abarbeitung …" title="Vermerk zur Abarbeitung (wird beim Verlassen des Felds gespeichert)">${esc(b.notiz || "")}</textarea></div>
+          <div class="row at-vermerk" style="gap:6px;align-items:flex-start" data-atbild="${b._id}">
+            <textarea class="klein at-notiz" rows="1" data-atnotiz="${b._id}" placeholder="✎ Vermerk zur Abarbeitung … (Bild hierher ziehen oder mit ⌘V einfügen)" title="Vermerk zur Abarbeitung (wird beim Verlassen des Felds gespeichert)">${esc(b.notiz || "")}</textarea>
+            <button type="button" class="mini sekundaer" data-atsc="${b._id}" title="Screenshot aufnehmen wie mit ⌘⇧4 (Esc bricht ab). Er kommt mit Sachverhalt und Vermerk in die Notizen dieser Session und in den Auditordner unter „Screenshots“.">📷</button></div>
+          ${(b.screenshots || []).length ? `<div class="at-bilder">${b.screenshots.map(id => `<a href="/api/audits/${a.id}/eigene/datei/${id}" target="_blank" title="In voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${id}" alt="Screenshot"></a>`).join("")}</div>` : ""}</div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
       <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
@@ -5382,6 +5385,33 @@ async function tabAudittrail(t) {
   </div>`;
   // Bedienung
   const put = async (art, id, daten) => { try { await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, daten); } catch (e) { toast(e.message, true); } };
+  // Ben (16.12.2026): Screenshot zum Prüfpunkt – aufnehmen, Bild ablegen oder einfügen (wie in „Meine Notizen“)
+  const atBildAblegen = async (id, files) => {
+    const bilder = [...files].filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|heic)$/i.test(f.name || ""));
+    if (!bilder.length) return false;
+    try {
+      const r = await api("POST", `/api/audits/${a.id}/audittrail/befund/${id}/screenshot`, { dateien: await dateienAlsBase64(bilder) });
+      toast(r.neu && r.neu.length ? "Screenshot zum Prüfpunkt abgelegt." : "Dieser Screenshot ist schon abgelegt."); neu();
+    } catch (e) { toast(e.message, true, 8000); }
+    return true;
+  };
+  $$("[data-atsc]", t).forEach(b_ => b_.onclick = async () => {
+    b_.disabled = true; b_.textContent = "…";
+    try {
+      const r = await api("POST", `/api/audits/${a.id}/audittrail/befund/${b_.dataset.atsc}/screenshot`, {});
+      if (r.abgebrochen) toast(r.hinweis, false, 9000); else { toast("Screenshot zum Prüfpunkt abgelegt."); return neu(); }
+    } catch (e) { toast(e.message, true, 8000); }
+    b_.disabled = false; b_.textContent = "📷";
+  });
+  $$("[data-atbild]", t).forEach(z => {
+    z.ondragover = e => { e.preventDefault(); z.classList.add("ziel"); };
+    z.ondragleave = () => z.classList.remove("ziel");
+    z.ondrop = e => { e.preventDefault(); z.classList.remove("ziel"); atBildAblegen(z.dataset.atbild, e.dataTransfer.files); };
+  });
+  $$("[data-atnotiz]", t).forEach(ta => ta.addEventListener("paste", async e => {
+    const files = [...(e.clipboardData || {}).items || []].filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
+    if (files.length && files.some(f => /^image\//.test(f.type))) { e.preventDefault(); await atBildAblegen(ta.dataset.atnotiz, files); }
+  }));
   // Ben (16.12.2026): Vermerk zur Abarbeitung je Prüfpunkt, gespeichert beim Verlassen des Felds
   $$("[data-atnotiz]", t).forEach(ta => {
     const hoch = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };

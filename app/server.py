@@ -1137,6 +1137,11 @@ def put_audittrail_eintrag(h, body, q, aid, art, iid):
     return audittrail.aendern(aid, art, int(iid), body)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/befund/(?P<iid>\d+)/screenshot")
+def post_audittrail_screenshot(h, body, q, aid, iid):
+    return audittrail.screenshot_zum_befund(aid, int(iid), body.get("dateien") or None)
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/(?P<art>frage|befund)/(?P<iid>\d+)/feststellung")
 def post_audittrail_feststellung(h, body, q, aid, art, iid):
     return audittrail.in_feststellung(h, aid, art, int(iid), body, post_item)

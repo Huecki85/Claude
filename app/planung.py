@@ -892,6 +892,13 @@ def notiz_texte(audit_id: str) -> dict:
         text = "\n\n".join(t for t in teile if t)
         if text and n.get("session"):
             out[n["session"]] = text
+    # Ben (16.12.2026): bearbeitete Prüfpunkte aus dem Audittrail (Sachverhalt, Vermerk, Screenshots) mit in die Notizen
+    try:
+        from . import audittrail
+        for sid, t in audittrail.notiz_texte(audit_id).items():
+            out[sid] = (out[sid] + "\n\n" + t) if out.get(sid) else t
+    except Exception:
+        pass
     # Screenshots an der passenden Stelle im Notiztext ihrer Session, nur das Bild (Ben, 14.12.2026)
     for sid, bilder in screenshot_zeilen(audit_id).items():
         out[sid] = bilder_im_text(out.get(sid, ""), bilder)

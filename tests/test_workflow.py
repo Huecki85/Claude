@@ -5064,5 +5064,30 @@ Auditsprache: Deutsch
         self.assertEqual(Path(audits.get_audit(aid)["folder"]), neu)      # gemerkt
         self.assertTrue((neu / audits.MANAGED_DIR / "audit-id").is_file())
 
+    def test_116_audittrail_screenshot_und_vermerk_in_notizen(self):
+        """Ben (16.12.2026): Screenshot neben dem Vermerk; Sachverhalt, Vermerk und Screenshot kommen in die Notizen der Session."""
+        import base64, io
+        from unittest import mock
+        from PIL import Image
+        from app import audittrail, eigennotizen, planung
+        aid = new_confirmed()
+        iid = eigennotizen._neu(aid, "atbefund", {"art": "offen", "titel": "Backup-Konzept Wiederherstellung", "beschreibung": "Test fehlt.",
+                                                  "normbezug": "ISO 27001 A.8.13", "session": "s1", "status": "offen", "dokument": 1,
+                                                  "notiz": "Wiederherstellungstest vom 10.12. vorgelegt.", "zuordnung_v": audittrail.ZUORDNUNG_V})
+        bild = io.BytesIO(); Image.new("RGB", (40, 30), (200, 10, 10)).save(bild, "PNG")
+        with mock.patch.object(eigennotizen, "_auditkopien", lambda a: None):
+            r = audittrail.screenshot_zum_befund(aid, iid, [{"name": "bild.png", "daten": base64.b64encode(bild.getvalue()).decode()}])
+        self.assertEqual(len(r["neu"]), 1)
+        d = eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")
+        self.assertEqual((d["befund"], d["session"], d["thema"], d["session_quelle"]), (iid, "s1", "Backup-Konzept Wiederherstellung", "hand"))
+        txt = audittrail.notiz_texte(aid)["s1"]
+        self.assertIn("Prüfpunkt „Backup-Konzept Wiederherstellung“ (ISO 27001 A.8.13): Test fehlt.", txt)
+        self.assertIn("Abarbeitung: Wiederherstellungstest vom 10.12. vorgelegt.", txt)
+        n = planung.notiz_texte(aid)["s1"]
+        self.assertIn("Abarbeitung:", n)
+        self.assertIn(planung.BILD_MARKE, n)
+        audittrail.aendern(aid, "befund", iid, {"session": "s2"})                     # Screenshot geht mit
+        self.assertEqual(eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")["session"], "s2")
+
 if __name__ == "__main__":
     unittest.main()

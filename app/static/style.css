@@ -734,3 +734,8 @@ button.at-weg { background: #fff; color: var(--rot); border-color: #e3b4ae; }
 ul.mn-at-liste { list-style: none; padding-left: 0; }
 .mn-at-liste li { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
 .mn-at-liste li.erledigt > span { text-decoration: line-through; color: var(--grau); }
+
+.at-vermerk.ziel { outline: 2px dashed #e0a100; outline-offset: 2px; }
+.at-vermerk .at-notiz { flex: 1; }
+.at-bilder { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.at-bilder img { height: 64px; border: 1px solid var(--rand); border-radius: 4px; background: #fff; }

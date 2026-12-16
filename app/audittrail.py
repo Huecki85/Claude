@@ -690,6 +690,7 @@ def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool
             b["session"] = neu
             b["verschoben_am"] = db.now()
             n += 1
+            _screenshots_mitziehen(audit_id, b["_id"], neu)
         b["zuordnung_v"] = ZUORDNUNG_V
         eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
     for s in ss:
@@ -888,6 +889,9 @@ def uebersicht(audit_id: str) -> dict:
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    bilder = _screenshots_je_befund(audit_id)
+    for b in befunde:
+        b["screenshots"] = bilder.get(b["_id"], [])
     dokumente = _items(audit_id, "atdokument")
     rech = next(iter(_items(audit_id, "atrecherche")), None)
     return {"sessions": [{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
@@ -899,6 +903,69 @@ def uebersicht(audit_id: str) -> dict:
             "einstufungen": bericht.einstufungen(sd),
             "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE)},
             "internet": ki.internet(Z_RECHERCHE)}
+
+
+def screenshot_zum_befund(audit_id: str, iid: int, dateien: list[dict] | None = None,
+                          programm: str = "/usr/sbin/screencapture") -> dict:
+    """Ben (16.12.2026): Screenshot neben dem Vermerk zur Abarbeitung – wie in „Meine Notizen“ (Bereich aufnehmen oder Bild
+    ablegen/einfügen). Das Bild wird ein Screenshot der Session des Prüfpunkts (Auditordner „Screenshots“, Name = Titel)
+    und steht im Notizen-Dokument zusammen mit Sachverhalt und Vermerk."""
+    import base64
+    from . import screenshots
+    b = eigennotizen._eintrag(audit_id, iid, "atbefund")
+    sid = str(b.get("session") or "")
+    sid = "" if sid == ALLGEMEIN else sid
+    jetzt = datetime.now()
+    if not dateien:
+        roh = screenshots._bild_aufnehmen(programm)
+        if roh is None:
+            return {"abgebrochen": True, "hinweis": screenshots.ABGEBROCHEN}
+        dateien = [{"name": f"Screenshot {jetzt:%Y-%m-%d-%H-%M-%S}.png", "daten": base64.b64encode(roh).decode(),
+                    "aufnahme": jetzt.isoformat(timespec="seconds")}]
+    extra = {"befund": iid, "thema": str(b.get("titel") or "")[:80], "thema_manuell": True, "session": sid,
+             "sessionen": [sid] if sid else [], "session_quelle": "hand", "session_manuell": True,
+             "stichworte": [w for w in re.findall(r"[A-Za-zÄÖÜäöüß0-9\-]{4,}", str(b.get("titel") or ""))][:8],
+             "dokumente": [], "ki_geprueft": True}
+    r = eigennotizen.dateien_ablegen(audit_id, "screenshot", dateien, session=sid, extra=extra)
+    if r["neu"]:
+        with db.tx() as con:
+            db.log(con, audit_id, "Screenshot zum Prüfpunkt", str(b.get("titel") or ""))
+    return {"abgebrochen": False, **r}
+
+
+def _screenshots_je_befund(audit_id: str) -> dict:
+    out: dict = {}
+    for d in eigennotizen._items(audit_id, "eigendatei"):
+        if d.get("art") == "screenshot" and d.get("befund"):
+            out.setdefault(int(d["befund"]), []).append(d["_id"])
+    return out
+
+
+def _screenshots_mitziehen(audit_id: str, iid: int, sid: str) -> None:
+    """Wandert ein Prüfpunkt in eine andere Session, gehen seine Screenshots mit."""
+    s = "" if sid == ALLGEMEIN else sid
+    for d in eigennotizen._items(audit_id, "eigendatei"):
+        if d.get("art") == "screenshot" and d.get("befund") == iid and d.get("session") != s:
+            d["session"], d["sessionen"] = s, [s] if s else []
+            eigennotizen._speichern(audit_id, d["_id"], _ohne_id(d))
+
+
+def notiz_texte(audit_id: str) -> dict:
+    """Session -> Text der bearbeiteten Prüfpunkte (mit Vermerk oder Screenshot) für das Notizen-Dokument:
+    Sachverhalt, Normbezug und Vermerk zur Abarbeitung. Die Screenshots setzt planung.notiz_texte dahinter."""
+    mit_bild = _screenshots_je_befund(audit_id)
+    out: dict = {}
+    for b in _items(audit_id, "atbefund"):
+        if b.get("status") == "geloescht" or not b.get("session") or b["session"] == ALLGEMEIN:
+            continue
+        if not str(b.get("notiz") or "").strip() and not mit_bild.get(b["_id"]):
+            continue
+        t = f"Prüfpunkt „{b.get('titel') or ''}“" + (f" ({b['normbezug']})" if b.get("normbezug") else "") + ": " \
+            + str(b.get("beschreibung") or "").strip()
+        if str(b.get("notiz") or "").strip():
+            t += f"\nAbarbeitung: {str(b['notiz']).strip()}"
+        out.setdefault(b["session"], []).append(t)
+    return {k: "\n\n".join(v) for k, v in out.items()}
 
 
 def _kind(art: str) -> str:
@@ -919,6 +986,7 @@ def aendern(audit_id: str, art: str, iid: int, daten: dict) -> dict:
             x[k] = str(v or "") if k != "status" else v
             if k == "session" and kind == "atbefund":
                 x["session_manuell"] = True
+                _screenshots_mitziehen(audit_id, iid, str(v or ""))
             if k == "frage":
                 x["bearbeitet"] = True
     if daten.get("status") == "besprochen":
