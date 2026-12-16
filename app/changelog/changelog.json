@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-16T12:33",
+ "stand": "2026-12-16T12:40",
  "eintraege": [
+  {
+   "hash": "f2c259f",
+   "datum": "2026-12-16T12:40",
+   "titel": "DQS: Reiter Feststellungen (Logik wie TNC) mit den blauen Feldern aus Abschnitt 1 „Finding“ des DQS-Formulars zum Kopieren; kein TNC-NC-Formular bei DQS",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 80,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 17,
+     "minus": 4
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 27,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 6,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 17,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c96710e",
    "datum": "2026-12-16T12:33",
