@@ -1104,6 +1104,12 @@ def post_dqs_prozesse_export(h, body, q, aid):
     return dqs_prozesse.exportieren(aid)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste")
+def post_dqs_teilnehmerliste(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return dqs_teilnehmer.ausfuellen(aid, bool(body.get("ersetzen")))
+
+
 # ------------------------------------------------------------------ Audittrail (Ben, 15.12.2026)
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/audittrail")

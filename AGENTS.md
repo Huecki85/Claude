@@ -31,6 +31,10 @@
   Kopie „Auditnotizen_<Organisation>.docx“ bekommen die Inhaltssteuerelemente des Briefkopfs einmalig die Feldnamen der
   App, Anrede/Grußformel/Unterschrift/Anlagen entfallen und der Brieftext wird durch die Session-Tabelle der Notizen
   ersetzt (nur solange das Steuerelement „BRIEFTEXT“ noch da ist).
+  Außerdem die DQS-Teilnehmerliste CF151 (`app/dqs_teilnehmer.py`, Wunsch Ben 16.12.2026): die Vorlage ist ein PDF ohne
+  Formularfelder; nur auf Knopfdruck wird die unveränderte Vorlage mit Text überlagert (Kopf und Teilnehmerzeilen, erkannt
+  an den Beschriftungen) und in den Auditordner geschrieben – vorhandene Fassung vorher gesichert, außerhalb der App
+  geänderte Fassung nur nach Rückfrage ersetzt.
   Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der

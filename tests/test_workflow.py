@@ -4825,5 +4825,55 @@ Auditsprache: Deutsch
         self.assertFalse({"S1", "EA"} & set(nrn))
         self.assertEqual(nrn[:2], ["K01", "P01"])
 
+    def test_109_dqs_teilnehmerliste_cf151(self):
+        """Ben (16.12.2026): DQS-Teilnehmerliste CF151 (PDF ohne Formularfelder) aus Stammdaten und Teilnehmern ausfüllen."""
+        import hashlib, io
+        import pdfplumber
+        from pypdf import PdfWriter
+        from app import dqs_teilnehmer, eigennotizen, vorjahr
+        # synthetische Vorlage im Aufbau der DQS-Liste: Beschriftungen, leere Felder als Leerzeichen
+        w = PdfWriter(); seite = w.add_blank_page(width=595, height=842); o = vorjahr._Ueberlagerung()
+        o.text(62, 740, "Company name / Unternehmensname"); o.text(253, 740, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 720, "Ref. No. / AZ"); o.text(253, 720, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 700, "Date / Datum"); o.text(253, 700, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 660, "Name, Title /"); o.text(218, 660, "Position /"); o.text(353, 660, "Opening meeting")
+        for i in range(4):   # Tabellenlinien: Kopf und 3 Zeilen
+            o.ops.append(b"0 0 0 RG 0.5 w 60 %.1f m 540 %.1f l S" % (645 - 32 * i, 645 - 32 * i))
+        o.text(62, 500, "or signature / oder Unterschrift")
+        vorjahr._seite_anwenden(w, seite, o, None)
+        b = io.BytesIO(); w.write(b)
+        tpl = Path(audits.cfg()["vorlagen_ordner"]) / "DQS"
+        tpl.mkdir(exist_ok=True)
+        (tpl / "CF151_List of participants_Teilnehmerliste.pdf").write_bytes(b.getvalue())
+        self.addCleanup((tpl / "CF151_List of participants_Teilnehmerliste.pdf").unlink)
+        self.assertTrue(dqs_teilnehmer.ist_cf151("CF151_List of participants_Teilnehmerliste.pdf"))
+        aid = audits.create_draft("DQS")["id"]
+        self.assertIn("CF151_List of participants_Teilnehmerliste.pdf", [t["name"] for t in audits.templates_for_audit(aid)["vorlagen"]])
+        audits.set_selection(aid, "CF151_List of participants_Teilnehmerliste.pdf", True)
+        audits.update_stammdaten(aid, {"Organisation": "Liste GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Ben Prüfer", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-9"})
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        for n in ("Anna A", "Bernd B", "Carla C"):
+            eigennotizen._neu(aid, "teilnehmer", {"name": n, "funktion": "ISB"})
+        r = dqs_teilnehmer.ausfuellen(aid)
+        self.assertEqual(r["teilnehmer"], 3)
+        self.assertIn("Carla C", r["hinweise"][0])          # 4 Teilnehmer, 3 Zeilen
+        ziel = folder / "CF151_List of participants_Teilnehmerliste.pdf"
+        with pdfplumber.open(ziel) as pdf:
+            text = pdf.pages[0].extract_text()
+        for t in ("Liste GmbH", "AZ-9", "01.03.2027 – 02.03.2027", "Ben Prüfer", "Auditor", "Anna A", "Bernd B"):
+            self.assertIn(t, text)
+        self.assertEqual((tpl / "CF151_List of participants_Teilnehmerliste.pdf").read_bytes(), b.getvalue())   # Vorlage unverändert
+        self.assertTrue(dqs_teilnehmer.ausfuellen(aid).get("unveraendert"))
+        ziel.write_bytes(ziel.read_bytes() + b"%unterschrieben")   # außerhalb der App geändert
+        r = dqs_teilnehmer.ausfuellen(aid)
+        self.assertTrue(r.get("geaendert"))
+        self.assertTrue(ziel.read_bytes().endswith(b"%unterschrieben"))
+        r = dqs_teilnehmer.ausfuellen(aid, ersetzen=True)
+        self.assertFalse(ziel.read_bytes().endswith(b"%unterschrieben"))
+        self.assertTrue(list((folder / audits.MANAGED_DIR / "sicherungen").rglob("CF151*.pdf")))
+
 if __name__ == "__main__":
     unittest.main()

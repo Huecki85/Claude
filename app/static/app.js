@@ -873,7 +873,7 @@ const TABS = [
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
@@ -1590,6 +1590,7 @@ async function tabTeilnehmer(t) {
   });
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      ${zertstelle() === "DQS" ? `<button type="button" id="tn-cf151" title="Unternehmensname, AZ, Datum und alle Teilnehmer in die DQS-Teilnehmerliste (CF151) im Auditordner schreiben">📄 Teilnehmerliste CF151 ausfüllen</button>` : ""}
       <button class="sekundaer" id="tn-neu">+ Teilnehmer</button></div>
     <p class="muted klein">Gesprächspartner und Teilnehmer der Eröffnungs- und Abschlussbesprechung. Name und Funktion werden in die Teilnehmerliste übernommen
       (die Unterschriftsspalten bleiben leer) und stehen in der Auditplanung als Gesprächspartner zur Auswahl.</p>
@@ -1610,6 +1611,18 @@ async function tabTeilnehmer(t) {
     toast(`${r.neu} Teilnehmer übernommen` + (r.uebersprungen.length ? ` · übersprungen: ${r.uebersprungen.join(", ")}` : "") + ".", false, 9000);
     planSync(); tabTeilnehmer(t);
   });
+  if ($("#tn-cf151")) $("#tn-cf151").onclick = async e => {
+    const btn = e.target; btn.disabled = true;
+    try {
+      let r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, {});
+      if (r.geaendert) {
+        if (!confirm(`${r.hinweise.join(" ")}\n\nTrotzdem neu ausfüllen? Die jetzige Fassung wird vorher gesichert (.auditmanager/sicherungen).`)) return;
+        r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, { ersetzen: true });
+      }
+      toast(r.unveraendert ? "Die Teilnehmerliste ist schon aktuell." : `„${r.datei}“ ausgefüllt: ${r.teilnehmer} Teilnehmer.${r.hinweise.length ? " " + r.hinweise.join(" ") : ""}`, !!r.hinweise.length, 9000);
+    } catch (err) { toast(err.message, true, 9000); }
+    finally { btn.disabled = false; }
+  };
   $("#tn-neu").onclick = async () => {
     await api("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: { name: "", funktion: "" } });
     await tabTeilnehmer(t);
