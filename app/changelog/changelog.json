@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-16T11:27",
+ "stand": "2026-12-16T11:56",
  "eintraege": [
+  {
+   "hash": "9862f7e",
+   "datum": "2026-12-16T11:56",
+   "titel": "Startseite: Reiter Change Log mit allen Änderungen seit Projektbeginn und Code je Änderung",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/server.py",
+     "plus": 22,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 64,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 16,
+     "minus": 0
+    },
+    {
+     "pfad": "scripts/changelog_erzeugen.py",
+     "plus": 74,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 12,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "5e6c705",
    "datum": "2026-12-16T11:27",
