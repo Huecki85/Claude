@@ -16,6 +16,7 @@ Items: atfrage, atdokument, atbefund, atrecherche (alle je audit_id).
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import re
@@ -368,8 +369,21 @@ def stellen(audit_id: str, iid: int) -> list[dict]:
     return st
 
 
+def _hashes(audit_id: str) -> set[str]:
+    out = set()
+    for d in _items(audit_id, "atdokument"):
+        h = d.get("sha256")
+        if not h:
+            try:
+                h = hashlib.sha256((ordner(audit_id) / d["datei"]).read_bytes()).hexdigest()
+            except OSError:
+                continue
+        out.add(h)
+    return out
+
+
 def ablegen(audit_id: str, dateien: list[dict], phase: str = "") -> dict:
-    neu, abgelehnt = [], []
+    neu, abgelehnt, doppelt = [], [], []
     for f in dateien:
         name = Path(str(f.get("name") or "dokument")).name
         ext = Path(name).suffix.lower()
@@ -377,12 +391,16 @@ def ablegen(audit_id: str, dateien: list[dict], phase: str = "") -> dict:
             abgelehnt.append(name)
             continue
         roh = base64.b64decode(f.get("daten") or "")
+        h = hashlib.sha256(roh).hexdigest()
+        if h in _hashes(audit_id):   # gleiche Datei schon abgelegt (z. B. „… (1).pdf“)
+            doppelt.append(name)
+            continue
         datei = f"{uuid.uuid4().hex}{ext}"
         with open(ordner(audit_id) / datei, "xb") as fh:
             fh.write(roh)
-        neu.append(eigennotizen._neu(audit_id, "atdokument", {"name": name, "datei": datei, "abgelegt": db.now(),
+        neu.append(eigennotizen._neu(audit_id, "atdokument", {"name": name, "datei": datei, "abgelegt": db.now(), "sha256": h,
                                                                "phase": phase or "vorab", "status": "neu"}))
-    return {"neu": neu, "abgelehnt": abgelehnt}
+    return {"neu": neu, "abgelehnt": abgelehnt, "doppelt": doppelt}
 
 
 def dokument_loeschen(audit_id: str, iid: int) -> dict:
@@ -479,7 +497,79 @@ def _stelle_finden(st: list[dict], nummern: list, zitat: str) -> tuple[int | Non
     return (kandidaten[0]["nr"] if kandidaten else None), False
 
 
-def pruefen(audit_id: str, iid: int) -> dict:
+# ------------------------------------------------------------------ Zuordnung zur Session über den Normbezug (Ben, 16.12.2026)
+# Ben: Ein offener Punkt mit „9.1“ gehört nicht in „Kontext und ISMS“, sondern in „Leistungsbewertung und Verbesserung“.
+# Die Session wird gegen die Kapitel/Controls der Sessions im Auditplan abgeglichen.
+
+ZUORDNUNG_V = 1
+_KAPITEL = re.compile(r"(?<![\d.])(10|[4-9])\.(\d{1,2})(?:\.(\d{1,2}))?(?![\d])")
+_CONTROL = re.compile(r"\bA\s?\.?\s?(\d{1,2})\.(\d{1,2})\b")
+
+
+def norm_tokens(text: str) -> set[str]:
+    """Kapitel („9.1“, „7.5.3“) und Anhang-A-Controls („A.5.31“, auch „A.5.01“) aus einem Text."""
+    t = str(text or "")
+    out = {f"A.{int(m.group(1))}.{int(m.group(2))}" for m in _CONTROL.finditer(t)}
+    rest = _CONTROL.sub(" ", t)
+    for m in _KAPITEL.finditer(rest):
+        out.add(".".join(str(int(x)) for x in m.groups() if x))
+    return out
+
+
+def _session_tokens(s: dict) -> set[str]:
+    roh = s.get("norm_roh") or {}
+    werte = " ".join(" ".join(str(x) for x in v) for v in roh.values()) if isinstance(roh, dict) else str(roh)
+    return norm_tokens(str(s.get("norm") or "") + " " + werte)
+
+
+def _passt(t: str, u: str) -> bool:
+    return t == u or t.startswith(u + ".") or u.startswith(t + ".")
+
+
+def session_nach_norm(b: dict, ss: list[dict], sid: str) -> str:
+    """Session für einen Befund: die bisherige, wenn sie den Normbezug abdeckt, sonst die Session des Auditplans mit den
+    meisten passenden Kapiteln/Controls (bei Stufe 1/2 bevorzugt dieselbe Stufe). Ohne Normangabe bleibt sie."""
+    toks = norm_tokens(b.get("normbezug"))
+    if not toks:
+        toks = norm_tokens(" ".join(str(b.get(k) or "") for k in ("titel", "zitat")))
+    if not toks or not ss:
+        return sid
+    def treffer(s):
+        st = s.get("_tok")
+        if st is None:
+            st = s["_tok"] = _session_tokens(s)
+        return sum(1 for t in toks if any(_passt(t, u) for u in st))
+    alt = next((s for s in ss if s["id"] == sid), None)
+    if alt is not None and treffer(alt):
+        return sid
+    kand = [(treffer(s), s) for s in ss]
+    kand = [(n, s) for n, s in kand if n]
+    if not kand:
+        return sid
+    stufe = bool(alt.get("stufe1")) if alt is not None else None
+    kand.sort(key=lambda x: (-x[0], 0 if stufe is None or bool(x[1].get("stufe1")) == stufe else 1))
+    return kand[0][1]["id"]
+
+
+def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool = False) -> int:
+    """Bestehende Befunde einmalig (bzw. alle=True bei „Alle validieren“) gegen den Auditplan abgleichen."""
+    if ss is None:
+        ss = sessions(audit_id, audits.get_audit(audit_id)["stammdaten"])
+    n = 0
+    for b in _items(audit_id, "atbefund"):
+        if not alle and b.get("zuordnung_v") == ZUORDNUNG_V:
+            continue
+        neu = session_nach_norm(b, ss, str(b.get("session") or ALLGEMEIN))
+        if neu != b.get("session"):
+            b["session_vorher"] = b.get("session")
+            b["session"] = neu
+            n += 1
+        b["zuordnung_v"] = ZUORDNUNG_V
+        eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
+    return n
+
+
+def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     d = eigennotizen._eintrag(audit_id, iid, "atdokument")
@@ -502,18 +592,19 @@ def pruefen(audit_id: str, iid: int) -> dict:
             akt.append(zeile); laenge += len(zeile) + 1
         if akt:
             teile.append(akt)
-        liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema")} for s in ss]
+        liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema"), "norm": s.get("norm") or ""} for s in ss]
         for k, teil in enumerate(teile, 1):
             fortschritt.melden(f"{d['name']}: Abschnitt {k} von {len(teile)} wird geprüft …", k - 1, len(teile))
             p = ("STAMMDATEN\n" + _kontext(sd) + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
                  f"Mögliche Einstufungen für Feststellungen: {', '.join(einst)}\n"
-                 "Sessions (id, Nr., Thema):\n" + json.dumps(liste, ensure_ascii=False) + "\n\n"
+                 "Sessions (id, Nr., Thema, Normkapitel/Controls laut Auditplan):\n" + json.dumps(liste, ensure_ascii=False) + "\n\n"
                  "Aufgabe: " + (ki.prompt(Z_DOKUMENTE) or DOKUMENTE_STANDARD) + "\n"
                  "Feld art: „feststellung“, „inkonsistenz“ oder „offen“ (offener Prüfpunkt). Feld stellen: Nummern der "
                  "Absätze in eckigen Klammern. Feld zitat: die Textstelle WÖRTLICH aus dem Dokument (höchstens 2 Sätze). "
                  "Feld einstufung nur bei art feststellung (aus der Liste), sonst leer. Feld normbezug: Standard + Kapitel/"
-                 "Control. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte (sonst "
-                 "„allgemein“). Feld frage: Auditfrage, mit der der Punkt im Audit geklärt wird. Keine positiven "
+                 "Control. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte – "
+                 "die Session, deren Normkapitel/Controls den Normbezug enthalten (z. B. 9.1 → Session mit 9.1), sonst "
+                 "„allgemein“. Feld frage: Auditfrage, mit der der Punkt im Audit geklärt wird. Keine positiven "
                  "Feststellungen. Nichts erfinden; findest du nichts, bleibt die Liste leer.\n"
                  'JSON-Format: {"befunde": [{"art": "...", "titel": "...", "beschreibung": "...", "stellen": [1], "zitat": "...", '
                  '"einstufung": "...", "normbezug": "...", "session": "...", "frage": "..."}]}\n'
@@ -554,7 +645,8 @@ def pruefen(audit_id: str, iid: int) -> dict:
         s = nach_nr.get(nr) or {}
         sid = str(b.get("session") or "")
         sid = sid if sid in gueltig else nrn.get(sid, ALLGEMEIN)
-        eigennotizen._neu(audit_id, "atbefund", {
+        sid = session_nach_norm({"normbezug": b.get("normbezug"), "titel": titel, "zitat": b.get("zitat")}, ss, sid)
+        eigennotizen._neu(audit_id, "atbefund", {"zuordnung_v": ZUORDNUNG_V,
             "dokument": iid, "dokument_name": d["name"], "art": art, "titel": titel,
             "beschreibung": str(b.get("beschreibung") or "").strip(), "zitat": str(b.get("zitat") or "").strip(),
             "zitat_belegt": belegt, "nr": nr, "weitere": [x for x in nummern if x != nr and x in nach_nr],
@@ -567,6 +659,8 @@ def pruefen(audit_id: str, iid: int) -> dict:
     d = eigennotizen._eintrag(audit_id, iid, "atdokument")
     d.update(status="geprueft", geprueft_am=db.now(), modus=modus, stellen=len(st), befunde=n)
     eigennotizen._speichern(audit_id, iid, _ohne_id(d))
+    if bereinigen:   # doppelte Befunde (auch aus anderen Dokumenten) gleich ausblenden
+        _dubletten(audit_id)
     return {"befunde": n, "modus": modus}
 
 
@@ -579,10 +673,11 @@ def alle_pruefen(audit_id: str) -> dict:
     for i, d in enumerate(doks, 1):
         fortschritt.praefix(f"Dokument {i} von {len(doks)}: ")
         try:
-            n += pruefen(audit_id, d["_id"])["befunde"]
+            n += pruefen(audit_id, d["_id"], bereinigen=False)["befunde"]
         except audits.Fehler as e:
             fehler.append(f"{d['name']}: {e}")
     fortschritt.praefix("")
+    _dubletten(audit_id)
     return {"dokumente": len(doks), "befunde": n, "fehler": fehler}
 
 
@@ -615,6 +710,16 @@ def alle_validieren(audit_id: str) -> dict:
             nicht_belegt += 1
         b.update(neu)
         geprueft += 1
+    doppelt = _dubletten(audit_id, befunde)
+    umgehaengt = zuordnung_nachziehen(audit_id, alle=True)
+    return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt, "umgehaengt": umgehaengt}
+
+
+def _dubletten(audit_id: str, befunde: list[dict] | None = None) -> int:
+    """Doppelte Befunde (gleiche Art, gleicher Inhalt, auch über Dokumente hinweg) ausblenden („auch in: …“)."""
+    if befunde is None:
+        befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]
+    doppelt = 0
     behalten: list[dict] = []
     rang = {"feststellung": 0, "offen": 1, "besprochen": 2}
     for b in sorted(befunde, key=lambda x: (rang.get(x.get("status"), 1), x["_id"])):
@@ -631,7 +736,7 @@ def alle_validieren(audit_id: str) -> dict:
             behalten.append(b)
     for b in befunde:
         eigennotizen._speichern(audit_id, b["_id"], _ohne_id(b))
-    return {"geprueft": geprueft, "doppelt": doppelt, "nicht_belegt": nicht_belegt}
+    return doppelt
 
 
 # ------------------------------------------------------------------ Übersicht und Bearbeiten
@@ -640,6 +745,10 @@ def uebersicht(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     ss = sessions(audit_id, sd)
+    if any(b.get("zuordnung_v") != ZUORDNUNG_V for b in _items(audit_id, "atbefund")):
+        zuordnung_nachziehen(audit_id, ss)   # bestehende Befunde einmalig gegen den Auditplan abgleichen
+        for s in ss:
+            s.pop("_tok", None)
     mein = eigennotizen._mein_kuerzel(sd)
     fragen = [f for f in _items(audit_id, "atfrage") if f.get("status") != "geloescht"]
     befunde = [b for b in _items(audit_id, "atbefund") if b.get("status") != "geloescht"]

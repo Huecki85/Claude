@@ -5397,7 +5397,7 @@ async function tabAudittrail(t) {
   });
   if ($("#at-alle-validieren", t)) $("#at-alle-validieren", t).onclick = e => lauf(e.target, async () => {
     const r = await apiJob("POST", `/api/audits/${a.id}/audittrail/alle-validieren`, {}, "Audittrail: alle validieren", `atv-${a.id}`);
-    toast(`${r.geprueft} Befund(e) validiert: ${r.doppelt} doppelte zusammengeführt, ${r.nicht_belegt} Zitat(e) nicht wörtlich im Dokument gefunden.`, false, 9000);
+    toast(`${r.geprueft} Befund(e) validiert: ${r.doppelt} doppelte zusammengeführt, ${r.umgehaengt || 0} anhand des Normbezugs einer anderen Session zugeordnet, ${r.nicht_belegt} Zitat(e) nicht wörtlich im Dokument gefunden.`, false, 9000);
   });
   $$("[data-atdokweg]", t).forEach(b => b.onclick = async () => {
     if (!confirm("Dokument aus dem Audittrail entfernen? Die Datei wird in den Ordner „entfernt“ verschoben (wiederherstellbar); offene Befunde dieses Dokuments entfallen.")) return;
@@ -5415,6 +5415,7 @@ async function tabAudittrail(t) {
     try { r = await api("POST", `/api/audits/${a.id}/audittrail/dokumente`, { phase: F.phase || "vorab", dateien: await dateienAlsBase64(files) }); }
     catch (e) { toast(e.message, true); zone.classList.remove("laeuft"); return; }
     if (r.abgelehnt.length) toast(`Nicht unterstützt: ${r.abgelehnt.join(", ")}`, true, 7000);
+    if ((r.doppelt || []).length) toast(`Schon abgelegt (gleiche Datei), nicht noch einmal geprüft: ${r.doppelt.join(", ")}`, true, 8000);
     neu();
     for (const id of r.neu) {   // gleich prüfen
       try { const p = await apiJob("POST", `/api/audits/${a.id}/audittrail/dokumente/${id}/pruefen`, {}, "Dokument prüfen", `atd-${id}`); toast(`${p.befunde} Befund(e) gefunden.`); }

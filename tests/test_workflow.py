@@ -4666,13 +4666,17 @@ Auditsprache: Deutsch
         with self.assertRaises(audits.Fehler):
             audittrail.in_feststellung(None, aid, "befund", b["_id"], {"sachverhalt": "x"}, server.post_item)
         # „Alle Dokumente prüfen“ und „Alle validieren“: dasselbe Dokument zweimal → doppelte Befunde werden ausgeblendet
-        zweit = audittrail.ablegen(aid, [{"name": "Leitlinie Kopie.pdf", "daten": base64.b64encode(buf.getvalue()).decode()}])["neu"]
+        # bytegleiche Datei wird nicht noch einmal abgelegt (Ben, 16.12.2026); inhaltsgleiche Kopie schon
+        self.assertEqual(audittrail.ablegen(aid, [{"name": "Leitlinie (1).pdf", "daten": base64.b64encode(buf.getvalue()).decode()}])["doppelt"],
+                         ["Leitlinie (1).pdf"])
+        zweit = audittrail.ablegen(aid, [{"name": "Leitlinie Kopie.pdf", "daten": base64.b64encode(buf.getvalue() + b"\n%Kopie\n").decode()}])["neu"]
         with mock.patch.object(ki, "status", return_value=aus):
-            r = audittrail.alle_pruefen(aid)
+            r = audittrail.alle_pruefen(aid)   # bereinigt Dubletten gleich mit
         self.assertEqual(r["dokumente"], 2)
+        alle = [b for b in audittrail._items(aid, "atbefund")]
+        self.assertGreaterEqual(sum(1 for b in alle if b.get("dublette_von")), 2)
         vorher = len(audittrail.uebersicht(aid)["befunde"])
         v = audittrail.alle_validieren(aid)
-        self.assertGreaterEqual(v["doppelt"], 2)
         bs = audittrail.uebersicht(aid)["befunde"]
         self.assertEqual(len(bs), vorher - v["doppelt"])
         self.assertTrue(any("Leitlinie Kopie.pdf" in (b.get("auch_in") or []) for b in bs))
@@ -4925,6 +4929,32 @@ Auditsprache: Deutsch
         abrechnung.zelle_aendern(aid, "C3", "4711")
         self.assertEqual(config.load()["dqs_reisekosten"]["C3"], "4711")
         self.assertEqual(abrechnung.excel_werte_dqs(aid)["werte"]["C3"], "4711")
+
+    def test_111_audittrail_zuordnung_nach_normbezug(self):
+        """Ben (16.12.2026): Befund mit Normbezug 9.1 gehört in die Session mit 9.1 (Leistungsbewertung), nicht in „Kontext und ISMS“;
+        gleiche Datei wird nicht zweimal abgelegt."""
+        import base64
+        from unittest import mock
+        from app import audittrail, eigennotizen
+        ss = [{"id": "k", "nr": "1", "thema": "Kontext und ISMS", "norm": "ISO 27001 4.1, 4.2, 6.3, 7.5, 8.1", "stufe1": False},
+              {"id": "l", "nr": "2", "thema": "Leistungsbewertung und Verbesserung", "norm": "ISO 27001 9.1, 9.2, 9.3, 10.1, 10.2", "stufe1": False},
+              {"id": "z", "nr": "3", "thema": "Zugang", "norm_roh": {"ISO 27001": ["A.5.15", "A.8.5"]}, "norm": "", "stufe1": False}]
+        self.assertEqual(audittrail.session_nach_norm({"normbezug": "ISO 27001, 9.1"}, ss, "k"), "l")
+        self.assertEqual(audittrail.session_nach_norm({"normbezug": "ISO 27001 Kap. 10.2"}, ss, "k"), "l")
+        self.assertEqual(audittrail.session_nach_norm({"normbezug": "ISO 27001 Kap. 7.5.3"}, ss, "k"), "k")   # passt schon
+        self.assertEqual(audittrail.session_nach_norm({"normbezug": "A.5.15"}, ss, "allgemein"), "z")
+        self.assertEqual(audittrail.session_nach_norm({"normbezug": "BSI-Gesetz"}, ss, "k"), "k")        # ohne Kapitel bleibt sie
+        aid = new_confirmed()
+        iid = eigennotizen._neu(aid, "atbefund", {"art": "offen", "titel": "Messgrößen", "normbezug": "ISO 27001 Kap. 9.1",
+                                                  "session": "k", "status": "offen", "dokument": 1})
+        with mock.patch.object(audittrail, "sessions", return_value=ss):
+            audittrail.uebersicht(aid)
+        b = eigennotizen._eintrag(aid, iid, "atbefund")
+        self.assertEqual((b["session"], b["session_vorher"]), ("l", "k"))
+        roh = base64.b64encode(b"Richtlinie Version 1").decode()
+        r = audittrail.ablegen(aid, [{"name": "a.txt", "daten": roh}])
+        r2 = audittrail.ablegen(aid, [{"name": "a (1).txt", "daten": roh}])
+        self.assertEqual((len(r["neu"]), r2["neu"], r2["doppelt"]), (1, [], ["a (1).txt"]))
 
 if __name__ == "__main__":
     unittest.main()
