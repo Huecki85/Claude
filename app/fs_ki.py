@@ -12,11 +12,12 @@ Liegt eine Feststellung in der Feststellungsliste, entsteht der „Sachverhalt �
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 from datetime import datetime, timedelta
 
-from . import audits, db, fs_norm, ki
+from . import audits, db, fs_norm, fs_normbezug, ki
 
 _lock = threading.Lock()
 _laeuft: set = set()
@@ -71,7 +72,8 @@ def offen(d: dict) -> bool:
     """Braucht dieser Eintrag (noch) eine KI-Fassung?"""
     if not _n(d.get("rohtext")):
         return False
-    if d.get("ki_quelle") == quelle(d) and not ki.gerust(d.get("sachverhalt")):
+    if d.get("ki_quelle") == quelle(d) and not ki.gerust(d.get("sachverhalt")) and (
+            "ki_kriterium" not in d or _n(d.get("ki_kriterium")) == _n(d.get("kriterium"))):
         return False   # Formulargerüst statt Sachverhalt (Ben, 16.12.2026) wird immer neu formuliert
     f = d.get("ki_fehler") or {}
     if f.get("quelle") == quelle(d):
@@ -98,8 +100,26 @@ def nachziehen(audit_id: str) -> dict:
             geaendert = True
             fs_norm.anwenden(d, stds)
             doku = doku or d.get("kriterium") != vorher
-    todo = [(iid, d) for iid, d in eintraege if offen(d)]
     from . import fortschritt
+    # Ben (16.12.2026): Hauptbezug fachlich bestimmen (ISO 27002-Abgleich), weitere Controls/Kapitel dazu
+    ki_da = fs_normbezug.ki_bereit() if any(fs_normbezug.offen(d, True) for _, d in eintraege) else False
+    nb_todo = [(iid, d) for iid, d in eintraege if fs_normbezug.offen(d, ki_da)]
+    for i, (iid, d) in enumerate(nb_todo):
+        fortschritt.melden(f"Normbezug bestimmen: Feststellung {d.get('nr') or iid}", i, len(nb_todo))
+        text = str(d.get("rohtext") or d.get("sachverhalt") or "")
+        erg = fs_normbezug.bestimmen(text, stds, d.get("einstufung") or "", d.get("kriterium") or "", audit_id)
+        if not erg:
+            continue
+        vorher = (d.get("rohtext"), d.get("sachverhalt"), d.get("kriterium"))
+
+        def nb_setzen(jetzt, erg=erg, vorher=vorher):
+            if (jetzt.get("rohtext"), jetzt.get("sachverhalt"), jetzt.get("kriterium")) != vorher or jetzt.get("kriterium_manuell"):
+                return False
+            return fs_normbezug.anwenden(jetzt, stds, erg)
+        if _aendern(audit_id, iid, nb_setzen):
+            geaendert = doku = True
+            fs_normbezug.anwenden(d, stds, erg)
+    todo = [(iid, d) for iid, d in eintraege if offen(d)]
     for i, (iid, d) in enumerate(todo):
         einst = _n(d.get("einstufung")) or "Anmerkung"
         if not ki.status(f"feststellung_{einst}").get("bereit"):
@@ -108,7 +128,8 @@ def nachziehen(audit_id: str) -> dict:
         q = quelle(d)
         try:
             text = ki.formulieren("feststellung", d.get("rohtext") or "",
-                                  {"einstufung": einst, "normbezug": d.get("kriterium") or "", "bereich": d.get("bereich") or ""},
+                                  {"einstufung": einst, "normbezug": d.get("kriterium") or "",
+                                   "weitere Normbezüge": d.get("kriterium_weitere") or "", "bereich": d.get("bereich") or ""},
                                   audit_id)
             neu, err = text, None
         except ki.KiFehler as e:
@@ -116,7 +137,8 @@ def nachziehen(audit_id: str) -> dict:
         ergebnis = {}
 
         def setzen(jetzt):
-            if quelle(jetzt) != q or _n(jetzt.get("sachverhalt")) != _n(d.get("sachverhalt")):
+            if quelle(jetzt) != q or _n(jetzt.get("sachverhalt")) != _n(d.get("sachverhalt")) \
+                    or _n(jetzt.get("kriterium")) != _n(d.get("kriterium")):
                 return False   # inzwischen von Ben geändert → nichts überschreiben
             if err:
                 jetzt["ki_fehler"] = {"quelle": q, "am": datetime.now().isoformat(timespec="seconds"), "text": err}
@@ -125,6 +147,7 @@ def nachziehen(audit_id: str) -> dict:
                 if _n(jetzt.get("sachverhalt")) and _n(jetzt.get("sachverhalt")) != _n(neu):
                     jetzt["sachverhalt_vorher"] = jetzt.get("sachverhalt")
                 jetzt["sachverhalt"], jetzt["ki_quelle"] = neu, q
+                jetzt["ki_kriterium"] = jetzt.get("kriterium") or ""
                 fs_norm.anwenden(jetzt, stds)
                 jetzt.pop("ki_fehler", None)
                 jetzt.pop("ki_hinweis", None)
@@ -165,12 +188,16 @@ def _dokumente(audit_id: str) -> None:
 def braucht_arbeit(audit_id: str) -> int:
     """Zahl der Einträge, bei denen etwas nachzutragen oder zu formulieren ist."""
     stds = _standards(audit_id)
-    return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds))
+    return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds)
+               or fs_normbezug.offen(d, False) or ((d.get("normbezug_v") or {}).get("modus") == "lokal" and fs_normbezug.ki_bereit()))
 
 
 def _mit_ki(audit_id: str) -> bool:
     """Gibt es offene Einträge, deren Einstufung eine KI gewählt hat?"""
-    for _, d in _laden(audit_id):
+    l = _laden(audit_id)
+    if any(fs_normbezug.offen(d, True) for _, d in l) and fs_normbezug.ki_bereit() and _standards(audit_id):
+        return True
+    for _, d in l:
         _vorbereiten(d)
         if offen(d) and ki.status(f"feststellung_{_n(d.get('einstufung')) or 'Anmerkung'}").get("bereit"):
             return True
@@ -184,6 +211,8 @@ def laeuft(audit_id: str) -> bool:
 
 def anstossen(audit_id: str, warten: bool = False) -> bool:
     """Im Hintergrund nachziehen (eine Ausführung je Audit; Änderungen währenddessen → danach noch ein Durchlauf)."""
+    if not warten and os.environ.get("AUDITMANAGER_KEIN_FS_HINTERGRUND"):
+        return False   # Tests: kein unbeteiligter Hintergrundlauf
     with _lock:
         if audit_id in _laeuft:
             _nochmal.add(audit_id)
@@ -200,7 +229,7 @@ def anstossen(audit_id: str, warten: bool = False) -> bool:
                 with _lock:
                     _nochmal.discard(audit_id)
                 if _mit_ki(audit_id):
-                    fortschritt.als_job("Feststellungen mit KI formulieren", audit_id, f"#/audit/{audit_id}/feststellung",
+                    fortschritt.als_job("Feststellungen: Normbezug und Text mit KI", audit_id, f"#/audit/{audit_id}/feststellung",
                                         f"fs-ki-{audit_id}", lambda: nachziehen(audit_id))
                 else:
                     nachziehen(audit_id)   # nur „Mein Text“ nachtragen, keine KI

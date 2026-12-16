@@ -781,6 +781,7 @@ const PROMPT_ORTE = {
   audittrail_fragen: ["audittrail", "#at-erstellen"],
   audittrail_recherche: ["audittrail", "#at-recherche"],
   audittrail_dokumente: ["audittrail", "#at-zone"],
+  normbezug_bestimmen: ["feststellung", "#nb-bestimmen", "Die Stelle ist „⚖ Normbezug bestimmen“ im Dialog einer Feststellung. Läuft außerdem automatisch im Hintergrund."],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
 };
 const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT_ORTE.feststellung : null);
@@ -866,6 +867,7 @@ async function renderPrompts() {
     ["Feststellungen (je Einstufung)", einst.map(e => [`feststellung_${e}`, e, `Knopf „✨ Mit KI formulieren“ bei einer Feststellung mit Einstufung „${e}“.`, true])],
     ["Stammdaten", [["standorte_auslesen", "Standorte aus einem Screenshot der Kalkulation lesen", "Stammdatenblatt → Standorte: „📷 Screenshot aus der Kalkulation“ (oder Bild ablegen/⌘V). Die App erkennt den Text lokal; der Text – und nur wenn keiner erkannt wurde, das Bild – geht an die gewählte KI. Ergebnis ist ein Vorschlag je Standort, übernommen wird erst nach „✓ Übernehmen“.", true]]],
     ["Feststellungen abgleichen", [["feststellungen_abgleich", "Doppelte Feststellungen finden und zusammenführen", "Knopf „✓ Validieren“ auf der Seite Feststellungen: alle Feststellungen gegeneinander abgleichen. Die Texte werden zusätzlich mit dem Prompt ihrer Einstufung geprüft (KI der jeweiligen Einstufung).", true]]],
+    ["Normbezug", [["normbezug_bestimmen", "Normbezug einer Feststellung bestimmen (Abgleich mit ISO 27002)", "Automatisch im Hintergrund für jede Feststellung und Knopf „⚖ Normbezug bestimmen“ im Dialog: Hauptbezug (bei technischen Sachverhalten ein A.8-Control) und weitere betroffene Controls/Kapitel mit Begründung. Ein von dir geänderter Hauptbezug bleibt.", true]]],
     ["Notizen", [["screenshot_benennen", "Screenshot sprechend benennen", "Jeder neue Screenshot unter „Meine Notizen“ (⌘V, 📷, macOS-Übernahme) ohne eigenes Thema bekommt automatisch einen Namen; ✨ am Screenshot benennt ihn neu. Das Bild geht an die gewählte KI – lokal braucht es ein Ollama-Modell, das Bilder versteht.", true],
       ["notiz_formulieren", "Eigene Auditnotiz neutral formulieren", "Knopf „✨ Neutral formulieren“ unter „Meine Notizen“ (Stichpunkte → Auditnotiz).", true],
       ["notizen_transkript", "Transkript auswerten", "„Auswerten“ bzw. „Alle auswerten“ bei Transkripten: Zuordnung zu Sessions, Auditnotiz, mögliche Feststellungen.", true],
@@ -4480,6 +4482,39 @@ function normFelder(form) {
   form._nbSetzen = text => { setzen(text); zusammen(); box.classList.add("vorgeschlagen"); setTimeout(() => box.classList.remove("vorgeschlagen"), 1200); };
 }
 
+/* Ben (16.12.2026): Normbezug fachlich bestimmen (Abgleich mit ISO 27002): Hauptbezug + weitere Controls/Kapitel,
+   je mit Begründung. Läuft für neue/geänderte Feststellungen auch automatisch im Hintergrund. */
+function normBestimmenKnopf(form, auditId, daten) {
+  const box = form.querySelector(".nb-felder"), hw = form.querySelector('[name="kriterium_weitere"]');
+  if (!box) return;
+  const leiste = document.createElement("div");
+  leiste.className = "row klein"; leiste.style.cssText = "gap:8px;margin-top:4px;flex-wrap:wrap";
+  leiste.innerHTML = `<button type="button" class="klein sekundaer" id="nb-bestimmen" title="Hauptbezug und weitere betroffene Controls/Kapitel anhand des Sachverhalts bestimmen (Abgleich mit ISO 27002)">⚖ Normbezug bestimmen</button><span class="muted" id="nb-info"></span>`;
+  box.appendChild(leiste);
+  const gruendeBox = document.createElement("div");
+  gruendeBox.className = "klein muted nb-gruende";
+  box.appendChild(gruendeBox);
+  const zeigen = g => {
+    const e = Object.entries(g || {}).filter(([, t]) => t);
+    gruendeBox.innerHTML = e.length ? `<details><summary>Begründung der Normbezüge (${e.length})</summary><ul>${e.map(([k, t]) => `<li><b>${esc(k)}</b>: ${esc(t)}</li>`).join("")}</ul></details>` : "";
+  };
+  zeigen(daten && daten.norm_gruende);
+  $("#nb-bestimmen", leiste).onclick = async () => {
+    const wert = n => (form.querySelector(`[name="${n}"]`) || {}).value || "";
+    const b = $("#nb-bestimmen", leiste), info = $("#nb-info", leiste);
+    b.disabled = true; info.textContent = "bestimme Normbezug … (lokal kann das etwas dauern)";
+    try {
+      const r = await api("POST", `/api/audits/${auditId}/feststellungen/normbezug`, { rohtext: wert("rohtext"), sachverhalt: wert("sachverhalt"),
+        einstufung: wert("einstufung"), kriterium: wert("kriterium"), weitere: wert("kriterium_weitere") });
+      if (form._nbSetzen) form._nbSetzen(r.kriterium); else form.querySelector('[name="kriterium"]').value = r.kriterium;
+      if (hw) { hw.value = r.weitere; hw.classList.add("vorgeschlagen"); setTimeout(() => hw.classList.remove("vorgeschlagen"), 1200); }
+      zeigen(r.gruende);
+      info.textContent = (r.modus === "ki" ? "bestimmt (KI) – bitte prüfen" : "bestimmt (lokal, Stichworte) – bitte prüfen") + (r.hinweis ? ` · ${r.hinweis}` : "");
+    } catch (e) { toast(e.message, true, 7000); info.textContent = ""; }
+    finally { b.disabled = false; }
+  };
+}
+
 /* Feststellung: Bereich und Normbezug aus dem Text vorschlagen (lokal, Stichwortkatalog) */
 function normVorschlag(form, auditId) {
   const grid = $(".grid", form);
@@ -4591,7 +4626,7 @@ function eintragDialog(kind, daten, fs) {
     <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
     <div class="grid">${sc.felder.map(feld).join("")}</div>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
-  if (kind === "feststellung") { normFelder(form); normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
+  if (kind === "feststellung") { normFelder(form); normBestimmenKnopf(form, a.id, daten); normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
   if (kind === "feststellung" && !daten._id) {
     const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
   }
