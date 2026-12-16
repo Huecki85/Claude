@@ -62,7 +62,7 @@ def _job_intern(titel: str, audit_id: str, ziel: str, schluessel: str) -> dict:
 fortschritt.starter = _job_intern
 
 
-def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
+def _job_starten(fn, h, body, q, gruppen: dict, undo=None) -> dict:
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "titel": (q.get("job") or ["Aufgabe"])[0][:120], "ziel": (q.get("ziel") or [""])[0][:300],
            "schluessel": (q.get("schluessel") or [""])[0][:120], "audit_id": gruppen.get("aid") or "",
@@ -71,6 +71,7 @@ def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
 
     def lauf():
         fortschritt.setzen(job)
+        db.undo_setzen(undo)
         try:
             res = fn(h, body, q, **gruppen)
             job.update(status="fertig", ergebnis=res if not (isinstance(res, tuple)) else None)
@@ -83,6 +84,7 @@ def _job_starten(fn, h, body, q, gruppen: dict) -> dict:
             job.update(status="fehler", fehler=f"Interner Fehler: {e}", code=500)
         finally:
             fortschritt.setzen(None)
+            db.undo_setzen(None)
             job["ende"] = db.now()
     threading.Thread(target=lauf, daemon=True).start()
     return {"job": jid}
@@ -766,6 +768,25 @@ def get_dqs_feststellungen(h, body, q, aid):
     return dqs_feststellungen.felder(aid)
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/rueckgaengig")
+def get_rueckgaengig(h, body, q, aid):
+    from . import rueckgaengig
+    return rueckgaengig.liste(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/rueckgaengig")
+def post_rueckgaengig(h, body, q, aid):
+    """Letzte Schritte zurücknehmen – bis einschließlich body.bis (Gruppe), sonst nur den letzten."""
+    from . import rueckgaengig
+    res = rueckgaengig.zuruecknehmen(aid, body.get("bis") or None)
+    if res.get("dokumente"):   # Feststellungen/Stammdaten zurück → Auditdokumente nachziehen
+        try:
+            res["auswirkung"] = _live(aid, "feststellung", None).get("auswirkung")
+        except Exception as e:
+            res["hinweis"] = f"Auditdokumente nicht aktualisiert: {e}"
+    return res
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/feststellungen/validieren")
 def post_fs_validieren(h, body, q, aid):
     """Alle Feststellungen abgleichen (Doppelte → Vorschlag) und Texte gegen den Prompt der Einstufung prüfen."""
@@ -1352,8 +1373,11 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             mt = pat.match(url.path)
             if mt:
+                # Rückgängig (Ben, 16.12.2026): jede schreibende Anfrage ist ein Schritt
+                gruppe = db.undo_start(f"{method} {url.path}") if method != "GET" and not url.path.endswith("/rueckgaengig") else None
                 if method in ("POST", "PUT") and q.get("job"):
-                    return self._send(200, _job_starten(fn, self, body, q, mt.groupdict()))
+                    db.undo_setzen(None)
+                    return self._send(200, _job_starten(fn, self, body, q, mt.groupdict(), gruppe))
                 try:
                     res = fn(self, body, q, **mt.groupdict())
                     if isinstance(res, tuple) and res and res[0] == "__datei__":
@@ -1366,6 +1390,8 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception as e:
                     traceback.print_exc()
                     return self._send(500, {"fehler": f"Interner Fehler: {e}"})
+                finally:
+                    db.undo_setzen(None)
         return self._send(404, {"fehler": "Nicht gefunden."})
 
     def _static(self, path):

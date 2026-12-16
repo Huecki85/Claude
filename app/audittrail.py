@@ -410,7 +410,7 @@ def dokument_loeschen(audit_id: str, iid: int) -> dict:
     for p in (ordner(audit_id) / d["datei"], _stellen_datei(audit_id, d)):
         if p.is_file():
             ziel.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(p), str(ziel / (f"{p.stem}_{d['name']}" if p.suffix != ".json" else p.name)))
+            db.verschieben(audit_id, p, ziel / (f"{p.stem}_{d['name']}" if p.suffix != ".json" else p.name))
     with db.tx() as con:
         for b in _items(audit_id, "atbefund"):
             if str(b.get("dokument")) == str(iid) and b.get("status") != "feststellung":

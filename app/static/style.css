@@ -766,3 +766,6 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .dqs-feld { display: grid; grid-template-columns: 260px 1fr auto; gap: 8px; align-items: start; background: #eef4fc; padding: 6px 8px; margin: 4px 0; border-radius: 4px; }
 .dqs-label { text-align: right; } .dqs-label .pflicht { color: #c0392b; }
 .dqs-wert { background: #fff; border: 1px solid var(--rand); border-radius: 4px; padding: 4px 8px; white-space: pre-wrap; min-height: 1.6em; }
+
+/* Rückgängig */
+.undo-liste { padding-left: 22px; } .undo-liste li { margin: 6px 0; } .undo-liste li button { margin-left: 8px; }

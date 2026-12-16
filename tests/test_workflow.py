@@ -5222,5 +5222,45 @@ Auditsprache: Deutsch
         d = dqs_feststellungen.felder(aid)["feststellungen"][0]
         self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "thema"), "Mein Prozess")
 
+    def test_123_rueckgaengig(self):
+        """Ben (16.12.2026): Rückgängig – versehentlich Gelöschtes (auch Dateien) und Änderungen zurückholen."""
+        from app import rueckgaengig, eigennotizen, report
+        aid = new_confirmed()
+        def schritt(fn, *a):
+            db.undo_start("test")
+            try:
+                return fn(*a)
+            finally:
+                db.undo_setzen(None)
+        r = schritt(server.post_item, None, {"art": "feststellung", "daten": {"nr": "1", "sachverhalt": "Alt"}}, {}, aid)
+        fid = r["id"]
+        schritt(server.put_item, None, {"daten": {"nr": "1", "sachverhalt": "Neu"}}, {}, aid, str(fid))
+        schritt(server.delete_item, None, {}, {}, aid, str(fid))
+        self.assertFalse(report.items(aid, "feststellung"))
+        L = rueckgaengig.liste(aid)["schritte"]
+        self.assertEqual(L[0]["beschreibung"], "Feststellung gelöscht")
+        self.assertEqual(L[1]["beschreibung"], "Feststellung geändert")
+        rueckgaengig.zuruecknehmen(aid)   # Löschen zurück
+        self.assertEqual(report.items(aid, "feststellung")[0]["sachverhalt"], "Neu")
+        rueckgaengig.zuruecknehmen(aid, L[2]["gruppe"])   # bis zum Anlegen: alles zurück
+        self.assertFalse(report.items(aid, "feststellung"))
+        self.assertFalse(rueckgaengig.liste(aid)["schritte"])
+        # ohne Gruppe (automatische Arbeiten) wird nichts protokolliert
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "2"}}, {}, aid)
+        self.assertFalse(rueckgaengig.liste(aid)["schritte"])
+        # Datei: Screenshot/eigene Datei löschen und zurückholen
+        d = eigennotizen.ordner(aid)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "x1.txt").write_text("Inhalt")
+        iid = eigennotizen._neu(aid, "eigendatei", {"name": "notiz.txt", "datei": "x1.txt", "art": "datei"})
+        schritt(eigennotizen.loeschen, aid, iid)
+        self.assertFalse((d / "x1.txt").exists())
+        r = rueckgaengig.zuruecknehmen(aid)
+        self.assertEqual(r["hinweise"], [])
+        self.assertTrue((d / "x1.txt").is_file())
+        self.assertEqual(eigennotizen._eintrag(aid, iid)["name"], "notiz.txt")
+        with self.assertRaises(audits.Fehler):
+            rueckgaengig.zuruecknehmen(aid)
+
 if __name__ == "__main__":
     unittest.main()

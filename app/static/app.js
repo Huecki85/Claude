@@ -246,6 +246,43 @@ const istPflicht = k => S.cfg.pflichtfelder.includes(k);
 window.addEventListener("hashchange", () => { if (!/\/planung$/.test(location.hash)) document.body.classList.toggle("planvoll", false); });
 window.addEventListener("hashchange", route);
 $("#btn-overview").onclick = () => (location.hash = "#/");
+
+// Rückgängig (Ben, 16.12.2026): letzte Schritte im geöffneten Audit zurücknehmen, z. B. versehentlich Gelöschtes
+const undoAudit = () => (location.hash.match(/^#\/(?:audit|transfer)\/(\w+)/) || [])[1] || "";
+const undoKnopf = () => { $("#btn-undo").hidden = !undoAudit(); };
+window.addEventListener("hashchange", undoKnopf);
+undoKnopf();
+async function rueckgaengigDialog() {
+  const aid = undoAudit();
+  if (!aid) return;
+  let L;
+  try { L = await api("GET", `/api/audits/${aid}/rueckgaengig`); } catch (e) { return toast(e.message, true); }
+  if (!L.schritte.length) return toast("Es gibt in diesem Audit nichts rückgängig zu machen.");
+  const dlg = $("#modal"), form = $("#modal-form");
+  const zeit = am => String(am || "").replace(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d).*/, "$3.$2. $4");
+  form.innerHTML = `<h2 style="margin-top:0">Rückgängig</h2>
+    <p class="muted klein">Die letzten Schritte in diesem Audit, der neueste oben. „Bis hier“ nimmt den gewählten Schritt und alle neueren zurück.</p>
+    <ol class="undo-liste">${L.schritte.map((x, i) => `<li><span class="muted klein">${esc(zeit(x.am))}</span> ${esc(x.beschreibung)}
+      <button type="button" class="mini ${i ? "sekundaer" : ""}" data-undo="${x.gruppe}" data-n="${i + 1}">${i ? `Bis hier (${i + 1} Schritte)` : "Rückgängig"}</button></li>`).join("")}</ol>
+    <div class="row"><span class="spacer"></span><button value="zu" class="sekundaer">Schließen</button></div>`;
+  $$("[data-undo]", form).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await api("POST", `/api/audits/${aid}/rueckgaengig`, { bis: b.dataset.undo });
+      dlg.close();
+      toast(`Rückgängig gemacht: ${r.zurueckgenommen.join("; ")}${r.hinweise.length ? " – " + r.hinweise.join("; ") : ""}`, !!r.hinweise.length, 9000);
+      if (r.auswirkung && typeof zeigeEintragAuswirkung === "function" && (r.auswirkung.dokumente || []).length) zeigeEintragAuswirkung("Rückgängig", r.auswirkung);
+      route();
+    } catch (e) { toast(e.message, true, 8000); b.disabled = false; }
+  });
+  dlg.returnValue = ""; dlg.onclose = null;
+  if (!dlg.open) dlg.showModal();
+}
+$("#btn-undo").onclick = rueckgaengigDialog;
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && undoAudit() && !$("#modal").open
+      && !e.target.closest("input, textarea, select, [contenteditable]")) { e.preventDefault(); rueckgaengigDialog(); }
+});
 $("#btn-settings").onclick = () => einstellungen();
 $("#audit-switch").onchange = e => { if (e.target.value) location.hash = `#/audit/${e.target.value}/${S.tab || "stammdaten"}`; };
 

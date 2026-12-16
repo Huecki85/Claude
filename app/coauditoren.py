@@ -333,7 +333,7 @@ def datei_loeschen(audit_id: str, iid: int) -> dict:
     if d.get("datei") and quelle.is_file():
         ziel = eigennotizen.ordner(audit_id) / "entfernt" / datetime.now().strftime("%Y%m%d-%H%M%S")
         ziel.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(quelle), str(ziel / f"{Path(d['datei']).stem}_{d.get('name')}"))
+        db.verschieben(audit_id, quelle, ziel / f"{Path(d['datei']).stem}_{d.get('name')}")
     with db.tx() as con:
         for kind in ("conotiz", "covorschlag"):
             for x in planung._items(audit_id, kind):

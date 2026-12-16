@@ -753,7 +753,7 @@ def _wegraeumen(audit_id: str, p: Path) -> None:
     basis = folder / audits.MANAGED_DIR if folder and folder.is_dir() and audits.inside(folder, p) else _ablage(audit_id)
     ziel = basis / "entfernt" / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     ziel.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(p), str(ziel / p.name))
+    db.verschieben(audit_id, p, ziel / p.name)
 
 
 def entfernen(audit_id: str, iid: int, kind: str = "beleg") -> dict:

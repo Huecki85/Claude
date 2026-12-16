@@ -107,14 +107,102 @@ def conn() -> sqlite3.Connection:
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA foreign_keys = ON")
         c.execute("PRAGMA journal_mode = WAL")
+        c.create_function("undo_gruppe", 0, lambda: (getattr(_local, "undo", None) or (None, ""))[0])
+        c.create_function("undo_titel", 0, lambda: (getattr(_local, "undo", None) or (None, ""))[1])
         _local.conn = c
         _local.path = path
+        _local.undo_bereit = False
+        _undo_trigger(c)
     return c
+
+
+# ------------------------------------------------------------------ Rückgängig (Ben, 16.12.2026)
+# Jede schreibende Anfrage bildet eine Gruppe. Solange eine Gruppe gesetzt ist, protokollieren (temporäre, nur für
+# diese Verbindung angelegte) Trigger den vorherigen Stand jeder geänderten Zeile in undo_log; rueckgaengig.py stellt
+# ihn wieder her. Automatische Hintergrundarbeiten (ohne Gruppe) werden nicht protokolliert.
+
+UNDO_SCHEMA = """
+CREATE TABLE IF NOT EXISTS undo_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    gruppe TEXT NOT NULL,
+    titel TEXT,
+    audit_id TEXT,
+    op TEXT NOT NULL,             -- insert | update | delete (items), stammdaten (audits), datei (verschoben)
+    item_id INTEGER,
+    kind TEXT,
+    data TEXT,
+    position INTEGER,
+    created_at TEXT,
+    updated_at TEXT,
+    am TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_undo_audit ON undo_log(audit_id, gruppe);
+"""
+
+_UNDO_TRIGGER = """
+CREATE TEMP TRIGGER IF NOT EXISTS undo_items_ins AFTER INSERT ON main.items WHEN undo_gruppe() IS NOT NULL BEGIN
+  INSERT INTO undo_log(gruppe, titel, audit_id, op, item_id, kind, am)
+  VALUES (undo_gruppe(), undo_titel(), NEW.audit_id, 'insert', NEW.id, NEW.kind, datetime('now', 'localtime'));
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS undo_items_upd AFTER UPDATE ON main.items
+  WHEN undo_gruppe() IS NOT NULL AND (OLD.data IS NOT NEW.data OR OLD.position IS NOT NEW.position) BEGIN
+  INSERT INTO undo_log(gruppe, titel, audit_id, op, item_id, kind, data, position, created_at, updated_at, am)
+  VALUES (undo_gruppe(), undo_titel(), OLD.audit_id, 'update', OLD.id, OLD.kind, OLD.data, OLD.position, OLD.created_at,
+          OLD.updated_at, datetime('now', 'localtime'));
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS undo_items_del AFTER DELETE ON main.items WHEN undo_gruppe() IS NOT NULL BEGIN
+  INSERT INTO undo_log(gruppe, titel, audit_id, op, item_id, kind, data, position, created_at, updated_at, am)
+  VALUES (undo_gruppe(), undo_titel(), OLD.audit_id, 'delete', OLD.id, OLD.kind, OLD.data, OLD.position, OLD.created_at,
+          OLD.updated_at, datetime('now', 'localtime'));
+END;
+CREATE TEMP TRIGGER IF NOT EXISTS undo_audits_upd AFTER UPDATE ON main.audits
+  WHEN undo_gruppe() IS NOT NULL AND (OLD.stammdaten IS NOT NEW.stammdaten OR OLD.na IS NOT NEW.na) BEGIN
+  INSERT INTO undo_log(gruppe, titel, audit_id, op, kind, data, am)
+  VALUES (undo_gruppe(), undo_titel(), OLD.id, 'stammdaten', OLD.na, OLD.stammdaten, datetime('now', 'localtime'));
+END;
+"""
+
+
+def _undo_trigger(c: sqlite3.Connection) -> None:
+    if getattr(_local, "undo_bereit", False):
+        return
+    try:
+        c.executescript(UNDO_SCHEMA + _UNDO_TRIGGER)
+        _local.undo_bereit = True
+    except sqlite3.OperationalError:   # neue Datenbank: Tabellen entstehen erst in init()
+        pass
+
+
+def undo_start(titel: str = "") -> tuple:
+    """Neue Gruppe für die laufende Anfrage (dieser Thread)."""
+    g = (uuid.uuid4().hex, titel[:200])
+    _local.undo = g
+    return g
+
+
+def undo_setzen(g) -> None:
+    _local.undo = g
+
+
+def undo_aktuell():
+    return getattr(_local, "undo", None)
+
+
+def verschieben(audit_id: str, quelle, ziel) -> None:
+    """Datei wiederherstellbar verschieben (nach „entfernt“) und für „Rückgängig“ vormerken."""
+    shutil.move(str(quelle), str(ziel))
+    g = undo_aktuell()
+    if g:
+        with tx() as c:
+            c.execute("INSERT INTO undo_log(gruppe, titel, audit_id, op, data, am) VALUES (?,?,?,?,?,datetime('now','localtime'))",
+                      (g[0], g[1], audit_id, "datei", json.dumps({"von": str(quelle), "nach": str(ziel)}, ensure_ascii=False)))
 
 
 def init() -> None:
     c = conn()
     c.executescript(SCHEMA)
+    _local.undo_bereit = False
+    _undo_trigger(c)
     cols = {r[1] for r in c.execute("PRAGMA table_info(documents)")}
     if "werte" not in cols:  # Werte, die nur dieses Dokument betreffen (Dokument-Reiter)
         c.execute("ALTER TABLE documents ADD COLUMN werte TEXT NOT NULL DEFAULT '{}'")

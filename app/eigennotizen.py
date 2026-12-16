@@ -485,7 +485,7 @@ def loeschen(audit_id: str, iid: int) -> dict:
             ziel = ordner(audit_id) / "entfernt" / datetime.now().strftime("%Y%m%d-%H%M%S")
             ziel.mkdir(parents=True, exist_ok=True)
             verschoben = ziel / f"{Path(d['datei']).stem}_{Path(d['name']).name}"
-            shutil.move(str(quelle), str(verschoben))
+            db.verschieben(audit_id, quelle, verschoben)
     if d["_kind"] == "eigendatei" and d.get("art") in ("transkript", "uebernahme"):
         _transkript_teile_entfernen(audit_id, iid)
     if d["_kind"] == "eigendatei" and d.get("art") == "screenshot":
