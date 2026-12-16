@@ -565,7 +565,8 @@ def uebersicht(audit_id: str) -> dict:
             "ki": ki.wahl("belege_auslesen"), "ki_reise": ki.wahl("reise_berechnen"), "routendienst": _routendienst(),
             "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {},
             "vorlage_dauerhaft": bool(_app_kopie(audit_id)), "vorlage_zeit": einst.get("vorlage_zeit") or "",
-            "eigene_zellen": len(einst.get("zellen") or {})}
+            "eigene_zellen": len(einst.get("zellen") or {}), "stelle": form(audit_id)["stelle"],
+            "formular": form(audit_id)["titel"]}
 
 
 def _einstellungen(audit_id: str) -> tuple[int | None, dict]:
@@ -938,6 +939,27 @@ ZEILEN = {"strecke": range(7, 11), "zeit": range(11, 17), "uebernachtung": range
 BLATT = "Auftragsinfo_RK Hinweis"
 BLATT_KM = "Standorte Km_Zeit"
 
+# Abrechnungsformular je Zertifizierungsstelle (Ben, 16.12.2026: bei DQS die „S5_F050 Reisekosten-Aufstellung
+# externe Auditoren“ aus dem DQS-Vorlagenordner; ausgefüllt direkt im Auditordner abgelegt)
+FORM = {
+    "TNC": {"stelle": "TNC", "blatt": BLATT, "muster": r"(auditabrechnung|a00f208)", "name": "Auditabrechnung",
+            "vorlage_name": "A00F208 - Auditabrechnung", "app_ordner": "vorlagen-abrechnung", "erste_spalte": 2,
+            "titel": "Auditabrechnung (A00F208)"},
+    "DQS": {"stelle": "DQS", "blatt": "RK-Aufstellung", "muster": r"(s5[ _-]?f050|reisekosten-?\s?aufstellung)",
+            "name": "Reisekostenaufstellung", "vorlage_name": "S5_F050_Reisekosten-Aufstellung",
+            "app_ordner": "vorlagen-abrechnung-dqs", "erste_spalte": 1,
+            "titel": "Reisekostenaufstellung (S5_F050)"},
+}
+
+
+def form(audit_id: str | None) -> dict:
+    if not audit_id:
+        return FORM["TNC"]
+    try:
+        return FORM.get(audits.stelle_von(audit_id), FORM["TNC"])
+    except Exception:
+        return FORM["TNC"]
+
 
 def _zahl(v) -> float:
     if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -1068,7 +1090,8 @@ def co_aendern(audit_id: str, iid: int, werte: dict) -> dict:
 
 def vorlage_pfad(audit_id: str | None = None) -> Path | None:
     """Abrechnungsvorlage: zuerst im Auditordner (Dokumentenordner des Audits), dann im Vorlagenordner, dann in der App."""
-    muster = re.compile(r"(auditabrechnung|a00f208)", re.I)
+    F = form(audit_id)
+    muster = re.compile(F["muster"], re.I)
     kand = []
     if audit_id:
         _, e = _einstellungen(audit_id)
@@ -1091,15 +1114,17 @@ def vorlage_pfad(audit_id: str | None = None) -> Path | None:
             kand += [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
                      and not p.name.startswith(("~$", ".")) and audits.MANAGED_DIR not in p.parts and UNTERORDNER not in p.relative_to(folder).parts[:1]]
     try:
-        root = audits.template_root()
+        root = audits.template_root(F["stelle"])
         if root.is_dir():
             kand += sorted(p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
                            and not p.name.startswith(("~$", ".")))
     except Exception:
         pass
-    eigene = config.data_dir() / "vorlagen-abrechnung"
+    eigene = config.data_dir() / F["app_ordner"]
     if eigene.is_dir():
         kand += sorted(p for p in eigene.iterdir() if p.suffix.lower() in (".xlsx", ".xlsm"))
+    if F["stelle"] == "DQS":   # ausgefüllte Reisekostenaufstellung im Auditordner ist keine Vorlage
+        kand = [k for k in kand if not k.name.startswith(F["name"] + " - ")]
     return kand[0] if kand else None
 
 
@@ -1152,18 +1177,19 @@ def vorlage_ablegen_audit(audit_id: str, datei: dict) -> dict:
     """Excel-Vorlage der Auditabrechnung für dieses Audit: wird im Auditordner abgelegt und dort verwendet.
     Eine vorhandene Datei gleichen Namens wird vorher gesichert (nichts still überschreiben)."""
     name = Path(str(datei.get("name") or "")).name
+    F = form(audit_id)
     if Path(name).suffix.lower() not in (".xlsx", ".xlsm"):
         raise Fehler("Bitte die Excel-Vorlage der Auditabrechnung (.xlsx/.xlsm) ablegen.")
     roh = base64.b64decode(datei.get("daten") or "")
     try:
-        _blatt_pfad(roh, BLATT)
+        _blatt_pfad(roh, F["blatt"])
     except Exception:
-        raise Fehler(f"In der Datei fehlt das Blatt „{BLATT}“ – ist das die Auditabrechnung (A00F208)?")
+        raise Fehler(f"In der Datei fehlt das Blatt „{F['blatt']}“ – ist das die {F['titel']}?")
     folder = _auditordner(audit_id)
     if not folder:
         raise Fehler("Bitte zuerst den Auditordner anlegen – die Vorlage wird dort abgelegt.", 409)
-    if not re.search(r"(auditabrechnung|a00f208)", name, re.I):
-        name = f"A00F208 - Auditabrechnung{Path(name).suffix.lower()}"
+    if not re.search(F["muster"], name, re.I):
+        name = f"{F['vorlage_name']}{Path(name).suffix.lower()}"
     ziel = folder / name
     with audits.audit_lock(audit_id):
         if ziel.exists():
@@ -1182,9 +1208,10 @@ def vorlage_ablegen_audit(audit_id: str, datei: dict) -> dict:
         for alt in app.glob("*.xls*"):
             alt.unlink()
         (app / ziel.name).write_bytes(roh)
-        eigene = config.data_dir() / "vorlagen-abrechnung"
+        eigene = config.data_dir() / F["app_ordner"]
+        eigene.mkdir(parents=True, exist_ok=True)
         if not any(eigene.glob("*.xls*")):
-            (eigene / f"Auditabrechnung{ziel.suffix.lower()}").write_bytes(roh)
+            (eigene / f"{F['name']}{ziel.suffix.lower()}").write_bytes(roh)
         _, e = _einstellungen(audit_id)
         e["vorlage"] = ziel.name
         e["vorlage_zeit"] = db.now()
@@ -1517,9 +1544,12 @@ def _excel_bytes(audit_id: str) -> tuple[bytes, Path, Path, dict]:
     from lxml import etree
     a = audits.get_audit(audit_id)
     vorlage = vorlage_pfad(audit_id)
+    F = form(audit_id)
     if not vorlage:
-        raise Fehler("Die Excel-Vorlage der Auditabrechnung wurde weder im Auditordner noch im Vorlagenordner gefunden – bitte hier ablegen.", 409)
+        raise Fehler(f"Die Excel-Vorlage der {F['titel']} wurde weder im Auditordner noch im Vorlagenordner gefunden – bitte hier ablegen.", 409)
     roh = vorlage.read_bytes()
+    if F["stelle"] == "DQS":
+        return _excel_bytes_dqs(audit_id, a, vorlage, roh)
     blatt = _blatt_pfad(roh, BLATT)
     try:
         blatt_km = _blatt_pfad(roh, BLATT_KM)
@@ -1609,15 +1639,18 @@ def excel_erzeugen(audit_id: str, still: bool = False) -> dict:
                 raise Fehler(f"{ziel.name} ist geöffnet – bitte in Excel schließen und erneut versuchen.", 409)
             fremd = (e.get("ausgabe") or {}).get("mtime") != ziel.stat().st_mtime
             if not still or fremd:
-                sicherung = wordsync.backup_file(ziel, ziel.parent / ".sicherungen", ziel.name).name
+                f0 = _auditordner(audit_id)
+                sich = f0 / audits.MANAGED_DIR / "sicherungen" if f0 and ziel.parent == f0 else ziel.parent / ".sicherungen"
+                sicherung = wordsync.backup_file(ziel, sich, ziel.name).name
         tmp = ziel.with_name(".tmp-" + ziel.name)
         tmp.write_bytes(daten)
         tmp.replace(ziel)
         e["ausgabe"] = {"datei": str(ziel), "name": ziel.name, "zeit": db.now(), "mtime": ziel.stat().st_mtime}
         _einstellungen_speichern(audit_id, e)
         with db.tx() as con:
-            db.log(con, audit_id, "Auditabrechnung ausgefüllt", ziel.name + (f" (alte Fassung gesichert: {sicherung})" if sicherung else ""))
-    return {"ok": True, "datei": str(ziel), "name": ziel.name, **uebersicht(audit_id)}
+            db.log(con, audit_id, f"{form(audit_id)['titel']} ausgefüllt", ziel.name + (f" (alte Fassung gesichert: {sicherung})" if sicherung else ""))
+    hinw = excel_werte_dqs(audit_id)["hinweise"] if form(audit_id)["stelle"] == "DQS" else []
+    return {"ok": True, "datei": str(ziel), "name": ziel.name, "hinweise": hinw, **uebersicht(audit_id)}
 
 
 def zelle_aendern(audit_id: str, ref: str, wert, zuruecksetzen: bool = False) -> dict:
@@ -1636,6 +1669,10 @@ def zelle_aendern(audit_id: str, ref: str, wert, zuruecksetzen: bool = False) ->
         z[ref] = str(wert if wert is not None else "")
     e["zellen"] = z
     _einstellungen_speichern(audit_id, e)
+    if form(audit_id)["stelle"] == "DQS" and ref in DQS_VORGABEN and not zuruecksetzen:
+        v = dict(config.load().get("dqs_reisekosten") or {})
+        v[ref] = str(wert if wert is not None else "")
+        config.save({"dqs_reisekosten": v})
     aus = (e.get("ausgabe") or {}).get("datei")
     hinweis = ""
     if aus and Path(aus).exists():
@@ -1679,7 +1716,8 @@ def excel_ansicht(audit_id: str) -> dict:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wb = openpyxl.load_workbook(io.BytesIO(daten))
-    ws = wb[BLATT]
+    F = form(audit_id)
+    ws = wb[F["blatt"]]
     _, e = _einstellungen(audit_id)
     eigene = e.get("zellen") or {}
     verbunden, versteckt = {}, set()
@@ -1689,15 +1727,16 @@ def excel_ansicht(audit_id: str) -> dict:
             for sp in range(r.min_col, r.max_col + 1):
                 if (zeile, sp) != (r.min_row, r.min_col):
                     versteckt.add(f"{get_column_letter(sp)}{zeile}")
-    max_r, max_c = min(ws.max_row, 60), min(ws.max_column, 17)
+    max_r, max_c = min(ws.max_row, 60), min(ws.max_column, 17 if F["stelle"] == "TNC" else 8)
+    sp0 = F["erste_spalte"]
     breiten = []
-    for sp in range(2, max_c + 1):
+    for sp in range(sp0, max_c + 1):
         d = ws.column_dimensions.get(get_column_letter(sp))
         breiten.append(round((d.width if d and d.width else 9) * 7))
     zeilen, zellen = [], []
     for zr in range(1, max_r + 1):
         zeile = []
-        for sp in range(2, max_c + 1):
+        for sp in range(sp0, max_c + 1):
             ref = f"{get_column_letter(sp)}{zr}"
             if ref in versteckt:
                 continue
@@ -1739,3 +1778,162 @@ def datei_oeffnen(audit_id: str, was: str, finder: bool = False) -> dict:
     if not p or not p.exists():
         raise Fehler("Die Datei wurde nicht gefunden." + (" Bitte zuerst die Auditabrechnung ausfüllen." if was != "vorlage" else ""), 404)
     return {"ergebnis": audits.open_path(p, reveal=finder)}
+
+
+# ------------------------------------------------------------------ DQS: S5_F050 Reisekosten-Aufstellung (Ben, 16.12.2026)
+# Ein Formular je Reisendem: ausgefüllt wird es für mich (config „ich“) aus meinen Reisen und Belegen.
+# Persönliche Angaben (Auditoren-Nr., Wohnort, Kleinunternehmer, Bahncard), einmal in der Dokumentansicht eingetragen,
+# gelten auch für die nächsten DQS-Audits (config dqs_reisekosten).
+
+DQS_VORGABEN = {"C3": "Auditoren-Nr.", "C6": "Wohnort", "F9": "Kleinunternehmer", "E14": "Bahncard", "H2": "Gesellschaft"}
+DQS_BELEGZEILEN = range(20, 43)
+DQS_KATEGORIE = {"Hotel": "Hotel (accomodation / Zimmer)", "Parken": "Parken", "ÖPNV": "Bus, S-Bahn/ U-Bahn",
+                 "Mietwagen": "Retal Car / Mietwagen", "Kraftstoff": "Other / Sonstige", "Sonstiges": "Other / Sonstige"}
+
+
+def _satz(b: dict) -> float:
+    """Steuersatz des Belegs (0, 7 oder 19 %) aus Netto und MwSt."""
+    n, m = b.get("netto"), b.get("mwst")
+    if isinstance(n, (int, float)) and isinstance(m, (int, float)) and n:
+        q = m / n
+        return min((0.0, 0.07, 0.19), key=lambda x: abs(x - q))
+    return {"Hotel": 0.07, "ÖPNV": 0.07, "Bahn": 0.07}.get(b.get("kategorie"), 0.19)
+
+
+def _dqs_kategorie(b: dict, satz: float) -> str | None:
+    k = b.get("kategorie")
+    if k == "Taxi":
+        return "Taxi 7% (<50km)" if satz < 0.1 else "Taxi 19% (>50km)"
+    if k == "Flug":
+        return "Flight / Flug Germany" if satz else "Flight / Flug Other"
+    return DQS_KATEGORIE.get(k)
+
+
+def _de_datum(iso: str) -> str:
+    try:
+        return datetime.strptime(str(iso)[:10], "%Y-%m-%d").strftime("%d.%m.%Y")
+    except ValueError:
+        return ""
+
+
+def excel_werte_dqs(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    wer = ich(sd)
+    v = config.load().get("dqs_reisekosten") or {}
+    ohne = ohne_kosten(audit_id)
+    reisen = sorted([r for r in _liste(audit_id, "reise") if r.get("auditor") == wer and wer not in ohne],
+                    key=lambda r: r.get("datum") or "9999")
+    f = lambda r: 2 if r.get("hin_rueck", True) else 1
+    belege = sorted([b for b in _belege(audit_id) if b.get("auditor") == wer and wer not in ohne
+                     and isinstance(b.get("netto"), (int, float))], key=lambda b: b.get("datum") or "9999")
+    werte: dict = {}
+    hinweise = []
+    best = next(iter(dqs_bestellung_liste(audit_id)), {})
+    werte["C2"] = sd.get("DQSAZ") or best.get("az_standort") or ""
+    werte["C3"] = v.get("C3") or best.get("kreditorennummer") or ""   # Kreditorennummer der DQS-Bestellung
+    werte["F2"] = best.get("bestellnummer") or ""
+    werte["F3"] = sd.get("Auftragsnummer") or best.get("auftragsnummer") or ""
+    werte["C5"] = wer
+    werte["C6"] = v.get("C6", "")
+    anschrift = ", ".join(x for x in [str(sd.get("Strasse") or "").strip(),
+                                      " ".join(str(sd.get(k) or "").strip() for k in ("PLZ", "Ort")).strip()] if x)
+    werte["F5"] = anschrift or sd.get("Standort") or ""
+    werte["F6"] = sd.get("Organisation") or ""
+    werte["C8"] = (reisen[0].get("start") if reisen else "") or v.get("C6", "")
+    werte["F8"] = (reisen[0].get("ziel") if reisen else "") or str(sd.get("Ort") or "")
+    tage = sorted({r.get("datum") for r in reisen if r.get("datum")} | {b.get("datum") for b in belege if b.get("datum")})
+    von, bis = (tage[0], tage[-1]) if tage else (sd.get("Von") or "", sd.get("Bis") or sd.get("Von") or "")
+    werte["C9"] = _de_datum(von) + (" - " + _de_datum(bis) if bis and bis != von else "")
+    for ref in ("F9", "E14", "H2"):
+        if v.get(ref):
+            werte[ref] = v[ref]
+    werte["C12"] = km_auf(sum(strecke(r) * f(r) for r in reisen))
+    werte["C15"] = h_auf(sum(zeit(r) * f(r) for r in reisen))
+    werte["C14"] = round(sum(b["netto"] for b in belege if b.get("kategorie") == "Bahn"), 2)
+    zeilen = list(DQS_BELEGZEILEN)
+    nr = 0
+    rest = []
+    for b in belege:
+        satz = _satz(b)
+        kat = _dqs_kategorie(b, satz)
+        if not kat:   # Bahn steht oben (Netto-Ticketpreis), Verpflegung wird nicht abgerechnet
+            continue
+        if nr >= len(zeilen):
+            rest.append(b.get("name") or "")
+            continue
+        z = zeilen[nr]
+        nr += 1
+        werte[f"A{z}"] = round(b["netto"] * (1 + satz), 2)
+        werte[f"B{z}"] = satz
+        werte[f"C{z}"] = kat
+        werte[f"D{z}"] = nr
+        werte[f"E{z}"] = 1
+        werte[f"F{z}"] = " · ".join(x for x in (_de_datum(b.get("datum") or ""), b.get("name") or "") if x)
+    for z in zeilen[nr:]:   # Beispielzeilen der Vorlage leeren
+        for c in "ABCDF":
+            werte[f"{c}{z}"] = ""
+    if rest:
+        hinweise.append(f"Die Vorlage hat {len(zeilen)} Belegzeilen – nicht übernommen: {', '.join(rest)}.")
+    if not werte["C3"]:
+        hinweise.append("Auditoren-Nr. fehlt – bitte einmal in der Dokumentansicht eintragen (gilt dann für alle DQS-Audits).")
+    _, e = _einstellungen(audit_id)
+    bem = e.get("bemerkung") if e.get("bemerkung") is not None else ""
+    werte["A49"] = bem or ""
+    return {"werte": werte, "hinweise": hinweise, "auditor": wer}
+
+
+def dqs_bestellung_liste(audit_id: str) -> list[dict]:
+    try:
+        from . import dqs_bestellung
+        return dqs_bestellung.liste(audit_id)
+    except Exception:
+        return []
+
+
+def _excel_bytes_dqs(audit_id: str, a: dict, vorlage: Path, roh: bytes) -> tuple[bytes, Path, Path, dict]:
+    import zipfile
+    from lxml import etree
+    F = FORM["DQS"]
+    blatt = _blatt_pfad(roh, F["blatt"])
+    w = excel_werte_dqs(audit_id)
+    _, e = _einstellungen(audit_id)
+    eigene = {k: v for k, v in (e.get("zellen") or {}).items() if re.fullmatch(r"[A-Z]{1,3}\d{1,4}", k)}
+    gesetzt = {}
+    with zipfile.ZipFile(io.BytesIO(roh)) as zin:
+        teile = {n: zin.read(n) for n in zin.namelist()}
+        infos = zin.infolist()
+    ws = etree.fromstring(teile[blatt])
+    for ref, v in w["werte"].items():
+        _zelle_setzen(ws, ref, v)
+        gesetzt[ref] = "app"
+    for ref, v in eigene.items():
+        _zelle_setzen(ws, ref, _als_zahl(v))
+        gesetzt[ref] = "eigen"
+    styles = etree.fromstring(teile["xl/styles.xml"]) if "xl/styles.xml" in teile else None
+    if styles is not None:
+        for ref, v in {**w["werte"], **{r: _als_zahl(v) for r, v in eigene.items()}}.items():
+            if isinstance(v, str) and v:
+                text_einpassen(ws, styles, ref, v)
+        teile["xl/styles.xml"] = etree.tostring(styles, xml_declaration=True, encoding="UTF-8", standalone=True)
+    teile[blatt] = etree.tostring(ws, xml_declaration=True, encoding="UTF-8", standalone=True)
+    wbx = etree.fromstring(teile["xl/workbook.xml"])
+    calc = wbx.find(NS + "calcPr")
+    if calc is None:
+        calc = etree.SubElement(wbx, NS + "calcPr")
+    calc.set("fullCalcOnLoad", "1")
+    teile["xl/workbook.xml"] = etree.tostring(wbx, xml_declaration=True, encoding="UTF-8", standalone=True)
+    teile.pop("xl/calcChain.xml", None)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in infos:
+            if info.filename not in teile:
+                continue
+            daten = teile[info.filename]
+            if info.filename == "[Content_Types].xml":
+                daten = re.sub(rb'<Override PartName="/xl/calcChain.xml"[^>]*/>', b"", daten)
+            zout.writestr(info, daten)
+    org = audits.safe_name(a["stammdaten"].get("Organisation") or "Audit")
+    f0 = _auditordner(audit_id)   # Ben: ausgefüllt im Kunden-/Auditordner ablegen
+    ziel = (f0 or _ablage(audit_id)) / f"{F['name']} - {org}{vorlage.suffix.lower()}"
+    return out.getvalue(), vorlage, ziel, gesetzt

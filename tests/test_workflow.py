@@ -4875,5 +4875,56 @@ Auditsprache: Deutsch
         self.assertFalse(ziel.read_bytes().endswith(b"%unterschrieben"))
         self.assertTrue(list((folder / audits.MANAGED_DIR / "sicherungen").rglob("CF151*.pdf")))
 
+    def test_110_dqs_reisekostenaufstellung(self):
+        """Ben (16.12.2026): Auditabrechnung auch bei DQS – Vorlage S5_F050 aus dem DQS-Vorlagenordner, ausgefüllt im Auditordner."""
+        import io
+        from unittest import mock
+        import openpyxl
+        from app import abrechnung, eigennotizen
+        config.save({"ich": "Ben Prüfer", "dqs_reisekosten": {}})
+        self.addCleanup(config.save, {"ich": "", "dqs_reisekosten": {}})
+        wb = openpyxl.Workbook(); ws = wb.active; ws.title = "RK-Aufstellung"
+        ws["A5"], ws["C5"], ws["C3"] = "Name of traveler / des Reisenden", "Max Mustermann", 123456
+        ws["H12"], ws["A20"], ws["C20"], ws["H43"] = "=C12*0.55", 0, "Parken", "=SUM(H12:H42)"
+        wb.create_sheet("Drop Down")
+        b = io.BytesIO(); wb.save(b)
+        tpl = Path(audits.cfg()["vorlagen_ordner"]) / "DQS"
+        tpl.mkdir(exist_ok=True)
+        vorlage = tpl / "S5_F050_Reisekosten-Aufstellung externe Auditoren.xlsx"
+        vorlage.write_bytes(b.getvalue())
+        self.addCleanup(vorlage.unlink)
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Reise GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Ben Prüfer", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-5"})
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        self.assertEqual(abrechnung.vorlage_pfad(aid), vorlage)
+        eigennotizen._neu(aid, "reise", {"auditor": "Ben Prüfer", "datum": "2027-03-01", "start": "Bielefeld", "ziel": "Musterstadt",
+                                         "km": 100, "fahrzeit_min": 60, "strecke_km": 100, "reisezeit_h": 1.0, "hin_rueck": True})
+        for d in ({"kategorie": "Hotel", "netto": 100.0, "mwst": 7.0, "name": "Hotel.pdf"},
+                  {"kategorie": "Taxi", "netto": 20.0, "mwst": 3.8, "name": "Taxi.pdf"},
+                  {"kategorie": "Bahn", "netto": 40.0, "mwst": 2.8, "name": "DB.pdf"},
+                  {"kategorie": "Verpflegung", "netto": 9.0, "mwst": 1.71, "name": "Essen.pdf"}):
+            eigennotizen._neu(aid, "beleg", {"auditor": "Ben Prüfer", "datum": "2027-03-01", "pfad": "/x", **d})
+        with mock.patch.object(audits, "open_path"):
+            r = abrechnung.excel_erzeugen(aid)
+        ziel = Path(r["datei"])
+        self.assertEqual(ziel.parent, folder)   # im Kunden-/Auditordner
+        self.assertEqual(ziel.name, "Reisekostenaufstellung - Reise GmbH.xlsx")
+        self.assertEqual(r["stelle"], "DQS")
+        self.assertTrue(any("Auditoren-Nr." in h for h in r["hinweise"]))
+        ws = openpyxl.load_workbook(ziel)["RK-Aufstellung"]
+        self.assertEqual((ws["C2"].value, ws["C5"].value, ws["F6"].value, ws["C3"].value), ("AZ-5", "Ben Prüfer", "Reise GmbH", None))
+        self.assertEqual((ws["C12"].value, ws["C15"].value, ws["C14"].value), (200, 2, 40))
+        self.assertEqual((ws["A20"].value, ws["B20"].value, ws["C20"].value, ws["D20"].value), (107, 0.07, "Hotel (accomodation / Zimmer)", 1))
+        self.assertEqual((ws["C21"].value, ws["A21"].value), ("Taxi 19% (>50km)", 23.8))
+        self.assertIsNone(ws["C22"].value)   # Bahn oben, Verpflegung nicht
+        self.assertEqual(ws["H43"].value, "=SUM(H12:H42)")   # Formeln bleiben
+        # Auditoren-Nr. einmal eintragen → gilt für alle DQS-Audits
+        abrechnung.zelle_aendern(aid, "C3", "4711")
+        self.assertEqual(config.load()["dqs_reisekosten"]["C3"], "4711")
+        self.assertEqual(abrechnung.excel_werte_dqs(aid)["werte"]["C3"], "4711")
+
 if __name__ == "__main__":
     unittest.main()

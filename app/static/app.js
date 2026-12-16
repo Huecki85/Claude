@@ -873,7 +873,7 @@ const TABS = [
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
@@ -4677,11 +4677,11 @@ async function abrechnungBereich(el, aid) {
             <tfoot><tr><th>Gesamt</th><th class="zahl">${h(g.strecke)} km</th><th class="zahl">${h(g.zeit)} h</th><th class="zahl">${euro(g.uebernachtung)}<div class="klein">${g.naechte} Nächte</div></th><th class="zahl">${euro(g.ticket)}</th><th class="zahl">${euro(g.sonstige)}</th><th class="zahl">${euro(g.netto)}</th></tr></tfoot></table>
             <p class="klein muted">Verpflegung wird nicht in die Abrechnung übernommen. Hat ein Co-Auditor eine eigene Abrechnung geschickt, gelten für ihn deren Kosten; seine Belege werden nur abgelegt.</p>`
             : `<p class="muted">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
-          <label class="tr-feld" style="grid-template-columns:1fr"><span><b>Bemerkung</b> (Feld „6. Bemerkungen“ der Auditabrechnung)</span>
+          <label class="tr-feld" style="grid-template-columns:1fr"><span><b>Bemerkung</b> (${D.stelle === "DQS" ? "Feld „Weitere Kommentare und Anmerkungen“ der Reisekostenaufstellung – sie gilt nur für deine eigenen Kosten" : "Feld „6. Bemerkungen“ der Auditabrechnung"})</span>
             <textarea id="ab-bemerkung" rows="3">${esc(D.bemerkung || "")}</textarea></label>
           ${D.ohne_kosten_bemerkung ? `<div class="klein muted">Wird in der Excel-Abrechnung angehängt:<pre class="ab-zusatz">${esc(D.ohne_kosten_bemerkung)}</pre></div>` : ""}
           ${D.bemerkung !== D.bemerkung_vorschlag ? `<button type="button" class="klein sekundaer" id="ab-bem-vorschlag" title="${esc(D.bemerkung_vorschlag)}">Aufteilung der Auditzeit neu übernehmen</button>` : ""}
-          <div class="row" style="margin-top:12px"><button type="button" id="ab-excel">📊 Auditabrechnung (Excel) ausfüllen</button>
+          <div class="row" style="margin-top:12px"><button type="button" id="ab-excel">📊 ${D.stelle === "DQS" ? "Reisekostenaufstellung (S5_F050)" : "Auditabrechnung (Excel)"} ausfüllen</button>
             ${D.ausgabe && D.ausgabe.name ? `<span class="klein muted">zuletzt: ${esc(D.ausgabe.name)} · ${deZeit(D.ausgabe.zeit)}</span>` : ""}</div>
           ${D.ausgabe && D.ausgabe.name ? `<div class="row ab-ausgabe"><span>📊 <a href="#" data-aboffen="ausgabe" title="${esc(D.ausgabe.datei || "")}">${esc(D.ausgabe.name)}</a> – zum nachträglichen Anpassen in Excel öffnen</span>
             <span class="spacer"></span><button type="button" class="klein ghost" data-aboffen="ausgabe" data-finder>Im Finder zeigen</button></div>` : ""}
@@ -4803,7 +4803,7 @@ async function abrechnungBereich(el, aid) {
       const b = $("#ab-excel", el); b.disabled = true;
       const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/excel`);
       b.disabled = false;
-      if (r) { toast(`✓ ${r.name} ausgefüllt (Ordner „Abrechnung“)`, false, 7000); neu(r); }
+      if (r) { toast(`✓ ${r.name} ausgefüllt (${D.stelle === "DQS" ? "im Auditordner" : "Ordner „Abrechnung“"})${(r.hinweise || []).length ? " · " + r.hinweise.join(" ") : ""}`, !!(r.hinweise || []).length, 9000); neu(r); }
     };
   };
   // Pop-up: Datei ohne Auditor mit Vorschau und Auswahl der Auditoren (Ben, 14.12.2026)
