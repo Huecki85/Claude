@@ -5373,5 +5373,38 @@ Auditsprache: Deutsch
             self.assertEqual(lesen(a)["sachverhalt"], "Mein eigener Sachverhalt")
             self.assertEqual(len(aufrufe), n)
 
+    def test_127_ki_sachverhalt_ohne_formulargeruest(self):
+        """Ben (16.12.2026): Die lokale KI lieferte „Einstufung: NCB / Kurzbezeichnung: … / Feststellung: …“ statt des
+        Fließtexts nach dem Prompt. Ausgabe wird nachgefragt und bereinigt; betroffene Feststellungen werden neu formuliert."""
+        from app import fs_ki, ki, server, report
+        geruest = ("Einstufung: NCB\nKurzbezeichnung: Patchstand unzureichend\nNorm / Regelwerk: ISO/IEC 27001\n"
+                   "Normkapitel: Anhang A 8.1\nFeststellung: Nur 9 von 17 Geräten sind aktuell.\nJamf meldet keine Updates.")
+        antworten = [{"text": geruest}, {"text": geruest}]
+        prompts = []
+
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            prompts.append(prompt)
+            return antworten.pop(0) if antworten else {"text": "Gemäß ISO/IEC 27001 A.8.8 sind Patches zeitnah einzuspielen. Nur 9 von 17 Geräten waren aktuell."}
+        with mock.patch.object(ki, "frage", frage):
+            out = ki.formulieren("feststellung", "Patchstand 9/17", {"einstufung": "NC B (minor)", "normbezug": "A.8.1"})
+        self.assertEqual(out, "Nur 9 von 17 Geräten sind aktuell. Jamf meldet keine Updates.")
+        self.assertEqual(len(prompts), 2)                    # einmal nachgefragt
+        self.assertIn("Fließtext", prompts[0])
+        self.assertIn("nicht als Felder ausgeben", prompts[0])
+        self.assertFalse(ki.gerust("Gemäß ISO 27001 A.8.8 ist … Norm: siehe oben."))
+        # bestehende Feststellung mit Gerüst (auch von Ben gespeichert) wird neu formuliert
+        aid = audits.create_draft()["id"]
+        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "NC B (minor)",
+                                                                         "rohtext": "Patchstand 9/17", "sachverhalt": geruest}}, {}, aid)["id"]
+        for _ in range(200):
+            if not fs_ki.laeuft(aid):
+                break
+            import time; time.sleep(0.02)
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", frage):
+            fs_ki.anstossen(aid, warten=True)
+        x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
+        self.assertTrue(x["sachverhalt"].startswith("Gemäß ISO/IEC 27001 A.8.8"))
+        self.assertEqual(x["sachverhalt_vorher"], geruest)
+
 if __name__ == "__main__":
     unittest.main()

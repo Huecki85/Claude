@@ -69,8 +69,10 @@ def _vorbereiten(d: dict) -> bool:
 
 def offen(d: dict) -> bool:
     """Braucht dieser Eintrag (noch) eine KI-Fassung?"""
-    if not _n(d.get("rohtext")) or d.get("ki_quelle") == quelle(d):
+    if not _n(d.get("rohtext")):
         return False
+    if d.get("ki_quelle") == quelle(d) and not ki.gerust(d.get("sachverhalt")):
+        return False   # Formulargerüst statt Sachverhalt (Ben, 16.12.2026) wird immer neu formuliert
     f = d.get("ki_fehler") or {}
     if f.get("quelle") == quelle(d):
         try:

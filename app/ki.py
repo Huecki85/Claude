@@ -681,20 +681,93 @@ def system(json_antwort: bool = True) -> str:
 SCHEMA_TEXT = _obj({"text": _S})
 
 
+# Ben (16.12.2026): Die lokale KI lieferte bei Feststellungen ein Formulargerüst („Einstufung: NCB / Kurzbezeichnung: … /
+# Norm / Regelwerk: … / Normkapitel: … / Feststellung: …“) statt des Fließtexts nach dem Prompt. Der Sachverhalt ist nur
+# der Text für das Feld „Sachverhalt“; Einstufung, Normbezug und Bereich stehen in eigenen Feldern.
+SACHVERHALT_REGEL = ("AUSGABE: Nur der Text für das Feld „Sachverhalt“ als zusammenhängender Fließtext in ganzen Sätzen. "
+                     "Einstufung, Kurzbezeichnung, Norm/Regelwerk, Normkapitel und Bereich stehen in eigenen Feldern: nicht "
+                     "als Zeilen oder Felder wiederholen, keine Feldbezeichnungen wie „Einstufung:“, „Kurzbezeichnung:“, "
+                     "„Norm:“ oder „Feststellung:“, keine Überschriften, keine Aufzählungszeichen, kein Markdown. "
+                     "Die Anforderung (Norm und Kapitel) wird, wo der Prompt es verlangt, im Satz genannt.")
+_FELD = re.compile(r"^\s*(?:[-*•]\s*)?\**\s*(einstufung|kurzbezeichnung|kurztitel|titel|norm\s*/\s*regelwerk|regelwerk|norm(?:kapitel|bezug|punkt)?|"
+                   r"kapitel|standard|bereich(?:\s*/\s*prozess)?|prozess|klassifizierung|kategorie|art der feststellung|"
+                   r"feststellung|sachverhalt|beschreibung|objektive[rn]? nachweis(?:e)?|nachweis(?:e)?|anforderung|bewertung|"
+                   r"abweichung|begründung)\s*\**\s*[:：]\s*\**", re.I)
+_TEXTFELD = {"feststellung", "sachverhalt", "beschreibung"}
+_META = {"einstufung", "kurzbezeichnung", "kurztitel", "titel", "regelwerk", "norm", "normkapitel", "normbezug", "normpunkt", "kapitel",
+         "standard", "bereich", "prozess", "klassifizierung", "kategorie", "art der feststellung"}
+
+
+def _feldname(m) -> str:
+    return re.sub(r"\s*/\s*", "/", m.group(1).lower()).split("/")[0].strip() if m else ""
+
+
+def gerust(text: str) -> bool:
+    """Sieht der Text wie ein Formulargerüst aus (mind. zwei Zeilen „Einstufung:“, „Norm:“ …)?"""
+    n = sum(1 for z in str(text or "").splitlines() if _feldname(_FELD.match(z)) in _META)
+    return n >= 2
+
+
+def sachverhalt_bereinigen(text: str) -> str:
+    """KI-Ausgabe auf den Sachverhalt zurückführen: Metadatenzeilen weg, Feldbezeichnungen weg, Markdown weg."""
+    t = str(text or "").replace("\r", "").strip()
+    war_gerust = gerust(t)
+    t = re.sub(r"^```\w*\s*|\s*```$", "", t)
+    zeilen, inhalt = t.split("\n"), []
+    hat_textfeld = any(_feldname(_FELD.match(z)) in _TEXTFELD for z in zeilen)
+    im_text = not hat_textfeld
+    for z in zeilen:
+        m = _FELD.match(z)
+        name = _feldname(m)
+        if m and name in _META:
+            im_text = False if hat_textfeld else im_text
+            continue                                   # Einstufung/Norm/… stehen in eigenen Feldern
+        if m and name in _TEXTFELD:
+            im_text = True
+            z = z[m.end():]
+        elif m:                                        # Anforderung:/Nachweis:/Abweichung: → als Satzteil behalten
+            z = z[m.end():]
+            im_text = True if hat_textfeld else im_text
+        if im_text or not hat_textfeld:
+            inhalt.append(z)
+    t = "\n".join(inhalt)
+    t = re.sub(r"^\s{0,3}#{1,6}\s*", "", t, flags=re.M)        # Überschriften
+    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: m.group(1) or m.group(2), t)
+    t = re.sub(r"^\s*[-*•]\s+", "", t, flags=re.M)               # Aufzählungszeichen
+    t = re.sub(r"[ \t]+\n", "\n", t)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    if war_gerust:   # Zeilen des Gerüsts zu Fließtext verbinden
+        t = "\n\n".join(re.sub(r"\s*\n\s*", " ", a).strip() for a in re.split(r"\n\s*\n", t) if a.strip())
+    return t
+
+
 def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str = "") -> str:
     """Freitext (Feststellung je Einstufung, Auditnotiz) mit dem passenden Prompt umformulieren."""
     kontext = kontext or {}
     if art == "feststellung":
         einst = str(kontext.get("einstufung") or "").strip()
         anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
+        anweisung += "\n\n" + SACHVERHALT_REGEL
     else:
         anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
-    ktext = "\n".join(f"{k}: {v}" for k, v in kontext.items() if str(v or "").strip())
-    p = (f"{anweisung}\n\n" + (f"KONTEXT:\n{ktext}\n\n" if ktext else "") + f"TEXT:\n{text}\n\n"
+    ktext = "\n".join(f"- {k}: {v}" for k, v in kontext.items() if str(v or "").strip())
+    p = (f"{anweisung}\n\n" + (f"ANGABEN ZUR FESTSTELLUNG (nur zur Information, nicht als Felder ausgeben):\n{ktext}\n\n" if ktext else "")
+         + f"TEXT:\n{text}\n\n"
          'Gib nur den fertigen Text zurück. JSON-Format: {"text": "..."}')
     zweck = (f"feststellung_{str(kontext.get('einstufung') or '').strip()}" if art == "feststellung" else "notiz_formulieren")
     r = frage(system(), p, zweck, SCHEMA_TEXT)
     out = str((r or {}).get("text") or "").strip()
+    if art == "feststellung" and out:
+        if gerust(out):   # noch einmal mit deutlichem Hinweis; danach jedenfalls bereinigen
+            try:
+                r2 = frage(system(), p + "\n\nDeine letzte Antwort war ein Formulargerüst mit Feldbezeichnungen. "
+                           "Schreibe NUR den Sachverhalt als Fließtext.", zweck, SCHEMA_TEXT)
+                out2 = str((r2 or {}).get("text") or "").strip()
+                if out2:
+                    out = out2
+            except KiFehler:
+                pass
+        out = sachverhalt_bereinigen(out)
     if not out:
         raise KiFehler("Die KI hat keinen Text geliefert.")
     return out

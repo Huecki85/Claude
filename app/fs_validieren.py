@@ -137,7 +137,8 @@ def pruefen(audit_id: str) -> dict:
         if not text or ki.wahl(zweck) == "aus":
             continue
         fortschritt.melden(f"Text prüfen: Feststellung {x.get('nr') or n}", n, len(fs))
-        anweisung = ki.prompt(zweck) or ki.prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
+        anweisung = (ki.prompt(zweck) or ki.prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest.") \
+            + "\n\n" + ki.SACHVERHALT_REGEL
         p = (f"ANWEISUNG FÜR FESTSTELLUNGEN DER EINSTUFUNG „{einst}“:\n{anweisung}\n\n"
              f"KONTEXT:\nNormbezug: {x.get('kriterium') or '–'}\nBereich: {x.get('bereich') or '–'}\nNachweis: {x.get('nachweis') or '–'}\n\n"
              f"TEXT DER FESTSTELLUNG:\n{text}\n\n"
@@ -150,7 +151,7 @@ def pruefen(audit_id: str) -> dict:
             hinweise.append(f"Feststellung {x.get('nr')}: {e}")
             continue
         text_geprueft += 1
-        neu_text = ki.ohne_transkript(str(r.get("text") or "")).strip()
+        neu_text = ki.sachverhalt_bereinigen(ki.ohne_transkript(str(r.get("text") or "")).strip())
         if r.get("passt") is False and neu_text and _norm(neu_text) != _norm(text):
             d = {k: v for k, v in x.items() if not k.startswith("_")}
             d["sachverhalt_vorher"], d["sachverhalt"] = text, neu_text
