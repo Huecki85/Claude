@@ -183,8 +183,12 @@ class DokImportTest(unittest.TestCase):
         self.assertEqual(z[1]["norm_sp"], {"ISO 27001": "ISO 27001 Kap 9.9"})
         self.assertEqual(z[1]["bemerkung"], "Muster mitbringen")
         # danach „Eindeutige Daten übernehmen“: Plan nicht doppelt
+        # Ben (17.12.2026): erneut übernehmen mit „Plan ersetzen“ über den OK-Knopf, danach „Import abschließen“
+        dokimport.plan_uebernehmen(aid, lid, "ersetzen")
+        self.assertEqual(sum(len(t["zeilen"]) for t in planung.tage(aid)), 2)
         dokimport.uebernehmen(aid, lid)
         self.assertEqual(sum(len(t["zeilen"]) for t in planung.tage(aid)), 2)
+        self.assertIsNone(dokimport.offener_lauf(aid))        # Kasten verschwindet
 
     def test_06_optimierte_vorlage_leer_und_befuellt(self):
         """Fall 5/6: leere Vorlage → nichts; 90-min-Session mit 30+60 Control-Minuten → eine Session, zwei Zuordnungen;
