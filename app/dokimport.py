@@ -1287,7 +1287,7 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
 
 # ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
 
-LUECKEN_MARKE = ".import_luecken_20261217c"   # b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
+LUECKEN_MARKE = ".import_luecken_20261217d"   # d: Standortzeiten aus der Kalkulation; b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
 
 
 def luecken_nachziehen(audit_id: str) -> dict:
@@ -1405,6 +1405,8 @@ def luecken_nachziehen_alle() -> dict:
     for r in db.conn().execute("SELECT id FROM audits").fetchall():
         try:
             e = luecken_nachziehen(r["id"])
+            from . import tnc_kalkulation
+            tnc_kalkulation.zeiten_nachziehen(r["id"])
             if e["entfernt"] or e["gefuellt"]:
                 out[r["id"]] = e
         except Exception as ex:   # Start nicht blockieren

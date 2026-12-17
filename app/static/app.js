@@ -3459,9 +3459,14 @@ function standorteHtml(f, sd) {
   // aus „Stammdaten der Organisation“), nur Zeiten/Personen sind dort einzutragen. Zusätzliche Standorte per ⠿ umsortieren.
   const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
   const ST_SPALTEN = stSpalten(sd);
-  const nSp = ST_SPALTEN.length + 4;
+  const nSp = ST_SPALTEN.length + 4 + 2 * [...new Set(liste.flatMap(s => (s.kalk_jahre || []).map(y => y.jahr)))].length;
   const ADR = ["name", "strasse", "plz", "ort", "land"];
   let karte = 0;
+  // Ben (17.12.2026): Auditzeit und V/N je Jahr aus der TNC-Kalkulation (nur Ansicht)
+  const kJahre = [...new Set(liste.flatMap(s => (s.kalk_jahre || []).map(y => y.jahr)))].sort();
+  const aJahr = String(sd.Von || sd.Vorgabe_RelevDat || new Date().getFullYear()).slice(0, 4);
+  const kZellen = s => kJahre.map(j => { const y = (s.kalk_jahre || []).find(x => x.jahr === j), c = j === aJahr ? "zahl kalk-jahr" : "zahl";
+    return `<td class="${c}">${y && y.audit_h ? fmtH(y.audit_h) : "–"}</td><td class="${c}">${y && y.vn_h ? fmtH(y.vn_h) : "–"}</td>`; }).join("");
   const zelle = (s, c) => {
     const sitz = s.zentrale && ADR.includes(c[0]);
     if (c[3] === "datum") return datumInput(`data-sa="${c[0]}"`, s[c[0]] || "");
@@ -3470,13 +3475,14 @@ function standorteHtml(f, sd) {
   };
   return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
     <div class="muted klein">Oben steht immer der Sitz der Organisation (aus „Stammdaten der Organisation“). Darunter die zusätzlichen Standorte – mit ⠿ ziehen, um die Reihenfolge zu ändern (bestimmt auch die Reihenfolge der Karteikarten in der Zertifikatsbestellung).</div>
-    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th></th><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Wurde der Standort in diesem Jahr auditiert?">In diesem Jahr auditiert</th><th></th></tr></thead>
+    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th></th><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Wurde der Standort in diesem Jahr auditiert?">In diesem Jahr auditiert</th>${kJahre.map(j => `<th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Onsite)">${j} Auditzeit (h)</th><th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Offsite = Vor- und Nachbereitung)">${j} V/N (h)</th>`).join("")}<th></th></tr></thead>
     <tbody>${liste.map((s, i) => `<tr data-st="${i}" ${s.zentrale ? 'data-sitz="1" class="st-sitz"' : ""}>
       <td>${s.zentrale ? "" : `<span class="st-griff" draggable="true" title="Ziehen zum Umsortieren">⠿</span>`}</td>
       <td class="muted">${s.zentrale ? `<span title="Sitz der Organisation">Sitz</span>` : i}</td>
       ${ST_SPALTEN.map(c => `<td>${zelle(s, c)}</td>`).join("")}
       <td class="zahl">${fmtH(stdAktiv(sd).reduce((b, [k]) => b + (zahlDe(s[`dauer${k}`]) || 0), 0))}</td>
       <td style="text-align:center">${s.zentrale ? "" : `<input type="checkbox" data-sa="auditiert" ${s.auditiert ? "checked" : ""}>`}</td>
+      ${kZellen(s)}
       <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>
         <button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button>`}</td></tr>
       ${s.zentrale ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
@@ -3515,7 +3521,8 @@ function standorteBinden(t) {
   S.stOffen = S.stOffen || new Set();
   const aid = S.audit.id;
   const lies = () => $$("tr[data-st]", box).map(tr => {
-    const o = { zentrale: tr.dataset.sitz === "1" };
+    const alt = (S.audit.stammdaten.Standorte || [])[+tr.dataset.st] || {};
+    const o = { zentrale: tr.dataset.sitz === "1", ...(alt.kalk_jahre ? { kalk_jahre: alt.kalk_jahre } : {}) };
     const x = $(`tr[data-st-x="${tr.dataset.st}"]`, box);
     [...$$("[data-sa]", tr), ...(x ? $$("[data-sa]", x) : [])].forEach(el => {
       if (el.type === "checkbox") o[el.dataset.sa] = el.checked;

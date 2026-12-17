@@ -869,3 +869,4 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .kalk-st th.imp-treffer, .kalk-st td.imp-treffer { outline: 0; background: var(--gelb-hell); }
 .kalk-st tbody.imp-treffer { outline: 0; background: none; }
 .kalk-st tbody.imp-treffer td.kalk-abgleich { background: var(--gelb-hell); }
+.st-tabelle th.kalk-jahr, .st-tabelle td.kalk-jahr { background: var(--gelb-hell); }

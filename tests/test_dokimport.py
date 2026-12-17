@@ -525,6 +525,21 @@ class KalkulationTest(unittest.TestCase):
         st = audits.standorte.liste(audits.get_audit(aid)["stammdaten"])
         self.assertEqual(len(st), 3)
         self.assertFalse(any(x["auditiert"] for x in st))
+        # Ben (17.12.2026, 13:31): Stunden des Auditjahres und Zeiten aller Jahre auch ohne Haken
+        self.assertTrue(all(x.get("kalk_jahre") for x in st))
+        self.assertTrue(any(x["dauer"] for x in st))
+        geplant = [x for x in st if any(y["jahr"] == st[0]["kalk_jahre"][0]["jahr"] and y["audit_h"] for y in x["kalk_jahre"])]
+        self.assertTrue(geplant)
+        # einmaliges Nachziehen für früher übernommene Standorte (ohne Stunden und ohne kalk_jahre)
+        alt = [{k: v for k, v in x.items() if k != "kalk_jahre"} for x in st]
+        for x in alt:
+            for f in ("dauer", "dauer1", "dauer2", "dauer3", "dauer4"):
+                x[f] = ""
+        audits.update_stammdaten(aid, {"Standorte": alt})
+        self.assertEqual(tk.zeiten_nachziehen(aid), 3)
+        st2 = audits.standorte.liste(audits.get_audit(aid)["stammdaten"])
+        self.assertEqual([x["dauer"] for x in st2], [x["dauer"] for x in st])
+        self.assertEqual([x["kalk_jahre"] for x in st2], [x["kalk_jahre"] for x in st])
 
     def test_kalkulation_ein_knopf_und_schreibweise(self):
         from app import tnc_kalkulation as tk

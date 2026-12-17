@@ -27,6 +27,13 @@ BOOL = ("zentrale", "auditiert")
 SUFFIX = re.compile(r"^(.*)_(\d+)$")
 
 
+def _zahl_oder_0(v) -> float:
+    try:
+        return round(float(str(v).replace(",", ".")), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def bereinigen(v) -> list[dict]:
     if not isinstance(v, list):
         return []
@@ -35,6 +42,11 @@ def bereinigen(v) -> list[dict]:
         if not isinstance(e, dict):
             continue
         d = {k: (bool(e.get(k)) if k in BOOL else str(e.get(k) or "").strip()) for k in ATTRS}
+        # Ben (17.12.2026): Zeiten aller Jahre der TNC-Kalkulation (nur zur Ansicht)
+        kj = e.get("kalk_jahre")
+        if isinstance(kj, list):
+            d["kalk_jahre"] = [{"jahr": str(x.get("jahr") or ""), "audit_h": _zahl_oder_0(x.get("audit_h")),
+                                "vn_h": _zahl_oder_0(x.get("vn_h"))} for x in kj if isinstance(x, dict) and x.get("jahr")]
         out.append(d)
     return out
 

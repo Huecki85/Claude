@@ -87,7 +87,7 @@ function kalkZeigen(r) {
       : hs && hs.als_standort ? `<div class="klein muted">ℹ Der Hauptstandort der Kalkulation (${esc(hs.anschrift)}) ist als zusätzlicher Standort angelegt; die Unternehmensanschrift bleibt ${esc(hs.unternehmen)}.</div>`
       : hs ? `<div class="klein muted">✓ Hauptstandort (${esc(hs.name)}, ${esc(hs.anschrift)}) passt zur Unternehmensanschrift der Stammdaten.</div>` : ""}
     <div class="muted klein">Haken = Standort wird ${r.jahr || "dieses Jahr"} auditiert (vorbelegt: nicht angehakt). Die Stunden des Auditjahres sind aus der Kalkulation vorbelegt und änderbar;
-      nur angehakte Standorte bekommen Stunden in der Standortliste. Auditzeit = vor Ort (onsite), V/N = Vor- und Nachbereitung (offsite). Gelb markiert: das Auditjahr.</div>
+      sie kommen bei jedem Standort in die Standortliste, dazu Auditzeit und V/N aller Jahre. Auditzeit = vor Ort (onsite), V/N = Vor- und Nachbereitung (offsite). Gelb markiert: das Auditjahr.</div>
     <div style="overflow-x:auto"><table class="kompakt kalk-st"><thead>
       <tr><th rowspan="2" title="dieses Jahr auditiert">${r.jahr || ""} auditiert</th><th rowspan="2">Standort</th><th rowspan="2">Personen</th><th rowspan="2">Standard</th>
         ${jahre.map(y => `<th colspan="2" class="mitte ${y === r.jahr ? "imp-treffer" : ""}">${y}</th>`).join("")}

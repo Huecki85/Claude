@@ -465,12 +465,52 @@ def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
     return out
 
 
+def kalk_jahre(daten: dict, nr: str) -> list[dict]:
+    """Auditzeit (onsite) und V/N (offsite) eines Standorts je Jahr der Kalkulation, in Stunden."""
+    out = []
+    for jj in daten.get("jahre") or []:
+        z = next((x for x in jj.get("standorte") or [] if x["nr"] == nr), {})
+        out.append({"jahr": jj["jahr"], "audit_h": round((z.get("vor_ort_tage") or 0) * 8, 2),
+                    "vn_h": round((z.get("off_tage") or 0) * 8, 2)})
+    return out
+
+
+def zeiten_nachziehen(audit_id: str) -> int:
+    """Einmalig (Ben, 17.12.2026, 13:31): Standorte, die schon aus der Kalkulation übernommen wurden, bekommen die
+    Zeiten aller Jahre (kalk_jahre) und – nur wenn bei ihnen noch keine Stunde steht – die Stunden des Auditjahres."""
+    from . import standorte as so
+    k = gespeichert(audit_id)
+    a = audits.get_audit(audit_id) if k else None
+    if not k or not a:
+        return 0
+    sd, daten = a["stammdaten"], k["daten"]
+    liste = [dict(x) for x in so.liste(sd)]
+    if not liste:
+        return 0
+    hs = hauptstandort(daten, sd)
+    vorschlag = {s["nr"]: v for s, v in zip(daten["standorte"], standort_vorschlag(daten, sd)["standorte"])}
+    n = 0
+    for s, treffer in zip(daten["standorte"], _zuordnen(daten, liste, bool(hs and hs["als_standort"]))):
+        if treffer is None:
+            continue
+        e = liste[treffer]
+        e["kalk_jahre"] = kalk_jahre(daten, s["nr"])
+        felder = ("dauer", "dauer1", "dauer2", "dauer3", "dauer4")
+        if not any(str(e.get(f) or "").strip() for f in felder):
+            for f in felder:
+                e[f] = str(vorschlag.get(s["nr"], {}).get(f) or "").replace(".", ",")
+        n += 1
+    if n:
+        audits.update_stammdaten(audit_id, {"Standorte": liste})
+    return n
+
+
 def standorte_uebernehmen(audit_id: str, zeilen: list[dict] | None, haupt: str = "", kundendaten: bool = False,
                           nur_neue: bool = False) -> dict:
     """Ben (17.12.2026): Standorte der Kalkulation in die Standortliste der Stammdaten übernehmen. Je Standort ein Haken
-    „dieses Jahr auditiert“ (vorbelegt: nicht angehakt) und die – änderbaren – Stunden des Auditjahres. Nur angehakte
-    Standorte bekommen Stunden; bei den übrigen werden die Stunden geleert. Standorte der Liste, die nicht in der
-    Kalkulation stehen, bleiben unverändert.
+    „dieses Jahr auditiert“ (vorbelegt: nicht angehakt) und die – änderbaren – Stunden des Auditjahres; dazu die Zeiten
+    aller Jahre der Kalkulation (Auditzeit und V/N, nur zur Ansicht, Attribut kalk_jahre). Standorte der Liste, die
+    nicht in der Kalkulation stehen, bleiben unverändert.
     haupt: „anpassen“ = Unternehmensanschrift aus dem Hauptstandort übernehmen, „standort“ = Hauptstandort als
     zusätzlichen Standort anlegen, sonst gilt der Hauptstandort als Sitz (nur bei gleicher Anschrift sinnvoll)."""
     from . import standorte as so
@@ -520,9 +560,12 @@ def standorte_uebernehmen(audit_id: str, zeilen: list[dict] | None, haupt: str =
             if not str(e.get(f) or "").strip():
                 e[f] = s[f]
         e["personen"] = str(z.get("personen") if z.get("personen") not in (None, "") else (s["personen"] or ""))
+        # Ben (17.12.2026, 13:31): die geplanten Stunden des Auditjahres stehen bei jedem Standort in der Liste – der Haken
+        # „dieses Jahr auditiert“ ist nur noch die Bestätigung, er leert keine Stunden mehr
         for f in ("dauer", "dauer1", "dauer2", "dauer3", "dauer4"):
-            e[f] = str(z.get(f) or "").replace(".", ",") if ein else ""
+            e[f] = str(z.get(f) or "").replace(".", ",")
         e["auditiert"] = ein
+        e["kalk_jahre"] = kalk_jahre(daten, s["nr"])
         if treffer is not None:
             liste[treffer] = e
             akt += 1
