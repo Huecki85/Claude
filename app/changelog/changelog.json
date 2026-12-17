@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T14:49",
+ "stand": "2026-12-17T15:08",
  "eintraege": [
+  {
+   "hash": "a36e6ac",
+   "datum": "2026-12-17T15:08",
+   "titel": "Gegenüberstellung Beauftragung/Kalkulation/Auditplanung, falsche Stunden je Standard der Beauftragung korrigiert",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 76,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 8,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 28,
+     "minus": 0
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 78,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 33,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "d2c51a0",
    "datum": "2026-12-17T14:49",
