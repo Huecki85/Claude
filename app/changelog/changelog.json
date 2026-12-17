@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T09:30",
+ "stand": "2026-12-17T10:06",
  "eintraege": [
+  {
+   "hash": "a1bcf68",
+   "datum": "2026-12-17T10:06",
+   "titel": "Import: ZE aus Servicemeldung, englische Beauftragung, Zeitraum aus Auditplan, Überschriften verwerfen",
+   "text": "Ben (17.12.2026): ZE ist immer die Servicemeldung (300…). Auditart aus „2. Surveillance“,\nStandards „ISMS“/„BNetzA1b“/„BNetzA EnWG §11 Para. 1b“, V/N aus „Preparation and follow-up“.\nAudit von/bis (Stufe 1 getrennt) = erster/letzter Tag des Auditplans. Werte, die nur\nFeldbezeichnungen sind (Standard 1 „Norm“, Standort „Strasse“ aus A00F100), werden verworfen.\nVorhandene Audits werden beim Start einmalig nachgezogen (nur leere Felder).",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 147,
+     "minus": 5
+    },
+    {
+     "pfad": "app/quellen_tuevnord.py",
+     "plus": 57,
+     "minus": 27
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 6,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 60,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 2,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "ee9bd95",
    "datum": "2026-12-17T09:30",
