@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T14:07",
+ "stand": "2026-12-17T14:21",
  "eintraege": [
+  {
+   "hash": "9b7262c",
+   "datum": "2026-12-17T14:21",
+   "titel": "Dokumentenimport: OK-Knopf für die Planungsauswahl, „Erneut übernehmen“, „Import abschließen“",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 19,
+     "minus": 7
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 4,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "2874557",
    "datum": "2026-12-17T14:07",
