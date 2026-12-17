@@ -1,6 +1,74 @@
 {
- "stand": "2026-12-17T08:24",
+ "stand": "2026-12-17T09:30",
  "eintraege": [
+  {
+   "hash": "ee9bd95",
+   "datum": "2026-12-17T09:30",
+   "titel": "Stammdaten: Bestehende Auditdokumente einlesen (TNC/DQS)",
+   "text": "Ablagefeld im Reiter Stammdaten für gemischte Stapel (Word, Excel, PDF inkl. Scans,\nBilder, CSV, Text, RTF, OpenDocument). Formaterkennung am Inhalt, lokale Umwandlung,\nKlassifikation nach TNC-/DQS-Formularen, Auditbezug (Kunde, Profil, Jahr), Platzhalter-\nund Leervorlagenfilter, bearbeitbarer Entwurf, Vorschau der Ziele, Übernahme eindeutiger\nDaten in einem Schritt mit Prüfung auf zwischenzeitliche Änderungen. Excel-Auditpläne\n(klassisch und optimiert) mit Zeitumrechnung, Hybrid-Anteil, Überschneidungen, Soll/Ist\nund Wiederimport (Ergänzen / Abgleichen / Ersetzen mit Sicherung). Seitenleiste\nKlärungsbedarf mit Filtern, Tastatur, Zur Quelle (markierte Fundstelle) und Zum Ziel.",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 1169,
+     "minus": 0
+    },
+    {
+     "pfad": "app/imp_excelplan.py",
+     "plus": 748,
+     "minus": 0
+    },
+    {
+     "pfad": "app/imp_klassifikation.py",
+     "plus": 140,
+     "minus": 0
+    },
+    {
+     "pfad": "app/imp_lesen.py",
+     "plus": 491,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 53,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 14
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 363,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 56,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/fixtures_import.py",
+     "plus": 168,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 288,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 1,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "0d6e57a",
    "datum": "2026-12-17T08:24",
