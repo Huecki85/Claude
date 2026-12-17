@@ -213,7 +213,10 @@ def _datei_analysieren(audit_id: str, a: dict, name: str, roh: bytes, sha: str, 
             try:
                 d["inhalt"] = imp_inhalt.inhalt_lesen(audit_id, fname, name, lese, lf, text)
             except Exception as e:   # Import nicht blockieren
-                d["inhalt"] = {"felder": [], "hinweis": f"Inhalt konnte nicht gelesen werden ({e.__class__.__name__})."}
+                import sys
+                import traceback
+                traceback.print_exc(file=sys.stderr)
+                d["inhalt"] = {"felder": [], "hinweis": f"Inhalt konnte nicht gelesen werden ({e.__class__.__name__}: {e})."}
     if not d["werte"] and not d.get("plan") and d["status"] == "gelesen" and fam not in PLANFAMILIEN \
             and not any(ih.get("felder") for ih in imp_inhalt.ziele(d.get("inhalt") or {})) and not d.get("kopf_ignoriert"):
         d["status"] = "ohne_werte"
