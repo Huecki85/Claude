@@ -51,6 +51,16 @@ def tearDownModule():
     shutil.rmtree(TMP, ignore_errors=True)
 
 
+def _remote_tag(aid, remote, iid=None):
+    daten = {"datum": "2027-02-10", "stufe": "audit", "zeilen": [{"zeit": "09:00-10:00", "prozess": "Eröffnung", "remote": remote}]}
+    with db.tx() as con:
+        if iid:
+            con.execute("UPDATE items SET data=? WHERE id=? AND audit_id=?", (db.j(daten), iid, aid))
+            return iid
+        return con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                           (aid, "audittag", db.j(daten), 1, db.now(), db.now())).lastrowid
+
+
 def new_confirmed(selected=("A00F200 - Stammdatenblatt.docx",), vals=VALS):
     a = audits.create_draft()
     aid = a["id"]
@@ -4135,6 +4145,7 @@ print(json.dumps({"type": "result", "is_error": False, "result": 'Hier: {"text":
         self.assertEqual([t["rel_path"] for t in liste], [rel])
         self.assertEqual(liste[0]["felder"], 83)
         audits.set_selection(aid, rel, True)
+        _remote_tag(aid, True)   # CF33 nur mit Remote-Zeit in der Auditplanung (Ben, 17.12.2026)
         audits.update_stammdaten(aid, {"Organisation": "Muster GmbH", "Standard1": "ISO 27001", "Stand1": "2022",
                                        "Auditart1": "1. Überwachungsaudit", "Auditleiter": "Ben", "Von": "2027-02-10",
                                        "Bis": "2027-02-11", "DQSAZ": "AZ-1"})
@@ -5613,6 +5624,45 @@ Auditsprache: Deutsch
         self.assertEqual((v["Sprache3"], v["Scope3"]), ("", ""))
         self.assertEqual(v["ScopeE"], "Operation of solar parks")
         self.assertEqual(audits.list_pending(aid), [])
+
+    def test_133_dqs_cf33_nur_bei_remote(self):
+        """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält
+        (Stufe 1 und 2). Fällt sie weg, wird CF33 wiederherstellbar entfernt; kommt sie wieder, wird es neu angelegt."""
+        from app import dqs, server
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        fixtures.dqs_remote_bewertung(tpl / "DQS" / "CF33_Risk assessment for remote audits.docx")
+        rel = "CF33_Risk assessment for remote audits.docx"
+        aid = audits.create_draft("DQS")["id"]
+        audits.set_selection(aid, rel, True)
+        # ohne Auditplanung bzw. ohne Remote: Haken wird entfernt
+        self.assertFalse(next(t for t in audits.templates_for_audit(aid)["vorlagen"] if t["rel_path"] == rel)["ausgewaehlt"])
+        tag = _remote_tag(aid, False)
+        audits.update_stammdaten(aid, {"Organisation": "Remote GmbH", "Standard1": "ISO 27001", "Stand1": "2022",
+                                       "Auditart1": "Zertifizierungsaudit", "Auditleiter": "Ben", "Von": "2027-02-10",
+                                       "Bis": "2027-02-11", "DQSAZ": "AZ-9"})
+        audits.confirm(aid)
+        r = audits.create_audit_folder(aid)
+        folder = Path(r["ordner"])
+        cf33 = lambda: [d["rel_path"] for d in audits.list_documents(aid) if "CF33" in d["rel_path"]]
+        self.assertEqual(cf33(), [])
+        self.assertFalse((folder / rel).exists())
+        # Remote-Zeit kommt dazu (Speichern eines Audittags) -> CF33 angelegt
+        _remote_tag(aid, True, tag)
+        res = server._live(aid, "audittag", tag)
+        self.assertIn("angelegt", res["auswirkung"]["hinweise"][0])
+        self.assertEqual(cf33(), [rel])
+        self.assertTrue((folder / rel).exists())
+        self.assertTrue(dqs.hat_remote(aid))
+        # Remote fällt weg -> beim Abgleich entfernt, wiederherstellbar in .auditmanager/entfernt
+        _remote_tag(aid, False, tag)
+        s = audits.sync_all(aid)
+        self.assertIn(rel, s["entfernt"])
+        self.assertEqual(cf33(), [])
+        self.assertFalse((folder / rel).exists())
+        self.assertTrue(list((folder / ".auditmanager" / "entfernt").rglob("CF33*.docx")))
+        # TNC-Audits bleiben unberührt
+        self.assertEqual(dqs.remote_abgleich(audits.create_draft("TNC")["id"]), {})
 
 if __name__ == "__main__":
     unittest.main()

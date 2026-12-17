@@ -365,6 +365,18 @@ def _zeile(werte: list[str], vorher: dict | None) -> dict:
 
 
 def plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False) -> dict:
+    res = _plan_uebernehmen(audit_id, dateien, ersetzen)
+    try:   # DQS: CF33 nur bei Remote-Zeit in der Auditplanung (Ben, 17.12.2026)
+        from . import dqs
+        r = dqs.remote_abgleich(audit_id)
+        if r.get("hinweis") and isinstance(res, dict):
+            res.setdefault("hinweise", []).append(r["hinweis"])
+    except Exception as e:
+        print(f"CF33-Abgleich: {e}")
+    return res
+
+
+def _plan_uebernehmen(audit_id: str, dateien: list[dict], ersetzen: bool = False) -> dict:
     """Auditplan aus dem verbundenen Audit 1:1 übernehmen: Uhrzeiten, Standort, Prozesse, Auditor, Gesprächspartner
     und Normforderungen wörtlich; die Daten der Audittage werden auf den Auditzeitraum dieses Audits gelegt.
     Vorhandene Audittage werden nur nach Rückfrage ersetzt (und vorher als „plansicherung“ aufbewahrt)."""

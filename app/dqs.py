@@ -411,3 +411,74 @@ def notizen_werte(wd, sd: dict) -> dict:
     werte = {"DQS_PLZOrt": " ".join(x for x in [str(sd.get("PLZ") or "").strip(), str(sd.get("Ort") or "").strip()] if x),
              "DQS_NotizDatum": bis, "DQS_NotizBetreff": betreff}
     return {k: ({"key": k, "typ": "text", "label": NOTIZ_ABGELEITET[k]}, v) for k, v in werte.items() if k in wd.sdts}
+
+
+# ------------------------------------------------------------------ CF33 nur bei Remote-Zeit (Ben, 17.12.2026)
+
+CF33_MUSTER = re.compile(r"(?i)(?<![a-z0-9])CF\s*33(?!\d)")
+
+
+def hat_remote(audit_id: str) -> bool:
+    """Enthält die Auditplanung (Stufe 1 oder Stufe 2) mindestens eine Zeile mit Remote?"""
+    from . import db
+    for r in db.conn().execute("SELECT data FROM items WHERE audit_id=? AND kind='audittag'", (audit_id,)):
+        if any(isinstance(z, dict) and z.get("remote") for z in (db.pj(r["data"], {}).get("zeilen") or [])):
+            return True
+    return False
+
+
+def cf33_vorlage(root) -> str | None:
+    """Relativer Pfad der CF33-Vorlage im DQS-Vorlagenordner (oder None)."""
+    if not root or not root.is_dir():
+        return None
+    for p in sorted(root.rglob("*"), key=lambda x: str(x).lower()):
+        rel = p.relative_to(root)
+        if p.is_file() and CF33_MUSTER.search(p.name) and not any(t.startswith((".", "~$")) for t in rel.parts) \
+                and p.suffix.lower() in (".docx", ".dotx", ".doc", ".dot", ".docm"):
+            return rel.as_posix()
+    return None
+
+
+def remote_abgleich(audit_id: str) -> dict:
+    """Ben (17.12.2026): Bei DQS-Audits gibt es CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält.
+    Kommt Remote-Zeit dazu, wird CF33 aus der Vorlage angelegt; fällt sie weg, wird CF33 aus dem Auditordner genommen –
+    wiederherstellbar in .auditmanager/entfernt/ (und über „Rückgängig“). In Word geöffnet: bleibt bis zum Schließen.
+    Vor dem Anlegen des Audits wird nur der Haken in der Dokumentauswahl gesetzt bzw. entfernt."""
+    from . import audits, db
+    a = audits.get_audit(audit_id)
+    if audits.stelle_von(a) != "DQS":
+        return {}
+    rel = cf33_vorlage(audits.template_root("DQS"))
+    if not rel:
+        return {}
+    remote = hat_remote(audit_id)
+    docs = audits._docs_der_vorlage(audit_id, rel)
+    if not docs:   # CF33 von früher ohne Vorlagenbezug
+        docs = [d for d in db.conn().execute("SELECT * FROM documents WHERE audit_id=?", (audit_id,)).fetchall()
+                if CF33_MUSTER.search(d["rel_path"].rsplit("/", 1)[-1]) and d["managed"]]
+    if a["phase"] != "angelegt":
+        row = db.conn().execute("SELECT selected FROM selections WHERE audit_id=? AND rel_path=?", (audit_id, rel)).fetchone()
+        if bool(row and row["selected"]) != remote:
+            audits.set_selection(audit_id, rel, remote)
+        return {}
+    folder = audits.audit_folder(a)
+    if not folder or not folder.exists():
+        return {}
+    if remote and not docs:
+        res = audits.copy_templates(audit_id, [rel])
+        audits.write_snapshot(audit_id)
+        return {"neu": [k["ziel"] for k in res.get("kopiert") or [] if k.get("ziel")],
+                "hinweis": "Remote-Zeit in der Auditplanung: Bewertung des Remote-Audits (CF33) angelegt."}
+    if not remote and docs:
+        if any((folder / d["rel_path"]).exists() and wordsync.lock_file(folder / d["rel_path"]) for d in docs):
+            return {"hinweis": "Keine Remote-Zeit mehr in der Auditplanung: CF33 wird entfernt, sobald es in Word geschlossen ist."}
+        ziel = audits._entfernen_ziel(folder)
+        weg = [audits._verschieben(audit_id, folder, d, ziel) for d in docs]
+        with db.tx() as con:
+            con.execute("UPDATE selections SET selected=0, status='ausgewählt', target_rel=NULL, message=NULL, copied_at=NULL "
+                        "WHERE audit_id=? AND rel_path=?", (audit_id, rel))
+        audits.write_snapshot(audit_id)
+        return {"entfernt": [w["datei"] for w in weg],
+                "hinweis": "Keine Remote-Zeit mehr in der Auditplanung: CF33 aus dem Auditordner genommen (wiederherstellbar unter "
+                           + str(ziel.relative_to(folder)) + ")."}
+    return {}

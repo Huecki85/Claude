@@ -1456,6 +1456,17 @@ def _zf_anstossen(aid):
 
 def _live(aid, kind, iid):
     """Feststellungen/Maßnahmen sofort in die Auditdokumente übertragen."""
+    if kind == "audittag":   # DQS: CF33 je nach Remote-Zeit anlegen bzw. entfernen (Ben, 17.12.2026)
+        from . import dqs
+        try:
+            r = dqs.remote_abgleich(aid)
+        except audits.Fehler as e:
+            r = {"hinweis": f"CF33: {e}"}
+        if not r:
+            return {}
+        return {"auswirkung": {"modus": "angelegt", "dokumente": [], "neu": r.get("neu") or [],
+                               "entfernt": r.get("entfernt") or [], "hinweise": [r["hinweis"]] if r.get("hinweis") else []},
+                "dokumente_geaendert": True}
     if kind not in ("feststellung", "massnahme"):
         return {}
     a = audits.get_audit(aid)

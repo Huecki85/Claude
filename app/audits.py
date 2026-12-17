@@ -962,6 +962,11 @@ def ist_nk_vorlage(name: str) -> bool:
 
 def templates_for_audit(audit_id: str) -> dict:
     a = get_audit(audit_id)
+    if stelle_von(a) == "DQS" and a["phase"] != "angelegt":
+        try:   # CF33 nur bei Remote-Zeit in der Auditplanung (Ben, 17.12.2026)
+            dqs.remote_abgleich(audit_id)
+        except Exception as e:
+            print(f"CF33-Abgleich: {e}")
     root, tpls, err = scan_templates(stelle_von(a))
     tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]  # NK-Formular erscheint erst je NC-Feststellung
     sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
@@ -1035,7 +1040,7 @@ def _verschieben(audit_id: str, folder: Path, doc, ziel: Path) -> dict:
     if path.exists():
         ziel.mkdir(parents=True, exist_ok=True)
         dst = _unique(ziel / path.name)
-        shutil.move(str(path), str(dst))
+        db.verschieben(audit_id, path, dst)   # wiederherstellbar, auch über „Rückgängig“
         nach = dst.relative_to(folder).as_posix()
     with db.tx() as con:
         con.execute("DELETE FROM pending WHERE document_id=? AND audit_id=?", (doc["id"], audit_id))
@@ -1313,6 +1318,11 @@ def _target_folder(a: dict) -> Path:
 
 
 def create_audit_folder(audit_id: str) -> dict:
+    if stelle_von(audit_id) == "DQS" and get_audit(audit_id)["phase"] == "bestaetigt":
+        try:   # CF33 nur bei Remote-Zeit in der Auditplanung (Ben, 17.12.2026)
+            dqs.remote_abgleich(audit_id)
+        except Exception as e:
+            print(f"CF33-Abgleich: {e}")
     with audit_lock(audit_id):
         a = get_audit(audit_id)
         if a["phase"] == "angelegt":
@@ -1654,6 +1664,11 @@ def sync_all(audit_id: str) -> dict:
         update_stammdaten(audit_id, {})
     neu_je_std = je_standard_ergaenzen(audit_id)
     verwaist = nc_verwaiste_entfernen(audit_id)
+    try:   # DQS: CF33 nur, wenn die Auditplanung Remote-Zeit enthält (Ben, 17.12.2026)
+        remote = dqs.remote_abgleich(audit_id)
+    except Fehler as e:
+        remote = {"hinweis": f"CF33: {e}"}
+    verwaist = verwaist + list(remote.get("entfernt") or [])
     scan_audit_folder(audit_id)
     results = []
     for r in db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND managed=1", (audit_id,)).fetchall():
@@ -1662,8 +1677,8 @@ def sync_all(audit_id: str) -> dict:
         zweisprachig.anstossen(audit_id, get_audit(audit_id)["stammdaten"])
     except Exception as e:
         print(f"Zweisprachig: {e}")
-    return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std],
-            "entfernt": verwaist}
+    return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std] + list(remote.get("neu") or []),
+            "entfernt": verwaist, **({"hinweis_remote": remote["hinweis"]} if remote.get("hinweis") else {})}
 
 
 def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: bool = False,

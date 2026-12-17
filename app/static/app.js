@@ -1209,7 +1209,11 @@ const _speicherTimer = {};
 function speichereEintrag(id, daten, sofort) {
   clearTimeout(_speicherTimer[id]);
   const los = async () => {
-    try { await api("PUT", `/api/audits/${S.audit.id}/eintraege/${id}`, { daten }); zeigeGespeichert(); planSync(); }
+    try {
+      const r = await api("PUT", `/api/audits/${S.audit.id}/eintraege/${id}`, { daten }); zeigeGespeichert(); planSync();
+      const hw = (r && r.auswirkung && r.auswirkung.hinweise) || [];   // z. B. CF33 angelegt/entfernt (DQS, Remote-Zeit)
+      if (hw.length) toast(hw.join(" "), false, 8000);
+    }
     catch (e) { toast(e.message, true); }
   };
   if (sofort) return los();
