@@ -5533,5 +5533,23 @@ Auditsprache: Deutsch
         self.assertIn("A.8.1", x["kriterium_weitere"])
         self.assertEqual(x["sachverhalt"], "Gemäß ISO 27001 A.8.8 fehlen Patches.")
 
+    def test_131_dqs_feststellung_uebertragen(self):
+        """Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt."""
+        from app import server, dqs_feststellungen, report
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "DQS GmbH", "Standard1": "ISO 27001"})
+        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Anmerkung",
+                                                                         "kriterium": "ISO 27001 A.5.29", "sachverhalt": "Text"}}, {}, aid)["id"]
+        with mock.patch.object(dqs_feststellungen, "_liste", return_value={"prozesse": [], "standard": "ISO/IEC 27001:2022"}):
+            dqs_feststellungen.uebertragen(aid, iid, True)
+            f = dqs_feststellungen.felder(aid)["feststellungen"][0]
+            self.assertTrue(f["uebertragen"]); self.assertFalse(f["geaendert_seit"])
+            d = {k: v for k, v in report.items(aid, "feststellung")[0].items() if k not in ("_id", "dqs_uebertragen")}
+            server.put_item(None, {"daten": {**d, "sachverhalt": "Neuer Text"}}, {}, aid, str(iid))
+            f = dqs_feststellungen.felder(aid)["feststellungen"][0]
+            self.assertTrue(f["uebertragen"]); self.assertTrue(f["geaendert_seit"])
+            dqs_feststellungen.uebertragen(aid, iid, False)
+            self.assertFalse(dqs_feststellungen.felder(aid)["feststellungen"][0]["uebertragen"])
+
 if __name__ == "__main__":
     unittest.main()

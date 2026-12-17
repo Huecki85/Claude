@@ -852,7 +852,7 @@ def put_item(h, body, q, aid, iid):
     if _item(aid, int(iid))["kind"] == "feststellung":
         _zf_anstossen(aid)
     data = {k: v for k, v in (body.get("daten") or {}).items() if not k.startswith("_")}
-    for k in ("nk_datei", "nk_nr", "nk_ausgestellt"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
+    for k in ("nk_datei", "nk_nr", "nk_ausgestellt", "dqs_uebertragen"):  # Verknüpfung mit dem NC-Dokument bleibt erhalten
         if k in old:
             data[k] = old[k]
     if _item(aid, int(iid))["kind"] == "feststellung":   # Bens eigener Bereich/Prozess bleibt (Ben, 16.12.2026)
@@ -901,6 +901,13 @@ def get_dqs_feststellungen(h, body, q, aid):
     """DQS: blaue Felder des Formulars „Neuen Eintrag erstellen“ (Abschnitt 1 „Finding“) je Feststellung."""
     from . import dqs_feststellungen
     return dqs_feststellungen.felder(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs/feststellungen/(?P<iid>\d+)/uebertragen")
+def post_dqs_uebertragen(h, body, q, aid, iid):
+    """DQS: Feststellung als „in den DQS Audit-Manager übernommen“ abhaken (oder Haken entfernen)."""
+    from . import dqs_feststellungen
+    return dqs_feststellungen.uebertragen(aid, int(iid), bool(body.get("ja", True)))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/rueckgaengig")

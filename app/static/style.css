@@ -781,3 +781,5 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .wi-tabelle { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .wi-tabelle tr { border-bottom: 1px solid #e3e8ef; }
 .wi-fund > div { padding: 6px 10px; }
+.dqs-eintrag.dqs-erledigt .dqs-feld { opacity: .6; }
+.dqs-ue { font-weight: 600; }

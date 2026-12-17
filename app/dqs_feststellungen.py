@@ -8,7 +8,10 @@ Verbesserungspotentials, Objektive Nachweise.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from datetime import datetime
 
 from . import audits, audittrail, dqs_prozesse, planung, report
 
@@ -95,8 +98,12 @@ def felder(audit_id: str) -> dict:
             "feststellung": str(x.get("sachverhalt") or x.get("rohtext") or "").strip(),
             "nachweise": str(x.get("nachweis") or "").strip(),
         }
+        ue = x.get("dqs_uebertragen") or {}
         out.append({"id": x["_id"], "nr": x.get("nr") or "", "einstufung": x.get("einstufung") or "",
                     "prozess_nr": p.get("nr") if p else "",
+                    # Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt
+                    "uebertragen": ue.get("am") or "",
+                    "geaendert_seit": bool(ue.get("am")) and ue.get("stand") != _stand(werte),
                     "felder": [{"key": k, "label": l, "pflicht": pf, "wert": werte[k]} for k, l, pf in ABSCHNITT1],
                     "fehlt": [l for k, l, pf in ABSCHNITT1 if pf and not werte[k]]})
     return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC"}
@@ -107,3 +114,26 @@ def _bereich_speichern(audit_id: str, x: dict) -> None:
     with db.tx() as con:
         con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='feststellung'",
                     (db.j({k: v for k, v in x.items() if not k.startswith("_")}), db.now(), x["_id"], audit_id))
+
+
+def _stand(werte: dict) -> str:
+    """Fingerabdruck der übertragenen Feldwerte (zeigt Änderungen nach der Übertragung)."""
+    return hashlib.sha1(json.dumps(werte, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def uebertragen(audit_id: str, iid: int, ja: bool) -> dict:
+    """Haken setzen/entfernen: Feststellung wurde in den DQS Audit-Manager übernommen (Datum + Stand der Felder)."""
+    from . import db
+    f = next((x for x in felder(audit_id)["feststellungen"] if x["id"] == iid), None)
+    if not f:
+        raise audits.Fehler("Feststellung nicht gefunden.", 404)
+    werte = {y["key"]: y["wert"] for y in f["felder"]}
+    with db.tx() as con:
+        r = con.execute("SELECT data FROM items WHERE id=? AND audit_id=? AND kind='feststellung'", (iid, audit_id)).fetchone()
+        d = db.pj(r["data"], {})
+        if ja:
+            d["dqs_uebertragen"] = {"am": datetime.now().isoformat(timespec="seconds"), "stand": _stand(werte)}
+        else:
+            d.pop("dqs_uebertragen", None)
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(d), db.now(), iid, audit_id))
+    return {"ok": True, "uebertragen": d.get("dqs_uebertragen", {}).get("am", "")}

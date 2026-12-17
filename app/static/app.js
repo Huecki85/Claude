@@ -4613,15 +4613,29 @@ async function dqsFeststellungen(box) {
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const fs = D.feststellungen;
-  box.innerHTML = `<div class="card dqs-fs" style="margin-top:12px"><h3 style="margin-top:0">Für den DQS Audit-Manager – 1. Finding</h3>
-    <p class="muted klein">Die blauen Felder aus „Neuen Eintrag erstellen“ je Feststellung. 📋 kopiert ein Feld, danach im DQS-Formular einfügen. Ändern geht über die Feststellung oben (Zeile anklicken).</p>
-    ${fs.length ? fs.map((f, i) => `<div class="dqs-eintrag">
+  // Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“ je Feststellung + Auswahl, Übertragene auszublenden
+  const ohneUe = localStorage.getItem("dqsOhneUebertragene") === "1";
+  const nUe = fs.filter(f => f.uebertragen).length;
+  box.innerHTML = `<div class="card dqs-fs" style="margin-top:12px"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">Für den DQS Audit-Manager – 1. Finding</h3>
+      <span class="badge ${nUe === fs.length && fs.length ? "ok" : ""}">${nUe} von ${fs.length} übertragen</span><span class="spacer"></span>
+      <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="dqs-ohne-ue" ${ohneUe ? "checked" : ""}> Übertragene ausblenden</label></div>
+    <p class="muted klein">Die blauen Felder aus „Neuen Eintrag erstellen“ je Feststellung. 📋 kopiert ein Feld, danach im DQS-Formular einfügen. Ist die Feststellung im DQS Audit-Manager angelegt, unten abhaken. Ändern geht über die Feststellung oben (Zeile anklicken).</p>
+    ${fs.length ? fs.map((f, i) => ohneUe && f.uebertragen && !f.geaendert_seit ? "" : `<div class="dqs-eintrag ${f.uebertragen ? "dqs-erledigt" : ""}">
       <div class="row" style="gap:6px"><b>Feststellung ${esc(f.nr || i + 1)}</b>${f.einstufung ? `<span class="badge">${esc(f.einstufung)}</span>` : ""}
+        ${f.uebertragen ? `<span class="badge ok">✓ übertragen ${esc(deDatum(f.uebertragen.slice(0, 10)))}</span>` : ""}
+        ${f.geaendert_seit ? `<span class="badge warn" title="Die Felder haben sich seit der Übertragung geändert – bitte im DQS Audit-Manager nachziehen">seit Übertragung geändert</span>` : ""}
         ${f.fehlt.length ? `<span class="badge warn" title="Pflichtfeld im DQS-Formular">fehlt: ${f.fehlt.map(esc).join(", ")}</span>` : ""}</div>
       ${f.felder.map(x => `<div class="dqs-feld"><div class="dqs-label">${x.pflicht ? `<span class="pflicht">*</span> ` : ""}${esc(x.label)}:</div>
         <div class="dqs-wert ${x.wert ? "" : "muted"}">${x.wert ? esc(x.wert) : "–"}</div>
         <button type="button" class="mini sekundaer" data-dqskopie="${i},${x.key}" ${x.wert ? "" : "disabled"} title="In die Zwischenablage kopieren">📋</button></div>`).join("")}
+      <label class="row dqs-ue" style="gap:6px;margin:8px 0 0"><input type="checkbox" data-dqsue="${f.id}" ${f.uebertragen && !f.geaendert_seit ? "checked" : ""}>
+        ${f.geaendert_seit ? "Änderung in den DQS Audit-Manager übernommen" : "In den DQS Audit-Manager übernommen"}</label>
     </div>`).join("") : `<div class="leer">Noch keine Feststellungen.</div>`}</div>`;
+  $("#dqs-ohne-ue", box).onchange = e => { localStorage.setItem("dqsOhneUebertragene", e.target.checked ? "1" : "0"); dqsFeststellungen(box); };
+  $$("[data-dqsue]", box).forEach(c => c.onchange = async () => {
+    try { await api("POST", `/api/audits/${a.id}/dqs/feststellungen/${c.dataset.dqsue}/uebertragen`, { ja: c.checked }); dqsFeststellungen(box); }
+    catch (e) { toast(e.message, true); c.checked = !c.checked; }
+  });
   $$("[data-dqskopie]", box).forEach(b => b.onclick = async () => {
     const [i, k] = b.dataset.dqskopie.split(",");
     const w = fs[+i].felder.find(x => x.key === k).wert;
@@ -4727,19 +4741,25 @@ function normVorschlag(form, auditId) {
     if (feld === "kriterium" && form._nbSetzen) form._nbSetzen(wert);
     el.classList.add("vorgeschlagen"); setTimeout(() => el.classList.toggle("vorgeschlagen", false), 1200);
   };
-  const zeige = v => {
+  // Ben (17.12.2026): Der Stichwort-Vorschlag (z. B. „7.1 Ressourcen“ wegen „Infrastruktur“) widersprach dem fachlich
+  // bestimmten Normbezug. Für ISO 27001/27019/IT-SiKat kommt der Normbezug nur noch aus „⚖ Normbezug bestimmen“.
+  const isms = st => /27001|27019|sikat|sicherheitskatalog/i.test(st || "");
+  const zeige = v0 => {
+    const v = { ...v0, je_standard: (v0.je_standard || []).filter(x => !isms(x.standard)) };
+    v.normbezug = v.je_standard.map(x => `${x.standard} ${x.kapitel}`).join("; ");
     if (!v.je_standard.length && !v.bereich.length) {
-      box.innerHTML = `<div class="muted klein">Ein Vorschlag für Normbezug und Bereich erscheint, sobald der Sachverhalt erkennbare Stichworte enthält.</div>`; return;
+      box.innerHTML = ""; box.hidden = true; return;
     }
-    box.innerHTML = `<div class="row" style="gap:6px"><b>Vorschlag</b><span class="muted klein">aus dem Text der Feststellung – bitte prüfen</span></div>
+    box.hidden = false;
+    box.innerHTML = `<div class="row" style="gap:6px"><b>Vorschlag${v.je_standard.length ? "" : " Bereich"}</b><span class="muted klein">aus den Stichworten der Feststellung – bitte prüfen${v0.je_standard.some(x => isms(x.standard)) ? "; den ISO-27001-Normbezug bestimmt „⚖ Normbezug bestimmen“" : ""}</span></div>
       ${v.je_standard.map((x, i) => `<div class="nb-zeile"><span class="nb-std">${esc(x.standard)}</span>
         <select data-nb="${i}">${[{ kapitel: x.kapitel, titel: x.titel }, ...x.alternativen].map(k => `<option value="${esc(k.kapitel)}">${esc(k.kapitel)} – ${esc(k.titel)}</option>`).join("")}
           <option value="">nicht betroffen</option></select>
         <span class="muted klein" title="Gefundene Stichworte">${esc((x.stichworte || []).slice(0, 4).join(", "))}</span></div>`).join("")}
       ${v.bereich.length ? `<div class="nb-zeile"><span class="nb-std">Bereich</span>${v.bereich.map(b => `<button type="button" class="klein sekundaer" data-ber="${esc(b)}">${esc(b)}</button>`).join(" ")}</div>` : ""}
-      <div class="row" style="margin-top:6px"><span class="spacer"></span><button type="button" class="klein" id="nb-ueb">Normbezug übernehmen</button></div>`;
+      ${v.je_standard.length ? `<div class="row" style="margin-top:6px"><span class="spacer"></span><button type="button" class="klein" id="nb-ueb">Normbezug übernehmen</button></div>` : ""}`;
     const text = () => v.je_standard.map((x, i) => [x.standard, $(`[data-nb="${i}"]`, box).value]).filter(p => p[1]).map(p => p.join(" ")).join("; ");
-    $("#nb-ueb", box).onclick = () => setze("kriterium", fKrit, text());
+    if ($("#nb-ueb", box)) $("#nb-ueb", box).onclick = () => setze("kriterium", fKrit, text());
     $$("[data-nb]", box).forEach(sel => sel.onchange = () => { if (auto.kriterium !== null) setze("kriterium", fKrit, text()); });
     $$("[data-ber]", box).forEach(b => b.onclick = () => setze("bereich", fBer, b.dataset.ber));
     // Leere oder bisher automatisch gefüllte Felder gleich vorbelegen
