@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-17T14:21",
+ "stand": "2026-12-17T14:35",
  "eintraege": [
+  {
+   "hash": "1c5826c",
+   "datum": "2026-12-17T14:35",
+   "titel": "Standortliste: Stunden des Auditjahres bei allen Standorten, Auditzeit und V/N je Jahr aus der Kalkulation",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/standorte.py",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 10,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 47,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 15,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "9b7262c",
    "datum": "2026-12-17T14:21",
