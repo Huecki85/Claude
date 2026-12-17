@@ -1236,6 +1236,34 @@ function planSync() {
 }
 function zeigeGespeichert() { const el = $("#gespeichert"); if (el) { el.textContent = "Gespeichert"; setTimeout(() => el.textContent = "", 1500); } }
 
+// Ben (17.12.2026): zuerst zeigen, was heute dran ist – Stufe nach dem heutigen Datum, abgelaufene Sessions ausblenden
+// (Haken „Alle Sessions einblenden“, gemerkt in localStorage alleSessions).
+const heuteIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+function sessionVorbei(s) {
+  if (!s || !s.datum || s.id === "allgemein") return false;
+  const h = heuteIso();
+  if (s.datum !== h) return s.datum < h;
+  const z = String(s.zeit || "").match(/(\d{1,2})[:.](\d{2})/g);
+  if (!z) return false;
+  const [hh, mm] = z[z.length - 1].split(/[:.]/).map(Number), n = new Date();
+  return hh * 60 + mm < n.getHours() * 60 + n.getMinutes();
+}
+// liste: [[stufe, datum], …] → Stufe mit Datum heute, sonst die nächste kommende, sonst die zuletzt gelaufene
+function stufeFuerHeute(liste, vorgabe) {
+  const h = heuteIso(), l = liste.filter(([, d]) => d).sort((x, y) => x[1].localeCompare(y[1]));
+  if (!l.length) return vorgabe;
+  const heute = l.find(([, d]) => d === h);
+  if (heute) return heute[0];
+  const kommend = l.find(([, d]) => d > h);
+  return kommend ? kommend[0] : l[l.length - 1][0];
+}
+const alleSessionsAn = () => localStorage.getItem("alleSessions") === "1";
+const alleSessionsHaken = id => `<label class="klein row" style="gap:4px;margin:0" title="Ohne Haken sind Sessions ausgeblendet, deren Zeit vorbei ist"><input type="checkbox" id="${id}" ${alleSessionsAn() ? "checked" : ""}> Alle Sessions einblenden</label>`;
+function alleSessionsBinden(t, id, neu) {
+  const cb = $("#" + id, t);
+  if (cb) cb.onchange = () => { localStorage.setItem("alleSessions", cb.checked ? "1" : "0"); neu(); };
+}
+
 const STUFEN_NAME = { stufe1: "Stufe 1", audit: "Stufe 2" };
 const minuten = s => { const m = /^\s*(\d{1,2})[:.](\d{2})/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
 const hhmm = m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -1300,6 +1328,10 @@ async function tabPlanung(t) {
   let pi = pinfo[0] || null;
   const noetig = info.stufe1.noetig;
   // Ben (15.12.2026): oben Reiter je Stufe – eine Maske für Stufe 1, eine für Stufe 2 (Gesamtübersicht als eigener Reiter)
+  if (S.planStufeAudit !== S.audit.id) {   // beim Öffnen: Stufe, die heute dran ist (Ben, 17.12.2026)
+    S.planStufeAudit = S.audit.id;
+    S.planStufe = noetig ? stufeFuerHeute(alleTage.map(x => [x.stufe1 ? "stufe1" : "audit", x.datum]), "stufe1") : "audit";
+  }
   if (!["uebersicht", "stufe1", "audit"].includes(S.planStufe) || (!noetig && S.planStufe === "stufe1")) S.planStufe = noetig ? "stufe1" : "audit";
   const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
   const team = info.team;
@@ -2635,8 +2667,12 @@ async function tabMeineNotizen(t) {
   if (S.mnNurMeine === undefined) S.mnNurMeine = false;
   const sessions = D.sessions;
   const laeuft = (D.benennung && D.benennung.laeuft) || 0;
-  if (!S.mnSession || !sessions.some(s => s.id === S.mnSession)) {
-    S.mnSession = (sessions.find(s => s.id !== "allgemein" && (!meinKz || s.kuerzel.includes(meinKz))) || sessions[0]).id;
+  if (S.mnSessionAudit !== a.id || !S.mnSession || !sessions.some(s => s.id === S.mnSession)) {
+    // Ben (17.12.2026): zuerst die nächste noch nicht abgelaufene eigene Session (heute dran)
+    S.mnSessionAudit = a.id;
+    const echte = sessions.filter(s => s.id !== "allgemein");
+    const mein = s => !meinKz || s.kuerzel.includes(meinKz);
+    S.mnSession = (echte.find(s => mein(s) && !sessionVorbei(s)) || echte.find(s => !sessionVorbei(s)) || echte.find(mein) || sessions[0]).id;
   }
   // Ben (15.12.2026): Reiter Stufe 1 / Stufe 2 wie in der Auditplanung; „Allgemein“ steht in beiden
   const mitS1 = sessions.some(s => s.stufe1);
@@ -2667,7 +2703,11 @@ async function tabMeineNotizen(t) {
       n.notiz.trim() ? "✎" : "", sc ? `🖼 ${sc}` : "", tr ? `🎙 ${tr}` : "", vo ? `<span class="badge warn">${vo}</span>` : ""].filter(Boolean).join(" ");
   };
   const sessOptions = sel => sessions.map(s => `<option value="${esc(s.id)}" ${s.id === (sel || "allgemein") ? "selected" : ""}>${esc(s.label)}</option>`).join("");
-  const sichtbar = sessions.filter(s => inStufe(s) && (!S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz)));
+  // abgelaufene Sessions ausblenden (außer der gewählten); ist in der Stufe alles vorbei, bleibt alles sichtbar
+  const mnVorbeiAus = !alleSessionsAn() && sessions.some(s => inStufe(s) && s.id !== "allgemein" && !sessionVorbei(s));
+  const mnAusgeblendet = mnVorbeiAus ? sessions.filter(s => inStufe(s) && sessionVorbei(s) && s.id !== S.mnSession).length : 0;
+  const sichtbar = sessions.filter(s => inStufe(s) && (!S.mnNurMeine || s.id === "allgemein" || !meinKz || s.kuerzel.includes(meinKz))
+    && !(mnVorbeiAus && sessionVorbei(s) && s.id !== S.mnSession));
   const cur = sessions.find(s => s.id === S.mnSession);
   const n = notizVon(cur.id);
   const offen = D.vorschlaege.filter(v => v.status === "offen");
@@ -2715,6 +2755,7 @@ async function tabMeineNotizen(t) {
     <div class="mn-layout">
       <aside class="card mn-sessions">
         <label class="row klein" style="gap:6px"><input type="checkbox" id="mn-nurmeine" ${S.mnNurMeine ? "checked" : ""}> nur meine Sessions${meinKz ? ` (${esc(meinKz)})` : ""}</label>
+        <div class="row" style="gap:6px;flex-wrap:wrap">${alleSessionsHaken("mn-allesessions")}${mnAusgeblendet ? `<span class="muted klein">(${mnAusgeblendet} abgelaufene ausgeblendet)</span>` : ""}</div>
         <ul>${sichtbar.map(s => `<li><a href="#" data-sess="${esc(s.id)}" class="${s.id === cur.id ? "aktiv" : ""} ${meinKz && s.kuerzel.includes(meinKz) ? "mein" : ""}">
             <span class="mn-snr">${esc(s.nr || "–")}</span><span class="mn-sthema">${esc(s.id === "allgemein" ? s.label : s.thema || "–")}<br>
             <span class="muted klein">${esc(s.datum ? deDatum(s.datum) + " " + s.zeit : "")} ${esc(s.kuerzel.join(", "))}</span></span>
@@ -2826,6 +2867,7 @@ async function tabMeineNotizen(t) {
     const erste = sessions.find(s => stufeVon(s) === S.mnStufe && (!meinKz || s.kuerzel.includes(meinKz))) || sessions.find(s => stufeVon(s) === S.mnStufe);
     S.mnSession = erste ? erste.id : "allgemein"; neu(); });
   $("#mn-nurmeine").onchange = e => { S.mnNurMeine = e.target.checked; neu(); };
+  alleSessionsBinden(document, "mn-allesessions", neu);
   $("#mn-alle").onchange = e => { S.mnAlleVorschlaege = e.target.checked; neu(); };
   if ($("#mn-fs-alle-zeigen")) $("#mn-fs-alle-zeigen").onclick = e => { e.preventDefault(); S.mnAlleVorschlaege = true; neu(); };
   $("#mn-fs-max").onclick = () => { S.mnFsMax = !S.mnFsMax; $(".mn-fs", t).classList.toggle("max", S.mnFsMax); document.body.classList.toggle("mn-fs-offen", S.mnFsMax);
@@ -4535,6 +4577,10 @@ async function tabCoAuditoren(t) {
   // Ben (15.12.2026): Reiter Stufe 1 / Stufe 2 auch bei den Notizen
   const coS1 = s => /^S1-/.test(String(s.nr || ""));
   const coMitS1 = d.sessions.some(coS1);
+  if (S.coStufeAudit !== a.id && coMitS1) {   // Ben (17.12.2026): Stufe, die heute dran ist
+    S.coStufeAudit = a.id;
+    S.coStufe = stufeFuerHeute(d.sessions.filter(s => s.id !== "allgemein").map(s => [coS1(s) ? "stufe1" : "audit", s.datum]), "stufe1");
+  }
   if (!coMitS1) S.coStufe = "audit"; else if (!["stufe1", "audit"].includes(S.coStufe)) S.coStufe = "stufe1";
   const coIn = s => !coMitS1 || (S.coStufe === "stufe1") === coS1(s);
   const coSessStufe = Object.fromEntries(d.sessions.filter(s => s.id !== "allgemein").map(s => [s.id, coIn(s)]));
@@ -5868,8 +5914,15 @@ async function tabAudittrail(t) {
   const neu = () => tabAudittrail(t);
   const F = S.at || (S.at = { meine: false, stufe: "", erledigte: localStorage.getItem("atErledigteZeigen") === "1", max: false, kat: "" });   // Ben (17.12.): Ausblenden standardmäßig an
   const hatS1 = D.sessions.some(s => s.stufe1);
-  if (hatS1 && !F.stufe) F.stufe = "s1";
-  const sicht = D.sessions.filter(s => (!F.meine || s.abschluss || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
+  if (hatS1 && (!F.stufe || F.stufeAudit !== a.id)) {   // Ben (17.12.2026): Stufe, die heute dran ist
+    F.stufe = stufeFuerHeute(D.sessions.map(s => [s.stufe1 ? "s1" : "s2", s.datum]), "s1");
+  }
+  F.stufeAudit = a.id;
+  const sicht0 = D.sessions.filter(s => (!F.meine || s.abschluss || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
+  // abgelaufene Sessions ausblenden; ist alles vorbei (Audit beendet), bleibt alles sichtbar
+  const atVorbeiAus = !alleSessionsAn() && sicht0.some(s => !s.abschluss && !sessionVorbei(s));
+  const sicht = sicht0.filter(s => !(atVorbeiAus && sessionVorbei(s) && !s.abschluss));
+  const atAusgeblendet = sicht0.length - sicht.length;
   const istAbschluss = sid => !!(D.sessions.find(x => x.id === sid) || {}).abschluss;
   const fragen = D.fragen, befunde = D.befunde;
   const sessText = sid => { const s = D.sessions.find(x => x.id === sid); return s ? `${s.nr} ${s.thema}` : "Allgemein"; };
@@ -5952,6 +6005,7 @@ async function tabAudittrail(t) {
         <span class="spacer"></span>
         ${hatS1 ? `<span class="row" style="gap:4px">${[["s1", "Stufe 1"], ["s2", "Stufe 2"], ["alle", "Alle"]].map(([k, l]) => `<button type="button" class="mini ${F.stufe === k ? "" : "sekundaer"}" data-atstufe="${k}">${l}</button>`).join("")}</span>` : ""}
         <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-meine" ${F.meine ? "checked" : ""}> nur meine Sessions</label>
+        ${alleSessionsHaken("at-alle")}${atAusgeblendet ? `<span class="muted klein">(${atAusgeblendet} abgelaufene ausgeblendet)</span>` : ""}
         <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="at-erl" ${F.erledigte ? "" : "checked"} title="Blendet abgehakte (auch mit einem Prüfpunkt geschlossene) und in Feststellungen umgewandelte Einträge aus – in Trail und Dashboard"> Abgeschlossene und Feststellungen ausblenden</label></div>
         <p class="muted klein" style="margin:8px 0 0">Fragen: ${kiTxt("audittrail_fragen")} · Recherche: ${kiTxt("audittrail_recherche")}${D.ki.audittrail_recherche && D.ki.audittrail_recherche.anbieter === "claude" && D.internet ? " mit Internet" : " ohne Internet"} · Dokumente: ${kiTxt("audittrail_dokumente")} (Auswahl auf der Seite „Prompts“). Etwa eine Frage je ${6} Minuten Sessiondauer. Abgehakte, eigene und bearbeitete Fragen bleiben beim Neuerstellen erhalten.</p></div>
       ${!D.sessions.length ? `<div class="hinweis">Im Auditplan gibt es noch keine fachlichen Sessions mit Auditor. Bitte zuerst die Auditplanung füllen.</div>` : ""}
@@ -6058,6 +6112,7 @@ async function tabAudittrail(t) {
     if (await tryApi("POST", `/api/audits/${a.id}/audittrail/fragen`, { session: inp.dataset.ateigen, frage: inp.value.trim() })) neu();
   });
   $$("[data-atstufe]", t).forEach(b => b.onclick = () => { F.stufe = b.dataset.atstufe; neu(); });
+  alleSessionsBinden(t, "at-alle", neu);
   $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
   $("#at-erl", t).onchange = e => { F.erledigte = !e.target.checked; localStorage.setItem("atErledigteZeigen", F.erledigte ? "1" : "0"); neu(); };
   $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
