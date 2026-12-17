@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T11:59",
+ "stand": "2026-12-17T12:04",
  "eintraege": [
+  {
+   "hash": "cb9fe3e",
+   "datum": "2026-12-17T12:04",
+   "titel": "Kalkulation: Standorte mit Haken „dieses Jahr auditiert“ übernehmen, Hauptstandort abgleichen, Reiter hinter die Stammdaten",
+   "text": "Ben (17.12.2026): Je Standort Haken (vorbelegt aus), Jahre der Kalkulation mit Auditzeit/V/N je Standard, Stunden\ndes Auditjahres änderbar; Übernahme direkt in die Standortliste. Hauptstandort wird gekennzeichnet und mit der\nUnternehmensanschrift abgeglichen; bei Konflikt Unternehmensanschrift anpassen oder als Standort anlegen.\nNeue Reiter stehen in einer gespeicherten Reihenfolge hinter ihrem Vorgänger statt am Ende.",
+   "dateien": [
+    {
+     "pfad": "app/server.py",
+     "plus": 15,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 9,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 43,
+     "minus": 17
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 119,
+     "minus": 21
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 42,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "25ffb93",
    "datum": "2026-12-17T11:59",
