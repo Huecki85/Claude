@@ -187,7 +187,7 @@ input.vorgeschlagen { background: #eaf6ea; transition: background .3s; }
 .tabs.stufenreiter a { font-size: 16px; font-weight: 600; padding: 8px 18px; border: 1px solid var(--rand); border-bottom: none;
   border-radius: 8px 8px 0 0; background: #f4f6f8; margin-bottom: -2px; }
 .tabs.stufenreiter a.aktiv { background: #fff; border-color: var(--blau); border-bottom: 2px solid #fff; color: var(--blau); }
-.tabs.stufenreiter a.gesamt { margin-left: auto; font-weight: 500; font-size: 14px; }
+.tabs.stufenreiter a.gesamt { font-weight: 500; }
 .plan-layout { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 14px; align-items: start; }
 .plan-themen { position: sticky; top: 64px; max-height: calc(100vh - 80px); overflow: auto; padding: 10px; }
 .plan-themen .reihe-titel { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--grau); }

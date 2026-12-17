@@ -1587,10 +1587,11 @@ async function tabPlanung(t) {
     const zr = st => { const [v, b] = info.zeitraum[st]; return v ? (v === b ? deDatum(v) : `${deDatum(v)} – ${deDatum(b)}`) : "Zeitraum fehlt"; };
     const genutzt = {};
     tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (z.prozess) genutzt[z.prozess] = (genutzt[z.prozess] || 0) + 1; }));
+    // Ben (17.12.2026): Gesamtübersicht zuerst, alle Reiter direkt nebeneinander
     const navHtml = `<nav class="tabs unterreiter stufenreiter">
+      <a href="#" data-stufe="uebersicht" class="gesamt ${stufe === "uebersicht" ? "aktiv" : ""}">Gesamtübersicht${noetig ? " (Stufe 1 + 2)" : ""}</a>
       ${(noetig ? ["stufe1", "audit"] : ["audit"]).map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${noetig ? STUFEN_NAME[k] : "Auditplan"}
-      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}
-      <a href="#" data-stufe="uebersicht" class="gesamt ${stufe === "uebersicht" ? "aktiv" : ""}">Gesamtübersicht${noetig ? " (Stufe 1 + 2)" : ""}</a></nav>`;
+      <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>`;
     if (stufe === "uebersicht") return renderUebersicht(navHtml, probleme);
     const { ist, unbekannt, summe: istSumme, remoteSumme } = auswertung(tage);
     const sollH = sollStufe(stufe);
