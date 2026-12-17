@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-17T23:44",
+ "stand": "2026-12-17T23:51",
  "eintraege": [
+  {
+   "hash": "59f354a",
+   "datum": "2026-12-17T23:51",
+   "titel": "DQS-Übersicht: eigener Haken für ins Textfeld übertragene Anmerkungen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 11,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 10,
+     "minus": 11
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 15,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "4b55897",
    "datum": "2026-12-17T23:44",
