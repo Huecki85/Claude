@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-17T18:17",
+ "stand": "2026-12-17T21:56",
  "eintraege": [
+  {
+   "hash": "456896a",
+   "datum": "2026-12-17T21:56",
+   "titel": "Zertifikatsbestellung: Reihenfolge und fehlende Karteikarten als Zielkonflikt (A/B)",
+   "text": "Ben (17.12.2026): Die Reihenfolge der Karteikarten im Upload weicht von der\nAuditdoku ab. Jetzt gibt es dafür einen Zielkonflikt: A bisherige Reihenfolge,\nB wie im Upload (die Standorte des Uploads tauschen ihre Plätze in der\nStandortliste). Standorte mit Karteikarte, die im Upload fehlen, sind ebenfalls\nein Konflikt: A Karte behalten, B für diesen Standard abwählen.\nGleichnamige Standorte (Glasgow/Bilbao) werden über ihre Position zugeordnet.",
+   "dateien": [
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 69,
+     "minus": 7
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 21,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "929ad6f",
    "datum": "2026-12-17T18:17",
