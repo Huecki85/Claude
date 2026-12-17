@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T17:52",
+ "stand": "2026-12-17T18:09",
  "eintraege": [
+  {
+   "hash": "11dad37",
+   "datum": "2026-12-17T18:09",
+   "titel": "Dokumentenimport: Konflikte bei Inhalten deutlich anzeigen, „Alle: Upload / Auditdoku bleibt“, Lesefehler ins Protokoll",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 16,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "c8e268f",
    "datum": "2026-12-17T17:52",
