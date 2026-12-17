@@ -454,6 +454,21 @@ def post_kalkulation_stammdaten(h, body, q, aid):
     return res
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/kalkulation/standorte")
+def post_kalkulation_standorte(h, body, q, aid):
+    zeilen = body.get("zeilen") or []
+    if not isinstance(zeilen, list):
+        raise audits.Fehler("Ungültige Standortauswahl.")
+    res = tnc_kalkulation.standorte_uebernehmen(aid, zeilen, str(body.get("haupt") or ""))
+    a = audits.get_audit(aid)
+    if a["phase"] == "angelegt":
+        res["sync"] = audits.sync_all(aid)
+        audits.write_snapshot(aid)
+    res["audit"] = _detail(aid)
+    res.update(tnc_kalkulation.ansicht(aid))
+    return res
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/dqs-bestellungen")
 def get_dqs_bestellungen(h, body, q, aid):
     audits.get_audit(aid)

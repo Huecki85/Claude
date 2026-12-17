@@ -415,6 +415,48 @@ class KalkulationTest(unittest.TestCase):
         self.assertEqual(sa["Beispiel Werk" + next(x["nr"] for x in sa.values() if x["name"] == "Beispiel Werk")]["status"], "identisch")
         self.assertGreater(sitz["off_h"] + sitz["vor_ort_h"], 0)
 
+    def test_kalkulation_standorte_uebernehmen(self):
+        """Ben (17.12.2026): Standorte mit Haken „dieses Jahr auditiert“ (vorbelegt aus), Stunden änderbar;
+        Hauptstandort gegen die Unternehmensanschrift, bei Konflikt anpassen oder als Standort anlegen."""
+        from app import tnc_kalkulation as tk
+        fi.kalkulation(TMP / "kalk3.xlsx")
+        roh = (TMP / "kalk3.xlsx").read_bytes()
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Organisation": "Beispiel AG", "Strasse": "Alter Weg 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Vorgabe_RelevDat": "2026-11-22"})
+        r = tk.speichern(aid, "kalk.xlsm", roh)
+        self.assertTrue(r["hauptstandort"]["konflikt"])
+        self.assertEqual([x["feld"] for x in r["hauptstandort"]["abweichungen"]], ["Strasse"])
+        sa = r["standorte_abgleich"]
+        self.assertEqual([x["auditiert"] for x in sa], [False, False, False])
+        self.assertEqual([y["jahr"] for y in sa[0]["jahre"]], [2026, 2027])
+        self.assertTrue(sa[0]["hauptstandort"])
+        zeilen = [{"nr": x["nr"], "auditiert": x["nr"] != "2", **x["vorschlag"]} for x in sa]
+        zeilen[1]["dauer"] = "7,5"
+        with self.assertRaises(audits.Fehler):
+            tk.standorte_uebernehmen(aid, zeilen, "")
+        # als Standort anlegen: Unternehmensanschrift bleibt, Hauptstandort der Kalkulation wird zusätzlicher Standort
+        tk.standorte_uebernehmen(aid, zeilen, "standort")
+        sd = audits.get_audit(aid)["stammdaten"]
+        st = audits.standorte.liste(sd)
+        self.assertEqual(sd["Strasse"], "Alter Weg 1")
+        self.assertEqual(st[0]["strasse"], "Alter Weg 1")
+        self.assertIn("Teststraße 5", [x["strasse"] for x in st[1:]])
+        werk = next(x for x in st if x["name"] == "Beispiel Werk")
+        self.assertEqual((werk["auditiert"], werk["dauer"]), (True, "7,5"))
+        bilbao = next(x for x in st if x["ort"] == "Bilbao")
+        self.assertEqual((bilbao["auditiert"], bilbao["dauer"]), (False, ""))
+        # anderes Audit: Anschrift anpassen → Hauptstandort ist der Sitz
+        aid2 = neu_tnc()
+        audits.update_stammdaten(aid2, {"Organisation": "Beispiel AG", "Strasse": "Alter Weg 1", "PLZ": "12345", "Ort": "Musterstadt"})
+        tk.speichern(aid2, "kalk.xlsm", roh)
+        tk.standorte_uebernehmen(aid2, zeilen, "anpassen")
+        sd2 = audits.get_audit(aid2)["stammdaten"]
+        st2 = audits.standorte.liste(sd2)
+        self.assertEqual((sd2["Strasse"], st2[0]["strasse"], st2[0]["auditiert"]), ("Teststraße 5", "Teststraße 5", True))
+        self.assertEqual(len(st2), 3)
+        self.assertFalse(tk.ansicht(aid2)["hauptstandort"]["konflikt"])
+
     def test_kalkulation_im_import(self):
         fi.kalkulation(TMP / "kalk2.xlsx")
         aid = neu_tnc()

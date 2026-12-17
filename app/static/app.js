@@ -751,7 +751,15 @@ function wissenFundstellen(form) {
    Zuerst: Reihenfolge der Reiter im Audit (obere Reihe „Arbeitsblätter“), gilt für alle Audits (config reiter_reihenfolge). */
 function tabsSortiert() {
   const ord = (S.cfg && S.cfg.reiter_reihenfolge) || [];
-  const pos = k => { const i = ord.indexOf(k); return i < 0 ? 1000 + TABS.findIndex(t => t[0] === k) : i; };
+  /* Neue Reiter, die in der gespeicherten Reihenfolge fehlen, stehen hinter ihrem Vorgänger aus der Standardreihenfolge
+     (Ben 17.12.2026: „Kalkulation“ hinter die Stammdaten), nicht am Ende. */
+  const pos = k => {
+    const i = ord.indexOf(k);
+    if (i >= 0 || !ord.length) return i >= 0 ? i : TABS.findIndex(t => t[0] === k);
+    const t = TABS.findIndex(x => x[0] === k);
+    for (let j = t - 1; j >= 0; j--) { const v = ord.indexOf(TABS[j][0]); if (v >= 0) return v + (t - j) / 100; }
+    return -1 + t / 100;
+  };
   return [...TABS].sort((a, b) => pos(a[0]) - pos(b[0]));
 }
 

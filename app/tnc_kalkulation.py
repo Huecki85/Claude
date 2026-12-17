@@ -367,43 +367,84 @@ def _zahl(v) -> float | None:
         return None
 
 
-def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
-    """Je Standort der Kalkulation: Gegenstück in der Standortliste der Stammdaten (Zentrale = Sitz, sonst gleiche
-    Anschrift, sonst gleiche Firmierung am gleichen Ort) und die abweichenden Angaben (Anschrift, Personen, Stunden vor
-    Ort gesamt und je Standard). Off-site (V/N) je Standort hat die Standortliste nicht; es wird nur angezeigt."""
+def _zuordnen(daten: dict, liste: list[dict], haupt_als_standort: bool = False) -> list[int | None]:
+    """Je Standort der Kalkulation der Index in der Standortliste: Hauptstandort (Nr. 0) = Sitz (Eintrag 0), sonst gleiche
+    Anschrift, sonst gleiche Firmierung am gleichen Ort. Mit haupt_als_standort wird der Hauptstandort wie ein
+    zusätzlicher Standort zugeordnet (Ben: „als Standort anlegen“)."""
     from . import standorte as so
-    liste = so.liste(sd)
-    vorschlag = standort_vorschlag(daten, sd)["standorte"]
-    j = jahr_waehlen(daten, sd)
-    zeiten = {s["nr"]: s for s in (j or {}).get("standorte") or []}
-    stds = [str(sd.get(f"Standard{i}") or "") for i in range(1, 5)]
     vergeben, out = set(), []
-    for s, v in zip(daten["standorte"], vorschlag):
-        treffer = None
-        if s["nr"] == "0" and liste and liste[0].get("zentrale"):
-            treffer = 0
+    if liste and liste[0].get("zentrale"):
+        vergeben.add(0)   # der Sitz ist nur für den Hauptstandort da (und bei „als Standort anlegen“ für keinen)
+    for s in daten["standorte"]:
+        treffer = 0 if s["nr"] == "0" and 0 in vergeben and not haupt_als_standort else None
         for pruef in (lambda x: so._n(x.get("strasse")) and so._n(x.get("strasse")) == so._n(s["strasse"])
                       and so._n(x.get("plz") or x.get("ort")) == so._n(s["plz"] or s["ort"]),
                       lambda x: so._n(x.get("name")) == so._n(s["name"]) and so._n(x.get("ort")) == so._n(s["ort"])):
             if treffer is not None:
                 break
             treffer = next((i for i, x in enumerate(liste) if i not in vergeben and pruef(x)), None)
-        z = zeiten.get(s["nr"]) or {}
-        e = {"nr": s["nr"], "name": s["name"], "anschrift": ", ".join(filter(None, [s["strasse"], " ".join(filter(None, [s["plz"], s["ort"]])), s["land"]])),
-             "personen": s["personen"], "vor_ort_h": round((z.get("vor_ort_tage") or 0) * 8, 2), "off_h": round((z.get("off_tage") or 0) * 8, 2),
-             "je_standard": [{"name": n, "vor_ort_h": round(w["vor_ort_tage"] * 8, 2), "off_h": round(w["off_tage"] * 8, 2)}
-                             for n, w in (z.get("je_standard") or {}).items()],
-             "status": "neu", "abweichungen": [], "stammdaten": ""}
         if treffer is not None:
             vergeben.add(treffer)
+        out.append(treffer)
+    return out
+
+
+def hauptstandort(daten: dict, sd: dict) -> dict | None:
+    """Ben (17.12.2026): Der Hauptstandort der Kalkulation (Nr. 0) wird mit der Unternehmensanschrift der Stammdaten
+    abgeglichen. Bei Abweichung: Unternehmensanschrift anpassen oder als zusätzlichen Standort anlegen."""
+    from . import standorte as so
+    h = next((s for s in daten["standorte"] if s["nr"] == "0"), None)
+    if not h:
+        return None
+    felder = [("strasse", "Strasse", "Straße"), ("plz", "PLZ", "PLZ"), ("ort", "Ort", "Ort"), ("land", "Land", "Land")]
+    abw = [{"feld": f, "label": label, "kalkulation": h[k], "stammdaten": str(sd.get(f) or "")}
+           for k, f, label in felder if h[k] and so._n(h[k]) != so._n(sd.get(f))]
+    liste = so.liste(sd)
+    als_standort = bool(abw) and any(so._n(x.get("strasse")) == so._n(h["strasse"]) and so._n(x.get("plz") or x.get("ort")) == so._n(h["plz"] or h["ort"])
+                                     for x in liste[1:])
+    return {"name": h["name"], "als_standort": als_standort, "anschrift": ", ".join(filter(None, [h["strasse"], " ".join(filter(None, [h["plz"], h["ort"]])), h["land"]])),
+            "unternehmen": ", ".join(filter(None, [str(sd.get("Organisation") or ""), str(sd.get("Strasse") or ""),
+                                                   " ".join(filter(None, [str(sd.get("PLZ") or ""), str(sd.get("Ort") or "")])), str(sd.get("Land") or "")])),
+            "konflikt": bool(abw) and not als_standort, "abweichungen": abw}
+
+
+def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
+    """Je Standort der Kalkulation: Gegenstück in der Standortliste der Stammdaten und die abweichenden Angaben
+    (Anschrift, Personen, Stunden vor Ort gesamt und je Standard), dazu die geplanten Zeiten aller Jahre der Kalkulation
+    und der Vorschlag für das Auditjahr. Off-site (V/N) je Standort hat die Standortliste nicht; es wird nur angezeigt."""
+    from . import standorte as so
+    liste = so.liste(sd)
+    vorschlag = standort_vorschlag(daten, sd)["standorte"]
+    j = jahr_waehlen(daten, sd)
+    stds = [str(sd.get(f"Standard{i}") or "") for i in range(1, 5)]
+    out = []
+    hs = hauptstandort(daten, sd)
+    for s, v, treffer in zip(daten["standorte"], vorschlag, _zuordnen(daten, liste, bool(hs and hs["als_standort"]))):
+        jahre = []
+        for jj in daten.get("jahre") or []:
+            z = next((x for x in jj.get("standorte") or [] if x["nr"] == s["nr"]), {})
+            jahre.append({"jahr": jj["jahr"], "vor_ort_h": round((z.get("vor_ort_tage") or 0) * 8, 2),
+                          "off_h": round((z.get("off_tage") or 0) * 8, 2),
+                          "je_standard": [{"name": n, "standard": _standard(n), "vor_ort_h": round(w["vor_ort_tage"] * 8, 2),
+                                           "off_h": round(w["off_tage"] * 8, 2)} for n, w in (z.get("je_standard") or {}).items()]})
+        dies = next((x for x in jahre if j and x["jahr"] == j["jahr"]), {"vor_ort_h": 0, "off_h": 0, "je_standard": []})
+        e = {"nr": s["nr"], "name": s["name"], "hauptstandort": s["nr"] == "0",
+             "anschrift": ", ".join(filter(None, [s["strasse"], " ".join(filter(None, [s["plz"], s["ort"]])), s["land"]])),
+             "personen": s["personen"], "vor_ort_h": dies["vor_ort_h"], "off_h": dies["off_h"], "je_standard": dies["je_standard"],
+             "jahre": jahre, "vorschlag": {k: v.get(k, "") for k in ("personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4")},
+             "auditiert": False, "status": "neu", "abweichungen": [], "stammdaten": ""}
+        if treffer is not None:
             x = liste[treffer]
             e["stammdaten"] = so.anzeige(x)
+            e["auditiert"] = bool(x.get("auditiert"))
             felder = [("strasse", "Straße"), ("plz", "PLZ"), ("ort", "Ort"), ("land", "Land"), ("personen", "Personen"),
                       ("dauer", "Stunden vor Ort")] + [(f"dauer{i + 1}", f"Stunden {st}") for i, st in enumerate(stds) if st]
             for k, label in felder:
                 neu, alt = str(v.get(k) or ""), str(x.get(k) or "")
                 if not neu or (x.get("zentrale") and k in ("strasse", "plz", "ort", "land")):
-                    continue   # Anschrift des Sitzes steht in „Stammdaten der Organisation“ und wird dort abgeglichen
+                    continue   # Anschrift des Sitzes: eigener Abgleich (hauptstandort)
+                if k.startswith("dauer") and not alt and not x.get("auditiert"):
+                    continue   # dieses Jahr nicht auditiert: keine Stunden ist kein Konflikt
                 if k == "personen" or k.startswith("dauer"):
                     a, b = _zahl(neu), _zahl(alt)
                     gleich = a is not None and b is not None and abs(a - b) <= 0.01
@@ -414,6 +455,62 @@ def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
             e["status"] = "abweichend" if e["abweichungen"] else "identisch"
         out.append(e)
     return out
+
+
+def standorte_uebernehmen(audit_id: str, zeilen: list[dict], haupt: str = "") -> dict:
+    """Ben (17.12.2026): Standorte der Kalkulation in die Standortliste der Stammdaten übernehmen. Je Standort ein Haken
+    „dieses Jahr auditiert“ (vorbelegt: nicht angehakt) und die – änderbaren – Stunden des Auditjahres. Nur angehakte
+    Standorte bekommen Stunden; bei den übrigen werden die Stunden geleert. Standorte der Liste, die nicht in der
+    Kalkulation stehen, bleiben unverändert.
+    haupt: „anpassen“ = Unternehmensanschrift aus dem Hauptstandort übernehmen, „standort“ = Hauptstandort als
+    zusätzlichen Standort anlegen, sonst gilt der Hauptstandort als Sitz (nur bei gleicher Anschrift sinnvoll)."""
+    from . import standorte as so
+    k = gespeichert(audit_id)
+    if not k:
+        raise audits.Fehler("Noch keine Kalkulation eingelesen.")
+    a = audits.get_audit(audit_id)
+    sd = dict(a["stammdaten"])
+    daten = k["daten"]
+    werte = {}
+    hs = hauptstandort(daten, sd)
+    if haupt == "anpassen" and hs:
+        for x in hs["abweichungen"]:
+            werte[x["feld"]] = x["kalkulation"]
+        sd.update(werte)
+    elif hs and hs["konflikt"] and haupt != "standort":
+        raise audits.Fehler("Die Anschrift des Hauptstandorts weicht von der Unternehmensanschrift ab. Bitte wählen: "
+                            "Unternehmensanschrift anpassen oder als Standort anlegen.")
+    liste = so.liste(sd)
+    if haupt == "standort" and not liste:
+        # Sitz zuerst anlegen (Anschrift der Stammdaten), sonst würde der gleichnamige Hauptstandort zum Sitz
+        liste = [{"name": str(sd.get("Organisation") or ""), "strasse": str(sd.get("Strasse") or ""), "plz": str(sd.get("PLZ") or ""),
+                  "ort": str(sd.get("Ort") or ""), "land": str(sd.get("Land") or ""), "zentrale": True}]
+    zuordnung = _zuordnen(daten, liste, haupt_als_standort=(haupt == "standort"))
+    nach_nr = {str(z.get("nr")): z for z in zeilen or []}
+    neu_anz = akt = 0
+    for s, treffer in zip(daten["standorte"], zuordnung):
+        z = nach_nr.get(s["nr"])
+        if z is None:
+            continue
+        ein = bool(z.get("auditiert"))
+        e = dict(liste[treffer]) if treffer is not None else {"name": s["name"], "strasse": s["strasse"], "plz": s["plz"],
+                                                                "ort": s["ort"], "land": s["land"], "zentrale": False}
+        for f in ("name", "strasse", "plz", "ort", "land"):
+            if not str(e.get(f) or "").strip():
+                e[f] = s[f]
+        e["personen"] = str(z.get("personen") if z.get("personen") not in (None, "") else (s["personen"] or ""))
+        for f in ("dauer", "dauer1", "dauer2", "dauer3", "dauer4"):
+            e[f] = str(z.get(f) or "").replace(".", ",") if ein else ""
+        e["auditiert"] = ein
+        if treffer is not None:
+            liste[treffer] = e
+            akt += 1
+        else:
+            liste.append(e)
+            neu_anz += 1
+    werte["Standorte"] = liste
+    audits.update_stammdaten(audit_id, werte)
+    return {"neu": neu_anz, "aktualisiert": akt, "anschrift_angepasst": [x for x in werte if x != "Standorte"]}
 
 
 # ------------------------------------------------------------------ Ablage
@@ -473,7 +570,8 @@ def ansicht(audit_id: str) -> dict:
                           "wert": c["wert"], "aktuell": cur if cur is not None else "", "fundstelle": c["fundstelle"],
                           "status": "neu" if leer else "identisch" if gleich else "abweichend"})
     return {"kalkulation": {kk: v for kk, v in k.items() if kk != "_id"}, "jahr": j["jahr"] if j else None, "vergleich": vergleich,
-            "standorte_vorschlag": standort_vorschlag(k["daten"], sd), "standorte_abgleich": standorte_abgleich(k["daten"], sd)}
+            "standorte_vorschlag": standort_vorschlag(k["daten"], sd), "standorte_abgleich": standorte_abgleich(k["daten"], sd),
+            "hauptstandort": hauptstandort(k["daten"], sd)}
 
 
 def stammdaten_uebernehmen(audit_id: str) -> dict:

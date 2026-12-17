@@ -45,7 +45,9 @@ function kalkZeigen(r) {
   const rang = { abweichend: 0, neu: 1, identisch: 2 };
   const vg = [...r.vergleich].sort((a, b) => rang[a.status] - rang[b.status]);
   const neu = vg.filter(v => v.status === "neu"), ab = vg.filter(v => v.status === "abweichend");
-  const sa = r.standorte_abgleich || [];
+  const sa = r.standorte_abgleich || [], hs = r.hauptstandort;
+  const jahre = (d.jahre || []).map(x => x.jahr);
+  const stds = [1, 2, 3, 4].map(i => [i, (S.audit.stammdaten || {})["Standard" + i]]).filter(x => x[1]);
   const stKonf = sa.filter(s => s.status === "abweichend").length, stNeu = sa.filter(s => s.status === "neu").length;
   const wert = v => v.typ === "datum" ? deDatum(v.wert) : String(v.wert);
   const tage = x => `${kalkH(x * 8)} h <span class="muted klein">(${kalkH(x)} PT)</span>`;
@@ -75,17 +77,32 @@ function kalkZeigen(r) {
     ${(d.jahre || []).filter(x => x.gesamt.vor_ort_h).map(x => `<div class="klein muted">${x.jahr}: ${h(x.gesamt.vor_ort_h)} Auditzeit, ${h(x.gesamt.off_h)} V/N</div>`).join("")}
     <div class="muted klein">Die Auditart des Auditjahres wird oben mit „Auditart“ je Standard abgeglichen.</div></div>` : ""}
 
-  <div class="card"><h3 style="margin-top:0">Standorte und Zeiten je Standort${r.jahr ? ` (${r.jahr})` : ""}</h3>
-    <div class="muted klein">${sa.length} Standort(e) in der Kalkulation: ${stKonf} mit Konflikt, ${stNeu} nicht in der Standortliste. Vor Ort = Auditzeit, off-site = V/N.
-      Die Standortliste kennt keine V/N-Zeit je Standort, die steht nur hier.</div>
-    <table class="kompakt"><thead><tr><th>Abgleich</th><th>Nr.</th><th>Standort</th><th style="text-align:right">Personen</th><th>Auditzeit</th><th>V/N</th><th>je Standard (Auditzeit / V/N)</th><th>Stammdaten</th></tr></thead><tbody>
-    ${sa.map(s => `<tr class="${s.status === "abweichend" ? "imp-treffer" : ""}"><td>${kalkStatus(s.status)}</td><td>${esc(s.nr)}${s.nr === "0" ? ` <span class="badge">Zentrale</span>` : ""}</td>
-      <td>${esc(s.name)}<div class="muted klein">${esc(s.anschrift)}</div></td><td style="text-align:right">${s.personen}</td><td>${h(s.vor_ort_h)}</td><td>${h(s.off_h)}</td>
-      <td class="klein">${s.je_standard.map(w => `${esc(w.name)}: ${h(w.vor_ort_h)} / ${h(w.off_h)}`).join("<br>")}</td>
-      <td class="klein">${s.status === "neu" ? `<span class="muted">nicht in der Standortliste</span>` : esc(s.stammdaten)}
-        ${s.abweichungen.map(a => `<div>≠ ${esc(a.label)}: Kalkulation <b>${esc(a.kalkulation)}</b>, Stammdaten <b>${esc(a.stammdaten) || "leer"}</b></div>`).join("")}</td></tr>`).join("")}</tbody></table>
-    <div class="row" style="margin-top:8px"><button type="button" class="sekundaer" id="kalk-st">Als Vorschlag in die Standortliste …</button>
-      <span class="muted klein">Öffnet das Stammdatenblatt mit dem Vorschlag (Personen und Auditzeit je Standort); übernommen wird erst nach deiner Auswahl.</span></div></div>
+  <div class="card" id="kalk-standorte"><h3 style="margin-top:0">Standorte und geplante Auditzeiten${r.jahr ? ` – Auditjahr ${r.jahr}` : ""}</h3>
+    ${hs && hs.konflikt ? `<div class="hinweis warn" id="kalk-haupt"><b>⚠ Hauptstandort weicht von der Unternehmensanschrift ab.</b><br>
+      Kalkulation: <b>${esc(hs.name)}</b>, ${esc(hs.anschrift)}<br>Stammdaten: ${esc(hs.unternehmen) || "leer"}<br>
+      <span class="klein">${hs.abweichungen.map(x => `${esc(x.label)}: Kalkulation „${esc(x.kalkulation)}“, Stammdaten „${esc(x.stammdaten) || "leer"}“`).join(" · ")}</span>
+      <div class="row" style="margin-top:6px"><label><input type="radio" name="kalk-haupt" value="anpassen"> Unternehmensanschrift anpassen (Stammdaten des Unternehmens ändern)</label>
+        <label><input type="radio" name="kalk-haupt" value="standort"> Als zusätzlichen Standort anlegen</label></div></div>`
+      : hs && hs.als_standort ? `<div class="klein muted">ℹ Der Hauptstandort der Kalkulation (${esc(hs.anschrift)}) ist als zusätzlicher Standort angelegt; die Unternehmensanschrift bleibt ${esc(hs.unternehmen)}.</div>`
+      : hs ? `<div class="klein muted">✓ Hauptstandort (${esc(hs.name)}, ${esc(hs.anschrift)}) passt zur Unternehmensanschrift der Stammdaten.</div>` : ""}
+    <div class="muted klein">Haken = Standort wird ${r.jahr || "dieses Jahr"} auditiert (vorbelegt: nicht angehakt). Die Stunden des Auditjahres sind aus der Kalkulation vorbelegt und änderbar;
+      nur angehakte Standorte bekommen Stunden in der Standortliste. Auditzeit = vor Ort, V/N = off-site. Gelb markiert: geplant im Auditjahr.</div>
+    <div style="overflow-x:auto"><table class="kompakt"><thead><tr><th title="dieses Jahr auditiert">${r.jahr || ""} auditiert</th><th>Nr.</th><th>Standort</th><th>Personen</th>
+      ${jahre.map(y => `<th class="${y === r.jahr ? "imp-treffer" : ""}">${y}<div class="muted klein">Auditzeit / V/N</div></th>`).join("")}
+      <th>Stunden ${r.jahr || ""} (änderbar)</th><th>Abgleich Standortliste</th></tr></thead><tbody>
+    ${sa.map(s => { const geplant = s.vor_ort_h > 0; return `<tr data-nr="${esc(s.nr)}" class="${s.status === "abweichend" ? "imp-treffer" : ""}">
+      <td class="mitte"><input type="checkbox" data-k="auditiert" ${s.auditiert ? "checked" : ""} aria-label="${esc(s.name)} ${r.jahr || ""} auditiert"></td>
+      <td>${esc(s.nr)}</td>
+      <td>${esc(s.name)} ${s.hauptstandort ? `<span class="badge">Hauptstandort</span>` : ""}${geplant ? ` <span class="badge info">geplant ${r.jahr}</span>` : ""}<div class="muted klein">${esc(s.anschrift)}</div></td>
+      <td><input data-k="personen" value="${esc(s.vorschlag.personen)}" style="width:5em"></td>
+      ${s.jahre.map(y => `<td class="klein ${y.jahr === r.jahr ? "imp-treffer" : ""}">${y.vor_ort_h || y.off_h ? `<b>${h(y.vor_ort_h)} / ${h(y.off_h)}</b>
+        ${y.je_standard.map(w => `<div>${esc(w.standard || w.name)}: ${h(w.vor_ort_h)} / ${h(w.off_h)}</div>`).join("")}` : `<span class="muted">–</span>`}</td>`).join("")}
+      <td class="klein"><label>gesamt <input data-k="dauer" value="${esc(s.vorschlag.dauer)}" style="width:4.5em"> h</label>
+        ${stds.map(([i, n]) => `<div><label>${esc(n)} <input data-k="dauer${i}" value="${esc(s.vorschlag["dauer" + i])}" style="width:4.5em"> h</label></div>`).join("")}</td>
+      <td class="klein">${kalkStatus(s.status)} ${s.status === "neu" ? `<span class="muted">wird neu angelegt</span>` : esc(s.stammdaten)}
+        ${s.abweichungen.map(x => `<div>≠ ${esc(x.label)}: Kalkulation <b>${esc(x.kalkulation)}</b>, Stammdaten <b>${esc(x.stammdaten) || "leer"}</b></div>`).join("")}</td></tr>`; }).join("")}</tbody></table></div>
+    <div class="row" style="margin-top:8px"><button type="button" id="kalk-st">✓ Standorte in die Stammdaten übernehmen</button>
+      <span class="muted klein">Standorte der Liste, die nicht in der Kalkulation stehen, bleiben unverändert. „↶ Rückgängig“ nimmt die Übernahme zurück.</span></div></div>
 
   ${(d.bnetza || []).length ? `<div class="card"><h3 style="margin-top:0">BNetzA – Betriebsstätten</h3>
     <div class="muted klein">Nur zur Ansicht: Die Stammdaten haben dafür kein Feld, daher gibt es keinen Abgleich.</div>
@@ -99,10 +116,19 @@ function kalkZeigen(r) {
       kalkZeigen(x);
     } catch (e) { toast(e.message, true, 8000); }
   };
-  $("#kalk-st", box).onclick = () => {
-    S.stVorschlag = S.stVorschlag || {};
-    S.stVorschlag[S.audit.id] = r.standorte_vorschlag;
-    location.hash = `#/audit/${S.audit.id}/stammdaten`;
-    setTimeout(() => { const el = document.getElementById("wrap_Standorte"); if (el) { const g = el.closest("details"); if (g) g.open = true; el.scrollIntoView({ block: "start" }); } }, 500);
+  $("#kalk-st", box).onclick = async () => {
+    const wahl = $("input[name=kalk-haupt]:checked", box);
+    if (hs && hs.konflikt && !wahl) { toast("Bitte beim Hauptstandort wählen: Unternehmensanschrift anpassen oder als Standort anlegen.", true, 8000); $("#kalk-haupt").scrollIntoView({ block: "center" }); return; }
+    const zeilen = [...box.querySelectorAll("#kalk-standorte tr[data-nr]")].map(tr => {
+      const z = { nr: tr.dataset.nr };
+      tr.querySelectorAll("[data-k]").forEach(el => { z[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value.trim(); });
+      return z;
+    });
+    try {
+      const x = await api("POST", `/api/audits/${S.audit.id}/kalkulation/standorte`, { zeilen, haupt: wahl ? wahl.value : "" });
+      S.audit = x.audit;
+      toast(`Standortliste: ${x.neu} neu, ${x.aktualisiert} aktualisiert${x.anschrift_angepasst.length ? `; Unternehmensanschrift angepasst (${x.anschrift_angepasst.join(", ")})` : ""}.`, false, 8000);
+      kalkZeigen(x);
+    } catch (e) { toast(e.message, true, 8000); }
   };
 }
