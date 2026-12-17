@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T15:36",
+ "stand": "2026-12-17T16:55",
  "eintraege": [
+  {
+   "hash": "4fe8280",
+   "datum": "2026-12-17T16:55",
+   "titel": "Standortliste: Haken je Standard (Karteikarten der Zertifikatsbestellung, Anzahl Standorte je Standard)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 16,
+     "minus": 6
+    },
+    {
+     "pfad": "app/standorte.py",
+     "plus": 34,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 17,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 4,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 31,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "7e7c513",
    "datum": "2026-12-17T15:36",
