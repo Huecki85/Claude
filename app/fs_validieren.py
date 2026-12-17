@@ -166,6 +166,13 @@ def pruefen(audit_id: str) -> dict:
         fortschritt.melden("Dokumente aktualisieren …")
         audits.sync_all(audit_id)
         audits.write_snapshot(audit_id)
+    if (a.get("zertstelle") or "TNC") == "DQS":   # Ben (17.12.2026): Anmerkungen als Freitext ins DQS-Textfeld
+        from . import dqs_feststellungen
+        r_anm = dqs_feststellungen.anmerkungen_erzeugen(audit_id)
+        if r_anm["status"] == "eingefuegt":
+            hinweise.append(f"Anmerkungen für den DQS Audit-Manager: Freitext aus {r_anm['anzahl']} Anmerkung(en) ins Textfeld eingefügt.")
+        elif r_anm["status"] == "vorschlag":
+            hinweise.append("Anmerkungen für den DQS Audit-Manager: Du hast den Text geändert – der neu erzeugte Text steht als Vorschlag am Textfeld.")
     if text_geprueft < len([x for x in fs if str(x.get("sachverhalt") or "").strip()]):
         hinweise.append(f"Texte gegen den Prompt geprüft: {text_geprueft} – für die übrigen ist keine KI gewählt (Seite „Prompts“) "
                         "oder die KI war nicht erreichbar.")

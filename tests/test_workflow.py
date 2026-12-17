@@ -5569,7 +5569,7 @@ Auditsprache: Deutsch
         from app import server, dqs_feststellungen, report
         aid = audits.create_draft()["id"]
         audits.update_stammdaten(aid, {"Organisation": "DQS GmbH", "Standard1": "ISO 27001"})
-        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Anmerkung",
+        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Verbesserungspotenzial",
                                                                          "kriterium": "ISO 27001 A.5.29", "sachverhalt": "Text"}}, {}, aid)["id"]
         with mock.patch.object(dqs_feststellungen, "_liste", return_value={"prozesse": [], "standard": "ISO/IEC 27001:2022"}):
             dqs_feststellungen.uebertragen(aid, iid, True)
@@ -5675,6 +5675,40 @@ Auditsprache: Deutsch
             ks = standorte.karten(wordsync.WordDoc(docpath(aid, rel)))
             namen = [standorte.karte_lesen(k)[0] for k in ks if standorte.karte_lesen(k)[0]]
             self.assertEqual(namen, ["Werk Nord"] if "9001" in rel else ["Werk Süd", "Lager Ost"], rel)
+
+    def test_135_dqs_anmerkungen_textfeld(self):
+        """Ben (17.12.2026): DQS – Anmerkungen nicht als Eintrag, sondern als Freitext (ein Absatz je Anmerkung) im
+        Textfeld; Validieren füllt es, Bens Änderungen bleiben (dann Vorschlag); Haken „übernommen“."""
+        from app import dqs_feststellungen, fs_validieren, ki
+        aid = new_confirmed()
+        audits.set_zertstelle(aid, "DQS")
+        for nr, e, t in (("2", "Anmerkung", "Die Leitlinie ist nicht im Intranet verlinkt."),
+                         ("1", "Verbesserungspotenzial", "Berechtigungen werden nicht überprüft."),
+                         ("3", "Anmerkung", "Das Notfallhandbuch nennt einen\n\nveralteten Ansprechpartner.")):
+            server.post_item(None, {"art": "feststellung", "daten": {"nr": nr, "einstufung": e, "kriterium": "ISO 27001 A.5.1",
+                                                                     "sachverhalt": t}}, {}, aid)
+        D = dqs_feststellungen.felder(aid)
+        self.assertEqual([f["nr"] for f in D["feststellungen"]], ["1"])        # Anmerkungen nicht als Eintrag
+        self.assertEqual((D["anmerkungen"]["text"], D["anmerkungen"]["anzahl"]), ("", 2))
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            r = fs_validieren.pruefen(aid)
+        soll = "Die Leitlinie ist nicht im Intranet verlinkt.\n\nDas Notfallhandbuch nennt einen\nveralteten Ansprechpartner."
+        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["text"], soll)
+        self.assertTrue(any("Textfeld eingefügt" in h for h in r["hinweise"]))
+        A = server.post_dqs_anmerkungen(None, {"ja": True}, {}, aid, "uebertragen")
+        self.assertTrue(A["uebertragen"] and not A["geaendert_seit"])
+        A = server.put_dqs_anmerkungen(None, {"text": soll + "\n\nEigener Satz."}, {}, aid)
+        self.assertTrue(A["geaendert_seit"])
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "4", "einstufung": "Anmerkung", "sachverhalt": "Neu."}}, {}, aid)
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            fs_validieren.pruefen(aid)
+        A = dqs_feststellungen.anmerkungen(aid)
+        self.assertTrue(A["text"].endswith("Eigener Satz."))                      # Bens Text bleibt
+        self.assertTrue(A["vorschlag"].endswith("Neu."))
+        A = server.post_dqs_anmerkungen(None, {"annehmen": True}, {}, aid, "vorschlag")
+        self.assertTrue(A["text"].endswith("Neu.") and A["vorher"].endswith("Eigener Satz.") and not A["vorschlag"])
+        A = server.post_dqs_anmerkungen(None, {"annehmen": False}, {}, aid, "vorschlag")   # vorigen Text wiederherstellen
+        self.assertTrue(A["text"].endswith("Eigener Satz."))
 
     def test_133_dqs_cf33_nur_bei_remote(self):
         """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält

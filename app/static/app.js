@@ -4916,6 +4916,44 @@ async function fsKiBeobachten(t) {
   setTimeout(warte, 4000);
 }
 
+/* DQS (Ben, 17.12.2026): Anmerkungen kommen nicht als Eintrag, sondern in ein Textfeld des DQS Audit-Managers.
+   „✓ Validieren“ erzeugt den Freitext (ein Absatz je Anmerkung); Bens Änderungen bleiben, Neues kommt dann als Vorschlag. */
+function dqsAnmerkungenHtml(A) {
+  return `<div class="card dqs-fs dqs-anm" style="margin-top:12px"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">Für den DQS Audit-Manager – Anmerkungen (Textfeld)</h3>
+      <span class="badge">${A.anzahl} Anmerkung(en)</span>
+      ${A.uebertragen ? `<span class="badge ok">✓ übertragen ${esc(deDatum(A.uebertragen.slice(0, 10)))}</span>` : ""}
+      ${A.geaendert_seit ? `<span class="badge warn" title="Der Text hat sich seit der Übertragung geändert – bitte im DQS Audit-Manager nachziehen">seit Übertragung geändert</span>` : ""}
+      <span class="spacer"></span><button type="button" class="mini sekundaer" id="dqs-anm-kopie" ${A.text ? "" : "disabled"} title="In die Zwischenablage kopieren">📋 Kopieren</button></div>
+    <p class="muted klein">Anmerkungen stehen bei der DQS nicht als eigener Eintrag, sondern im Textfeld. „✓ Validieren“ oben schreibt alle Anmerkungen als Freitext hierher, eine je Absatz${A.erzeugt_am ? ` (zuletzt ${esc(deDatum(A.erzeugt_am.slice(0, 10)))} ${esc(A.erzeugt_am.slice(11, 16))})` : ""}. Du kannst den Text ändern; er wird beim Verlassen gespeichert.</p>
+    ${A.vorschlag ? `<div class="hinweis" style="margin-bottom:6px"><b>Neu erzeugt beim Validieren</b> – dein geänderter Text bleibt, bis du übernimmst:
+      <div class="dqs-wert" style="white-space:pre-wrap;margin:6px 0">${esc(A.vorschlag)}</div>
+      <button type="button" class="mini" id="dqs-anm-ja">Übernehmen</button> <button type="button" class="mini ghost" id="dqs-anm-nein">Verwerfen</button></div>` : ""}
+    <textarea id="dqs-anm-text" rows="${Math.min(18, Math.max(5, (A.text.match(/\n/g) || []).length + 3))}" placeholder="Noch kein Text – „✓ Validieren“ erzeugt ihn aus den Anmerkungen.">${esc(A.text)}</textarea>
+    ${A.vorher && !A.vorschlag ? `<div class="klein"><a href="#" id="dqs-anm-zurueck">Vorigen Text wiederherstellen</a></div>` : ""}
+    <label class="row dqs-ue" style="gap:6px;margin:8px 0 0"><input type="checkbox" id="dqs-anm-ue" ${A.uebertragen && !A.geaendert_seit ? "checked" : ""} ${A.text ? "" : "disabled"}>
+      ${A.geaendert_seit ? "Änderung in den DQS Audit-Manager übernommen" : "In den DQS Audit-Manager übernommen"}</label></div>`;
+}
+function dqsAnmerkungenBinden(box, A) {
+  const aid = S.audit.id, neu = () => dqsFeststellungen(box);
+  const ta = $("#dqs-anm-text", box);
+  if (!ta) return;
+  ta.onchange = async () => { try { await api("PUT", `/api/audits/${aid}/dqs/anmerkungen`, { text: ta.value }); neu(); } catch (e) { toast(e.message, true); } };
+  $("#dqs-anm-ue", box).onchange = async e => {
+    try { if (ta.value !== A.text) await api("PUT", `/api/audits/${aid}/dqs/anmerkungen`, { text: ta.value });
+      await api("POST", `/api/audits/${aid}/dqs/anmerkungen/uebertragen`, { ja: e.target.checked }); neu(); }
+    catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; }
+  };
+  const vs = annehmen => async ev => { ev.preventDefault(); try { await api("POST", `/api/audits/${aid}/dqs/anmerkungen/vorschlag`, { annehmen }); neu(); } catch (e) { toast(e.message, true); } };
+  if ($("#dqs-anm-ja", box)) $("#dqs-anm-ja", box).onclick = vs(true);
+  if ($("#dqs-anm-nein", box)) $("#dqs-anm-nein", box).onclick = vs(false);
+  if ($("#dqs-anm-zurueck", box)) $("#dqs-anm-zurueck", box).onclick = vs(false);
+  $("#dqs-anm-kopie", box).onclick = async ev => {
+    const b = ev.currentTarget;
+    try { await navigator.clipboard.writeText(ta.value); b.textContent = "✓ Kopiert"; setTimeout(() => b.textContent = "📋 Kopieren", 1200); }
+    catch (e) { toast("Kopieren nicht möglich: " + e.message, true); }
+  };
+}
+
 /* DQS (Ben, 16.12.2026): je Feststellung die blauen Felder („Vom Auditor einzugeben“) des Formulars „Neuen Eintrag
    erstellen“ im DQS Audit-Manager – zunächst Abschnitt 1 „Finding“ –, jedes Feld mit Knopf zum Kopieren. */
 async function dqsFeststellungen(box) {
@@ -4940,7 +4978,9 @@ async function dqsFeststellungen(box) {
         <button type="button" class="mini sekundaer" data-dqskopie="${i},${x.key}" ${x.wert ? "" : "disabled"} title="In die Zwischenablage kopieren">📋</button></div>`).join("")}
       <label class="row dqs-ue" style="gap:6px;margin:8px 0 0"><input type="checkbox" data-dqsue="${f.id}" ${f.uebertragen && !f.geaendert_seit ? "checked" : ""}>
         ${f.geaendert_seit ? "Änderung in den DQS Audit-Manager übernommen" : "In den DQS Audit-Manager übernommen"}</label>
-    </div>`).join("") : `<div class="leer">Noch keine Feststellungen.</div>`}</div>`;
+    </div>`).join("") : `<div class="leer">Noch keine Feststellungen${D.anmerkungen.anzahl ? " außer Anmerkungen" : ""}.</div>`}</div>
+    ${dqsAnmerkungenHtml(D.anmerkungen)}`;
+  dqsAnmerkungenBinden(box, D.anmerkungen);
   $("#dqs-ohne-ue", box).onchange = e => { localStorage.setItem("dqsOhneUebertragene", e.target.checked ? "1" : "0"); dqsFeststellungen(box); };
   $$("[data-dqsue]", box).forEach(c => c.onchange = async () => {
     try { await api("POST", `/api/audits/${a.id}/dqs/feststellungen/${c.dataset.dqsue}/uebertragen`, { ja: c.checked }); dqsFeststellungen(box); }

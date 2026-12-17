@@ -75,6 +75,8 @@ def felder(audit_id: str) -> dict:
     namen = {str(q.get("prozess") or "").strip().lower(): q for q in pl.get("prozesse") or []}
     out = []
     for x in report.items(audit_id, "feststellung"):
+        if ist_anmerkung(x):   # Ben (17.12.2026): Anmerkungen gehen bei DQS ins Textfeld, nicht als eigener Eintrag
+            continue
         punkte, sonst = _referenzen(x.get("kriterium"))
         w_punkte, w_sonst = _referenzen(x.get("kriterium_weitere"))   # weitere betroffene Controls (Ben, 16.12.2026)
         if not punkte and w_punkte:
@@ -106,7 +108,7 @@ def felder(audit_id: str) -> dict:
                     "geaendert_seit": bool(ue.get("am")) and ue.get("stand") != _stand(werte),
                     "felder": [{"key": k, "label": l, "pflicht": pf, "wert": werte[k]} for k, l, pf in ABSCHNITT1],
                     "fehlt": [l for k, l, pf in ABSCHNITT1 if pf and not werte[k]]})
-    return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC"}
+    return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC", "anmerkungen": anmerkungen(audit_id)}
 
 
 def _bereich_speichern(audit_id: str, x: dict) -> None:
@@ -137,3 +139,107 @@ def uebertragen(audit_id: str, iid: int, ja: bool) -> dict:
             d.pop("dqs_uebertragen", None)
         con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(d), db.now(), iid, audit_id))
     return {"ok": True, "uebertragen": d.get("dqs_uebertragen", {}).get("am", "")}
+
+
+# ---- Ben (17.12.2026): Anmerkungen stehen bei DQS nicht als Eintrag, sondern in einem Textfeld des DQS Audit-Managers.
+# „Validieren“ erzeugt daraus einen Freitext (ein Absatz je Anmerkung). Bens eigene Änderungen am Text bleiben; ein neu
+# erzeugter Text kommt dann nur als Vorschlag.
+ANM_KIND = "dqsanmerkungen"
+
+
+def ist_anmerkung(x: dict) -> bool:
+    return bool(re.match(r"(?i)\s*anm", str(x.get("einstufung") or "")))
+
+
+def _nr_schluessel(x: dict):
+    m = re.match(r"\d+", str(x.get("nr") or ""))
+    return (int(m.group()) if m else 10 ** 6, x.get("_id") or 0)
+
+
+def anmerkungen_text(audit_id: str) -> tuple[str, int]:
+    """Freitext aus allen Anmerkungen: ein Absatz je Anmerkung (Sachverhalt, sonst Mein Text)."""
+    xs = sorted([x for x in report.items(audit_id, "feststellung") if ist_anmerkung(x)], key=_nr_schluessel)
+    absaetze = [re.sub(r"\n{2,}", "\n", str(x.get("sachverhalt") or x.get("rohtext") or "").strip()) for x in xs]
+    absaetze = [t for t in absaetze if t]
+    return "\n\n".join(absaetze), len(absaetze)
+
+
+def _laden(audit_id: str) -> dict:
+    from . import db
+    r = db.conn().execute("SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY id LIMIT 1", (audit_id, ANM_KIND)).fetchone()
+    return {**db.pj(r["data"], {}), "_id": r["id"]} if r else {}
+
+
+def _ablegen(audit_id: str, d: dict) -> None:
+    from . import db
+    daten = db.j({k: v for k, v in d.items() if not k.startswith("_")})
+    with db.tx() as con:
+        if d.get("_id"):
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind=?",
+                        (daten, db.now(), d["_id"], audit_id, ANM_KIND))
+        else:
+            con.execute("INSERT INTO items (audit_id, kind, data, created_at, updated_at) VALUES (?,?,?,?,?)",
+                        (audit_id, ANM_KIND, daten, db.now(), db.now()))
+
+
+def _text_stand(t: str) -> str:
+    return hashlib.sha1(str(t or "").strip().encode()).hexdigest()[:12]
+
+
+def anmerkungen(audit_id: str) -> dict:
+    d = _laden(audit_id)
+    _, n = anmerkungen_text(audit_id)
+    text = str(d.get("text") or "")
+    ue = d.get("uebertragen") or {}
+    vorschlag = str(d.get("vorschlag") or "")
+    return {"text": text, "anzahl": n, "erzeugt_am": d.get("erzeugt_am") or "",
+            "vorschlag": vorschlag if vorschlag.strip() != text.strip() else "",
+            "vorher": str(d.get("vorher") or ""),
+            "uebertragen": ue.get("am") or "", "geaendert_seit": bool(ue.get("am")) and ue.get("stand") != _text_stand(text)}
+
+
+def anmerkungen_erzeugen(audit_id: str) -> dict:
+    """Beim Validieren: Freitext aus allen Anmerkungen ins Textfeld. Hat Ben den Text geändert, bleibt er stehen und
+    der neue Text wird als Vorschlag angeboten."""
+    neu, n = anmerkungen_text(audit_id)
+    d = _laden(audit_id)
+    alt = str(d.get("text") or "")
+    d["erzeugt_am"] = datetime.now().isoformat(timespec="seconds")
+    if alt.strip() == neu.strip():
+        d["generiert"], d["vorschlag"], status = neu, "", "unveraendert"
+    elif not alt.strip() or alt.strip() == str(d.get("generiert") or "").strip():
+        if alt.strip():
+            d["vorher"] = alt
+        d["text"], d["generiert"], d["vorschlag"], status = neu, neu, "", "eingefuegt"
+    else:
+        d["vorschlag"], status = neu, "vorschlag"
+    _ablegen(audit_id, d)
+    return {"status": status, "anzahl": n}
+
+
+def anmerkungen_speichern(audit_id: str, text: str) -> dict:
+    d = _laden(audit_id)
+    d["text"] = str(text or "")
+    _ablegen(audit_id, d)
+    return anmerkungen(audit_id)
+
+
+def anmerkungen_vorschlag(audit_id: str, annehmen: bool) -> dict:
+    d = _laden(audit_id)
+    if annehmen and str(d.get("vorschlag") or "").strip():
+        d["vorher"], d["text"], d["generiert"] = str(d.get("text") or ""), d["vorschlag"], d["vorschlag"]
+    elif not annehmen and str(d.get("vorher") or "") and not str(d.get("vorschlag") or "").strip():
+        d["text"], d["vorher"] = d["vorher"], ""   # „Vorigen Text wiederherstellen“
+    d["vorschlag"] = ""
+    _ablegen(audit_id, d)
+    return anmerkungen(audit_id)
+
+
+def anmerkungen_uebertragen(audit_id: str, ja: bool) -> dict:
+    d = _laden(audit_id)
+    if ja:
+        d["uebertragen"] = {"am": datetime.now().isoformat(timespec="seconds"), "stand": _text_stand(d.get("text"))}
+    else:
+        d.pop("uebertragen", None)
+    _ablegen(audit_id, d)
+    return anmerkungen(audit_id)

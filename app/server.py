@@ -1015,6 +1015,22 @@ def get_dqs_feststellungen(h, body, q, aid):
     return dqs_feststellungen.felder(aid)
 
 
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs/anmerkungen")
+def put_dqs_anmerkungen(h, body, q, aid):
+    """DQS: Textfeld Anmerkungen (Ben, 17.12.2026) speichern."""
+    from . import dqs_feststellungen
+    return dqs_feststellungen.anmerkungen_speichern(aid, str(body.get("text") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs/anmerkungen/(?P<was>uebertragen|vorschlag)")
+def post_dqs_anmerkungen(h, body, q, aid, was):
+    """DQS: Textfeld Anmerkungen als übertragen abhaken bzw. neu erzeugten Vorschlag annehmen/verwerfen."""
+    from . import dqs_feststellungen
+    if was == "uebertragen":
+        return dqs_feststellungen.anmerkungen_uebertragen(aid, bool(body.get("ja", True)))
+    return dqs_feststellungen.anmerkungen_vorschlag(aid, bool(body.get("annehmen", True)))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/geltungsbereich/uebersetzen")
 def post_geltungsbereich_uebersetzen(h, body, q, aid):
     """Geltungsbereich in eine weitere Sprache übersetzen (Ben, 17.12.2026). Speichert nichts in den Stammdaten –
