@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-17T15:32",
+ "stand": "2026-12-17T15:36",
  "eintraege": [
+  {
+   "hash": "7e7c513",
+   "datum": "2026-12-17T15:36",
+   "titel": "Notizen: aus dem Audittrail nur Vermerke und Screenshots, nicht die Prüfpunkte selbst",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 11,
+     "minus": 7
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 12,
+     "minus": 4
+    }
+   ]
+  },
   {
    "hash": "843aa6d",
    "datum": "2026-12-17T15:32",
