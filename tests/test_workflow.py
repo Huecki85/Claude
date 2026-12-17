@@ -5790,7 +5790,7 @@ Auditsprache: Deutsch
                for nr, e, t in (("1", "Anmerkung", "Das Organigramm ist nicht aktuell."),
                                 ("2", "Verbesserungspotenzial", "Das Backup wird nicht getestet."))]
         dqs_feststellungen.anmerkungen_erzeugen(aid)
-        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [])   # noch nicht übertragen
+        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [ids[0]])   # steht im Textfeld
         dqs_feststellungen.anmerkungen_uebertragen(aid, True)
         self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [ids[0]])
         server.post_item(None, {"art": "feststellung", "daten": {"nr": "3", "einstufung": "Anmerkung", "sachverhalt": "Die Rollenbeschreibung fehlt."}}, {}, aid)

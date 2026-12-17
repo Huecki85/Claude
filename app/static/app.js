@@ -4888,7 +4888,7 @@ async function tabEintraege(kind, t = $("#tab")) {
   if (ohneAnm) { nAnmAus = liste.filter(x => anmIds.has(String(x._id))).length; liste = liste.filter(x => !anmIds.has(String(x._id))); }
   t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2>
     ${fsDqs ? `<label class="klein" style="margin-left:14px" title="Feststellungen, die im DQS Audit-Manager als übernommen abgehakt und seitdem unverändert sind"><input type="checkbox" id="fs-ohne-ue"${ohneUe ? " checked" : ""}> In den DQS Audit-Manager übertragene Feststellungen ausblenden${nAus ? ` <span class="muted">(${nAus} ausgeblendet)</span>` : ""}</label>
-      <label class="klein" style="margin-left:14px" title="Anmerkungen, die im DQS-Textfeld stehen, das als übernommen abgehakt und seitdem unverändert ist"><input type="checkbox" id="fs-ohne-anm"${ohneAnm ? " checked" : ""}> Ins DQS-Textfeld übertragene Anmerkungen ausblenden${nAnmAus ? ` <span class="muted">(${nAnmAus} ausgeblendet)</span>` : ""}</label>` : ""}
+      <label class="klein" style="margin-left:14px" title="Anmerkungen, die schon im Textfeld „Für den DQS Audit-Manager – Anmerkungen“ stehen"><input type="checkbox" id="fs-ohne-anm"${ohneAnm ? " checked" : ""}> Ins DQS-Textfeld übertragene Anmerkungen ausblenden${nAnmAus ? ` <span class="muted">(${nAnmAus} ausgeblendet)</span>` : ""}</label>` : ""}
     <span class="spacer"></span>
     ${kind === "feststellung" ? `<button class="sekundaer" id="fs-validieren" title="Alle Feststellungen gegeneinander abgleichen (Doppelte zusammenführen) und jeden Text gegen den Prompt seiner Einstufung prüfen">✓ Validieren</button>` : ""}
     <button id="neu">Neuer Eintrag</button></div>

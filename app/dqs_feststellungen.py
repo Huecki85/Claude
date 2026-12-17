@@ -196,15 +196,15 @@ def anmerkungen(audit_id: str) -> dict:
     text = str(d.get("text") or "")
     ue = d.get("uebertragen") or {}
     vorschlag = str(d.get("vorschlag") or "")
-    # Ben (17.12.2026): Anmerkungen, die mit dem übernommenen Textfeld im DQS Audit-Manager stehen (Textfeld abgehakt,
-    # seitdem unverändert, Anmerkung steht als Absatz darin) – für den Haken „… ausblenden“ in der Übersicht
+    # Ben (17.12.2026): Anmerkungen, die schon im Textfeld stehen (als Absatz) – für den Haken „… ausblenden“ in der
+    # Übersicht. Ben (18.12.): maßgeblich ist das Textfeld selbst, nicht der Haken „übernommen“
     ids = []
-    if ue.get("am") and ue.get("stand") == _text_stand(text) and text.strip():
+    if text.strip():
         from . import dubletten
         absaetze = dubletten.absaetze(text)
         for x in report.items(audit_id, "feststellung"):
             t = re.sub(r"\n{2,}", "\n", str(x.get("sachverhalt") or x.get("rohtext") or "").strip())
-            if ist_anmerkung(x) and t and any(t == a.strip() or dubletten.doppelt(t, a, streng=True) for a in absaetze):
+            if ist_anmerkung(x) and t and any(t == a.strip() or dubletten.doppelt(t, a) for a in absaetze):
                 ids.append(x["_id"])
     return {"text": text, "anzahl": n, "erzeugt_am": d.get("erzeugt_am") or "", "im_textfeld_ids": ids,
             "vorschlag": vorschlag if vorschlag.strip() != text.strip() else "",
