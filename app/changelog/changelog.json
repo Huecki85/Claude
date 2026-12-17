@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-17T11:20",
+ "stand": "2026-12-17T11:31",
  "eintraege": [
+  {
+   "hash": "812f7b5",
+   "datum": "2026-12-17T11:31",
+   "titel": "Kalkulation: Umfang nach Bens Auswahl, Standorte und Zeiten je Standort mit den Stammdaten abgleichen",
+   "text": "Ben (17.12.2026): Kundendaten (EAC, Mitarbeiter, Zertifikatsnummern, ZE), Standorte, Auditzeiten des\nAuditjahres, Auditprogramm, Zeiten je Standort (vor Ort = Auditzeit, off-site = V/N) und BNetzA-Betriebsstätten.\nHinweise, Bemerkungen, Auditteam, Komplexitätsfaktoren und Geltungsbereich entfallen. Konflikte stehen oben.\nOhne Termin gilt das laufende Jahr vor der Auditart.",
+   "dateien": [
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 47,
+     "minus": 54
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 71,
+     "minus": 44
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 13,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "6e0936b",
    "datum": "2026-12-17T11:20",
