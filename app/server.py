@@ -681,6 +681,13 @@ def get_preview(h, body, q, aid, did):
     return {"html": vorschau.html(p)}
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/importkonflikte/(?P<iid>\d+)")
+def post_importkonflikt(h, body, q, aid, iid):
+    """Zielkonflikt aus dem Dokumentenimport entscheiden: wahl „a“ (Auditdoku bleibt) oder „b“ (Upload)."""
+    from . import imp_inhalt
+    return imp_inhalt.konflikt_entscheiden(aid, int(iid), str(body.get("wahl") or ""))
+
+
 @route("PUT", r"/api/audits/(?P<aid>\w+)/dokumente/(?P<did>\d+)/felder")
 def put_doc_fields(h, body, q, aid, did):
     werte = body.get("werte") or {}

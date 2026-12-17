@@ -137,6 +137,7 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
     struktur: list = []
     st_eintraege: list = []
     offen = []
+    konfl: list = []
     for d in dateien:
         for ih in ziele(d.get("inhalt") or {}):
             if not ih.get("doc_id"):
@@ -152,7 +153,8 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
                     else:
                         je_dok.setdefault((ih["doc_id"], ih["datei"]), {})[f["name"]] = f["wert"]
                 elif f["status"] == "konflikt" and wahl.get(k) != "auditdoku":
-                    offen.append(f"{ih['datei']}: {f['label']}")
+                    konfl.append({"doc_id": ih["doc_id"], "datei": ih["datei"], "feld": f, "quelle": d.get("name", ""),
+                                  "kopie": d.get("kopie", "")})
             if keys and d.get("kopie"):
                 struktur.append((ih["doc_id"], ih["datei"], dokimport._ordner(audit_id) / d["kopie"], keys))
     geschrieben = []
@@ -180,6 +182,9 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
             geschrieben += [f"{datei}: {x}" for x in g]
             if fehlt:
                 offen += [f"{datei}: {len(fehlt)} Stelle(n) haben sich seit der Vorschau geändert"]
+    n = konflikte_anlegen(audit_id, konfl)
+    if n:
+        offen.append(f"{n} Zielkonflikt(e) sind im Dokument markiert – dort jeweils A (Auditdoku) oder B (Upload) wählen.")
     return geschrieben, offen
 
 
@@ -652,7 +657,7 @@ def standort_eintraege(audit_id: str, pdf_karten: list[dict], std: str | None) -
             out.append({"name": f"st:{ref}:{attr}", "art": "standort", "typ": "textarea" if attr.startswith("scope") else "text",
                         "label": f"Standort „{titel}“ – {standorte.KARTE_LABEL.get(attr, attr)}" + ("" if x else " (neuer Standort)"),
                         "abschnitt": "Standortliste (Karteikarten)", "wert": neu, "aktuell": alt,
-                        "status": "neu" if not alt else "konflikt", "si": si, "std": std or ""})
+                        "status": "neu" if not alt else "konflikt", "si": si, "std": std or "", "standort": x.get("name", "")})
         if x and si and not standorte.relevant_fuer(x, si):
             out.append({"name": f"st:{ref}:_relevant", "art": "standort", "typ": "text",
                         "label": f"Standort „{titel}“ – gilt auch für {std}", "abschnitt": "Standortliste (Karteikarten)",
@@ -684,7 +689,14 @@ def standorte_schreiben(audit_id: str, eintraege: list[dict]) -> list[str]:
                 neue[ref] = x
             x = neue[ref]
         else:
-            x = li[int(ref)]
+            x = None
+            if e.get("standort"):   # Liste kann sich seit dem Import geändert haben: über den Namen suchen
+                n0 = re.sub(r"[\s.,]", "", e["standort"]).lower()
+                x = next((s_ for s_ in li if not s_.get("zentrale") and re.sub(r"[\s.,]", "", str(s_.get("name") or "")).lower() == n0), None)
+            if x is None and int(ref) < len(li):
+                x = li[int(ref)]
+            if x is None:
+                continue
         si = e.get("si")
         if attr == "_relevant" or (si and not x.get("standards_hand") and not standorte.relevant_fuer(x, si)):
             if si and not standorte.relevant_fuer(x, si):
@@ -810,3 +822,121 @@ def pdf_inhalt(audit_id: str, fam_name: str, name: str, roh: bytes) -> dict | No
 def ziele(ih: dict) -> list[dict]:
     """Hauptziel und weitere Zieldokumente eines Uploads (PDF mit mehreren Formularen)."""
     return [ih] + list(ih.get("weitere") or []) if ih else []
+
+
+# ------------------------------------------------------------------ Zielkonflikte im Dokument (Ben, 17.12.2026)
+# „Die Zielkonflikte sollen mir im Dokument angezeigt werden und ich kann immer Variante A oder B wählen –
+# nicht einfach so übernehmen.“ Eindeutiges wird beim Import übernommen; jeder Konflikt bleibt als Eintrag
+# (item kind „importkonflikt“) offen und wird in der Dokumentansicht am Feld gezeigt:
+# A = Auditdoku (bleibt), B = Upload. Erst Bens Wahl ändert etwas.
+
+KONFLIKT = "importkonflikt"
+
+
+def _konflikt_items(audit_id: str) -> list[dict]:
+    from . import planung
+    return planung._items(audit_id, KONFLIKT)
+
+
+def konflikte_anlegen(audit_id: str, eintraege: list[dict]) -> int:
+    """eintraege: {doc_id, datei, feld (Felddict aus dem Abgleich), quelle, kopie}. Ein offener Konflikt für dasselbe
+    Feld im selben Dokument wird ersetzt (neuester Upload)."""
+    offen = {(x.get("doc_id"), x["feld"]["name"]): x for x in _konflikt_items(audit_id) if x.get("status") == "offen"}
+    n = 0
+    with db.tx() as con:
+        for e in eintraege:
+            daten = {"doc_id": e["doc_id"], "datei": e["datei"], "feld": e["feld"], "quelle": e.get("quelle", ""),
+                     "kopie": e.get("kopie", ""), "status": "offen", "erstellt": db.now()}
+            alt = offen.get((e["doc_id"], e["feld"]["name"]))
+            if alt:
+                con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind=?",
+                            (db.j(daten), db.now(), alt["_id"], audit_id, KONFLIKT))
+            else:
+                con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (audit_id, KONFLIKT, db.j(daten), 0, db.now(), db.now()))
+            n += 1
+        if n:
+            db.log(con, audit_id, "Zielkonflikte aus dem Import", f"{n} Angabe(n) warten im Dokument auf Entscheidung")
+    return n
+
+
+def konflikte(audit_id: str, doc_id: int | None = None) -> list[dict]:
+    out = []
+    for x in _konflikt_items(audit_id):
+        if x.get("status") != "offen" or (doc_id is not None and x.get("doc_id") != doc_id):
+            continue
+        f = x["feld"]
+        out.append({"id": x["_id"], "doc_id": x.get("doc_id"), "datei": x.get("datei"), "feld": f["name"], "art": f.get("art") or "",
+                    "label": f.get("label"), "abschnitt": f.get("abschnitt", ""), "typ": f.get("typ", "text"),
+                    "a": f.get("aktuell"), "b": f.get("wert"), "quelle": x.get("quelle", ""), "standort": f.get("standort", "")})
+    return out
+
+
+def konflikte_zuordnen(audit_id: str, doc_id: int, felder: list[dict]) -> list[dict]:
+    """Offene Konflikte dieses Dokuments an die Felder der Ansicht hängen (Standort-Angaben an die Karteikarte).
+    Rückgabe: alle offenen Konflikte des Dokuments, je mit „feldname“ des angezeigten Felds (oder leer)."""
+    ks = konflikte(audit_id, doc_id)
+    if not ks:
+        return []
+    namen = {f["name"]: f for f in felder}
+    karten = {}
+    for f in felder:
+        m = re.match(r"^Karte(\d+)_name$", f["name"])
+        if m:
+            karten.setdefault(re.sub(r"[\s.,]", "", str(f.get("wert") or "")).lower(), int(m.group(1)))
+    for k in ks:
+        ziel = ""
+        if k["art"] == "standort":
+            attr = k["feld"].split(":", 2)[2]
+            for kand in (k["standort"], k["b"] if attr == "name" else ""):
+                nr = karten.get(re.sub(r"[\s.,]", "", str(kand or "")).lower())
+                if nr and f"Karte{nr}_{attr}" in namen:
+                    ziel = f"Karte{nr}_{attr}"
+                    break
+        elif not k["art"] and k["feld"] in namen:
+            ziel = k["feld"]
+        k["feldname"] = ziel
+        if ziel:
+            namen[ziel]["importkonflikt"] = {"id": k["id"], "a": k["a"], "b": k["b"], "quelle": k["quelle"]}
+    return ks
+
+
+def konflikt_entscheiden(audit_id: str, iid: int, wahl: str) -> dict:
+    """wahl „a“: Auditdoku bleibt; „b“: Wert aus dem Upload übernehmen."""
+    from . import dokfelder, dokimport
+    x = next((k for k in _konflikt_items(audit_id) if k["_id"] == iid), None)
+    if not x or x.get("status") != "offen":
+        raise audits.Fehler("Zielkonflikt nicht gefunden oder schon entschieden.", 404)
+    if wahl not in ("a", "b"):
+        raise audits.Fehler("Bitte A (Auditdoku) oder B (Upload) wählen.")
+    f = x["feld"]
+    if wahl == "b":
+        art = f.get("art") or ""
+        if art == "standort":
+            standorte_schreiben(audit_id, [f])
+        elif art in ("zelle", "zeile", "text"):
+            a = audits.get_audit(audit_id)
+            folder = audits.audit_folder(a)
+            ziel, up = folder / x["datei"], dokimport._ordner(audit_id) / (x.get("kopie") or "")
+            if not x.get("kopie") or not up.exists():
+                raise audits.Fehler("Die hochgeladene Datei ist nicht mehr da – bitte erneut ablegen.")
+            if wordsync.lock_file(ziel):
+                raise audits.Fehler(f"„{x['datei']}“ ist in Word geöffnet. Bitte schließen und noch einmal wählen.", 409)
+            with audits.audit_lock(audit_id):
+                g, fehlt = struktur_schreiben(up, ziel, {f["name"]}, lambda: wordsync.backup_file(
+                    ziel, folder / audits.MANAGED_DIR / "sicherungen", x["datei"]))
+            if not g:
+                raise audits.Fehler("Die Stelle hat sich im Dokument geändert – bitte den Upload erneut ablegen.")
+            audits.sync_document(audit_id, x["doc_id"], force=True)
+        else:
+            dokfelder.speichern(audit_id, x["doc_id"], {f["name"]: f["wert"]})
+    x["status"] = "erledigt"
+    x["entscheidung"] = {"wahl": wahl, "zeit": db.now()}
+    daten = {k: v for k, v in x.items() if k != "_id"}
+    with db.tx() as con:
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind=?",
+                    (db.j(daten), db.now(), iid, audit_id, KONFLIKT))
+        db.log(con, audit_id, "Zielkonflikt entschieden", f"{x['datei']}: {f.get('label')} → "
+                                                          + ("Upload übernommen" if wahl == "b" else "Auditdoku bleibt"))
+    audits.write_snapshot(audit_id)
+    return {"offen": len(konflikte(audit_id, x["doc_id"]))}

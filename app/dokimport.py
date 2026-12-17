@@ -830,13 +830,7 @@ def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | 
         from . import imp_inhalt
         wahl = {**(lauf.get("inhalt_wahl") or {}), **(inhalt_wahl or {})}
         lauf["inhalt_wahl"] = wahl
-        offen = [f"{ih.get('datei')}: {f['label']}" for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
-                 for ih in imp_inhalt.ziele(d.get("inhalt") or {}) for f in ih.get("felder") or []
-                 if f["status"] == "konflikt" and wahl.get(imp_inhalt.schluessel(d["sha"], f.get("kname", f["name"]))) not in ("upload", "auditdoku")]
-        if offen:
-            _speichern(audit_id, lauf)
-            raise Fehler("Bitte zuerst bei den Inhalten für die Auditdoku entscheiden, was maßgeblich ist: " + "; ".join(offen[:5])
-                         + (f" (und {len(offen) - 5} weitere)" if len(offen) > 5 else ""))
+        # Ben (17.12.2026): Zielkonflikte entscheidet er im Dokument (A/B) – sie halten die Übernahme nicht auf
         # Tabellen/Text schreibt die App nur in geschlossene Dokumente – vorher prüfen, damit nichts halb übernommen wird
         offen_word = sorted({ih["datei"] for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
                              for ih in imp_inhalt.ziele(d.get("inhalt") or {}) if ih.get("datei") and any(
@@ -945,7 +939,8 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
     from . import imp_inhalt
     geschrieben, nicht = imp_inhalt.uebernehmen(audit_id, [d for d in lauf["dateien"] if _aktiv(d, {})], lauf.get("inhalt_wahl") or {})
     ergebnis["inhalte"] = geschrieben
-    ergebnis["hinweise"] += [x for x in nicht if "seit der Vorschau" in x]
+    ergebnis["hinweise"] += nicht
+    ergebnis["zielkonflikte"] = len(imp_inhalt.konflikte(audit_id))
     # Planung
     if not lauf.get("plan_uebernommen"):   # schon über „In die Auditplanung übernehmen“ erledigt → nicht doppelt
         ergebnis["plan"] = _plaene_uebernehmen(audit_id, lauf, plan_modus)

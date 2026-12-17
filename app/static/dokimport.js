@@ -129,12 +129,10 @@ function importInhalte(l) {
     : typ === "textarea" ? `<div style="white-space:pre-wrap;max-height:9em;overflow:auto">${esc(String(v ?? ""))}</div>` : esc(String(v ?? ""));
   const key = impKey;
   const nKonf = ds.reduce((a, x) => a + impFelder(x).filter(f => f.status === "konflikt").length, 0);
-  return `<details class="imp-block" id="imp-inhalte" open><summary><b>Inhalte für die Auditdoku</b>${nKonf ? ` – <span class="badge err">${nKonf} Konflikt(e): bitte entscheiden</span>` : ""}</summary>
-    ${nKonf ? `<div class="hinweis warn"><b>Erst entscheiden, dann übernehmen:</b> Bei ${nKonf} Angabe(n) weicht der Upload von der Auditdoku ab.
-      Wähle je Zeile „Upload“ oder „Auditdoku bleibt“ – oder für alle auf einmal:
-      <button type="button" class="klein" data-ih-alle="upload">Alle: Upload</button>
-      <button type="button" class="klein sekundaer" data-ih-alle="auditdoku">Alle: Auditdoku bleibt</button>
-      Ohne Entscheidung wird nichts aus diesem Import übernommen.</div>` : ""}
+  return `<details class="imp-block" id="imp-inhalte" open><summary><b>Inhalte für die Auditdoku</b>${nKonf ? ` – <span class="badge warn">${nKonf} Zielkonflikt(e): Entscheidung im Dokument</span>` : ""}</summary>
+    ${nKonf ? `<div class="hinweis"><b>Zielkonflikte entscheidest du im Dokument:</b> Bei ${nKonf} Angabe(n) weicht der Upload von der Auditdoku ab.
+      „Übernehmen“ trägt alle eindeutigen Inhalte ein und markiert diese Stellen im jeweiligen Dokument („Im Dokument bearbeiten“).
+      Dort wählst du je Feld <b>A</b> (Auditdoku bleibt) oder <b>B</b> (Upload). Bis dahin bleibt die Auditdoku unverändert.</div>` : ""}
     <div class="muted klein">Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo. Aus anderen Dokumenten wird nur der Inhalt
       (ausgefüllte Felder, Tabellen und freier Text) in das passende Dokument im Auditordner übernommen – der Kopf bleibt wie in der Auditdoku. Leere Felder werden gefüllt,
       bei abweichendem Inhalt entscheidest du.</div>
@@ -142,11 +140,10 @@ function importInhalte(l) {
       return `<div style="margin-top:8px"><b>${esc(x.name)}</b> → ${ih.datei ? `<span class="badge">${esc(ih.datei)}</span>` : `<span class="muted">kein Zieldokument</span>`}
         ${ih.hinweis ? `<span class="muted klein"> ${esc(ih.hinweis)}</span>` : ""}
         ${(ih.felder || []).length ? `<table class="kompakt"><thead><tr><th>Feld</th><th>Upload</th><th>Auditdoku</th><th>Maßgeblich</th></tr></thead><tbody>
-          ${ih.felder.map(f => `<tr class="${f.status === "konflikt" && !IMP.inhaltWahl[key(x, f)] ? "imp-treffer" : ""}"><td>${esc(f.label)}<div class="muted klein">${esc(f.abschnitt || "")}</div></td>
+          ${ih.felder.map(f => `<tr class=""><td>${esc(f.label)}<div class="muted klein">${esc(f.abschnitt || "")}</div></td>
             <td>${wert(f.wert, f.typ)}</td><td>${f.status === "neu" ? `<span class="muted">leer</span>` : wert(f.aktuell, f.typ)}</td>
             <td>${f.status === "neu" ? `<span class="badge info">＋ wird übernommen</span>`
-              : `<label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="upload" ${IMP.inhaltWahl[key(x, f)] === "upload" ? "checked" : ""}> Upload</label>
-                 <label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="auditdoku" ${IMP.inhaltWahl[key(x, f)] === "auditdoku" ? "checked" : ""}> Auditdoku bleibt</label>`}</td></tr>`).join("")}
+              : `<span class="badge warn" title="Wird im Dokument markiert – dort A oder B wählen">⇄ im Dokument entscheiden</span>`}</td></tr>`).join("")}
           </tbody></table>` : ""}</div>`; })).join("")}
   </details>`;
 }
@@ -284,11 +281,6 @@ function importBinden(l, klaer) {
     try { await api("POST", `/api/audits/${S.audit.id}/import/${l.id}/entwurf`, { feld: el.dataset.impEntwurf, wert }); l.entwurf = { ...(l.entwurf || {}), [el.dataset.impEntwurf]: wert }; }
     catch (e) { toast(e.message, true); }
   });
-  $$("[data-ih]", box).forEach(r => r.onchange = () => { IMP.inhaltWahl[r.dataset.ih] = r.value; r.closest("tr").classList.remove("imp-treffer"); });
-  $$("[data-ih-alle]", box).forEach(b => b.onclick = () => {
-    $$(`input[data-ih][value=${b.dataset.ihAlle}]`, box).forEach(r => { r.checked = true; IMP.inhaltWahl[r.dataset.ih] = r.value; r.closest("tr").classList.remove("imp-treffer"); });
-    toast(b.dataset.ihAlle === "upload" ? "Für alle Konflikte gilt der Upload." : "Für alle Konflikte bleibt die Auditdoku.");
-  });
   $$("[name=imp-modus]", box).forEach(r => r.onchange = () => {
     IMP.planModus = r.value;
     const ok = $("#imp-plan-ok", box);
@@ -304,6 +296,7 @@ function importBinden(l, klaer) {
       if (e.plan) teile.push(`Planung: ${e.plan.sessions} Session(s)`);
       if ((e.inhalte || []).length) teile.push(`${e.inhalte.length} Inhalt(e) in die Auditdoku`);
       if ((e.dqs || []).length) teile.push(`gespeichert: ${e.dqs.join(", ")}`);
+      if (e.zielkonflikte) teile.push(`${e.zielkonflikte} Zielkonflikt(e) im Dokument markiert – dort A oder B wählen`);
       toast(teile.join(" · ") + ".", false, 8000);
       const warn = [...(e.nicht_aktualisiert || []).map(x => "Nicht aktualisiert: " + x), ...(e.hinweise || []), ...((e.plan && e.plan.hinweise) || [])];
       if (warn.length) setTimeout(() => toast(warn.join(" · "), true, 14000), 400);
@@ -313,13 +306,6 @@ function importBinden(l, klaer) {
   if (ub) ub.onclick = () => {
     const erwartet = {};
     l.felder.filter(z => z.status === "neu").forEach(z => { erwartet[z.feld] = z.aktuell || ""; });
-    const offen = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen).flatMap(x => impFelder(x)
-      .filter(f => f.status === "konflikt" && !IMP.inhaltWahl[impKey(x, f)]).map(f => f.label));
-    if (offen.length) {
-      const blk = $("#imp-inhalte", box);
-      if (blk) { blk.open = true; (blk.querySelector("tr.imp-treffer") || blk).scrollIntoView({ behavior: "smooth", block: "center" }); }
-      return toast(`Noch nichts übernommen: Bitte zuerst bei ${offen.length} Konflikt(en) „Upload“ oder „Auditdoku bleibt“ wählen (gelb markiert).`, true, 12000);
-    }
     ub.disabled = true; ub.textContent = "Wird übernommen …";
     ueb({ plan_modus: IMP.planModus, erwartet, inhalt_wahl: IMP.inhaltWahl }, "Eindeutige Daten übernehmen");
   };

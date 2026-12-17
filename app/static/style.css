@@ -885,3 +885,11 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 /* Ben (17.12.2026): Haken je Standard in der Standortliste; vorbelegte (noch nicht festgelegte) blasser */
 .st-tabelle th.st-rel { white-space: normal; max-width: 90px; }
 .st-tabelle input.st-auto { opacity: .6; }
+
+/* Zielkonflikte aus dem Dokumentenimport (Ben, 17.12.2026) */
+.vorschau .ff.ik { outline: 2px solid #c92a2a; background: #ffe3e3; padding: 0 4px; }
+.feld.ik { outline: 2px solid #c92a2a; border-radius: 6px; padding: 4px; }
+.ik-wahl { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: 6px; font-family: var(--font, inherit); }
+.ik-wahl button { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ik-feld { margin-top: 4px; }
+.ik-banner { border-left: 4px solid #c92a2a; }

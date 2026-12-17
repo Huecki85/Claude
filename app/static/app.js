@@ -3227,6 +3227,19 @@ const naErlaubt = f => !f.nur_lesen && f.typ !== "checkbox" && f.quelle !== "fes
 const naKnopf = (name, an, aus) => aus ? "" :
   `<button type="button" class="na-btn${an ? " an" : ""}" data-na="${esc(name)}" title="${an ? "n.A. aufheben" : "Nicht anwendbar: Feld bleibt leer, gilt aber als bearbeitet"}">n.A.</button>`;
 
+// Ben (17.12.2026): Zielkonflikte aus dem Dokumentenimport im Dokument entscheiden – A = Auditdoku bleibt, B = Upload
+function ikWert(w, typ) {
+  if (typ === "checkbox" || typeof w === "boolean") return w ? "☒ ja" : "☐ nein";
+  const t = String(w ?? "").trim();
+  if (!t) return "(leer)";
+  return t.length > 140 ? t.slice(0, 140) + " …" : t;
+}
+function ikKnoepfe(k, typ) {
+  return `<span class="ik-wahl" data-ik="${k.id}"><span class="badge warn" title="Zielkonflikt aus dem Import${k.quelle ? ": " + esc(k.quelle) : ""}">⇄ Zielkonflikt</span>
+    <button type="button" class="klein sekundaer" data-ik-wahl="a" title="Auditdoku bleibt">A Auditdoku: „${esc(ikWert(k.a, typ))}“</button>
+    <button type="button" class="klein" data-ik-wahl="b" title="Wert aus dem Upload${k.quelle ? " (" + esc(k.quelle) + ")" : ""} übernehmen">B Upload: „${esc(ikWert(k.b, typ))}“</button></span>`;
+}
+
 function dokFeldHtml(f) {
   const id = `df_${f.name}`;
   const attr = `id="${id}" data-n="${esc(f.name)}" ${f.nur_lesen ? "disabled" : ""}`;
@@ -3249,9 +3262,10 @@ function dokFeldHtml(f) {
   const pr = f.pruefung ? ` <span class="badge err" title="Word und App weichen ab – Reiter „Dokumente & Synchronisierung“">prüfen</span>` : "";
   const breit = input.startsWith("<textarea") ? " breit" : "";
   if (f.na) input = input.replace(/^<(input|textarea)/, '<$1 placeholder="n.A."');
-  return `<div class="feld${f.leer ? " unausgefuellt" : ""}${f.na ? " na" : ""}${breit}" data-feld="${esc(f.name)}">
+  return `<div class="feld${f.leer ? " unausgefuellt" : ""}${f.na ? " na" : ""}${f.importkonflikt ? " ik" : ""}${breit}" data-feld="${esc(f.name)}">
     <label for="${id}" title="Feldname in Word: ${esc(f.name)}">${esc(f.label)}${badge}${pr}${naKnopf(f.name, f.na, !naErlaubt(f))}</label>${input}
-    ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
+    ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}
+    ${f.importkonflikt ? `<div class="ik-feld">${ikKnoepfe(f.importkonflikt, f.typ)}</div>` : ""}</div>`;
 }
 
 function vsControl(f) {
@@ -3366,6 +3380,18 @@ async function tabDokument(t, did) {
     } catch (e) { toast(e.message, true, 6000); }
   };
 
+  const entscheide = async (id, wahl) => {
+    try {
+      const r = await api("POST", `/api/audits/${a.id}/importkonflikte/${id}`, { wahl });
+      v = await api("GET", `/api/audits/${a.id}/dokumente/${did}/felder`);
+      toast((wahl === "a" ? "Auditdoku bleibt." : "Upload übernommen und ins Dokument geschrieben.")
+        + (r.offen ? ` Noch ${r.offen} Zielkonflikt(e) offen.` : " Alle Zielkonflikte entschieden."));
+      zeichne();
+      await ladeVorschau();
+      ladeDokReiter();
+    } catch (e) { toast(e.message, true, 8000); }
+  };
+
   const ladeVorschau = async () => {
     if (opt.ansicht === "liste") return;
     try {
@@ -3388,7 +3414,13 @@ async function tabDokument(t, did) {
         if (f.leer && f.relevant) sp.classList.add("leer"); else sp.classList.remove("leer");
         el.onfocus = () => { aktivFeld = f.name; markiere(f.name, false); };
         el.onchange = () => speichere(f.name, el);
+        sp.classList.toggle("ik", !!f.importkonflikt);
+        if (f.importkonflikt && !sp.dataset.ikDa) {
+          sp.dataset.ikDa = "1";
+          sp.insertAdjacentHTML("beforeend", ikKnoepfe(f.importkonflikt, f.typ));
+        }
       });
+      $$("[data-ik-wahl]", vs).forEach(b => b.onclick = ev => { ev.preventDefault(); entscheide(+b.closest("[data-ik]").dataset.ik, b.dataset.ikWahl); });
       vs.scrollTop = st; window.scrollTo(0, wy);
       if (aktivFeld) markiere(aktivFeld, false);
     } catch (e) { vs.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
@@ -3422,7 +3454,12 @@ async function tabDokument(t, did) {
           <label class="row" style="gap:6px"><input type="checkbox" id="opt-alle" ${opt.alle ? "checked" : ""}> auch Felder nicht gewählter Standards</label>` : ""}
           <span class="muted">Gelb = noch leer. Kontrollkästchen zählen nicht zum Füllstand. Felder aus dem Stammdatenblatt gelten für alle Dokumente. Vor jeder Änderung wird gesichert.</span></div>
         ${v.status && v.status !== "aktuell" ? `<div class="muted klein" style="margin-top:6px">Stand: ${esc(v.status)} – ${esc(v.meldung || "")}</div>` : ""}
-      </div>`;
+      </div>
+      ${(v.importkonflikte || []).length ? `<div class="card ik-banner"><b>⇄ ${v.importkonflikte.length} Zielkonflikt(e) aus dem Dokumentenimport</b>
+        <span class="muted klein">– je Stelle wählen: <b>A</b> = Auditdoku bleibt, <b>B</b> = Wert aus dem Upload. Bis zur Wahl bleibt die Auditdoku unverändert. Im Dokument rot markiert.</span>
+        <table class="kompakt" style="margin-top:6px"><tbody>${v.importkonflikte.map(k => `<tr><td>${k.feldname ? `<a href="#" data-ik-zeige="${esc(k.feldname)}">${esc(k.label || k.feld)}</a>` : esc(k.label || k.feld)}
+            <div class="muted klein">${esc(k.abschnitt || "")}${k.quelle ? ` · aus ${esc(k.quelle)}` : ""}</div></td>
+          <td>${ikKnoepfe(k, k.typ)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
     $("#dok-felder").innerHTML = opt.ansicht === "dokument" ? "" : gruppen.length ? gruppen.map(g => {
         const leer = g.felder.filter(f => f.leer).length;
         const nurBerechnet = g.felder.every(f => f.quelle === "feststellungen");
@@ -3451,6 +3488,12 @@ async function tabDokument(t, did) {
       el.onchange = () => speichere(el.dataset.n, el);
     });
     $$("#dok-felder [data-na]").forEach(b => b.onclick = ev => { ev.preventDefault(); setzeNA(b.dataset.na); });
+    $$("#dok-kopf [data-ik-wahl], #dok-felder [data-ik-wahl]").forEach(b => b.onclick = ev => { ev.preventDefault(); entscheide(+b.closest("[data-ik]").dataset.ik, b.dataset.ikWahl); });
+    $$("#dok-kopf [data-ik-zeige]").forEach(x => x.onclick = ev => {
+      ev.preventDefault();
+      const ziel = $(`.ff[data-n="${CSS.escape(x.dataset.ikZeige)}"]`, vs) || $(`#dok-felder [data-feld="${CSS.escape(x.dataset.ikZeige)}"]`);
+      if (ziel) { ziel.scrollIntoView({ behavior: "smooth", block: "center" }); markiere(x.dataset.ikZeige, false); }
+    });
   };
   zeichne();
   ladeVorschau();

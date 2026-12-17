@@ -5745,12 +5745,23 @@ class ImportInhaltTest(unittest.TestCase):
         d = r["lauf"]["dateien"][0]
         f = next(x for x in d["inhalt"]["felder"] if x["name"] == "TeamEmpfehlung")
         self.assertEqual(f["status"], "konflikt")
-        with self.assertRaises(audits.Fehler):
-            dokimport.uebernehmen(aid, r["lauf"]["id"])
-        from app import imp_inhalt
-        dokimport.uebernehmen(aid, r["lauf"]["id"], inhalt_wahl={imp_inhalt.schluessel(d["sha"], "TeamEmpfehlung"): "auditdoku"})
+        # Ben (17.12.2026): Zielkonflikte halten die Übernahme nicht auf, sie werden im Dokument zur Wahl A/B markiert
+        from app import imp_inhalt, dokfelder
+        res = dokimport.uebernehmen(aid, r["lauf"]["id"])
+        self.assertEqual(res["ergebnis"]["zielkonflikte"], 1)
         vals = wordsync.read_values(wordsync.WordDoc(ziel), {"TeamEmpfehlung": {"typ": "auswahl"}}, {})
-        self.assertEqual(vals["TeamEmpfehlung"]["wert"], "den Fortbestand")   # Auditdoku blieb maßgeblich
+        self.assertEqual(vals["TeamEmpfehlung"]["wert"], "den Fortbestand")   # bis zur Wahl bleibt die Auditdoku
+        doc_id = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (aid, ziel.name)).fetchone()[0]
+        v = dokfelder.ansicht(aid, doc_id)
+        self.assertEqual([k["feldname"] for k in v["importkonflikte"]], ["TeamEmpfehlung"])
+        fk = next(x for x in v["felder"] if x["name"] == "TeamEmpfehlung")["importkonflikt"]
+        self.assertEqual((fk["a"], fk["b"]), ("den Fortbestand", "die Erteilung"))
+        self.assertEqual(imp_inhalt.konflikt_entscheiden(aid, fk["id"], "b"), {"offen": 0})
+        vals = wordsync.read_values(wordsync.WordDoc(ziel), {"TeamEmpfehlung": {"typ": "auswahl"}}, {})
+        self.assertEqual(vals["TeamEmpfehlung"]["wert"], "die Erteilung")     # B = Upload
+        self.assertEqual(dokfelder.ansicht(aid, doc_id)["importkonflikte"], [])
+        with self.assertRaises(audits.Fehler):
+            imp_inhalt.konflikt_entscheiden(aid, fk["id"], "a")               # schon entschieden
 
     def test_tabellen_und_freitext_in_die_auditdoku(self):
         """Ben (17.12.2026): Auch Tabellen und freier Text der hochgeladenen Dokumente gehen in die Auditdoku."""
@@ -5806,9 +5817,11 @@ class ImportInhaltTest(unittest.TestCase):
         d = r["lauf"]["dateien"][0]
         k = [x for x in d["inhalt"]["felder"] if x.get("art")]
         self.assertEqual([(x["art"], x["status"], x["aktuell"]) for x in k], [("zelle", "konflikt", "angemessen")])
-        with self.assertRaises(audits.Fehler):
-            dokimport.uebernehmen(aid, r["lauf"]["id"])
-        dokimport.uebernehmen(aid, r["lauf"]["id"], inhalt_wahl={imp_inhalt.schluessel(d["sha"], k[0]["name"]): "upload"})
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        self.assertEqual(Document(str(ziel)).tables[-1].cell(1, 1).text, "angemessen")   # erst nach der Wahl
+        ks = imp_inhalt.konflikte(aid, doc_id)
+        self.assertEqual([(x["art"], x["a"], x["b"]) for x in ks], [("zelle", "angemessen", "teilweise angemessen")])
+        imp_inhalt.konflikt_entscheiden(aid, ks[0]["id"], "b")
         self.assertEqual(Document(str(ziel)).tables[-1].cell(1, 1).text, "teilweise angemessen")
 
 

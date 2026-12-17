@@ -442,8 +442,10 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
                     "relevant": True, "leer": None, "nur_lesen": not frei, "karte": True,
                     "hilfe": "Wird in die Standortliste im Stammdatenblatt übernommen" if frei
                     else "Bitte zuerst Firmierung und Anschrift auf der Karte davor eintragen"})
+    from . import imp_inhalt   # Zielkonflikte aus dem Dokumentenimport am Feld zeigen (Ben, 17.12.2026)
+    ik = imp_inhalt.konflikte_zuordnen(audit_id, doc_id, out)
     return {"id": doc_id, "datei": r["rel_path"], "felder": out, "gefuellt": gef, "gesamt": ges,
-            "status": r["sync_status"], "meldung": r["sync_message"]}
+            "status": r["sync_status"], "meldung": r["sync_message"], "importkonflikte": ik}
 
 
 _fs_cache: dict = {}
