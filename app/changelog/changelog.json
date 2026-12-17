@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T15:18",
+ "stand": "2026-12-17T15:20",
  "eintraege": [
+  {
+   "hash": "5440a55",
+   "datum": "2026-12-17T15:20",
+   "titel": "Auditplanung: Gesamtübersicht als erster Reiter, alle Reiter nebeneinander",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "19faa81",
    "datum": "2026-12-17T15:18",
