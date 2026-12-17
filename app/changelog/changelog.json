@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-17T12:04",
+ "stand": "2026-12-17T13:24",
  "eintraege": [
+  {
+   "hash": "498a74c",
+   "datum": "2026-12-17T13:24",
+   "titel": "Kalkulation: Standorte werden übernommen – ein Knopf für Kundendaten und Standorte, Import legt Standorte an",
+   "text": "Ben (17.12.2026): „die Standorte aus der Kalkulation sind nicht übernommen worden“.\n- Der Knopf unter dem Stammdaten-Abgleich übernahm nur Kundendaten; jetzt übernehmen beide Knöpfe Kundendaten und\n  Standorte (Haken und Stunden aus der Standorttabelle).\n- Beim Dokumentenimport kommen die Standorte der Kalkulation neu (nicht angehakt) in die Standortliste.\n- Stunden je Standard unabhängig von der Schreibweise der Stammdaten (ISO/IEC 27001, IT-SiKat 1b); fehlende\n  Stunden kommen aus dem Vorschlag, wenn die Standards erst mit dieser Übernahme gesetzt werden.\n- Leere Unternehmensanschrift ist kein Hauptstandort-Konflikt.",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/quellen_tuevnord.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 8,
+     "minus": 13
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 22,
+     "minus": 7
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 16,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "cb9fe3e",
    "datum": "2026-12-17T12:04",
