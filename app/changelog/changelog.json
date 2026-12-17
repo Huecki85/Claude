@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-17T17:44",
+ "stand": "2026-12-17T17:52",
  "eintraege": [
+  {
+   "hash": "c8e268f",
+   "datum": "2026-12-17T17:52",
+   "titel": "Dokumentenimport: PDF-Inhalte (Zertifikatsbestellung BNetzA) in die Auditdoku – Kästchen, Felder, Sprachen, Karteikarten über die Standortliste; Karteikarten je Standard richtig zuordnen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokfelder.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 6,
+     "minus": 6
+    },
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 395,
+     "minus": 30
+    },
+    {
+     "pfad": "app/standorte.py",
+     "plus": 6,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 12,
+     "minus": 8
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 30,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "261adb9",
    "datum": "2026-12-17T17:44",
