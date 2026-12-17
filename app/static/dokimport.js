@@ -225,7 +225,7 @@ function importKarte(k, i) {
       ${offen ? (k.optionen || []).map(o => `<button type="button" class="klein sekundaer" data-imp-aktion="${o}">${esc(IMP_OPT[o] || o)}</button>`).join("") : ""}
       ${k.status === "offen" ? `<button type="button" class="klein ghost" data-imp-aktion="zurueckstellen">⏸ Zurückstellen</button>` : ""}
       ${offen && !(k.optionen || []).includes("ausschliessen") ? `<button type="button" class="klein ghost" data-imp-aktion="ausschliessen">⊘ Ausschließen</button>` : ""}
-      ${k.art === "hinweis" && k.status === "offen" ? `<button type="button" class="klein ghost" data-imp-aktion="erledigt">✓ Gesehen</button>` : ""}
+      ${offen ? `<button type="button" class="klein ghost" data-imp-aktion="erledigt" title="Punkt ist bereits erledigt – aus der Liste nehmen, ohne etwas zu ändern">✓ ${k.art === "hinweis" ? "Gesehen" : "Schon erledigt"}</button>` : ""}
       ${k.entscheidung ? `<button type="button" class="klein ghost" data-imp-aktion="rueckgaengig">↶ Rückgängig</button>` : ""}
     </div></div>`;
 }

@@ -345,3 +345,24 @@ class LueckenTest(unittest.TestCase):
         self.assertEqual([x["feld"] for x in e["entfernt"]], ["Standort"])
         self.assertEqual((sd["Standort"], sd["ZE"], sd["Auditart1"]), ("", "30054321", "1. Überwachungsaudit"))
         self.assertEqual((sd["Von"], sd["Bis"]), ("2027-05-04", "2027-05-06"))
+
+    def test_alte_klaerung_schon_erledigt(self):
+        """Ben (17.12.2026): Eine Klärung aus einem früheren Import, die die neue Auswertung nicht mehr erzeugt, lässt sich
+        als „Schon erledigt“ abhaken; die „seit der Vorschau geändert“-Klärung überlebt eine neue Auswertung."""
+        aid = neu_tnc()
+        fi.docx_tabelle(TMP / "k3.docx", "Ansprechpartner", [("Telefon", "0555 1234")])
+        r = dokimport.analysieren(aid, [datei(TMP / "k3.docx")])
+        lid = r["lauf"]["id"]
+        audits.update_stammdaten(aid, {"Telefon": "0666 99"})
+        dokimport.uebernehmen(aid, lid, "", {"Telefon": ""})
+        k = [x for x in dokimport.ansicht(aid)["fruehere_klaerungen"] if x.get("feld") == "Telefon"]
+        self.assertEqual(len(k), 1)
+        dokimport.entscheiden(aid, lid, k[0]["id"], "erledigt")
+        self.assertFalse([x for x in dokimport.ansicht(aid)["fruehere_klaerungen"] if x.get("feld") == "Telefon"])
+        # unbekannte ID: abhaken geht trotzdem
+        dokimport.entscheiden(aid, lid, "abc123", "erledigt")
+
+    def test_datum_und_weitere_ueberschriften(self):
+        rest, _ = dokimport._platzhalter_filtern([{"feld": "Bis", "wert": "Dauer Stuf"}, {"feld": "Land", "wert": "Geltungsbereich"},
+                                                  {"feld": "Bis", "wert": "2027-01-05"}])
+        self.assertEqual([w["wert"] for w in rest], ["2027-01-05"])

@@ -292,7 +292,9 @@ def _werte(audit_id: str, fam: str, name: str, roh: bytes, fmt: str, dok: dict) 
 KOPFWOERTER = {"norm", "normen", "strasse", "straße", "standort", "standorte", "name", "wert", "werte", "datum", "ort", "plz",
                "plz/ort", "firma", "anschrift", "adresse", "bezeichnung", "feld", "angabe", "angaben", "beschreibung", "land",
                "regelwerk", "standard", "auditart", "telefon", "e-mail", "email", "ansprechpartner", "mitarbeiter", "anzahl",
-               "funktion", "stunden", "tage", "zeit", "von", "bis", "nr", "nr.", "nummer", "hausnummer"}
+               "funktion", "stunden", "tage", "zeit", "von", "bis", "nr", "nr.", "nummer", "hausnummer",
+               "geltungsbereich", "scope", "dauer", "revision", "änderung", "aenderung", "version", "ausgabe", "bemerkung",
+               "bemerkungen", "kommentar", "status", "typ", "art", "summe", "gesamt", "land/region", "staat", "sprache"}
 
 
 def _kopfwoerter() -> set:
@@ -330,7 +332,8 @@ def _platzhalter_filtern(werte: list[dict]) -> tuple[list[dict], int]:
         s = str(v).strip()
         if PLATZHALTER.match(s) or s in (f.get("leerwerte") or []) or (f.get("vorbelegung") and s == str(f["vorbelegung"])) \
                 or (f.get("typ") == "auswahl" and (f.get("optionen") or [None])[0] == s and s in ("---", "")) \
-                or (ist_ueberschrift(s, kopf) and s not in (f.get("optionen") or [])):
+                or (ist_ueberschrift(s, kopf) and s not in (f.get("optionen") or [])) \
+                or (f.get("typ") == "datum" and not wordsync.parse_date(s)):   # z. B. „Dauer Stuf“ als „Audit bis“
             weg += 1
             continue
         out.append(w)
@@ -513,7 +516,7 @@ def _auswerten(audit_id: str, lauf: dict) -> None:
         else:
             status = "konflikt"
         z = {"feld": key, "label": f.get("label", key), "gruppe": f.get("gruppe", ""), "typ": f.get("typ", "text"),
-             "aktuell": cur if not leer else "", "status": status, "werte": werte}
+             "aktuell": "" if cur is None else cur, "status": status, "werte": werte}
         kid = _kid("feld", key, *sorted(str(k) for k in gruppen))
         e = entsch.get(kid)
         if status == "konflikt" or (status in ("entschieden", "identisch") and e):
@@ -574,6 +577,13 @@ def _auswerten(audit_id: str, lauf: dict) -> None:
                                "label": "Auditplanung", "erklaerung": f"{len(p['ohne_datum'])} vorbelegte Prozesszeile(n) ohne Datum, Zeit und "
                                "Auditor – im Entwurf sichtbar, es werden keine Termine erfunden.",
                                "fundstelle": p["ohne_datum"][0]["fundstelle"]})
+    # Klärungen, die erst bei der Übernahme entstehen (Wert seit der Vorschau geändert), bleiben erhalten
+    for z in lauf.get("zusatz_klaerungen") or []:
+        if not any(k["id"] == z["id"] for k in klaerungen):
+            x = dict(z)
+            if x.get("feld"):
+                x["vorhanden"] = sd.get(x["feld"])
+            klaerungen.append(x)
     for k in klaerungen:
         e = entsch.get(k["id"])
         k["status"] = {"zurueckstellen": "zurueckgestellt", "ausschliessen": "ausgeschlossen"}.get((e or {}).get("aktion"), "erledigt" if e else "offen")
@@ -815,11 +825,13 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
     lauf["uebernommen_am"] = db.now()
     _auswerten(audit_id, lauf)
     for k in [k for k in veraendert if not any(x.get("feld") == k and x["status"] == "offen" for x in lauf["klaerungen"])]:
-        lauf["klaerungen"].append({"id": _kid("veraendert", k, db.now()), "art": "zielkonflikt", "blockierend": True, "feld": k,
+        lauf.setdefault("zusatz_klaerungen", []).append({"id": _kid("veraendert", k, db.now()), "art": "zielkonflikt", "blockierend": True, "feld": k,
                                    "label": fmap[k]["label"], "status": "offen", "art_text": ART_TEXT["zielkonflikt"],
                                    "erklaerung": "Der Wert wurde seit der Vorschau geändert und deshalb nicht überschrieben.",
                                    "vorhanden": audits.get_audit(audit_id)["stammdaten"].get(k), "werte": next(
                                        (z["werte"] for z in lauf["felder"] if z["feld"] == k), []), "ziel": {"art": "stammdaten", "feld": k}})
+    if lauf.get("zusatz_klaerungen"):
+        _auswerten(audit_id, lauf)
     _speichern(audit_id, lauf)
     with db.tx() as con:
         db.log(con, audit_id, "Auditdokumente übernommen", f"Import {lauf['id']}: {len(ergebnis['felder'])} Feld(er)"
@@ -1011,9 +1023,19 @@ def entscheiden(audit_id: str, lid: str, kid: str, aktion: str, wert=None, feld:
     zusammenfuehren, zurueckstellen, ausschliessen, rueckgaengig. Gilt für denselben fachlichen Wert in allen Zielen."""
     with audits.audit_lock(audit_id):
         lauf = _lauf(audit_id, lid)
+        gespeichert = next((x for x in lauf.get("klaerungen") or [] if x["id"] == kid), None)
         _auswerten(audit_id, lauf)
         k = next((x for x in lauf["klaerungen"] if x["id"] == kid), None)
+        if not k and gespeichert:
+            # Ben (17.12.2026): ältere Klärung, die die neue Auswertung nicht mehr erzeugt – weiter bearbeitbar
+            k = dict(gespeichert)
+            lauf.setdefault("zusatz_klaerungen", []).append(k)
+            lauf["klaerungen"].append(k)
         if not k:
+            if aktion in ("erledigt", "ausschliessen", "zurueckstellen", "behalten"):
+                lauf.setdefault("entscheidungen", {})[kid] = {"aktion": aktion, "zeit": db.now()}
+                _speichern(audit_id, lauf)
+                return ansicht(audit_id)
             raise Fehler("Klärung nicht gefunden (vielleicht schon erledigt).", 404)
         fmap = audits.fields()
         a = audits.get_audit(audit_id)
@@ -1229,7 +1251,7 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
 
 # ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
 
-LUECKEN_MARKE = ".import_luecken_20261217"
+LUECKEN_MARKE = ".import_luecken_20261217b"   # b: weitere Überschriften, ungültige Datumswerte
 
 
 def luecken_nachziehen(audit_id: str) -> dict:
@@ -1248,7 +1270,9 @@ def luecken_nachziehen(audit_id: str) -> dict:
             if not r:
                 return erg
             sd, qu, ka = db.pj(r["stammdaten"], {}), db.pj(r["quellen"], {}), db.pj(r["kandidaten"], [])
-            ka_neu = [k for k in ka if not (isinstance(k, dict) and ist_ueberschrift(k.get("wert"), kopf))]
+            fm = audits.fields()
+            ka_neu = [k for k in ka if not (isinstance(k, dict) and (ist_ueberschrift(k.get("wert"), kopf) or (
+                fm.get(k.get("feld"), {}).get("typ") == "datum" and k.get("wert") and not wordsync.parse_date(str(k["wert"])))))]
             for feld, q in list(qu.items()):
                 if isinstance(q, dict) and q.get("datei") and ist_ueberschrift(sd.get(feld), kopf) \
                         and str(sd.get(feld)) not in (audits.fields().get(feld, {}).get("optionen") or []):
