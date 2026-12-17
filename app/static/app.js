@@ -5850,12 +5850,14 @@ async function tabAudittrail(t) {
   const sessText = sid => { const s = D.sessions.find(x => x.id === sid); return s ? `${s.nr} ${s.thema}` : "Allgemein"; };
   const kiTxt = z => { const k = D.ki[z] || {}; return k.bereit ? (k.anbieter === "claude" ? "Claude" : "lokale KI") : "ohne KI"; };
   const sprung = b => b.nr ? `<a href="#" class="at-sprung" data-atsprung="${b.dokument},${b.nr},${b.seite || ""}" title="Zur Textstelle im Dokument springen">📄 ${esc(b.dokument_name)} · ${esc(b.ort || "")}</a>` : `<span class="muted klein">📄 ${esc(b.dokument_name)}</span>`;
+  // Ben (17.12.2026): Abhaken als Knopf neben ⚑ und 🗑 statt kleinem Haken oben links
   const aktionen = (art, x) => x.status === "feststellung" ? `<span class="badge ok" title="In eine Feststellung umgewandelt">⚑ Feststellung</span>` : `
+      <button type="button" class="mini at-ok ${x.status === "besprochen" ? "an" : ""}" data-athaken="${art},${x._id}" data-an="${x.status === "besprochen" ? 1 : 0}"
+        title="${x.status === "besprochen" ? "Erledigt – klicken, um wieder zu öffnen" : "Als erledigt (besprochen) abhaken"}">${x.status === "besprochen" ? "✓ Erledigt" : "✓ Abhaken"}</button>
       <button type="button" class="mini sekundaer" data-atfs="${art},${x._id}" title="In eine Feststellung umwandeln">⚑</button>
       <button type="button" class="mini at-weg" data-atweg="${art},${x._id}" title="Löschen (kommt beim Neuerstellen nicht wieder)">🗑</button>`;
-  const haken = (art, x) => `<input type="checkbox" data-athaken="${art},${x._id}" ${x.status === "besprochen" ? "checked" : ""} ${x.status === "feststellung" ? "disabled checked" : ""} title="Besprochen">`;
   const befundHtml = (b, kurz) => `<div class="at-befund at-${b.art} ${b.status !== "offen" ? "erledigt" : ""}">
-      <div class="row" style="gap:6px;align-items:flex-start">${haken("befund", b)}
+      <div class="row" style="gap:6px;align-items:flex-start">
         <div style="flex:1"><span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${AT_ART[b.art]}${b.einstufung ? " · " + esc(b.einstufung) : ""}</span>
           ${b.zu_validieren && b.status === "offen" ? `<span class="badge info" title="Laut neuerem Bericht berücksichtigt bzw. umgesetzt – im Audit bestätigen und abhaken">zu validieren</span>` : ""}
           <b>${esc(b.titel)}</b>
@@ -5874,7 +5876,7 @@ async function tabAudittrail(t) {
             <button type="button" class="mini sekundaer" data-atsc="${b._id}" title="Screenshot aufnehmen wie mit ⌘⇧4 (Esc bricht ab). Er kommt mit Sachverhalt und Vermerk in die Notizen dieser Session und in den Auditordner unter „Screenshots“.">📷</button></div>
           ${(b.screenshots || []).length ? `<div class="at-bilder">${b.screenshots.map(id => `<a href="/api/audits/${a.id}/eigene/datei/${id}" target="_blank" title="In voller Größe öffnen"><img src="/api/audits/${a.id}/eigene/datei/${id}" alt="Screenshot"></a>`).join("")}</div>` : ""}</div>
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
-  const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">${haken("frage", f)}
+  const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">
       <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
       ${f.quelle === "recherche" ? `<span class="badge info" title="${esc(f.hinweis || "")}">🔎 Recherche</span>` : ""}${f.quelle === "eigen" ? `<span class="badge grau">eigene</span>` : ""}
       ${f.bezug ? `<span class="muted klein">${esc(f.bezug)}</span>` : ""}
@@ -6005,11 +6007,11 @@ async function tabAudittrail(t) {
       toast("Vermerk gespeichert.");
     };
   });
-  $$("[data-athaken]", t).forEach(cb => cb.onchange = async () => {
-    const [art, id] = cb.dataset.athaken.split(",");
+  $$("[data-athaken]", t).forEach(cb => cb.onclick = async () => {
+    const [art, id] = cb.dataset.athaken.split(","), zu = cb.dataset.an !== "1";
     try {
-      const r = await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, { status: cb.checked ? "besprochen" : "offen" });
-      if (r && r.mitgeschlossen) toast(`${r.mitgeschlossen} zugehörige(r) Befund(e) ${cb.checked ? "mit geschlossen" : "wieder geöffnet"}.`);
+      const r = await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, { status: zu ? "besprochen" : "offen" });
+      if (r && r.mitgeschlossen) toast(`${r.mitgeschlossen} zugehörige(r) Befund(e) ${zu ? "mit geschlossen" : "wieder geöffnet"}.`);
     } catch (e) { toast(e.message, true); }
     neu();
   });

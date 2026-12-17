@@ -856,3 +856,7 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 
 /* Stammdaten: je Standard eine Reihe (Ben, 17.12.2026) */
 .std-reihe { border-top: 1px solid var(--rand); padding-top: 10px; margin-top: 10px; }
+
+/* Audittrail: Abhaken als Knopf (Ben, 17.12.2026) */
+.at-akt .at-ok { background: #fff; color: #2e7d32; border: 1px solid #2e7d32; white-space: nowrap; }
+.at-akt .at-ok.an { background: #2e7d32; color: #fff; }
