@@ -1,6 +1,64 @@
 {
- "stand": "2026-12-17T06:07",
+ "stand": "2026-12-17T06:35",
  "eintraege": [
+  {
+   "hash": "b7610a7",
+   "datum": "2026-12-17T06:35",
+   "titel": "Geltungsbereich in weiteren Sprachen und je Standort, Ausblenden-Haken standardmäßig an, DQS-Karten abgegrenzt",
+   "text": "- Stammdaten je Standard: + Sprache (zuerst Englisch), Übersetzung aus dem Deutschen, eigene Fassung bleibt\n- A00F261: Hauptstandort Zeilen Weitere Sprache (SpracheE/ScopeE, Sprache3–5/Scope3–5)\n- Ja/Nein individuelle Geltungsbereiche je Standort -> Karteikarten (Sprache 1–3)\n- Haken zum Ausblenden erledigter Punkte standardmäßig an (DQS, Notizen, Audittrail)\n- DQS-Feststellungen als abgesetzte Karten",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 24,
+     "minus": 5
+    },
+    {
+     "pfad": "app/geltung.py",
+     "plus": 130,
+     "minus": 0
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 7,
+     "minus": 4
+    },
+    {
+     "pfad": "app/report.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 15,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 163,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 16,
+     "minus": 2
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 24,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/fixtures.py",
+     "plus": 28,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 63,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "7b2f63f",
    "datum": "2026-12-17T06:07",
