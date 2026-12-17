@@ -42,6 +42,11 @@ def bereinigen(v) -> list[dict]:
         if not isinstance(e, dict):
             continue
         d = {k: (bool(e.get(k)) if k in BOOL else str(e.get(k) or "").strip()) for k in ATTRS}
+        # Ben (17.12.2026): für welche Standards der Standort relevant ist (Haken je Standard). Ohne eigene Wahl gilt
+        # die Vorbelegung aus den Stunden je Standard (relevant_fuer).
+        if e.get("standards_hand"):
+            d["standards_hand"] = True
+            d["standards"] = sorted({int(x) for x in (e.get("standards") or []) if str(x).strip() in ("1", "2", "3", "4")})
         # Ben (17.12.2026): Zeiten aller Jahre der TNC-Kalkulation (nur zur Ansicht)
         kj = e.get("kalk_jahre")
         if isinstance(kj, list):
@@ -502,6 +507,32 @@ def karten_ergaenzen(wd, anzahl: int) -> int:
     return neu
 
 
-def weitere(sd: dict) -> list[dict]:
-    """Standorte für die Karteikarten: alle außer der Zentrale."""
-    return [s for s in fuer_dokumente(sd) if not s.get("zentrale")]
+def relevant_fuer(s: dict, i: int) -> bool:
+    """Ist der Standort für Standard i relevant (Zertifikatsbestellung, Anzahl Standorte)? Der Sitz immer.
+    Bens Haken gelten vor der Vorbelegung: Stunden für Standard i eingetragen; ohne Stunden für irgendeinen Standard
+    gilt der Standort für alle (Ben, 17.12.2026)."""
+    if s.get("zentrale"):
+        return True
+    if s.get("standards_hand"):
+        return int(i) in (s.get("standards") or [])
+    h = {k: _zahl_oder_0(s.get(f"dauer{k}")) for k in range(1, 5)}
+    return h[int(i)] > 0 if any(h.values()) else True
+
+
+def weitere(sd: dict, si: int | None = None) -> list[dict]:
+    """Standorte für die Karteikarten: alle außer der Zentrale; mit si nur die für Standard si relevanten."""
+    return [s for s in fuer_dokumente(sd) if not s.get("zentrale") and (si is None or relevant_fuer(s, si))]
+
+
+def anzahl_je_standard(sd: dict) -> dict:
+    """nStandorte{i} je aktivem Standard: Sitz + relevante weitere Standorte."""
+    st = fuer_dokumente(sd)
+    if not st:
+        return {}
+    out = {}
+    for i in range(1, 5):
+        v = str(sd.get(f"Standard{i}") or "").strip()
+        if not v or re.fullmatch(r"[-–—.\s]*", v):
+            continue
+        out[f"nStandorte{i}"] = str(sum(1 for s in st if relevant_fuer(s, i)))
+    return out

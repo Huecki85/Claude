@@ -69,7 +69,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "16"  # 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+SYNC_VERSION = "17"  # 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -128,6 +128,14 @@ def apply_prefill(old: dict, sd: dict) -> list[str]:
     for k, v in standorte.ableitungen(sd).items():
         if k in fmap and (k == "Standort" or is_empty(fmap[k], sd.get(k)) or str(sd.get(k, "")) == str(alt_abl.get(k, ""))) \
                 and str(sd.get(k, "")) != v:
+            sd[k] = v
+            changed.append(k)
+    # Ben (17.12.2026): Anzahl Standorte je Standard aus den Haken „relevant für“ (eigene Werte bleiben)
+    alt_n = standorte.anzahl_je_standard(old)
+    for k, v in standorte.anzahl_je_standard(sd).items():
+        cur = str(sd.get(k, "") or "")
+        if k in fmap and cur != v and (is_empty(fmap[k], sd.get(k)) or cur == str(alt_n.get(k, ""))
+                                        or cur == str(old.get("Vorgabe_nStandorte", "") or "")):
             sd[k] = v
             changed.append(k)
     # Ausgabestand je Standard vorschlagen (nur wenn leer oder noch der Vorschlag des alten Standards)
@@ -1761,7 +1769,9 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         m_ = zusatzaufwand.felder_einfuegen(wd)
         if m_:
             struktur.append(m_)
-        n_karten = standorte.karten_ergaenzen(wd, len(standorte.weitere(a["stammdaten"])))
+        _std_k = r["standard"] if "standard" in r.keys() else None   # Zertifikatsbestellung je Standard: nur relevante Standorte
+        si_k = standard_nummer(a["stammdaten"], _std_k) if _std_k else None
+        n_karten = standorte.karten_ergaenzen(wd, len(standorte.weitere(a["stammdaten"], si_k)))
         if n_karten:
             struktur.append(f"{n_karten} Karteikarte(n) für Standorte ergänzt")
         labels = {k: f["label"] for k, f in fmap.items()}
@@ -1943,7 +1953,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         need_header = (c.get("kopfzeile_ergaenzen", True) and stelle_von(a) == "TNC"
                        and (not wd.header_has_docvars or bool(wd.kopfzeile_luecken())))
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
-        karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields, si_gb)
+        karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields, si_gb, si_k)
         tab_resolved += karten_resolved
         plan_write, plan_resolved = planung.planen(audit_id, r["rel_path"], wd, lw, new_pending, pend_fields)
         tab_resolved += plan_resolved
@@ -2035,12 +2045,12 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         return finish(status, msg, last_written=db.j(lw), file_mtime=newm, file_hash=fh)
 
 
-def _plan_karten(a, wd, lw, new_pending, pend_fields, si: int = 1):
-    """Karteikarten „Standort-Nr.“ (A00F261) mit den weiteren Standorten befüllen."""
+def _plan_karten(a, wd, lw, new_pending, pend_fields, si: int = 1, si_filter: int | None = None):
+    """Karteikarten „Standort-Nr.“ (A00F261) mit den weiteren Standorten befüllen (je Standard nur die relevanten)."""
     ks = standorte.karten(wd)
     if not ks:
         return {}, []
-    weitere = standorte.weitere(a["stammdaten"])
+    weitere = standorte.weitere(a["stammdaten"], si_filter)
     write, resolved = {}, []
     for i, tbl in enumerate(ks):
         field = f"_karte:{i + 1}"

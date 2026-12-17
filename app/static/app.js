@@ -3471,6 +3471,13 @@ function stdAktiv(sd) {
   }
   return out;
 }
+// Ben (17.12.2026): Standort für Standard k relevant? Eigene Haken, sonst Stunden (ohne Stunden: alle) – wie standorte.relevant_fuer
+function stRelevant(s, k) {
+  if (s.zentrale) return true;
+  if (s.standards_hand) return (s.standards || []).map(Number).includes(+k);
+  const h = [1, 2, 3, 4].map(i => zahlDe(s[`dauer${i}`]) || 0);
+  return h.some(x => x > 0) ? h[k - 1] > 0 : true;
+}
 function stSpalten(sd) {
   return ST_SPALTEN_BASIS.concat(stdAktiv(sd).map(([i, n]) => [`dauer${i}`, `${n} (h)`, 6, "zahl"]));
 }
@@ -3527,7 +3534,7 @@ function standorteHtml(f, sd) {
   // aus „Stammdaten der Organisation“), nur Zeiten/Personen sind dort einzutragen. Zusätzliche Standorte per ⠿ umsortieren.
   const liste = Array.isArray(sd[f.key]) ? sd[f.key] : [];
   const ST_SPALTEN = stSpalten(sd);
-  const nSp = ST_SPALTEN.length + 4 + 2 * [...new Set(liste.flatMap(s => (s.kalk_jahre || []).map(y => y.jahr)))].length;
+  const nSp = ST_SPALTEN.length + 4 + stdAktiv(sd).length + 2 * [...new Set(liste.flatMap(s => (s.kalk_jahre || []).map(y => y.jahr)))].length;
   const ADR = ["name", "strasse", "plz", "ort", "land"];
   let karte = 0;
   // Ben (17.12.2026): Auditzeit und V/N je Jahr aus der TNC-Kalkulation (nur Ansicht)
@@ -3543,12 +3550,14 @@ function standorteHtml(f, sd) {
   };
   return `<div class="feld breit" id="wrap_${f.key}"><label>${esc(f.label)}</label>
     <div class="muted klein">Oben steht immer der Sitz der Organisation (aus „Stammdaten der Organisation“). Darunter die zusätzlichen Standorte – mit ⠿ ziehen, um die Reihenfolge zu ändern (bestimmt auch die Reihenfolge der Karteikarten in der Zertifikatsbestellung).</div>
-    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th></th><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th><th title="Wurde der Standort in diesem Jahr auditiert?">In diesem Jahr auditiert</th>${kJahre.map(j => `<th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Onsite)">${j} Auditzeit (h)</th><th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Offsite = Vor- und Nachbereitung)">${j} V/N (h)</th>`).join("")}<th></th></tr></thead>
+    <div class="st-layout"><div class="st-tabelle"><table><thead><tr><th></th><th>#</th>${ST_SPALTEN.map(c => `<th>${c[1]}</th>`).join("")}<th>Summe (h)</th>${stdAktiv(sd).map(([k, nm]) => `<th class="st-rel" title="Standort ist für ${esc(nm)} relevant (Karteikarte in dessen Zertifikatsbestellung, Anzahl Standorte). Ohne eigenen Haken: angehakt, wenn Stunden für ${esc(nm)} eingetragen sind.">Für ${esc(nm)}</th>`).join("")}<th title="Wurde der Standort in diesem Jahr auditiert?">In diesem Jahr auditiert</th>${kJahre.map(j => `<th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Onsite)">${j} Auditzeit (h)</th><th class="zahl ${j === aJahr ? "kalk-jahr" : ""}" title="lt. TNC-Kalkulation (Offsite = Vor- und Nachbereitung)">${j} V/N (h)</th>`).join("")}<th></th></tr></thead>
     <tbody>${liste.map((s, i) => `<tr data-st="${i}" ${s.zentrale ? 'data-sitz="1" class="st-sitz"' : ""}>
       <td>${s.zentrale ? "" : `<span class="st-griff" draggable="true" title="Ziehen zum Umsortieren">⠿</span>`}</td>
       <td class="muted">${s.zentrale ? `<span title="Sitz der Organisation">Sitz</span>` : i}</td>
       ${ST_SPALTEN.map(c => `<td>${zelle(s, c)}</td>`).join("")}
       <td class="zahl">${fmtH(stdAktiv(sd).reduce((b, [k]) => b + (zahlDe(s[`dauer${k}`]) || 0), 0))}</td>
+      ${stdAktiv(sd).map(([k]) => `<td style="text-align:center">${s.zentrale ? `<span class="muted klein" title="Der Sitz gilt für alle Standards">immer</span>`
+        : `<input type="checkbox" data-sstd="${k}" ${stRelevant(s, k) ? "checked" : ""} ${s.standards_hand ? "" : 'class="st-auto" title="Vorbelegt aus den Stunden – Klick legt es fest"'}>`}</td>`).join("")}
       <td style="text-align:center">${s.zentrale ? "" : `<input type="checkbox" data-sa="auditiert" ${s.auditiert ? "checked" : ""}>`}</td>
       ${kZellen(s)}
       <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>
@@ -3591,6 +3600,11 @@ function standorteBinden(t) {
   const lies = () => $$("tr[data-st]", box).map(tr => {
     const alt = (S.audit.stammdaten.Standorte || [])[+tr.dataset.st] || {};
     const o = { zentrale: tr.dataset.sitz === "1", ...(alt.kalk_jahre ? { kalk_jahre: alt.kalk_jahre } : {}) };
+    if (alt.standards_hand || tr.dataset.sstdHand === "1") {   // Haken je Standard festgelegt
+      o.standards_hand = true;
+      const sichtbar = $$("[data-sstd]", tr).map(cb => +cb.dataset.sstd);
+      o.standards = [...(alt.standards || []).map(Number).filter(k => !sichtbar.includes(k)), ...$$("[data-sstd]", tr).filter(cb => cb.checked).map(cb => +cb.dataset.sstd)];
+    }
     const x = $(`tr[data-st-x="${tr.dataset.st}"]`, box);
     [...$$("[data-sa]", tr), ...(x ? $$("[data-sa]", x) : [])].forEach(el => {
       if (el.type === "checkbox") o[el.dataset.sa] = el.checked;
@@ -3610,6 +3624,7 @@ function standorteBinden(t) {
     await speichereFelder({ Standorte: liste });
     neuZeichnen();
   };
+  $$("[data-sstd]", box).forEach(cb => cb.addEventListener("change", () => { cb.closest("tr").dataset.sstdHand = "1"; speichern(lies()); }));
   $$("[data-sa]", box).forEach(el => el.addEventListener("change", () => {
     if (el.dataset.datum && isoAusDe(el.value) === null) return toast("Bitte Datum als TT.MM.JJJJ eingeben.", true);
     speichern(lies());

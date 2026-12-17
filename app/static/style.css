@@ -881,3 +881,7 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .kalk-st tfoot.kalk-summen tr:first-child td { border-top: 3px double #6b7a8f; }
 .kalk-st tfoot.kalk-summen td { font-weight: 600; }
 .kalk-st tr.kalk-total td { border-top: 2px solid #6b7a8f; font-size: 1.02em; }
+
+/* Ben (17.12.2026): Haken je Standard in der Standortliste; vorbelegte (noch nicht festgelegte) blasser */
+.st-tabelle th.st-rel { white-space: normal; max-width: 90px; }
+.st-tabelle input.st-auto { opacity: .6; }

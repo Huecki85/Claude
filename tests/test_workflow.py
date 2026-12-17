@@ -5634,6 +5634,37 @@ Auditsprache: Deutsch
         self.assertEqual(v["ScopeE"], "Operation of solar parks")
         self.assertEqual(audits.list_pending(aid), [])
 
+    def test_134_standort_relevant_je_standard(self):
+        """Ben (17.12.2026): Haken je Standort und Standard – Karteikarten der Zertifikatsbestellung je Standard und
+        nStandorte{i}; Vorbelegung aus den Stunden, ohne Stunden für alle."""
+        from app import standorte
+        fixtures.zertifikatsbestellung_sprachen(TMP / "vorlagen" / "A00F261 - Zertifikatsbestellung Relevanz.docx")
+        aid = new_confirmed(("A00F261 - Zertifikatsbestellung Relevanz.docx",),
+                            {**VALS, "Standard2": "ISO 27001", "Auditart2": "1. Überwachungsaudit", "ZA2": "ZA-200"})
+        audits.create_audit_folder(aid)
+        st = [{"name": "Muster GmbH", "zentrale": True},
+              {"name": "Werk Nord", "plz": "20000", "ort": "Hamburg", "dauer1": "8"},
+              {"name": "Werk Süd", "plz": "80000", "ort": "München", "dauer2": "4"},
+              {"name": "Lager Ost", "plz": "10000", "ort": "Berlin"}]
+        a = audits.update_stammdaten(aid, {"Standorte": st})
+        sd = a["stammdaten"]
+        self.assertEqual([s["name"] for s in standorte.weitere(sd, 1)], ["Werk Nord", "Lager Ost"])
+        self.assertEqual([s["name"] for s in standorte.weitere(sd, 2)], ["Werk Süd", "Lager Ost"])
+        self.assertEqual((sd.get("nStandorte1"), sd.get("nStandorte2")), ("3", "3"))
+        # Ben hakt Lager Ost nur für ISO 27001 an
+        st2 = [dict(x) for x in standorte.liste(sd)]
+        st2[3].update(standards_hand=True, standards=[2])
+        sd = audits.update_stammdaten(aid, {"Standorte": st2})["stammdaten"]
+        self.assertTrue(standorte.liste(sd)[3]["standards_hand"])
+        self.assertEqual((sd["nStandorte1"], sd["nStandorte2"]), ("2", "3"))
+        audits.sync_all(aid)
+        docs = {d["rel_path"]: d for d in audits.list_documents(aid) if "A00F261" in d["rel_path"]}
+        self.assertEqual(len(docs), 2)
+        for rel, d in docs.items():
+            ks = standorte.karten(wordsync.WordDoc(docpath(aid, rel)))
+            namen = [standorte.karte_lesen(k)[0] for k in ks if standorte.karte_lesen(k)[0]]
+            self.assertEqual(namen, ["Werk Nord"] if "9001" in rel else ["Werk Süd", "Lager Ost"], rel)
+
     def test_133_dqs_cf33_nur_bei_remote(self):
         """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält
         (Stufe 1 und 2). Fällt sie weg, wird CF33 wiederherstellbar entfernt; kommt sie wieder, wird es neu angelegt."""
