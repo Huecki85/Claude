@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-16T20:38",
+ "stand": "2026-12-17T06:07",
  "eintraege": [
+  {
+   "hash": "7b2f63f",
+   "datum": "2026-12-17T06:07",
+   "titel": "DQS-Feststellungen: Haken „in den DQS Audit-Manager übernommen“ mit Hinweis bei späteren Änderungen, Übertragene ausblenden; Stichwort-Vorschlag ohne ISO-27001-Normbezug",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 30,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 8,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 28,
+     "minus": 8
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 18,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "8f34356",
    "datum": "2026-12-16T20:38",
