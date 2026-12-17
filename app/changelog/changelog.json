@@ -1,6 +1,54 @@
 {
- "stand": "2026-12-17T18:09",
+ "stand": "2026-12-17T18:17",
  "eintraege": [
+  {
+   "hash": "929ad6f",
+   "datum": "2026-12-17T18:17",
+   "titel": "Zielkonflikte aus dem Dokumentenimport im Dokument entscheiden (A/B je Feld)",
+   "text": "Ben (17.12.2026): Konflikte blockieren die Übernahme nicht mehr und werden nicht\npauschal übernommen. Eindeutige Inhalte gehen sofort in die Auditdoku; jede\nabweichende Stelle wird als offener Zielkonflikt gemerkt und im Dokument rot\nmarkiert. Dort wählt Ben je Feld A (Auditdoku bleibt) oder B (Upload).\nDie Knöpfe „Alle: Upload/Auditdoku bleibt“ sind entfernt.",
+   "dateien": [
+    {
+     "pfad": "app/dokfelder.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 3,
+     "minus": 8
+    },
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 133,
+     "minus": 3
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 46,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 7,
+     "minus": 21
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 8,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 21,
+     "minus": 8
+    }
+   ]
+  },
   {
    "hash": "11dad37",
    "datum": "2026-12-17T18:09",
