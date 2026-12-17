@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-17T13:50",
+ "stand": "2026-12-17T14:07",
  "eintraege": [
+  {
+   "hash": "2874557",
+   "datum": "2026-12-17T14:07",
+   "titel": "Kalkulation: Standorte vorne, je Standort Zeilen je Standard, Auditzeit und V/N getrennt",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 28,
+     "minus": 18
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 9,
+     "minus": 0
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 4,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "4aa7cb8",
    "datum": "2026-12-17T13:50",
