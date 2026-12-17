@@ -422,6 +422,7 @@ def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
     vorschlag = standort_vorschlag(daten, sd)["standorte"]
     j = jahr_waehlen(daten, sd)
     stds = [str(sd.get(f"Standard{i}") or "") for i in range(1, 5)]
+    stds_n = [(_standard(x) or x) if x else "" for x in stds]
     out = []
     hs = hauptstandort(daten, sd)
     for s, v, treffer in zip(daten["standorte"], vorschlag, _zuordnen(daten, liste, bool(hs and hs["als_standort"]))):
@@ -431,7 +432,9 @@ def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
             jahre.append({"jahr": jj["jahr"], "vor_ort_h": round((z.get("vor_ort_tage") or 0) * 8, 2),
                           "off_h": round((z.get("off_tage") or 0) * 8, 2),
                           "je_standard": [{"name": n, "standard": _standard(n), "vor_ort_h": round(w["vor_ort_tage"] * 8, 2),
-                                           "off_h": round(w["off_tage"] * 8, 2)} for n, w in (z.get("je_standard") or {}).items()]})
+                                           "off_h": round(w["off_tage"] * 8, 2),
+                                           "feld": f"dauer{stds_n.index(_standard(n)) + 1}" if _standard(n) and _standard(n) in stds_n else ""}
+                                          for n, w in (z.get("je_standard") or {}).items()]})
         dies = next((x for x in jahre if j and x["jahr"] == j["jahr"]), {"vor_ort_h": 0, "off_h": 0, "je_standard": []})
         e = {"nr": s["nr"], "name": s["name"], "hauptstandort": s["nr"] == "0",
              "anschrift": ", ".join(filter(None, [s["strasse"], " ".join(filter(None, [s["plz"], s["ort"]])), s["land"]])),

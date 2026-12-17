@@ -860,3 +860,12 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 /* Audittrail: Abhaken als Knopf (Ben, 17.12.2026) */
 .at-akt .at-ok { background: #fff; color: #2e7d32; border: 1px solid #2e7d32; white-space: nowrap; }
 .at-akt .at-ok.an { background: #2e7d32; color: #fff; }
+
+/* Reiter Kalkulation: Standorte mit Zeilen je Standard, Auditzeit und V/N getrennt (Ben, 17.12.2026) */
+.kalk-st tbody.kalk-standort { border-top: 2px solid #9aa7b8; }
+.kalk-st tr.kalk-gesamt td { font-weight: 600; }
+.kalk-st td.zahl, .kalk-st th.zahl { text-align: right; white-space: nowrap; }
+.kalk-st tbody.kalk-standort tr:not(.kalk-gesamt) td { padding-top: 2px; padding-bottom: 2px; }
+.kalk-st th.imp-treffer, .kalk-st td.imp-treffer { outline: 0; background: var(--gelb-hell); }
+.kalk-st tbody.imp-treffer { outline: 0; background: none; }
+.kalk-st tbody.imp-treffer td.kalk-abgleich { background: var(--gelb-hell); }
