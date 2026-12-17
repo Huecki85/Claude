@@ -395,13 +395,25 @@ class KalkulationTest(unittest.TestCase):
         self.assertEqual(v["Telefon"]["status"], "abweichend")
         self.assertEqual(v["Organisation"]["status"], "identisch")
         self.assertEqual((v["Auditart1"]["wert"], v["Standard2"]["wert"]), ("2. Überwachungsaudit", "ITSiKat 1b"))
-        self.assertEqual(v["Geltungsbereich1"]["wert"], "Betrieb eines Beispielparks")
+        self.assertNotIn("Geltungsbereich1", v)   # von Ben nicht gewählt
+        self.assertEqual(v["ZNR1"]["wert"], "44100000001")   # Zertifikatsnummer
+        self.assertNotIn("komplexitaet", r["kalkulation"]["daten"])
+        sa = r["standorte_abgleich"]
+        self.assertEqual([x["status"] for x in sa], ["neu", "neu", "neu"])
         e = tk.stammdaten_uebernehmen(aid)
         sd = audits.get_audit(aid)["stammdaten"]
         self.assertEqual((sd["ZE"], sd["Telefon"], sd["Standard1"]), ("30012345", "0999", "ISO 27001"))   # Telefon nicht still überschrieben
         self.assertIn("Telefon", [k["feld"] if isinstance(k, dict) else k for k in e["konflikte"]])
         st = tk.standort_vorschlag(d, sd)["standorte"]
         self.assertEqual((st[0]["zentrale"], st[0]["dauer"], st[0]["dauer2"]), (True, "24", "8"))
+        # Standortliste mit abweichenden Personen → Konflikt beim Sitz, Werk unverändert gleich
+        werk = dict(st[1])
+        audits.update_stammdaten(aid, {"Standorte": [dict(st[0], personen="1"), werk]})
+        sa = {x["name"] + x["nr"]: x for x in tk.ansicht(aid)["standorte_abgleich"]}
+        sitz = next(x for x in sa.values() if x["nr"] == "0")
+        self.assertEqual((sitz["status"], [a["feld"] for a in sitz["abweichungen"]]), ("abweichend", ["personen"]))
+        self.assertEqual(sa["Beispiel Werk" + next(x["nr"] for x in sa.values() if x["name"] == "Beispiel Werk")]["status"], "identisch")
+        self.assertGreater(sitz["off_h"] + sitz["vor_ort_h"], 0)
 
     def test_kalkulation_im_import(self):
         fi.kalkulation(TMP / "kalk2.xlsx")

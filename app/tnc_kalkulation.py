@@ -2,15 +2,14 @@
 
 Zu jedem TNC-Audit gibt es diese Kalkulation. Gelesen werden nur die Teile, die für die Durchführung des Audits
 relevant sind (Ben: „es ist nicht alles relevant“):
-- Main data: Kunde, Anschrift, Ansprechpartner, EAC/Risiko, Schichtbetrieb, Zyklus, Geltungsbereich, Zertifikate je
-  Standard (TP, gültig bis, ZE), Bemerkungen der Kalkulation, Kalkulator/Prüfer/Freigabe
+Ben hat den Umfang am 17.12.2026 festgelegt; alles wird mit den Stammdaten abgeglichen, Abweichungen werden angezeigt:
+- Main data: Kunde, Anschrift, Ansprechpartner, EAC, Zertifikate je Standard (Zertifikatsnummer, gültig bis, ZE)
 - Site Core Process List: Standorte mit Kernprozess, Anschrift, Personen, Risiko
 - Aggregation + „Year n“: Auditart und Zeiten je Standard und Jahr (vor Ort / off-site = Vor- und Nachbereitung),
   je Standort Zeit, Mindestteam, Übernachtungen
 - Audittype Selection: Auditprogramm (Auditart je Jahr)
 - Kalkulation (BNetzA): Betriebsstätten mit Anzahl und Stichprobe
-- (Comb.) Audit Spec: Auditoren je Standard; Complexity_detail: Komplexitätsfaktoren ISO 27001
-Nicht gelesen: Preise, Angebot, Verfahrenspauschale, Parameter- und Rechentabellen, Release Notes.
+Nicht gelesen: Bemerkungen/Hinweise, Auditteam, Komplexitätsfaktoren, Geltungsbereich (von Ben nicht gewählt), Preise, Angebot, Verfahrenspauschale, Parameter- und Rechentabellen, Release Notes.
 
 Makros werden nie ausgeführt, externe Verknüpfungen nicht geladen (openpyxl, nur gespeicherte Ergebnisse).
 """
@@ -110,14 +109,14 @@ def lesen(roh: bytes) -> dict:
         ag = _blatt(wb, "Aggregation", 60, 30)
         at = _blatt(wb, "Audittype Selection", 15, 8)
         ka = _blatt(wb, "Kalkulation", 70, 8)
-        cs = _blatt(wb, "(Comb.) Audit Spec", 12, 12)
-        cx = _blatt(wb, "Complexity_detail", 26, 4)
         jahre_bl = {n: _blatt(wb, f"Year {n}", 80, 50) for n in (1, 2, 3)}
     finally:
         wb.close()
-    d = {"kunde": _kunde(md), "zertifikate": _zertifikate(md), "hinweise": _hinweise(md), "standorte": _standorte(sc),
-         "jahre": _aggregation(ag), "programm": _programm(at), "bnetza": _bnetza(ka), "team": _team(cs),
-         "komplexitaet": _komplexitaet(cx), "revision": _t(_g(md, "E14"))}
+    # Ben (17.12.2026) hat den Umfang festgelegt: Kundendaten (EAC, Mitarbeiter, Zertifikatsnummern, ZE), Standorte,
+    # Auditzeiten, Auditprogramm, Zeiten je Standort (vor Ort = Auditzeit, off-site = V/N) und BNetzA-Betriebsstätten.
+    # Bemerkungen, Hinweise, Auditteam und Komplexitätsfaktoren werden nicht übernommen.
+    d = {"kunde": _kunde(md), "zertifikate": _zertifikate(md), "standorte": _standorte(sc),
+         "jahre": _aggregation(ag), "programm": _programm(at), "bnetza": _bnetza(ka), "revision": _t(_g(md, "E14"))}
     for j in d["jahre"]:
         bl = jahre_bl.get(j["index"])
         if bl:
@@ -160,14 +159,6 @@ def _zertifikate(b: dict) -> list[dict]:
                     "stelle": _t(_g(b, f"F{r}")), "service": _t(_g(b, f"G{r}")),
                     "ze": _t(_g(b, f"H{r}")) if re.match(r"^300\d{5,}$", _t(_g(b, f"H{r}"))) else ""})
     return out
-
-
-def _hinweise(b: dict) -> dict:
-    vertraulich = _ja(_g(b, "D40"))
-    return {"bemerkungen": _t(_g(b, "A64")), "vertraulich": vertraulich, "vertraulich_begruendung": _t(_g(b, "A42")),
-            "zusatzbestaetigung": _t(_g(b, "E44")) if _ja(_g(b, "D44")) else "",
-            "kalkulator": _t(_g(b, "B82")), "kalkuliert_am": _t(_g(b, "H82")), "pruefer": _t(_g(b, "B92")),
-            "geprueft_am": _t(_g(b, "H92")), "freigabe": _t(_g(b, "E90")), "methode": _t(_g(b, "C104"))}
 
 
 def _standorte(b: dict) -> list[dict]:
@@ -268,31 +259,11 @@ def _bnetza(b: dict) -> list[dict]:
     return out
 
 
-def _team(b: dict) -> list[dict]:
-    namen = {c: _t(b.get((2, c))) for c in range(2, 12)}
-    out = []
-    for r in range(4, 11):
-        std = _t(b.get((r, 1)))
-        wer = [namen[c] or f"A{c - 1}" for c in range(2, 12) if str(b.get((r, c)) or "").strip().lower() == "x"]
-        if std and wer:
-            out.append({"standard": std, "auditoren": wer})
-    return out
-
-
-def _komplexitaet(b: dict) -> list[dict]:
-    out = []
-    for r in range(4, 27):
-        nr, wert, faktor = b.get((r, 1)), _t(b.get((r, 2))), _t(b.get((r, 4)))
-        if isinstance(nr, (int, float)) and faktor and wert:
-            out.append({"faktor": faktor.split("\n")[0], "wert": wert.upper()})
-    return out
-
-
 # ------------------------------------------------------------------ Jahr des Audits, Stammdaten-Kandidaten
 
 def jahr_waehlen(daten: dict, sd: dict) -> dict | None:
-    """Das Jahr des Audits: aus Audit von, sonst „Audit spätestens am“, sonst das Auditprogramm-Jahr, das zur
-    Auditart passt, sonst das erste Jahr der Kalkulation."""
+    """Das Jahr des Audits: aus Audit von, sonst „Audit spätestens am“ bzw. Audit bis, sonst das laufende Jahr, sonst
+    das Auditprogramm-Jahr, das zur Auditart passt, sonst das erste Jahr der Kalkulation."""
     jahre = daten.get("jahre") or []
     if not jahre:
         return None
@@ -302,9 +273,11 @@ def jahr_waehlen(daten: dict, sd: dict) -> dict | None:
             j = next((x for x in jahre if x["jahr"] == int(m.group(1))), None)
             if j:
                 return j
+    # Ben (17.12.2026): „die Auditzeiten für 2026“ – ohne Termin gilt das laufende Jahr; die Auditart der Stammdaten
+    # entscheidet erst danach, sonst würde eine abweichende Auditart still ein anderes Jahr wählen.
+    j = next((x for x in jahre if x["jahr"] == dt.date.today().year), None)
     art = str(sd.get("Auditart1") or "")
-    j = next((x for x in jahre if x["standards"] and x["standards"][0]["auditart"] == art), None)
-    return j or next((x for x in jahre if x["jahr"] == dt.date.today().year), None) or jahre[0]
+    return j or next((x for x in jahre if x["standards"] and x["standards"][0]["auditart"] == art), None) or jahre[0]
 
 
 def _h(x: float) -> str:
@@ -360,8 +333,6 @@ def kandidaten(daten: dict, sd: dict, datei: str) -> list[dict]:
             r["auditart"] = s["auditart"]
             r["h_audit"] = _h(s["vor_ort_h"])
             r["h_vn"] = _h(s["off_h"])
-    if "ISO 27001" in recs and k["geltungsbereich"]:
-        recs["ISO 27001"]["geltung"] = k["geltungsbereich"]
     for r in recs.values():
         out.append({"feld": "@standard", "wert": r, "datei": datei, "fundstelle": r["quelle"]})
     return out
@@ -387,6 +358,62 @@ def standort_vorschlag(daten: dict, sd: dict) -> dict:
         out.append(d)
     return {"abgebrochen": False, "standorte": out, "quelle": "Kalkulation",
             "einheit": f"Stunden vor Ort {j['jahr']} (Tage × 8)" if j else "Stunden"}
+
+
+def _zahl(v) -> float | None:
+    try:
+        return float(str(v).replace(",", ".")) if str(v or "").strip() != "" else None
+    except ValueError:
+        return None
+
+
+def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
+    """Je Standort der Kalkulation: Gegenstück in der Standortliste der Stammdaten (Zentrale = Sitz, sonst gleiche
+    Anschrift, sonst gleiche Firmierung am gleichen Ort) und die abweichenden Angaben (Anschrift, Personen, Stunden vor
+    Ort gesamt und je Standard). Off-site (V/N) je Standort hat die Standortliste nicht; es wird nur angezeigt."""
+    from . import standorte as so
+    liste = so.liste(sd)
+    vorschlag = standort_vorschlag(daten, sd)["standorte"]
+    j = jahr_waehlen(daten, sd)
+    zeiten = {s["nr"]: s for s in (j or {}).get("standorte") or []}
+    stds = [str(sd.get(f"Standard{i}") or "") for i in range(1, 5)]
+    vergeben, out = set(), []
+    for s, v in zip(daten["standorte"], vorschlag):
+        treffer = None
+        if s["nr"] == "0" and liste and liste[0].get("zentrale"):
+            treffer = 0
+        for pruef in (lambda x: so._n(x.get("strasse")) and so._n(x.get("strasse")) == so._n(s["strasse"])
+                      and so._n(x.get("plz") or x.get("ort")) == so._n(s["plz"] or s["ort"]),
+                      lambda x: so._n(x.get("name")) == so._n(s["name"]) and so._n(x.get("ort")) == so._n(s["ort"])):
+            if treffer is not None:
+                break
+            treffer = next((i for i, x in enumerate(liste) if i not in vergeben and pruef(x)), None)
+        z = zeiten.get(s["nr"]) or {}
+        e = {"nr": s["nr"], "name": s["name"], "anschrift": ", ".join(filter(None, [s["strasse"], " ".join(filter(None, [s["plz"], s["ort"]])), s["land"]])),
+             "personen": s["personen"], "vor_ort_h": round((z.get("vor_ort_tage") or 0) * 8, 2), "off_h": round((z.get("off_tage") or 0) * 8, 2),
+             "je_standard": [{"name": n, "vor_ort_h": round(w["vor_ort_tage"] * 8, 2), "off_h": round(w["off_tage"] * 8, 2)}
+                             for n, w in (z.get("je_standard") or {}).items()],
+             "status": "neu", "abweichungen": [], "stammdaten": ""}
+        if treffer is not None:
+            vergeben.add(treffer)
+            x = liste[treffer]
+            e["stammdaten"] = so.anzeige(x)
+            felder = [("strasse", "Straße"), ("plz", "PLZ"), ("ort", "Ort"), ("land", "Land"), ("personen", "Personen"),
+                      ("dauer", "Stunden vor Ort")] + [(f"dauer{i + 1}", f"Stunden {st}") for i, st in enumerate(stds) if st]
+            for k, label in felder:
+                neu, alt = str(v.get(k) or ""), str(x.get(k) or "")
+                if not neu or (x.get("zentrale") and k in ("strasse", "plz", "ort", "land")):
+                    continue   # Anschrift des Sitzes steht in „Stammdaten der Organisation“ und wird dort abgeglichen
+                if k == "personen" or k.startswith("dauer"):
+                    a, b = _zahl(neu), _zahl(alt)
+                    gleich = a is not None and b is not None and abs(a - b) <= 0.01
+                else:
+                    gleich = so._n(neu) == so._n(alt)
+                if not gleich:
+                    e["abweichungen"].append({"feld": k, "label": label, "kalkulation": neu, "stammdaten": alt})
+            e["status"] = "abweichend" if e["abweichungen"] else "identisch"
+        out.append(e)
+    return out
 
 
 # ------------------------------------------------------------------ Ablage
@@ -446,7 +473,7 @@ def ansicht(audit_id: str) -> dict:
                           "wert": c["wert"], "aktuell": cur if cur is not None else "", "fundstelle": c["fundstelle"],
                           "status": "neu" if leer else "identisch" if gleich else "abweichend"})
     return {"kalkulation": {kk: v for kk, v in k.items() if kk != "_id"}, "jahr": j["jahr"] if j else None, "vergleich": vergleich,
-            "standorte_vorschlag": standort_vorschlag(k["daten"], sd)}
+            "standorte_vorschlag": standort_vorschlag(k["daten"], sd), "standorte_abgleich": standorte_abgleich(k["daten"], sd)}
 
 
 def stammdaten_uebernehmen(audit_id: str) -> dict:
