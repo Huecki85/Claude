@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T14:35",
+ "stand": "2026-12-17T14:46",
  "eintraege": [
+  {
+   "hash": "97ca469",
+   "datum": "2026-12-17T14:46",
+   "titel": "Kalkulation: Summenzeile je Standort, Summen je Standard und gesamt über alle Standorte",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 46,
+     "minus": 4
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 4,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "1c5826c",
    "datum": "2026-12-17T14:35",

@@ -97,7 +97,8 @@ function kalkZeigen(r) {
       const geplant = s.vor_ort_h > 0;
       // Zeilen je Standort: „Gesamt“ und je Standard (über alle Jahre), Auditzeit und V/N getrennt
       const namen = [...new Set(s.jahre.flatMap(y => y.je_standard.map(w => w.name)))];
-      const zeilen = [{ name: "Gesamt", gesamt: true }, ...namen.map(n => ({ name: n }))];
+      // Ben (17.12.2026): Summenzeile je Standort unter den Standards
+      const zeilen = [...namen.map(n => ({ name: n })), { name: "Summe", gesamt: true }];
       const wert = (y, z) => z.gesamt ? { a: y.vor_ort_h, v: y.off_h } : (w => w ? { a: w.vor_ort_h, v: w.off_h } : null)(y.je_standard.find(w => w.name === z.name));
       const feld = z => z.gesamt ? "dauer" : ((s.jahre.flatMap(y => y.je_standard).find(w => w.name === z.name) || {}).feld || "");
       const zahl = x => x ? h(x) : `<span class="muted">–</span>`;
@@ -106,12 +107,13 @@ function kalkZeigen(r) {
           <td rowspan="${zeilen.length}"><b>${esc(s.nr)}. ${esc(s.name)}</b> ${s.hauptstandort ? `<span class="badge">Hauptstandort</span>` : ""}${geplant ? ` <span class="badge info">geplant ${r.jahr}</span>` : ""}
             <div class="muted klein">${esc(s.anschrift)}</div></td>
           <td rowspan="${zeilen.length}"><input data-k="personen" value="${esc(s.vorschlag.personen)}" style="width:4.5em" aria-label="Personen ${esc(s.name)}"></td>` : ""}
-        <td>${z.gesamt ? "<b>Gesamt</b>" : esc(z.name)}</td>
+        <td>${z.gesamt ? `<b>Summe Standort ${esc(s.nr)}</b>` : esc(z.name)}</td>
         ${s.jahre.map(y => { const w = wert(y, z), c = y.jahr === r.jahr ? "imp-treffer" : "";
           return `<td class="zahl ${c}">${w ? zahl(w.a) : `<span class="muted">–</span>`}</td><td class="zahl ${c}">${w ? zahl(w.v) : `<span class="muted">–</span>`}</td>`; }).join("")}
-        <td>${(f => f ? `<input data-k="${f}" value="${esc(s.vorschlag[f] || "")}" style="width:4.5em" aria-label="Auditzeit ${r.jahr || ""} ${esc(z.name)} ${esc(s.name)}">` : `<span class="muted klein" title="Standard nicht in den Stammdaten">–</span>`)(feld(z))}</td>
+        <td>${(f => f ? `<input data-k="${f}" ${f === "dauer" ? `data-fix="${(s.jahre.find(y => y.jahr === r.jahr) || { je_standard: [] }).je_standard.filter(w => !w.feld).reduce((a, w) => a + (w.vor_ort_h || 0), 0)}"` : ""} value="${esc(s.vorschlag[f] || "")}" style="width:4.5em" aria-label="Auditzeit ${r.jahr || ""} ${esc(z.name)} ${esc(s.name)}">` : `<span class="muted klein" title="Standard nicht in den Stammdaten">–</span>`)(feld(z))}</td>
         ${i === 0 ? `<td rowspan="${zeilen.length}" class="klein kalk-abgleich">${kalkStatus(s.status)} ${s.status === "neu" ? `<span class="muted">wird neu angelegt</span>` : esc(s.stammdaten)}
-          ${s.abweichungen.map(x => `<div>≠ ${esc(x.label)}: Kalkulation <b>${esc(x.kalkulation)}</b>, Stammdaten <b>${esc(x.stammdaten) || "leer"}</b></div>`).join("")}</td>` : ""}</tr>`).join("")}</tbody>`; }).join("")}</table></div>
+          ${s.abweichungen.map(x => `<div>≠ ${esc(x.label)}: Kalkulation <b>${esc(x.kalkulation)}</b>, Stammdaten <b>${esc(x.stammdaten) || "leer"}</b></div>`).join("")}</td>` : ""}</tr>`).join("")}</tbody>`; }).join("")}
+    ${kalkSummen(sa, jahre, r.jahr, h)}</table></div>
     <div class="row" style="margin-top:8px"><button type="button" id="kalk-st">✓ Kundendaten und Standorte in die Stammdaten übernehmen</button>
       <span class="muted klein">Standorte der Liste, die nicht in der Kalkulation stehen, bleiben unverändert. „↶ Rückgängig“ nimmt die Übernahme zurück.</span></div></div>
 
@@ -119,6 +121,27 @@ function kalkZeigen(r) {
     <div class="muted klein">Nur zur Ansicht: Die Stammdaten haben dafür kein Feld, daher gibt es keinen Abgleich.</div>
     <table class="kompakt"><thead><tr><th>Typ</th><th>Art / Name / Gruppe</th><th style="text-align:right">Anzahl</th><th style="text-align:right">Stichprobe</th><th>Kritikalität</th><th>Adresse</th></tr></thead><tbody>
     ${d.bnetza.map(b => `<tr><td>${esc(b.typ)}</td><td>${esc(b.name)}</td><td style="text-align:right">${esc(b.anzahl)}</td><td style="text-align:right">${esc(b.stichprobe)}</td><td>${esc(b.kritikalitaet)}</td><td>${esc(b.adresse)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+  const summenNeu = () => {
+    const n = v => parseFloat(String(v || "").replace(",", ".")) || 0;
+    box.querySelectorAll("#kalk-standorte [data-summe]").forEach(td => {
+      const k = td.dataset.summe;
+      const sum = [...box.querySelectorAll(`#kalk-standorte tbody [data-k="${k}"]`)].reduce((a, el) => a + n(el.value), 0);
+      td.textContent = sum ? String(Math.round(sum * 100) / 100).replace(".", ",") + " h" : "–";
+    });
+  };
+  // Stunden eines Standards geändert → Summe des Standorts (Standards ohne Stammdatenfeld wie SzA zählen fest mit)
+  box.querySelectorAll("#kalk-standorte tbody input[data-k]").forEach(el => el.addEventListener("input", () => {
+    if (/^dauer\d$/.test(el.dataset.k)) {
+      const tb = el.closest("tbody"), ges = tb.querySelector('input[data-k="dauer"]');
+      const n = v => parseFloat(String(v || "").replace(",", ".")) || 0;
+      if (ges) {
+        const sum = [...tb.querySelectorAll("input[data-k]")].filter(x => /^dauer\d$/.test(x.dataset.k)).reduce((a, x) => a + n(x.value), 0) + n(ges.dataset.fix);
+        ges.value = sum ? String(Math.round(sum * 100) / 100).replace(".", ",") : "";
+      }
+    }
+    summenNeu();
+  }));
+  summenNeu();
   const alles = async () => {
     const wahl = $("input[name=kalk-haupt]:checked", box);
 
@@ -137,4 +160,23 @@ function kalkZeigen(r) {
   };
   $("#kalk-sd", box).onclick = alles;
   $("#kalk-st", box).onclick = alles;
+}
+
+
+// Ben (17.12.2026): Summen über alle Standorte – je Standard und gesamt, je Jahr Auditzeit und V/N getrennt;
+// in der Spalte „änderbar“ die Summe der eingetragenen Stunden (rechnet beim Tippen mit)
+function kalkSummen(sa, jahre, auditjahr, h) {
+  if (!sa.length) return "";
+  const namen = [...new Set(sa.flatMap(s => s.jahre.flatMap(y => y.je_standard.map(w => w.name))))];
+  const feldVon = n => (sa.flatMap(s => s.jahre.flatMap(y => y.je_standard)).find(w => w.name === n && w.feld) || {}).feld || "";
+  const summe = (jahr, f) => sa.reduce((a, s) => { const y = s.jahre.find(x => x.jahr === jahr); return a + (y ? f(y) : 0); }, 0);
+  const zahl = x => x ? h(x) : `<span class="muted">–</span>`;
+  const zeile = (titel, fA, fV, feld, cls) => `<tr class="${cls}"><td colspan="4">${titel}</td>
+    ${jahre.map(j => { const c = j === auditjahr ? "imp-treffer" : ""; return `<td class="zahl ${c}">${zahl(summe(j, fA))}</td><td class="zahl ${c}">${zahl(summe(j, fV))}</td>`; }).join("")}
+    <td class="zahl" ${feld ? `data-summe="${feld}"` : ""}>${feld ? "" : `<span class="muted">–</span>`}</td><td></td></tr>`;
+  return `<tfoot class="kalk-summen">
+    ${namen.map(n => zeile(`Summe ${esc(n)}`,
+      y => (y.je_standard.find(w => w.name === n) || {}).vor_ort_h || 0,
+      y => (y.je_standard.find(w => w.name === n) || {}).off_h || 0, feldVon(n), "klein")).join("")}
+    ${zeile("<b>Gesamt alle Standorte</b>", y => y.vor_ort_h || 0, y => y.off_h || 0, "dauer", "kalk-gesamt kalk-total")}</tfoot>`;
 }

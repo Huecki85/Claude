@@ -870,3 +870,7 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .kalk-st tbody.imp-treffer { outline: 0; background: none; }
 .kalk-st tbody.imp-treffer td.kalk-abgleich { background: var(--gelb-hell); }
 .st-tabelle th.kalk-jahr, .st-tabelle td.kalk-jahr { background: var(--gelb-hell); }
+.kalk-st tr.kalk-gesamt td { border-top: 1px solid #c5ced9; }
+.kalk-st tfoot.kalk-summen tr:first-child td { border-top: 3px double #6b7a8f; }
+.kalk-st tfoot.kalk-summen td { font-weight: 600; }
+.kalk-st tr.kalk-total td { border-top: 2px solid #6b7a8f; font-size: 1.02em; }
