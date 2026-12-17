@@ -1,6 +1,54 @@
 {
- "stand": "2026-12-17T16:55",
+ "stand": "2026-12-17T17:24",
  "eintraege": [
+  {
+   "hash": "c1c47fc",
+   "datum": "2026-12-17T17:24",
+   "titel": "Dokumentenimport: Stammdaten nur aus Beauftragung/Kalkulation/Kundeninfo, Inhalte anderer Dokumente in die Auditdoku, Unternehmensnamen der Standorte prüfen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 35,
+     "minus": 4
+    },
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 120,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 39,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 6,
+     "minus": 1
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 35,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 39,
+     "minus": 5
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 49,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "4fe8280",
    "datum": "2026-12-17T16:55",
