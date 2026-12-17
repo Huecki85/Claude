@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-17T15:08",
+ "stand": "2026-12-17T15:18",
  "eintraege": [
+  {
+   "hash": "19faa81",
+   "datum": "2026-12-17T15:18",
+   "titel": "Stufen-Reiter nach heutigem Datum, abgelaufene Sessions ausblenden (Haken Alle Sessions einblenden)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 60,
+     "minus": 5
+    }
+   ]
+  },
   {
    "hash": "a36e6ac",
    "datum": "2026-12-17T15:08",
