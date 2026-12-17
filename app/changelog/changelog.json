@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-17T23:51",
+ "stand": "2026-12-18T00:04",
  "eintraege": [
+  {
+   "hash": "bc72b1e",
+   "datum": "2026-12-18T00:04",
+   "titel": "DQS-Übersicht: Anmerkungen ausblenden, sobald sie im Textfeld stehen (ohne Haken übernommen)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 4,
+     "minus": 4
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 1,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "59f354a",
    "datum": "2026-12-17T23:51",
