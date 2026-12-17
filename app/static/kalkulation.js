@@ -56,6 +56,8 @@ function kalkZeigen(r) {
   <div class="card"><div class="row"><b>📄 ${esc(k.datei)}</b><span class="muted klein">eingelesen ${esc(deDatum(k.gelesen_am))}${d.revision ? ` · ACE-Revision ${esc(d.revision)}` : ""}${r.jahr ? ` · Auditjahr ${r.jahr}` : ""}</span>
     <span class="spacer"></span>${ab.length + stKonf ? `<span class="badge warn">${ab.length + stKonf} Konflikt(e) mit den Stammdaten</span>` : `<span class="badge ok">keine Konflikte</span>`}</div></div>
 
+  ${kalkGegenueber(r.gegenueberstellung, h)}
+
   <div class="card"><h3 style="margin-top:0">Kundendaten, Zertifikate und Auditzeiten – Abgleich mit den Stammdaten</h3>
     <div class="muted klein">${ab.length} Konflikt(e), ${neu.length} Angabe(n) neu, ${vg.length - neu.length - ab.length} gleich.
       Übernommen werden nur leere Felder; Konflikte kommen ins Stammdatenblatt zur Auswahl, nichts wird still überschrieben.</div>
@@ -179,4 +181,30 @@ function kalkSummen(sa, jahre, auditjahr, h) {
       y => (y.je_standard.find(w => w.name === n) || {}).vor_ort_h || 0,
       y => (y.je_standard.find(w => w.name === n) || {}).off_h || 0, feldVon(n), "klein")).join("")}
     ${zeile("<b>Gesamt alle Standorte</b>", y => y.vor_ort_h || 0, y => y.off_h || 0, "dauer", "kalk-gesamt kalk-total")}</tfoot>`;
+}
+
+
+// Ben (17.12.2026): Gegenüberstellung Beauftragung → Kalkulation → tatsächlich geplant (Auditplanung), je Standard
+// Auditzeit und V/N; Abweichungen rot
+function kalkGegenueber(g, h) {
+  if (!g) return "";
+  const z = x => x == null ? `<span class="muted">–</span>` : h(x);
+  const diff = (a, b) => a == null || b == null ? "" : Math.abs(a - b) < 0.01 ? `<span class="badge ok">✓</span>` : `<span class="badge err">${b > a ? "+" : ""}${kalkH(b - a)} h</span>`;
+  const s = g.summe || {};
+  return `<div class="card" id="kalk-gegenueber"><h3 style="margin-top:0">Beauftragung → Kalkulation → Auditplanung${g.jahr ? ` (${g.jahr})` : ""}</h3>
+    <div class="muted klein">Auditzeit = vor Ort, V/N = Vor- und Nachbereitung, jeweils Stunden des Auditorenteams. Beauftragung = Stammdaten (aus der Beauftragung),
+      Kalkulation = Auditjahr der Kalkulation, Auditplanung = geplante Sessions je Auditor und verteilte V/N (Reiter Auditplanung → Gesamtübersicht).</div>
+    ${(g.hinweise || []).map(x => `<div class="hinweis err">${esc(x)}</div>`).join("")}
+    <table class="kompakt kalk-gg"><thead>
+      <tr><th rowspan="2">Standard</th><th colspan="3" class="mitte">Auditzeit (h)</th><th colspan="3" class="mitte">V/N (h)</th></tr>
+      <tr><th class="zahl">Beauftragung</th><th class="zahl">Kalkulation</th><th>Abweichung</th><th class="zahl">Beauftragung</th><th class="zahl">Kalkulation</th><th>Abweichung</th></tr></thead><tbody>
+      ${g.zeilen.map(x => `<tr class="${x.ok ? "" : "imp-treffer"}"><td>${esc(x.name)}${x.feld ? "" : ` <span class="muted klein">(kein Standard in den Stammdaten)</span>`}</td>
+        <td class="zahl">${z(x.b_audit)}</td><td class="zahl">${z(x.k_audit)}</td><td>${diff(x.b_audit, x.k_audit)}</td>
+        <td class="zahl">${z(x.b_vn)}</td><td class="zahl">${z(x.k_vn)}</td><td>${diff(x.b_vn, x.k_vn)}</td></tr>`).join("")}
+      <tr class="kalk-gesamt"><td><b>Gesamt</b></td><td class="zahl">${z(s.b_audit)}</td><td class="zahl">${z(s.k_audit)}</td><td>${diff(s.b_audit, s.k_audit)}</td>
+        <td class="zahl">${z(s.b_vn)}</td><td class="zahl">${z(s.k_vn)}</td><td>${diff(s.b_vn, s.k_vn)}</td></tr>
+      <tr class="kalk-gesamt"><td><b>Tatsächlich geplant</b> <span class="muted klein">(Auditplanung)</span></td>
+        <td class="zahl" colspan="2">${z(s.p_audit)}</td><td>${diff(s.b_audit, s.p_audit)}</td>
+        <td class="zahl" colspan="2">${s.p_vn ? z(s.p_vn) : `<span class="muted">noch nicht verteilt</span>`}</td><td>${s.p_vn ? diff(s.b_vn, s.p_vn) : ""}</td></tr>
+    </tbody></table></div>`;
 }

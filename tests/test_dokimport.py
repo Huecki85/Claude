@@ -509,6 +509,39 @@ class KalkulationTest(unittest.TestCase):
         self.assertEqual(len(audits.standorte.liste(audits.get_audit(aid)["stammdaten"])), 3)
         self.assertFalse(r["haupt_offen"])
 
+    def test_kalkulation_gegenueberstellung_und_beauftragung_korrigieren(self):
+        """Ben (17.12.2026, Iberdrola): Beauftragt_Audit1 stand auf der Gesamtzeit (53 h statt 34 h). Gegenüberstellung
+        Beauftragung ↔ Kalkulation ↔ Auditplanung zeigt das; die Korrektur nimmt ohne Arbeitskopie die Kalkulation."""
+        from app import tnc_kalkulation as tk
+        fi.kalkulation(TMP / "kalk_gg.xlsx")
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Vorgabe_RelevDat": "2026-11-22"})
+        tk.speichern(aid, "kalk.xlsm", (TMP / "kalk_gg.xlsx").read_bytes())
+        j = tk.jahr_waehlen(tk.gespeichert(aid)["daten"], audits.get_audit(aid)["stammdaten"])
+        audits.update_stammdaten(aid, {"Standard1": next(x["standard"] for x in j["standards"] if x["standard"])})
+        sd = audits.get_audit(aid)["stammdaten"]
+        g = tk.gegenueberstellung(aid, tk.gespeichert(aid)["daten"], sd)
+        mit = [z for z in g["zeilen"] if z["feld"]]
+        self.assertTrue(mit)
+        z1 = mit[0]
+        ges = g["summe"]["k_audit"]
+        falsch = {f"Beauftragt_Audit{z1['feld']}": tk._h(ges + 5), "Beauftragt_Auditzeit": tk._h(ges)}
+        audits.update_stammdaten(aid, falsch)
+        with db.tx() as con:
+            q = {f"Beauftragt_Audit{z1['feld']}": {"wert": tk._h(ges + 5), "datei": "BEAUFTRAGUNG_x.PDF", "fundstelle": "x"}}
+            con.execute("UPDATE audits SET quellen=? WHERE id=?", (db.j(q), aid))
+        g = tk.gegenueberstellung(aid, tk.gespeichert(aid)["daten"], audits.get_audit(aid)["stammdaten"])
+        self.assertTrue(g["hinweise"])
+        self.assertFalse(g["zeilen"][0]["ok"])
+        r = dokimport.beauftragung_korrigieren(aid)
+        self.assertEqual([x["feld"] for x in r], [f"Beauftragt_Audit{z1['feld']}"])
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual(tk._num(sd[f"Beauftragt_Audit{z1['feld']}"]), z1["k_audit"])
+        self.assertEqual(dokimport.beauftragung_korrigieren(aid), [])
+        # von Hand geänderte Werte bleiben
+        audits.update_stammdaten(aid, {f"Beauftragt_Audit{z1['feld']}": "99"})
+        self.assertEqual(dokimport.beauftragung_korrigieren(aid), [])
+
     def test_kalkulation_im_import(self):
         fi.kalkulation(TMP / "kalk2.xlsx")
         aid = neu_tnc()

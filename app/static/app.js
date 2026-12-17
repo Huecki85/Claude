@@ -1358,8 +1358,11 @@ async function tabPlanung(t) {
   const istDqs = !!dqsS, dqsOrte = info.dqs_standorte || [];
   const soll = () => { if (dqsS) return { audit: dqsS.bestellung ? dqsS.audit : null, s1: dqsS.bestellung ? dqsS.s1 : null, vn: null,
     remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 };
-    const l = stdZeilen(); return { audit: summeVon(l, "audit") ?? zahlDe(sd.Beauftragt_Auditzeit), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
-    vn: summeVon(l, "vn") ?? zahlDe(sd.Beauftragt_VN), remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 }; };
+    // Ben (17.12.2026, Iberdrola): Positionen ohne Standard (z. B. BSI-KritisV 3 h + 1 h V/N) stehen nur in der
+    // Gesamtsumme der Beauftragung – ist sie größer als die Summe je Standard, gilt sie
+    const groesser = (a, b) => a == null ? b : b == null ? a : Math.max(a, b);
+    const l = stdZeilen(); return { audit: groesser(summeVon(l, "audit"), zahlDe(sd.Beauftragt_Auditzeit)), s1: summeVon(l, "s1") ?? zahlDe(sd.Beauftragt_AuditzeitS1),
+    vn: groesser(summeVon(l, "vn"), zahlDe(sd.Beauftragt_VN)), remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 }; };
   const _sollAlt = () => ({ audit: zahlDe(sd.Beauftragt_Auditzeit), s1: zahlDe(sd.Beauftragt_AuditzeitS1), vn: zahlDe(sd.Beauftragt_VN),
     remoteMax: zahlDe(sd.RemoteAnteilMax) ?? 30 });
   const sollStufe = st => { const s = soll(); if (!noetig) return s.audit; if (st === "stufe1") return s.s1; return s.audit != null ? s.audit - (s.s1 || 0) : null; };
@@ -1478,6 +1481,9 @@ async function tabPlanung(t) {
           ${e ? `<td colspan="${noetig ? 3 : 2}" class="muted klein">in der Position „${esc(x.gruppe)}“ enthalten (Stunden bei ${esc(e.name)})</td><td></td>`
             : `${zelle("Beauftragt_Audit" + x.i)}${noetig ? zelle("Beauftragt_S1" + x.i) : ""}${zelle("Beauftragt_VN" + x.i)}<td>${rm(x.audit)}</td>`}
           <td class="muted klein">${x.gruppe && !e ? "gemeinsam: " + esc(x.gruppe) : ""}</td></tr>`; }).join("")}
+        ${(() => { const ra = (s.audit || 0) - (summeVon(stdl, "audit") || 0), rv = (s.vn || 0) - (summeVon(stdl, "vn") || 0);
+          return summeVon(stdl, "audit") != null && (ra > 0.01 || rv > 0.01) ? `<tr><td>Positionen ohne Standard <span class="muted klein">(z. B. BSI-KritisV / SzA)</span></td>
+            <td>${hDe(Math.max(ra, 0) * 60)} h</td>${noetig ? "<td></td>" : ""}<td>${hDe(Math.max(rv, 0) * 60)} h</td><td>${rm(Math.max(ra, 0))}</td><td class="muted klein">nur in der Gesamtsumme der Beauftragung</td></tr>` : ""; })()}
         <tr class="summe"><td>Summe</td><td>${s.audit != null ? hDe(s.audit * 60) + " h" : "–"}</td>${noetig ? `<td>${s.s1 != null ? hDe(s.s1 * 60) + " h" : "–"}</td>` : ""}
           <td>${s.vn != null ? hDe(s.vn * 60) + " h" : "–"}</td><td>${rm(s.audit)}</td><td></td></tr></tbody></table></div>
       <div class="soll-felder" style="max-width:420px">${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}</div>

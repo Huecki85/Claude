@@ -615,6 +615,83 @@ def gespeichert(audit_id: str) -> dict | None:
     return x[0] if x else None
 
 
+def _num(v) -> float | None:
+    t = str(v or "").strip().replace(" ", "")
+    if not t:
+        return None
+    try:
+        return float(t.replace(".", "").replace(",", ".")) if "," in t else float(t)
+    except ValueError:
+        return None
+
+
+def geplante_zeiten(audit_id: str, sd: dict) -> dict:
+    """Tatsächlich geplante Auditzeit aus dem Reiter Auditplanung (Auditorenstunden wie in der Gesamtübersicht:
+    jede Session zählt je beteiligtem Auditor, „Team“/„alle“ = alle) und die verteilte V/N je Auditor."""
+    from . import planung
+    team = [planung.kuerzel(n) for n in planung.team(sd)]
+    km = {k.lower(): k for k in team}
+    km.update({n.lower(): planung.kuerzel(n) for n in planung.team(sd)})
+    minuten = 0
+    for t in planung.tage(audit_id):
+        for z in t.get("zeilen") or []:
+            d = planung.dauer(z) or 0
+            toks = [x.strip() for x in re.split(r"[,;/+&]|\s+und\s+", str(z.get("auditor") or "")) if x.strip()]
+            if not d or not toks or z.get("anrechenbar") is False:
+                continue
+            if any(re.fullmatch(r"(?i)team|alle", x) for x in toks):
+                n = len(team)
+            else:
+                n = len({km[x.lower()] for x in toks if x.lower() in km})
+            minuten += d * n
+    vn = planung.planungsinfo(audit_id).get("vn") or {}
+    vn_h = sum(_num(v) or 0 for v in vn.values())
+    return {"audit_h": round(minuten / 60, 2), "vn_h": round(vn_h, 2)}
+
+
+def gegenueberstellung(audit_id: str, daten: dict, sd: dict) -> dict:
+    """Ben (17.12.2026): Beauftragung (Stammdaten) ↔ Kalkulation (Auditjahr) ↔ tatsächlich geplant (Auditplanung),
+    je Standard Auditzeit und V/N. Positionen ohne Standardfeld (z. B. SzA / BSI-KritisV) als eigene Zeile."""
+    j = jahr_waehlen(daten, sd) or {"standards": [], "gesamt": {}, "jahr": None}
+    zeilen, k_rest_a, k_rest_v = [], 0.0, 0.0
+    belegt = set()
+    for ks in j.get("standards") or []:
+        st = ks.get("standard") or ""
+        i = next((i for i in range(1, 5) if st and (_standard(str(sd.get(f"Standard{i}") or "")) or str(sd.get(f"Standard{i}") or "")) == st), None)
+        if i is None:
+            if ks.get("vor_ort_h") or ks.get("off_h"):
+                zeilen.append({"name": ks["name"], "feld": "", "b_audit": None, "b_vn": None,
+                               "k_audit": ks.get("vor_ort_h") or 0, "k_vn": ks.get("off_h") or 0})
+                k_rest_a += ks.get("vor_ort_h") or 0
+                k_rest_v += ks.get("off_h") or 0
+            continue
+        belegt.add(i)
+        zeilen.append({"name": str(sd.get(f"Standard{i}")), "feld": str(i), "b_audit": _num(sd.get(f"Beauftragt_Audit{i}")),
+                       "b_vn": _num(sd.get(f"Beauftragt_VN{i}")), "k_audit": ks.get("vor_ort_h") or 0, "k_vn": ks.get("off_h") or 0})
+    for i in range(1, 5):   # Standards der Stammdaten ohne Kalkulationszeile
+        if i not in belegt and str(sd.get(f"Standard{i}") or "").strip() and (sd.get(f"Beauftragt_Audit{i}") or sd.get(f"Beauftragt_VN{i}")):
+            zeilen.append({"name": str(sd.get(f"Standard{i}")), "feld": str(i), "b_audit": _num(sd.get(f"Beauftragt_Audit{i}")),
+                           "b_vn": _num(sd.get(f"Beauftragt_VN{i}")), "k_audit": None, "k_vn": None})
+    b_ges_a, b_ges_v = _num(sd.get("Beauftragt_Auditzeit")), _num(sd.get("Beauftragt_VN"))
+    b_std_a = sum(z["b_audit"] or 0 for z in zeilen if z["feld"])
+    b_std_v = sum(z["b_vn"] or 0 for z in zeilen if z["feld"])
+    # Beauftragung ohne Standardfeld (Gesamtsumme minus Summe je Standard) auf die Zeilen ohne Feld legen
+    rest = [z for z in zeilen if not z["feld"]]
+    if rest and b_ges_a is not None and len(rest) == 1:
+        rest[0]["b_audit"] = round(b_ges_a - b_std_a, 2)
+        rest[0]["b_vn"] = round((b_ges_v or 0) - b_std_v, 2) if b_ges_v is not None else None
+    for z in zeilen:
+        z["ok"] = all(a is None or b is None or abs(a - b) < 0.01 for a, b in ((z["b_audit"], z["k_audit"]), (z["b_vn"], z["k_vn"])))
+    g = j.get("gesamt") or {}
+    plan = geplante_zeiten(audit_id, sd)
+    hinweise = []
+    if b_ges_a is not None and b_std_a > b_ges_a + 0.01:
+        hinweise.append(f"Die Stunden je Standard der Beauftragung ({_h(b_std_a)} h) sind größer als die Gesamtauditzeit der Beauftragung ({_h(b_ges_a)} h).")
+    return {"jahr": j.get("jahr"), "zeilen": zeilen, "hinweise": hinweise,
+            "summe": {"b_audit": b_ges_a, "b_vn": b_ges_v, "k_audit": g.get("vor_ort_h"), "k_vn": g.get("off_h"),
+                      "p_audit": plan["audit_h"], "p_vn": plan["vn_h"]}}
+
+
 def ansicht(audit_id: str) -> dict:
     a = audits.get_audit(audit_id)
     k = gespeichert(audit_id)
@@ -638,7 +715,7 @@ def ansicht(audit_id: str) -> dict:
                           "status": "neu" if leer else "identisch" if gleich else "abweichend"})
     return {"kalkulation": {kk: v for kk, v in k.items() if kk != "_id"}, "jahr": j["jahr"] if j else None, "vergleich": vergleich,
             "standorte_vorschlag": standort_vorschlag(k["daten"], sd), "standorte_abgleich": standorte_abgleich(k["daten"], sd),
-            "hauptstandort": hauptstandort(k["daten"], sd)}
+            "hauptstandort": hauptstandort(k["daten"], sd), "gegenueberstellung": gegenueberstellung(audit_id, k["daten"], sd)}
 
 
 def stammdaten_uebernehmen(audit_id: str) -> dict:

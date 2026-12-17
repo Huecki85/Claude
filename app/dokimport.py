@@ -1287,7 +1287,7 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
 
 # ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
 
-LUECKEN_MARKE = ".import_luecken_20261217d"   # d: Standortzeiten aus der Kalkulation; b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
+LUECKEN_MARKE = ".import_luecken_20261217e"   # e: Stunden je Standard der Beauftragung neu gelesen; d: Standortzeiten aus der Kalkulation; b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
 
 
 def luecken_nachziehen(audit_id: str) -> dict:
@@ -1396,6 +1396,80 @@ def standards_pruefen(audit_id: str) -> list[dict]:
     return out
 
 
+ZEITFELD = re.compile(r"Beauftragt_(Audit|VN|S1)[1-4]$")
+
+
+def beauftragung_korrigieren(audit_id: str) -> list[dict]:
+    """Ben (17.12.2026, Iberdrola): Beauftragt_Audit1 stand auf 53 h (Gesamtzeit aller Positionen), richtig sind 34 h
+    – ein älterer Lesestand der Beauftragung hatte die Positionen ohne erkannten Standard (BNetzA, BSI-KritisV) dem
+    ersten Standard zugeschlagen. Stunden je Standard, die aus einer Beauftragung stammen und nicht von Hand geändert
+    wurden, werden mit dem heutigen Lesestand derselben Datei neu bestimmt; ohne Arbeitskopie hilft die Kalkulation,
+    wenn die Summe je Standard sonst größer ist als die Gesamtauditzeit der Beauftragung."""
+    a = audits.get_audit(audit_id)
+    sd, qu = a["stammdaten"], a["quellen"]
+    betroffen = {f: q for f, q in qu.items() if ZEITFELD.match(f) and isinstance(q, dict) and q.get("datei")
+                 and re.search(r"beauftragung", str(q.get("datei")), re.I) and str(sd.get(f) or "") == str(q.get("wert") or "")}
+    if not betroffen:
+        return []
+    neu = {}
+    for lauf in laeufe(audit_id):
+        for d in lauf.get("dateien", []):
+            if d.get("familie") != "tnc_beauftragung" or not d.get("kopie"):
+                continue
+            p = _ordner(audit_id) / d["kopie"]
+            if not p.exists():
+                continue
+            try:
+                w = _datei_analysieren(audit_id, a, d["name"], p.read_bytes(), d["sha"], d.get("familie_manuell", ""))
+            except Exception:
+                continue
+            for x in w.get("werte") or []:
+                if x["feld"] in betroffen and betroffen[x["feld"]].get("datei") == d["name"]:
+                    neu[x["feld"]] = (str(x["wert"]), d["name"], x.get("fundstelle", ""))
+    if not neu:   # ohne Arbeitskopie: Kalkulation, aber nur bei widersprüchlicher Beauftragung
+        from . import tnc_kalkulation
+        k = tnc_kalkulation.gespeichert(audit_id)
+        num = tnc_kalkulation._num
+        ges = num(sd.get("Beauftragt_Auditzeit"))
+        summe = sum(num(sd.get(f"Beauftragt_Audit{i}")) or 0 for i in range(1, 5))
+        if k and ges is not None and summe > ges + 0.01:
+            for z in tnc_kalkulation.gegenueberstellung(audit_id, k["daten"], sd)["zeilen"]:
+                for art, kk in (("Audit", "k_audit"), ("VN", "k_vn")):
+                    f = f"Beauftragt_{art}{z['feld']}"
+                    if z["feld"] and f in betroffen and z[kk] is not None:
+                        neu[f] = (tnc_kalkulation._h(z[kk]), k["datei"], f"Kalkulation {z['name']} (Beauftragung widersprüchlich)")
+    out = []
+    with audits.audit_lock(audit_id):
+        with db.tx() as con:
+            r = con.execute("SELECT stammdaten, quellen FROM audits WHERE id=?", (audit_id,)).fetchone()
+            sd2, qu2 = db.pj(r["stammdaten"], {}), db.pj(r["quellen"], {})
+            for f, (w, datei, wo) in neu.items():
+                alt = str(sd2.get(f) or "")
+                a_n, w_n = _zahl_de(alt), _zahl_de(w)
+                if a_n is not None and w_n is not None and abs(a_n - w_n) < 0.01:
+                    continue
+                sd2[f] = w
+                qu2[f] = {"wert": w, "datei": datei, "fundstelle": wo, "konflikt": False,
+                          "korrigiert": {"vorher": alt, "zeit": db.now()}}
+                out.append({"feld": f, "alt": alt, "neu": w, "datei": datei})
+            if out:
+                con.execute("UPDATE audits SET stammdaten=?, quellen=?, updated_at=? WHERE id=?",
+                            (db.j(sd2), db.j(qu2), db.now(), audit_id))
+    if out and a["phase"] == "angelegt":
+        audits.sync_all(audit_id)
+    return out
+
+
+def _zahl_de(v) -> float | None:
+    t = str(v or "").strip()
+    if not t:
+        return None
+    try:
+        return float(t.replace(".", "").replace(",", ".")) if "," in t else float(t)
+    except ValueError:
+        return None
+
+
 def luecken_nachziehen_alle() -> dict:
     """Einmalig beim Start: alle vorhandenen Audits nachziehen (Marke im Datenordner)."""
     marke = config.data_dir() / LUECKEN_MARKE
@@ -1407,6 +1481,7 @@ def luecken_nachziehen_alle() -> dict:
             e = luecken_nachziehen(r["id"])
             from . import tnc_kalkulation
             tnc_kalkulation.zeiten_nachziehen(r["id"])
+            beauftragung_korrigieren(r["id"])
             if e["entfernt"] or e["gefuellt"]:
                 out[r["id"]] = e
         except Exception as ex:   # Start nicht blockieren
