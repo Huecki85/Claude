@@ -1,6 +1,71 @@
 {
- "stand": "2026-12-17T14:46",
+ "stand": "2026-12-17T14:49",
  "eintraege": [
+  {
+   "hash": "d2c51a0",
+   "datum": "2026-12-17T14:49",
+   "titel": "Merge remote-tracking branch 'origin/claude/audit-app' into claude/project-thread-kuyr1l",
+   "text": "",
+   "dateien": []
+  },
+  {
+   "hash": "6de2b2b",
+   "datum": "2026-12-17T14:49",
+   "titel": "Chatfenster zum Audit: Fragen und Inkonsistenzprüfung mit den Auditdaten, Änderungen nur als Vorschlag",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 9,
+     "minus": 0
+    },
+    {
+     "pfad": "app/chat.py",
+     "plus": 242,
+     "minus": 0
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 8,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/chat.css",
+     "plus": 24,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/chat.js",
+     "plus": 146,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_chat.py",
+     "plus": 68,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "97ca469",
    "datum": "2026-12-17T14:46",
