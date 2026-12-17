@@ -762,7 +762,11 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .cl-hunk { color: #6e7781; background: #f0f4ff; display: inline-block; min-width: 100%; }
 
 /* DQS: Felder für „Neuen Eintrag erstellen“ (blau = vom Auditor einzugeben) */
-.dqs-eintrag { border-top: 1px solid var(--rand); padding: 10px 0 4px; }
+.dqs-eintrag { border: 2px solid #b9c7da; border-left: 6px solid #2f5d8a; border-radius: 8px; padding: 0 12px 10px; margin: 18px 0; background: #fff; box-shadow: 0 2px 6px rgba(20,40,70,.08); }
+.dqs-eintrag > .row:first-child { background: #2f5d8a; color: #fff; margin: 0 -12px 8px; padding: 8px 12px; border-radius: 4px 4px 0 0; }
+.dqs-eintrag > .row:first-child .badge { background: rgba(255,255,255,.9); }
+.dqs-eintrag.dqs-erledigt { border-left-color: #3c8d5a; }
+.dqs-eintrag.dqs-erledigt > .row:first-child { background: #3c8d5a; }
 .dqs-feld { display: grid; grid-template-columns: 260px 1fr auto; gap: 8px; align-items: start; background: #eef4fc; padding: 6px 8px; margin: 4px 0; border-radius: 4px; }
 .dqs-label { text-align: right; } .dqs-label .pflicht { color: #c0392b; }
 .dqs-wert { background: #fff; border: 1px solid var(--rand); border-radius: 4px; padding: 4px 8px; white-space: pre-wrap; min-height: 1.6em; }
@@ -782,4 +786,14 @@ ul.mn-at-liste { list-style: none; padding-left: 0; }
 .wi-tabelle tr { border-bottom: 1px solid #e3e8ef; }
 .wi-fund > div { padding: 6px 10px; }
 .dqs-eintrag.dqs-erledigt .dqs-feld { opacity: .6; }
-.dqs-ue { font-weight: 600; }
+.dqs-ue { font-weight: 600; border-top: 1px dashed var(--rand); padding-top: 8px; }
+
+/* Geltungsbereich in weiteren Sprachen / je Standort (Ben, 17.12.2026) */
+.gb-spr .gb-zeile { display: grid; grid-template-columns: 170px 1fr auto; gap: 8px; align-items: start; margin: 6px 0; }
+.gb-spr .gb-zeile select { width: 100%; }
+.gb-spr .gb-text textarea { width: 100%; min-height: 52px; }
+.gb-spr .gb-knoepfe { display: flex; gap: 4px; }
+.gb-spr .gb-standort { border: 1px solid var(--rand); border-left: 4px solid #2f5d8a; border-radius: 6px; padding: 8px 10px; margin: 10px 0; background: #fafbfd; }
+.gb-spr .gb-standort > textarea { width: 100%; min-height: 52px; margin-bottom: 4px; }
+.gb-spr .gb-st-kopf { margin-bottom: 6px; }
+.gb-spr .gb-js select { width: auto; min-width: 110px; }

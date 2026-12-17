@@ -49,6 +49,8 @@ def fields() -> dict[str, dict]:
 def is_empty(field: dict, value) -> bool:
     if field.get("typ") == "checkbox":
         return False
+    if isinstance(value, dict):   # Geltungsbereich in weiteren Sprachen / je Standort
+        return not value.get("sprachen") and not value.get("je_standort")
     if value is None:
         return True
     s = str(value).strip()
@@ -67,7 +69,7 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "14"  # 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+SYNC_VERSION = "15"  # 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -532,7 +534,7 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
         values = dict(values)
         # „n.A.“ (nicht anwendbar): Feld bleibt leer, gilt aber als bearbeitet
         for k, an in (na or {}).items():
-            if k not in fmap or fmap[k].get("typ") in ("checkbox", "standortliste", "optionsgruppe") or fmap[k].get("nur_lesen"):
+            if k not in fmap or fmap[k].get("typ") in ("checkbox", "standortliste", "optionsgruppe", "geltungsbereich_sprachen") or fmap[k].get("nur_lesen"):
                 continue
             if an:
                 na_set.add(k)
@@ -548,6 +550,9 @@ def update_stammdaten(audit_id: str, values: dict, source_confirm: list[str] | N
                 v = bool(v)
             elif fmap[k].get("typ") == "standortliste":
                 v = standorte.ordnen(standorte.bereinigen(v), {**sd, **values})
+            elif fmap[k].get("typ") == "geltungsbereich_sprachen":
+                from . import geltung
+                v = geltung.bereinigen(v)
             elif v is None:
                 v = ""
             else:
@@ -1793,6 +1798,16 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
             derived.pop("Auditor", None)
             fmap = {**fmap, "Auditor": {"key": "Auditor", "typ": "text", "label": "Auditor"}}
             app_vals["Auditor"] = aud
+        # Geltungsbereich in weiteren Sprachen (Ben, 17.12.2026): Zertifikatsbestellung, Hauptstandort Zeilen 2–5
+        si_gb = (standard_nummer(a["stammdaten"], std) if std else None) or 1
+        if "ScopeE" in wd.formfields or "SpracheE" in wd.formfields:
+            from . import geltung
+            for k, wert_ in geltung.hauptstandort(a["stammdaten"], si_gb).items():
+                if k not in wd.formfields or k in fmap or k in werte:
+                    continue
+                fmap = {**fmap, k: {"key": k, "typ": "text", "label": ("Weitere Sprache" if "Sprache" in k else "Geltungsbereich weitere Sprache")}}
+                app_vals[k] = wert_
+                derived[k] = k
         # Zweisprachige Dokumente (Ben, 15.12.2026): Zertifikatsbestellung – englischer Geltungsbereich (ScopeE)
         if zweisprachig.aktiv(a["stammdaten"]) and zweisprachig.dokument_passt(r["rel_path"]):
             de_scope = app_vals.get("Geltungsbereich") or a["stammdaten"].get("Geltungsbereich1") or ""
@@ -1907,7 +1922,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         need_header = (c.get("kopfzeile_ergaenzen", True) and stelle_von(a) == "TNC"
                        and (not wd.header_has_docvars or bool(wd.kopfzeile_luecken())))
         tab_write, tab_resolved = _plan_tables(audit_id, wd, lw, new_pending, pend_fields)
-        karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields)
+        karten_write, karten_resolved = _plan_karten(a, wd, lw, new_pending, pend_fields, si_gb)
         tab_resolved += karten_resolved
         plan_write, plan_resolved = planung.planen(audit_id, r["rel_path"], wd, lw, new_pending, pend_fields)
         tab_resolved += plan_resolved
@@ -1999,7 +2014,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         return finish(status, msg, last_written=db.j(lw), file_mtime=newm, file_hash=fh)
 
 
-def _plan_karten(a, wd, lw, new_pending, pend_fields):
+def _plan_karten(a, wd, lw, new_pending, pend_fields, si: int = 1):
     """Karteikarten „Standort-Nr.“ (A00F261) mit den weiteren Standorten befüllen."""
     ks = standorte.karten(wd)
     if not ks:
@@ -2027,7 +2042,11 @@ def _plan_karten(a, wd, lw, new_pending, pend_fields):
     for i, tbl in enumerate(ks):
         field = f"_kartex:{i + 1}"
         cur = standorte.karte_x_lesen(tbl)
-        soll = standorte.karte_x_soll(weitere[i] if i < len(weitere) else None, cur, tbl)
+        s_ = weitere[i] if i < len(weitere) else None
+        if s_ is not None:   # individuelle Geltungsbereiche je Standort (Ben, 17.12.2026)
+            from . import geltung
+            s_ = {**s_, **geltung.karte(a["stammdaten"], si, s_)}
+        soll = standorte.karte_x_soll(s_, cur, tbl)
         lwv = lw.get(field)
         if cur == soll:
             lw[field] = soll

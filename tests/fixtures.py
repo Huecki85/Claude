@@ -172,6 +172,34 @@ def zertifikatsbestellung(path: Path):
     doc.save(path)
 
 
+def zertifikatsbestellung_sprachen(path: Path):
+    """Wie A00F261: Hauptstandort mit fünf Sprachzeilen und zwei Karteikarten „Standort-Nr.:“ (synthetisch)."""
+    doc = Document()
+    doc.add_paragraph("Zertifikatsbestellung (Testvorlage mit Sprachen)")
+    _para(doc, "Organisation", _formtext("Organisation"))
+    _para(doc, "Erste Sprache", _formtext("Sprache") + _formtext("Geltungsbereich"))
+    for spr, sc in (("SpracheE", "ScopeE"), ("Sprache3", "Scope3"), ("Sprache4", "Scope4"), ("Sprache5", "Scope5")):
+        _para(doc, "Weitere Sprache", _formtext(spr) + _formtext(sc))
+    _karten(doc, 2)
+    doc.save(path)
+
+
+def _karten(doc, anzahl):
+    for nr in range(1, anzahl + 1):
+        k = doc.add_table(rows=11, cols=5)
+        k.cell(0, 2).text = "Registriernummer:"
+        for r in range(1, 5):
+            k.cell(r, 1).merge(k.cell(r, 4))
+        for r, txt in enumerate(["Standort-Nr.:", "Firmierung:", "Straße:", "PLZ Ort", "Land:"]):
+            k.cell(r, 0).text = txt
+        for r, spr in ((5, "Deutsch"), (7, "Englisch"), (9, "")):
+            k.cell(r, 0).text = "Geltungsbereich Sprache:"
+            k.cell(r, 1).text = spr
+            k.cell(r + 1, 0).merge(k.cell(r + 1, 4))
+        k.cell(0, 1).text = str(nr)
+        doc.add_paragraph()
+
+
 def standortdokument(path: Path):
     """Tabelle mit Musterzeile „Standort“ (wie A00F200) und Karteikarten „Standort-Nr.:“ (wie A00F261)."""
     doc = Document()

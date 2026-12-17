@@ -956,11 +956,14 @@ def notizen_uebernehmen(text: str, sessions: list[dict], abschnitt: str = "") ->
 SCHEMA_UEBERSETZEN = _obj({"uebersetzungen": {"type": "array", "items": _obj({"nr": {"type": "integer"}, "en": _S})}})
 
 
-def uebersetzen(texte: list[str]) -> dict[int, str]:
-    """Deutsche Texte ins Englische (zweisprachige Dokumente). Rückgabe: {Index: englischer Text}."""
+def uebersetzen(texte: list[str], ziel: str = "Englisch") -> dict[int, str]:
+    """Deutsche Texte ins Englische (zweisprachige Dokumente) bzw. in die Zielsprache (Geltungsbereich in weiteren
+    Sprachen, Ben 17.12.2026). Rückgabe: {Index: übersetzter Text}."""
     liste = "\n\n".join(f"[{i}]\n{t}" for i, t in enumerate(texte))
-    p = ("Aufgabe: " + (prompt("uebersetzen") or "Übersetze die Texte ins Englische, Inhalt unverändert.") + "\n"
-         "Feld nr = Nummer in eckigen Klammern, Feld en = englische Übersetzung des ganzen Textes.\n"
+    zs = "" if ziel == "Englisch" else (f"ZIELSPRACHE: {ziel}. Übersetze in diese Sprache (nicht ins Englische); "
+                                       f"Fachbegriffe der Zertifizierung in der üblichen {ziel}-Fachsprache.\n")
+    p = (zs + "Aufgabe: " + (prompt("uebersetzen") or "Übersetze die Texte ins Englische, Inhalt unverändert.") + "\n"
+         f"Feld nr = Nummer in eckigen Klammern, Feld en = Übersetzung ({ziel}) des ganzen Textes.\n"
          'JSON-Format: {"uebersetzungen": [{"nr": 0, "en": "..."}]}\n\nTEXTE:\n' + liste)
     r = frage(system(), p, "uebersetzen", SCHEMA_UEBERSETZEN) or {}
     out = {}

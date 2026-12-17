@@ -2651,7 +2651,7 @@ async function tabMeineNotizen(t) {
   const offen = D.vorschlaege.filter(v => v.status === "offen");
   const transkripte = D.dateien.filter(d => d.art === "transkript");
   const uebernahmen = D.dateien.filter(d => d.art === "uebernahme");
-  if (S.mnOhneValidierte === undefined) S.mnOhneValidierte = localStorage.getItem("mnOhneValidierte") === "1";
+  if (S.mnOhneValidierte === undefined) S.mnOhneValidierte = localStorage.getItem("mnOhneValidierte") !== "0";   // Ben (17.12.): standardmäßig an
   const fsListe = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => !(S.mnOhneValidierte && v.status === "validiert"));
   const offenHier = (S.mnAlleVorschlaege ? D.vorschlaege : vorschlaegeVon(cur.id)).filter(v => v.status === "offen").length;
   const einstOpt = sel => D.einstufungen.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
@@ -3435,7 +3435,7 @@ function standortZusatzHtml(s, i, kartenNr, spalten) {
     <label>Geltungsbereich (Sprache ${k})<textarea data-sa="scope${k}" rows="2">${v(`scope${k}`)}</textarea></label>
     <button class="ghost klein" data-st-gb="${i}:${k}">Geltungsbereich aus den Stammdaten einsetzen</button></div>`;
   return `<tr class="st-x" data-st-x="${i}" ${S.stOffen && S.stOffen.has(i) ? "" : "hidden"}><td></td><td colspan="${spalten}">
-    <div class="st-x-kopf"><b>Zertifikatsbestellung – Karteikarte ${kartenNr}</b> <span class="muted klein">Leere Felder lassen den Eintrag im Dokument unverändert (z. B. „Deutsch“ aus der Vorlage).</span></div>
+    <div class="st-x-kopf"><b>Zertifikatsbestellung – Karteikarte ${kartenNr}</b> <span class="muted klein">Leere Felder lassen den Eintrag im Dokument unverändert (z. B. „Deutsch“ aus der Vorlage). Sind unter „Details zu Standard …“ individuelle Geltungsbereiche je Standort gewählt, gelten dort erfasste Sprachen und Geltungsbereiche.</span></div>
     <label>Zertifikat-Registriernummer<input data-sa="zertnr" value="${v("zertnr")}"></label>
     ${[1, 2, 3].map(sprache).join("")}</td></tr>`;
 }
@@ -3639,6 +3639,158 @@ function standorteBinden(t) {
   };
 }
 
+// Geltungsbereich in weiteren Sprachen und je Standort (Ben, 17.12.2026). Feld „Geltungsbereich<i>_Sprachen“:
+// „+“ legt eine Sprache an (beim ersten Mal Englisch), der Text wird aus dem deutschen Geltungsbereich übersetzt.
+// Von Hand geänderte Übersetzungen bleiben (manuell). Ja/Nein „individuelle Geltungsbereiche je Standort“.
+const GB_SPRACHEN = ["Englisch", "Französisch", "Spanisch", "Italienisch", "Niederländisch", "Polnisch", "Tschechisch", "Dänisch",
+  "Schwedisch", "Norwegisch", "Finnisch", "Portugiesisch", "Griechisch", "Ungarisch", "Rumänisch", "Bulgarisch", "Kroatisch",
+  "Slowakisch", "Slowenisch", "Estnisch", "Lettisch", "Litauisch", "Türkisch", "Russisch", "Ukrainisch", "Arabisch", "Chinesisch",
+  "Japanisch", "Koreanisch"];
+const GB_MAX = { h: 4, s: 2 };   // Hauptstandort: 4 weitere Sprachen, Karteikarte: 2 weitere
+const gbSchluessel = s => `${stNorm(s.name)}|${stNorm(s.plz || s.ort)}`;
+const gbNr = key => +(key.match(/^Geltungsbereich(\d)_Sprachen$/) || [0, 1])[1];
+function gbWert(sd, key) {
+  const v = sd[key] && typeof sd[key] === "object" ? sd[key] : {};
+  return { sprachen: Array.isArray(v.sprachen) ? v.sprachen.map(x => ({ ...x })) : [], je_standort: !!v.je_standort,
+    standorte: JSON.parse(JSON.stringify(v.standorte || {})) };
+}
+function gbStandorte(sd) {
+  const st = Array.isArray(sd.Standorte) ? sd.Standorte : [];
+  return st.filter(s => !s.zentrale && [s.name, s.strasse, s.plz, s.ort].some(x => String(x || "").trim()));
+}
+function gbBlockHtml(pfad, de, sprachen, max) {
+  return `${sprachen.map((e, n) => {
+    const veraltet = !e.manuell && e.quelle && de && e.quelle !== de.trim();
+    const lauf = S.gbLauf && S.gbLauf.has(`${pfad}:${n}`);
+    const andere = sprachen.filter((x, j) => j !== n).map(x => x.sprache);
+    return `<div class="gb-zeile">
+      <select data-gb-sp="${pfad}:${n}" title="Sprache">${GB_SPRACHEN.concat(GB_SPRACHEN.includes(e.sprache) ? [] : [e.sprache])
+        .filter(o => !andere.includes(o)).map(o => `<option ${o === e.sprache ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>
+      <div class="gb-text"><textarea rows="2" data-gb-tx="${pfad}:${n}" placeholder="${lauf ? "⏳ wird übersetzt …" : "Geltungsbereich in dieser Sprache"}">${esc(e.text || "")}</textarea>
+        <div class="muted klein">${lauf ? "⏳ wird aus dem Deutschen übersetzt …" : e.manuell ? "von dir geändert – bleibt stehen" : veraltet ? "⚠ deutscher Text geändert – wird neu übersetzt" : e.text ? "automatisch übersetzt" : ""}</div></div>
+      <div class="gb-knoepfe"><button class="ghost klein" data-gb-neu="${pfad}:${n}" title="Neu aus dem Deutschen übersetzen (ersetzt den Text)">↻</button>
+        <button class="ghost klein" data-gb-del="${pfad}:${n}" title="Sprache entfernen">✕</button></div></div>`;
+  }).join("")}
+  ${sprachen.length < max ? `<button class="sekundaer klein" data-gb-plus="${pfad}" title="Weitere Sprache für den Geltungsbereich">+ Sprache</button>` : `<span class="muted klein">Mehr Sprachen sieht die Zertifikatsbestellung hier nicht vor.</span>`}`;
+}
+function gbHtml(f, sd) {
+  const i = gbNr(f.key), V = gbWert(sd, f.key), de = String(sd[`Geltungsbereich${i}`] || "");
+  const st = gbStandorte(sd);
+  return `<div class="feld breit gb-spr" id="wrap_${f.key}" data-gb="${f.key}">
+    <label>Geltungsbereich in weiteren Sprachen</label>
+    <div class="muted klein">Links die Sprache, rechts der aus dem deutschen Geltungsbereich übersetzte Text (änderbar). Geht in die Zertifikatsbestellung: Hauptstandort, Zeilen „Weitere Sprache“.</div>
+    ${gbBlockHtml("h", de, V.sprachen, GB_MAX.h)}
+    <div class="row gb-js" style="gap:8px;margin-top:10px"><b>Individuelle Geltungsbereiche je Standort?</b>
+      <select data-gb-js><option ${V.je_standort ? "" : "selected"}>Nein</option><option ${V.je_standort ? "selected" : ""}>Ja</option></select></div>
+    ${V.je_standort ? (st.length ? st.map((s, k) => {
+      const e = V.standorte[gbSchluessel(s)] || { text: "", sprachen: [] };
+      return `<div class="gb-standort"><div class="gb-st-kopf">Standort ${k + 1} (Karteikarte ${k + 1}): <b>${esc(s.name || "")}</b> <span class="muted">${esc([s.plz, s.ort].filter(Boolean).join(" "))}</span></div>
+        <label class="klein">Geltungsbereich (Deutsch)</label><textarea rows="2" data-gb-st-de="${esc(gbSchluessel(s))}">${esc(e.text || "")}</textarea>
+        ${gbBlockHtml("s:" + gbSchluessel(s), e.text || "", e.sprachen || [], GB_MAX.s)}</div>`;
+    }).join("") : `<div class="muted klein">Noch keine zusätzlichen Standorte erfasst (Abschnitt „Standorte“).</div>`) : ""}
+  </div>`;
+}
+function gbBinden(t) {
+  S.gbLauf = S.gbLauf || new Set();
+  S.gbFehler = S.gbFehler || new Set();   // fehlgeschlagene automatische Übersetzungen nicht endlos wiederholen
+  $$("[data-gb]", t).forEach(box => {
+    const key = box.dataset.gb, i = gbNr(key);
+    const V = () => gbWert(S.audit.stammdaten, key);
+    const deVon = (v, pfad) => pfad === "h" ? String(S.audit.stammdaten[`Geltungsbereich${i}`] || "").trim()
+      : String((v.standorte[pfad.slice(2)] || {}).text || "").trim();
+    const liste = (v, pfad) => {
+      if (pfad === "h") return v.sprachen;
+      const k = pfad.slice(2);
+      v.standorte[k] = v.standorte[k] || { text: "", sprachen: [] };
+      v.standorte[k].sprachen = v.standorte[k].sprachen || [];
+      return v.standorte[k].sprachen;
+    };
+    const neuZeichnen = () => {
+      const b = $(`[data-gb="${key}"]`, t);
+      if (!b) return;
+      b.outerHTML = gbHtml(felder().find(x => x.key === key), S.audit.stammdaten);
+      gbBinden(t);
+    };
+    const speichern = async v => { await speichereFelder({ [key]: v }); neuZeichnen(); };
+    const teil = a => { const j = a.lastIndexOf(":"); return [a.slice(0, j), +a.slice(j + 1)]; };
+    const uebersetzen = async (pfad, n) => {
+      const v0 = V(), de = deVon(v0, pfad), e0 = liste(v0, pfad)[n];
+      if (!e0) return;
+      if (!de) return toast(pfad === "h" ? `Bitte zuerst den deutschen Geltungsbereich (Standard ${i}) eintragen.` : "Bitte zuerst den deutschen Geltungsbereich dieses Standorts eintragen.", true);
+      const id = `${key}|${pfad}:${n}`;
+      if (S.gbLauf.has(id)) return;
+      S.gbLauf.add(id); S.gbLauf.add(`${pfad}:${n}`); neuZeichnen();
+      try {
+        const r = await api("POST", `/api/audits/${S.audit.id}/geltungsbereich/uebersetzen`, { text: de, sprache: e0.sprache });
+        const v = V(), e = liste(v, pfad)[n];
+        if (e && e.sprache === e0.sprache && !e.manuell) { e.text = r.text; e.quelle = de; e.manuell = false; await speichereFelder({ [key]: v }); }
+      } catch (err) { S.gbFehler.add(`${id}|${de}`); toast(err.message || String(err), true, 9000); }
+      finally { S.gbLauf.delete(id); S.gbLauf.delete(`${pfad}:${n}`); neuZeichnen(); }
+    };
+    $$("[data-gb-plus]", box).forEach(b => b.onclick = async ev => {
+      ev.preventDefault();
+      const v = V(), pfad = b.dataset.gbPlus, l = liste(v, pfad);
+      const sp = GB_SPRACHEN.find(x => !l.some(y => y.sprache === x));   // beim ersten Mal Englisch
+      l.push({ sprache: sp, text: "", manuell: false, quelle: "" });
+      await speichern(v);
+      uebersetzen(pfad, l.length - 1);
+    });
+    $$("[data-gb-sp]", box).forEach(el => el.onchange = async () => {
+      const [pfad, n] = teil(el.dataset.gbSp), v = V(), e = liste(v, pfad)[n];
+      Object.assign(e, { sprache: el.value, text: "", manuell: false, quelle: "" });
+      await speichern(v);
+      uebersetzen(pfad, n);
+    });
+    $$("[data-gb-tx]", box).forEach(el => el.onchange = async () => {
+      const [pfad, n] = teil(el.dataset.gbTx), v = V(), e = liste(v, pfad)[n];
+      e.text = el.value.trim(); e.manuell = !!e.text; e.quelle = deVon(v, pfad);
+      await speichern(v);
+    });
+    $$("[data-gb-neu]", box).forEach(b => b.onclick = async ev => {
+      ev.preventDefault();
+      const [pfad, n] = teil(b.dataset.gbNeu), v = V(), e = liste(v, pfad)[n];
+      if (e.manuell && e.text && !confirm("Deine eigene Fassung durch eine neue Übersetzung ersetzen?")) return;
+      e.manuell = false;
+      await speichern(v);
+      uebersetzen(pfad, n);
+    });
+    $$("[data-gb-del]", box).forEach(b => b.onclick = async ev => {
+      ev.preventDefault();
+      const [pfad, n] = teil(b.dataset.gbDel), v = V(), l = liste(v, pfad);
+      if (!confirm(`„${l[n].sprache}“ entfernen? In der Zertifikatsbestellung wird die Zeile geleert (vorher wird gesichert).`)) return;
+      l.splice(n, 1);
+      await speichern(v);
+    });
+    const js = $("[data-gb-js]", box);
+    if (js) js.onchange = async () => {
+      const v = V();
+      v.je_standort = js.value === "Ja";
+      if (v.je_standort) {   // Vorbelegung: Geltungsbereich und Sprachen des Hauptstandorts (änderbar)
+        const de = deVon(v, "h");
+        gbStandorte(S.audit.stammdaten).forEach(s => {
+          const k = gbSchluessel(s);
+          if (!v.standorte[k]) v.standorte[k] = { text: de, sprachen: v.sprachen.slice(0, GB_MAX.s).map(x => ({ ...x })) };
+        });
+      }
+      await speichern(v);
+    };
+    $$("[data-gb-st-de]", box).forEach(el => el.onchange = async () => {
+      const v = V(), k = el.dataset.gbStDe;
+      v.standorte[k] = v.standorte[k] || { text: "", sprachen: [] };
+      v.standorte[k].text = el.value.trim();
+      await speichern(v);
+    });
+    // Deutscher Text geändert: nicht von Hand geänderte Übersetzungen neu holen
+    const v = V();
+    const auto = (pfad, l) => l.forEach((e, n) => {
+      const de = deVon(v, pfad);
+      if (de && !e.manuell && e.quelle !== de && !S.gbLauf.has(`${key}|${pfad}:${n}`) && !S.gbFehler.has(`${key}|${pfad}:${n}|${de}`)) uebersetzen(pfad, n);
+    });
+    auto("h", v.sprachen);
+    if (v.je_standort) Object.entries(v.standorte).forEach(([k, e]) => auto("s:" + k, e.sprachen || []));
+  });
+}
+
 function feldHtml(f, sd, quellen, pruefung) {
   const v = sd[f.key] ?? "";
   const fehlt = pruefung.fehlend.some(x => x.feld === f.key) || pruefung.fehler.some(x => x.feld === f.key && !x.text.includes("widersprüchlich"));
@@ -3648,6 +3800,7 @@ function feldHtml(f, sd, quellen, pruefung) {
   let input;
   const id = `f_${f.key}`;
   if (f.typ === "standortliste") return standorteHtml(f, sd);
+  if (f.typ === "geltungsbereich_sprachen") return gbHtml(f, sd);
   if (f.typ === "auswahl" || f.typ === "optionsgruppe") {
     const opts = f.optionen || [];
     const frei = f.frei && v && !opts.includes(v);
@@ -3675,7 +3828,7 @@ function feldHtml(f, sd, quellen, pruefung) {
   }
   const hilfe = f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : "";
   const istNA = (S.audit.na || []).includes(f.key);
-  const naOk = !f.nur_lesen && !["checkbox", "optionsgruppe", "standortliste"].includes(f.typ);
+  const naOk = !f.nur_lesen && !["checkbox", "optionsgruppe", "standortliste", "geltungsbereich_sprachen"].includes(f.typ);
   if (istNA) input = input.replace(/^<(input|textarea)/, '<$1 placeholder="n.A."');
   return `<div class="${cls}${istNA ? " na" : ""}" id="wrap_${f.key}"><label for="${id}">${esc(f.label)}${naKnopf(f.key, istNA, !naOk)}</label>${input}${hilfe}${qh}</div>`;
 }
@@ -3722,6 +3875,9 @@ function tabStammdaten(t) {
         if (!v) { el.value = sd[el.dataset.k] || ""; return; }
       }
       await speichereFelder({ [el.dataset.k]: v });
+      const m = /^Geltungsbereich(\d)$/.exec(el.dataset.k);
+      const gb = m && $(`[data-gb="Geltungsbereich${m[1]}_Sprachen"]`, t);
+      if (gb) { gb.outerHTML = gbHtml(felder().find(x => x.key === gb.dataset.gb), S.audit.stammdaten); gbBinden(t); }
     });
   });
   $$("[data-wahl]", t).forEach(el => el.addEventListener("change", async () => {
@@ -3740,6 +3896,7 @@ function tabStammdaten(t) {
   if ($("#dropzone")) dropzoneEinrichten();
   if ($("#dqs-best")) zeigeDqsBestellungen($("#dqs-best"));
   standorteBinden(t);
+  gbBinden(t);
   if (!angelegt) ladeVorlagen($("#vorlagen"), false);
   renderPruefung();
 }
@@ -4614,7 +4771,7 @@ async function dqsFeststellungen(box) {
   try { D = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const fs = D.feststellungen;
   // Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“ je Feststellung + Auswahl, Übertragene auszublenden
-  const ohneUe = localStorage.getItem("dqsOhneUebertragene") === "1";
+  const ohneUe = localStorage.getItem("dqsOhneUebertragene") !== "0";   // Ben (17.12.): standardmäßig an
   const nUe = fs.filter(f => f.uebertragen).length;
   box.innerHTML = `<div class="card dqs-fs" style="margin-top:12px"><div class="row" style="gap:8px;flex-wrap:wrap"><h3 style="margin:0">Für den DQS Audit-Manager – 1. Finding</h3>
       <span class="badge ${nUe === fs.length && fs.length ? "ok" : ""}">${nUe} von ${fs.length} übertragen</span><span class="spacer"></span>
@@ -5679,7 +5836,7 @@ async function tabAudittrail(t) {
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/audittrail`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const neu = () => tabAudittrail(t);
-  const F = S.at || (S.at = { meine: false, stufe: "", erledigte: true, max: false, kat: "" });
+  const F = S.at || (S.at = { meine: false, stufe: "", erledigte: localStorage.getItem("atErledigteZeigen") === "1", max: false, kat: "" });   // Ben (17.12.): Ausblenden standardmäßig an
   const hatS1 = D.sessions.some(s => s.stufe1);
   if (hatS1 && !F.stufe) F.stufe = "s1";
   const sicht = D.sessions.filter(s => (!F.meine || s.abschluss || (s.kuerzel || []).includes(D.mein)) && (!hatS1 || F.stufe === "alle" || (F.stufe === "s1") === !!s.stufe1));
@@ -5870,7 +6027,7 @@ async function tabAudittrail(t) {
   });
   $$("[data-atstufe]", t).forEach(b => b.onclick = () => { F.stufe = b.dataset.atstufe; neu(); });
   $("#at-meine", t).onchange = e => { F.meine = e.target.checked; neu(); };
-  $("#at-erl", t).onchange = e => { F.erledigte = !e.target.checked; neu(); };
+  $("#at-erl", t).onchange = e => { F.erledigte = !e.target.checked; localStorage.setItem("atErledigteZeigen", F.erledigte ? "1" : "0"); neu(); };
   $("#at-max", t).onclick = () => { F.max = !F.max; neu(); };
   const such = $("#at-suche", t);
   let suchTimer;

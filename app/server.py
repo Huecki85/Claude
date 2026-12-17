@@ -903,6 +903,21 @@ def get_dqs_feststellungen(h, body, q, aid):
     return dqs_feststellungen.felder(aid)
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/geltungsbereich/uebersetzen")
+def post_geltungsbereich_uebersetzen(h, body, q, aid):
+    """Geltungsbereich in eine weitere Sprache übersetzen (Ben, 17.12.2026). Speichert nichts in den Stammdaten –
+    das macht die Oberfläche, damit Bens eigene Fassung nie überschrieben wird."""
+    from . import geltung
+    audits.get_audit(aid)   # Audit muss existieren
+    sprache = str(body.get("sprache") or "Englisch").strip()
+    if not geltung.sprache_gueltig(sprache):
+        raise audits.Fehler("Unbekannte Sprache.")
+    try:
+        return {"text": geltung.uebersetzen(str(body.get("text") or ""), sprache), "sprache": sprache}
+    except RuntimeError as e:
+        raise audits.Fehler(str(e))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/dqs/feststellungen/(?P<iid>\d+)/uebertragen")
 def post_dqs_uebertragen(h, body, q, aid, iid):
     """DQS: Feststellung als „in den DQS Audit-Manager übernommen“ abhaken (oder Haken entfernen)."""

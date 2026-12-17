@@ -1045,6 +1045,12 @@
       "synonyme": []
     },
     {
+      "key": "Geltungsbereich1_Sprachen",
+      "label": "Geltungsbereich in weiteren Sprachen / je Standort",
+      "gruppe": "Details zu Standard 1",
+      "typ": "geltungsbereich_sprachen"
+    },
+    {
       "key": "ZA2",
       "label": "Auditnummer (ZA)",
       "gruppe": "Details zu Standard 2",
@@ -1139,6 +1145,12 @@
       "gruppe": "Details zu Standard 2",
       "typ": "textarea",
       "synonyme": []
+    },
+    {
+      "key": "Geltungsbereich2_Sprachen",
+      "label": "Geltungsbereich in weiteren Sprachen / je Standort",
+      "gruppe": "Details zu Standard 2",
+      "typ": "geltungsbereich_sprachen"
     },
     {
       "key": "ZA3",
@@ -1237,6 +1249,12 @@
       "synonyme": []
     },
     {
+      "key": "Geltungsbereich3_Sprachen",
+      "label": "Geltungsbereich in weiteren Sprachen / je Standort",
+      "gruppe": "Details zu Standard 3",
+      "typ": "geltungsbereich_sprachen"
+    },
+    {
       "key": "ZA4",
       "label": "Auditnummer (ZA)",
       "gruppe": "Details zu Standard 4",
@@ -1331,6 +1349,12 @@
       "gruppe": "Details zu Standard 4",
       "typ": "textarea",
       "synonyme": []
+    },
+    {
+      "key": "Geltungsbereich4_Sprachen",
+      "label": "Geltungsbereich in weiteren Sprachen / je Standort",
+      "gruppe": "Details zu Standard 4",
+      "typ": "geltungsbereich_sprachen"
     },
     {
       "key": "Vereinbarungen",

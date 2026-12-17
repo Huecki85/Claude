@@ -67,7 +67,7 @@ def build_report(audit_id: str) -> dict:
     doc.add_heading("1 Stammdaten", 1)
     groups: dict[str, list] = {}
     for f in config.field_defs():
-        if f.get("typ") == "standortliste":
+        if f.get("typ") in ("standortliste", "geltungsbereich_sprachen"):
             continue
         v = sd.get(f["key"])
         if audits.is_empty(f, v) or (f.get("typ") == "checkbox" and not v):

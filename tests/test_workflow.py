@@ -5551,5 +5551,68 @@ Auditsprache: Deutsch
             dqs_feststellungen.uebertragen(aid, iid, False)
             self.assertFalse(dqs_feststellungen.felder(aid)["feststellungen"][0]["uebertragen"])
 
+    def test_132_geltungsbereich_sprachen_und_standorte(self):
+        """Ben (17.12.2026): Geltungsbereich in weiteren Sprachen (Hauptstandort Zeilen 2–5) und je Standort
+        (Karteikarten); mehr Standorte als Karten -> Karten werden angehängt."""
+        from app import geltung, ki, server, standorte, zweisprachig
+        fixtures.zertifikatsbestellung_sprachen(TMP / "vorlagen" / "A00F261 - Zertifikatsbestellung Sprachen.docx")
+        stopp = mock.patch.object(zweisprachig, "anstossen")
+        stopp.start()
+        self.addCleanup(stopp.stop)
+        aid = new_confirmed(("A00F261 - Zertifikatsbestellung Sprachen.docx",),
+                            {**VALS, "Geltungsbereich1": "Betrieb von Solarparks"})
+        audits.create_audit_folder(aid)
+        # Übersetzung: Englisch und Französisch, mit Zwischenspeicher
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), \
+                mock.patch.object(ki, "uebersetzen", side_effect=lambda t, z="Englisch": {0: {"Englisch": "Operation of solar parks",
+                                                                                         "Französisch": "Exploitation de parcs solaires"}[z]}) as m:
+            r = server.post_geltungsbereich_uebersetzen(None, {"text": "Betrieb von Solarparks", "sprache": "Französisch"}, {}, aid)
+            self.assertEqual(r["text"], "Exploitation de parcs solaires")
+            self.assertEqual(geltung.uebersetzen("Betrieb von Solarparks", "Französisch"), "Exploitation de parcs solaires")
+            self.assertEqual(m.call_count, 1)
+            self.assertEqual(geltung.uebersetzen("Betrieb von Solarparks", "Englisch"), "Operation of solar parks")
+        with mock.patch.object(ki, "status", return_value={"bereit": False, "text": "keine KI"}):
+            with self.assertRaises(audits.Fehler):
+                server.post_geltungsbereich_uebersetzen(None, {"text": "Neu", "sprache": "Spanisch"}, {}, aid)
+        st = [{"name": "Muster GmbH", "zentrale": True},
+              {"name": "Werk Nord", "plz": "20000", "ort": "Hamburg"},
+              {"name": "Werk Süd", "plz": "80000", "ort": "München"},
+              {"name": "Lager Ost", "plz": "10000", "ort": "Berlin"}]
+        k_nord = geltung.schluessel(st[1])
+        wert = {"sprachen": [{"sprache": "Englisch", "text": "Operation of solar parks", "quelle": "Betrieb von Solarparks"},
+                             {"sprache": "Französisch", "text": "Exploitation de parcs solaires", "manuell": True}],
+                "je_standort": True,
+                "standorte": {k_nord: {"text": "Wartung von Solarparks",
+                                       "sprachen": [{"sprache": "Spanisch", "text": "Mantenimiento de parques solares"}]}}}
+        a = audits.update_stammdaten(aid, {"Standorte": st, "Geltungsbereich1_Sprachen": wert})
+        self.assertTrue(a["stammdaten"]["Geltungsbereich1_Sprachen"]["sprachen"][1]["manuell"])
+        audits.sync_all(aid)
+        name = next(d["rel_path"] for d in audits.list_documents(aid) if "A00F261" in d["rel_path"])
+        wd = wordsync.WordDoc(docpath(aid, name))
+        keys = ("SpracheE", "ScopeE", "Sprache3", "Scope3", "Sprache4", "Scope4", "Geltungsbereich")
+        v = {k: x["wert"] for k, x in wordsync.read_values(wd, {k: {"key": k, "typ": "text"} for k in keys}, {}).items()}
+        self.assertEqual((v["SpracheE"], v["ScopeE"]), ("Englisch", "Operation of solar parks"))
+        self.assertEqual((v["Sprache3"], v["Scope3"]), ("Französisch", "Exploitation de parcs solaires"))
+        self.assertEqual(v["Sprache4"], "")
+        self.assertEqual(v["Geltungsbereich"], "Betrieb von Solarparks")
+        # drei zusätzliche Standorte, Vorlage hat zwei Karten -> eine angehängt; Karte 1 mit eigenem Geltungsbereich
+        ks = standorte.karten(wd)
+        self.assertEqual(len(ks), 3)
+        x = dict(zip(standorte.KARTE_X, standorte.karte_x_lesen(ks[0])))
+        self.assertEqual((x["sprache1"], x["scope1"]), ("Deutsch", "Wartung von Solarparks"))
+        self.assertEqual((x["sprache2"], x["scope2"]), ("Spanisch", "Mantenimiento de parques solares"))
+        x2 = dict(zip(standorte.KARTE_X, standorte.karte_x_lesen(ks[1])))
+        self.assertEqual(x2["scope1"], "")   # Standort ohne eigene Angaben: Karte bleibt wie in der Vorlage
+        self.assertEqual(standorte.karte_lesen(ks[2])[0], "Lager Ost")
+        # Sprache entfernt -> Zeile wird geleert
+        wert["sprachen"] = wert["sprachen"][:1]
+        audits.update_stammdaten(aid, {"Geltungsbereich1_Sprachen": wert})
+        audits.sync_all(aid)
+        wd = wordsync.WordDoc(docpath(aid, name))
+        v = {k: x["wert"] for k, x in wordsync.read_values(wd, {k: {"key": k, "typ": "text"} for k in keys}, {}).items()}
+        self.assertEqual((v["Sprache3"], v["Scope3"]), ("", ""))
+        self.assertEqual(v["ScopeE"], "Operation of solar parks")
+        self.assertEqual(audits.list_pending(aid), [])
+
 if __name__ == "__main__":
     unittest.main()
