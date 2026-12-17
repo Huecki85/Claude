@@ -5781,6 +5781,21 @@ Auditsprache: Deutsch
         self.assertNotIn("nachweis_vorher", f["2"])
         self.assertTrue(any("gestrafft" in h and "1" in h for h in r["hinweise"]), r["hinweise"])
 
+    def test_138_dqs_anmerkungen_im_textfeld(self):
+        """Ben (17.12.2026): Haken „Ins DQS-Textfeld übertragene Anmerkungen ausblenden“ – welche Anmerkungen stehen drin."""
+        from app import dqs_feststellungen
+        aid = new_confirmed()
+        audits.set_zertstelle(aid, "DQS")
+        ids = [server.post_item(None, {"art": "feststellung", "daten": {"nr": nr, "einstufung": e, "sachverhalt": t}}, {}, aid)["id"]
+               for nr, e, t in (("1", "Anmerkung", "Das Organigramm ist nicht aktuell."),
+                                ("2", "Verbesserungspotenzial", "Das Backup wird nicht getestet."))]
+        dqs_feststellungen.anmerkungen_erzeugen(aid)
+        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [])   # noch nicht übertragen
+        dqs_feststellungen.anmerkungen_uebertragen(aid, True)
+        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [ids[0]])
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "3", "einstufung": "Anmerkung", "sachverhalt": "Die Rollenbeschreibung fehlt."}}, {}, aid)
+        self.assertEqual(dqs_feststellungen.anmerkungen(aid)["im_textfeld_ids"], [ids[0]])   # neue Anmerkung noch nicht drin
+
     def test_133_dqs_cf33_nur_bei_remote(self):
         """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält
         (Stufe 1 und 2). Fällt sie weg, wird CF33 wiederherstellbar entfernt; kommt sie wieder, wird es neu angelegt."""

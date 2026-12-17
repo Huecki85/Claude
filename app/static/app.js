@@ -4872,25 +4872,23 @@ async function tabEintraege(kind, t = $("#tab")) {
   // Ben (17.12.2026): in der Übersicht standardmäßig ausblenden, was schon im DQS Audit-Manager steht
   // (Feststellung abgehakt und seitdem unverändert; Anmerkungen, wenn das Textfeld übernommen und unverändert ist)
   const fsDqs = kind === "feststellung" && zertstelle() === "DQS";
+  // Ben (17.12.2026): zwei getrennte Haken – übertragene Feststellungen / ins DQS-Textfeld übertragene Anmerkungen
   const ohneUe = fsDqs && localStorage.getItem("fsOhneUebertragene") !== "0";
-  let ueIds = new Set(), nAus = 0;
+  const ohneAnm = fsDqs && localStorage.getItem("fsOhneAnmTextfeld") !== "0";
+  let ueIds = new Set(), anmIds = new Set(), nAus = 0, nAnmAus = 0;
   if (fsDqs) {
     const r = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`).catch(() => null);
     if (r) {
       (r.feststellungen || []).forEach(f => { if (f.uebertragen && !f.geaendert_seit) ueIds.add(String(f.id)); });
-      const anm = r.anmerkungen || {};
-      if (anm.uebertragen && !anm.geaendert_seit)
-        liste.filter(x => /^anm/i.test(String(x.einstufung || "").trim())).forEach(x => ueIds.add(String(x._id)));
+      ((r.anmerkungen || {}).im_textfeld_ids || []).forEach(i => anmIds.add(String(i)));
     }
   }
   const alleListe = liste;
-  if (ohneUe) {
-    const rest = alleListe.filter(x => !ueIds.has(String(x._id)));
-    nAus = alleListe.length - rest.length;
-    liste = rest;
-  }
+  if (ohneUe) { nAus = liste.filter(x => ueIds.has(String(x._id))).length; liste = liste.filter(x => !ueIds.has(String(x._id))); }
+  if (ohneAnm) { nAnmAus = liste.filter(x => anmIds.has(String(x._id))).length; liste = liste.filter(x => !anmIds.has(String(x._id))); }
   t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2>
-    ${fsDqs ? `<label class="klein" style="margin-left:14px" title="Feststellungen, die im DQS Audit-Manager als übernommen abgehakt und seitdem unverändert sind (Anmerkungen: wenn das Textfeld übernommen ist)"><input type="checkbox" id="fs-ohne-ue"${ohneUe ? " checked" : ""}> In den DQS Audit-Manager übertragene ausblenden${nAus ? ` <span class="muted">(${nAus} ausgeblendet)</span>` : ""}</label>` : ""}
+    ${fsDqs ? `<label class="klein" style="margin-left:14px" title="Feststellungen, die im DQS Audit-Manager als übernommen abgehakt und seitdem unverändert sind"><input type="checkbox" id="fs-ohne-ue"${ohneUe ? " checked" : ""}> In den DQS Audit-Manager übertragene Feststellungen ausblenden${nAus ? ` <span class="muted">(${nAus} ausgeblendet)</span>` : ""}</label>
+      <label class="klein" style="margin-left:14px" title="Anmerkungen, die im DQS-Textfeld stehen, das als übernommen abgehakt und seitdem unverändert ist"><input type="checkbox" id="fs-ohne-anm"${ohneAnm ? " checked" : ""}> Ins DQS-Textfeld übertragene Anmerkungen ausblenden${nAnmAus ? ` <span class="muted">(${nAnmAus} ausgeblendet)</span>` : ""}</label>` : ""}
     <span class="spacer"></span>
     ${kind === "feststellung" ? `<button class="sekundaer" id="fs-validieren" title="Alle Feststellungen gegeneinander abgleichen (Doppelte zusammenführen) und jeden Text gegen den Prompt seiner Einstufung prüfen">✓ Validieren</button>` : ""}
     <button id="neu">Neuer Eintrag</button></div>
@@ -4898,12 +4896,13 @@ async function tabEintraege(kind, t = $("#tab")) {
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
     ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}${k === "kriterium" && nbOffen(x) ? ` <span title="Normbezug wird im Hintergrund bestimmt">⏳</span>` : ""}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
-      : `<div class="leer">${alleListe.length ? "Alle Feststellungen sind in den DQS Audit-Manager übertragen und ausgeblendet." : "Noch keine Einträge."}</div>`}</div>
+      : `<div class="leer">${alleListe.length ? "Alle Einträge sind in den DQS Audit-Manager übertragen und ausgeblendet." : "Noch keine Einträge."}</div>`}</div>
     ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
     ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
   if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); fsKiBeobachten(t); }
   if (kind === "feststellung" && zertstelle() === "DQS") dqsFeststellungen($("#dqs-fs-box", t));
   if (fsDqs) $("#fs-ohne-ue", t).onchange = e => { localStorage.setItem("fsOhneUebertragene", e.target.checked ? "1" : "0"); tabEintraege(kind, t); };
+  if (fsDqs) $("#fs-ohne-anm", t).onchange = e => { localStorage.setItem("fsOhneAnmTextfeld", e.target.checked ? "1" : "0"); tabEintraege(kind, t); };
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;
