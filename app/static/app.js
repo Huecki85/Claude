@@ -3837,6 +3837,19 @@ function feldHtml(f, sd, quellen, pruefung) {
   return `<div class="${cls}${istNA ? " na" : ""}" id="wrap_${f.key}"><label for="${id}">${esc(f.label)}${naKnopf(f.key, istNA, !naOk)}</label>${input}${hilfe}${qh}</div>`;
 }
 
+// Ben (17.12.2026): Alles zu einem Standard in einer Reihe (Standard n, Ausgabe/Stand, Auditart, Umstellungsaudit);
+// die übrigen Felder der Gruppe stehen getrennt darüber.
+const STD_REIHE = ["Standard", "Stand", "Auditart", "Migration"];
+function gruppeFelderHtml(fs, sd, quellen, p) {
+  const nr = f => { const m = /^(Standard|Stand|Auditart|Migration)([1-4])$/.exec(f.key); return m ? +m[2] : 0; };
+  if (!fs.some(f => /^Standard[1-4]$/.test(f.key))) return `<div class="grid">${fs.map(f => feldHtml(f, sd, quellen, p)).join("")}</div>`;
+  const rest = fs.filter(f => !nr(f));
+  const reihen = [1, 2, 3, 4].map(n => fs.filter(f => nr(f) === n)
+    .sort((x, y) => STD_REIHE.indexOf(x.key.slice(0, -1)) - STD_REIHE.indexOf(y.key.slice(0, -1)))).filter(r => r.length);
+  return `${rest.length ? `<div class="grid">${rest.map(f => feldHtml(f, sd, quellen, p)).join("")}</div>` : ""}
+    ${reihen.map(r => `<div class="grid std-reihe" style="grid-template-columns:repeat(${r.length},minmax(0,1fr))">${r.map(f => feldHtml(f, sd, quellen, p)).join("")}</div>`).join("")}`;
+}
+
 function tabStammdaten(t) {
   const a = S.audit, sd = a.stammdaten, p = a.pruefung, angelegt = a.phase === "angelegt";
   const gruppen = {};
@@ -3848,7 +3861,7 @@ function tabStammdaten(t) {
     ${zertstelle() === "DQS" ? `<div id="dqs-best"></div>` : ""}
     ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
        ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
-       <div class="grid">${fs.map(f => feldHtml(f, sd, a.quellen, p)).join("")}</div></details>`).join("")}
+       ${gruppeFelderHtml(fs, sd, a.quellen, p)}</details>`).join("")}
     ${!angelegt ? `<h2>Dokumente für dieses Audit auswählen</h2><div class="card" id="vorlagen"><div class="leer">Vorlagen werden gelesen …</div></div>` : ""}
     <h2>Vollständigkeit</h2><div class="card" id="pruefung"></div>
     <div class="sticky-aktionen" id="aktionen"></div>`;

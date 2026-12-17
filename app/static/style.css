@@ -853,3 +853,6 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .imp-excel { overflow-x: auto; margin-top: 8px; }
 .imp-ziel-blink { animation: impBlink 1.2s ease-in-out 2; }
 @keyframes impBlink { 0%, 100% { background: transparent; } 50% { background: var(--gelb-hell); } }
+
+/* Stammdaten: je Standard eine Reihe (Ben, 17.12.2026) */
+.std-reihe { border-top: 1px solid var(--rand); padding-top: 10px; margin-top: 10px; }
