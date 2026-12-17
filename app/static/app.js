@@ -3230,14 +3230,15 @@ const naKnopf = (name, an, aus) => aus ? "" :
 // Ben (17.12.2026): Zielkonflikte aus dem Dokumentenimport im Dokument entscheiden – A = Auditdoku bleibt, B = Upload
 function ikWert(w, typ) {
   if (typ === "checkbox" || typeof w === "boolean") return w ? "☒ ja" : "☐ nein";
+  if (typ === "reihenfolge") return String(w ?? "").split(" → ").map((x, i) => `${i + 1}. ${x}`).join("   ");
   const t = String(w ?? "").trim();
   if (!t) return "(leer)";
   return t.length > 140 ? t.slice(0, 140) + " …" : t;
 }
 function ikKnoepfe(k, typ) {
   return `<span class="ik-wahl" data-ik="${k.id}"><span class="badge warn" title="Zielkonflikt aus dem Import${k.quelle ? ": " + esc(k.quelle) : ""}">⇄ Zielkonflikt</span>
-    <button type="button" class="klein sekundaer" data-ik-wahl="a" title="Auditdoku bleibt">A Auditdoku: „${esc(ikWert(k.a, typ))}“</button>
-    <button type="button" class="klein" data-ik-wahl="b" title="Wert aus dem Upload${k.quelle ? " (" + esc(k.quelle) + ")" : ""} übernehmen">B Upload: „${esc(ikWert(k.b, typ))}“</button></span>`;
+    <button type="button" class="klein sekundaer${typ === "reihenfolge" ? " lang" : ""}" data-ik-wahl="a" title="Auditdoku bleibt">A Auditdoku: „${esc(ikWert(k.a, typ))}“</button>
+    <button type="button" class="klein${typ === "reihenfolge" ? " lang" : ""}" data-ik-wahl="b" title="Wert aus dem Upload${k.quelle ? " (" + esc(k.quelle) + ")" : ""} übernehmen">B Upload: „${esc(ikWert(k.b, typ))}“</button></span>`;
 }
 
 function dokFeldHtml(f) {

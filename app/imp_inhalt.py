@@ -643,6 +643,7 @@ def standort_eintraege(audit_id: str, pdf_karten: list[dict], std: str | None) -
         else:
             vergeben.add(j)
             ref, x = str(j), li[j]
+            x["_imp_pk"] = pk
         titel = x.get("name") or pk["name"]
         for attr in STANDORT_ATTR:
             neu = str(pk.get(attr) or "").strip()
@@ -662,11 +663,36 @@ def standort_eintraege(audit_id: str, pdf_karten: list[dict], std: str | None) -
             out.append({"name": f"st:{ref}:_relevant", "art": "standort", "typ": "text",
                         "label": f"Standort „{titel}“ – gilt auch für {std}", "abschnitt": "Standortliste (Karteikarten)",
                         "wert": "ja", "aktuell": "", "status": "neu", "si": si, "std": std or ""})
-    fehlen = [f"{x.get('name')} ({x.get('ort') or '–'})" for j, x in enumerate(li) if j not in vergeben and not x.get("zentrale")
+    fehlen = [(j, x) for j, x in enumerate(li) if j not in vergeben and not x.get("zentrale")
               and standorte._hat_adresse(x) and (not si or standorte.relevant_fuer(x, si))]
-    if pdf_karten and fehlen:
-        hinweise.append("In der Auditdoku, aber nicht im Upload: " + ", ".join(fehlen)
+    if pdf_karten and fehlen and not si:
+        hinweise.append("In der Auditdoku, aber nicht im Upload: " + ", ".join(f"{x.get('name')} ({x.get('ort') or '–'})" for _, x in fehlen)
                         + " – bei Bedarf in der Standortliste den Haken für den Standard entfernen.")
+    if si:
+        # Ben (17.12.2026): Standorte mit Karteikarte in der Auditdoku, die im Upload fehlen → A behalten / B nicht für diesen Standard
+        for j, x in fehlen:
+            out.append({"name": f"st:{j}:_ohne", "art": "standort", "typ": "text",
+                        "label": f"Standort „{x.get('name')}“ ({x.get('ort') or '–'}) – Karteikarte für {std}",
+                        "abschnitt": "Standortliste (Karteikarten)", "wert": "keine Karteikarte (nicht in der Bestellung)",
+                        "aktuell": "eigene Karteikarte behalten", "status": "konflikt", "si": si, "std": std or "", "standort": x.get("name", "")})
+        # Ben (17.12.2026): Reihenfolge der Karteikarten wie im Upload? (A bisherige Reihenfolge / B wie im Upload)
+        folge = []
+        for pk in pdf_karten:
+            if not pk.get("name"):
+                continue
+            j = next((j for j, x in enumerate(li) if j in vergeben and x.get("_imp_pk") is pk), None)
+            folge.append((j, pk["name"], li[j].get("name") if j is not None else pk["name"]))
+        jetzt = [f for f in sorted((f for f in folge if f[0] is not None), key=lambda f: f[0])] + [f for f in folge if f[0] is None]
+        if len(folge) > 1 and [f[1] for f in jetzt] != [f[1] for f in folge]:
+            karten = [x for x in li if not x.get("zentrale") and standorte._hat_adresse(x) and standorte.relevant_fuer(x, si)]
+            doppelt = {n for n in (x.get("name") for x in karten) if [y.get("name") for y in karten].count(n) > 1}
+            rest = [f"{x.get('name')} ({x.get('ort') or '–'})" if x.get("name") in doppelt else x.get("name") for x in karten]
+            out.append({"name": "st:_ord:reihenfolge", "art": "standort", "typ": "reihenfolge",
+                        "label": f"Reihenfolge der Karteikarten ({std})", "abschnitt": "Standortliste (Karteikarten)",
+                        "wert": " → ".join(f[2] for f in folge), "aktuell": " → ".join(rest),
+                        "folge": [[f[2], f[1]] for f in folge], "status": "konflikt", "si": si, "std": std or "", "standort": ""})
+    for x in li:
+        x.pop("_imp_pk", None)
     return out, hinweise
 
 
@@ -678,8 +704,21 @@ def standorte_schreiben(audit_id: str, eintraege: list[dict]) -> list[str]:
     sd = audits.get_audit(audit_id)["stammdaten"]
     li = standorte.liste(sd)
     neue: dict = {}
+    norm = lambda t: re.sub(r"[\s.,]", "", str(t or "")).lower()
     for e in eintraege:
         _, ref, attr = e["name"].split(":", 2)
+        if attr == "reihenfolge":
+            # Standorte des Uploads in dessen Reihenfolge auf ihre bisherigen Plätze der Liste setzen; die übrigen bleiben stehen
+            plaetze, folge = [], []
+            for namen in e.get("folge") or []:
+                ns = {norm(n) for n in namen}
+                j = next((j for j, x in enumerate(li) if j not in plaetze and not x.get("zentrale") and norm(x.get("name")) in ns), None)
+                if j is not None:
+                    plaetze.append(j)
+                    folge.append(li[j])
+            for j, x in zip(sorted(plaetze), folge):
+                li[j] = x
+            continue
         if ref.startswith("n"):
             if ref not in neue:
                 x = {a: (False if a in standorte.BOOL else "") for a in standorte.ATTRS}
@@ -690,14 +729,21 @@ def standorte_schreiben(audit_id: str, eintraege: list[dict]) -> list[str]:
             x = neue[ref]
         else:
             x = None
-            if e.get("standort"):   # Liste kann sich seit dem Import geändert haben: über den Namen suchen
-                n0 = re.sub(r"[\s.,]", "", e["standort"]).lower()
+            n0 = norm(e.get("standort"))
+            if n0 and int(ref) < len(li) and norm(li[int(ref)].get("name")) == n0:
+                x = li[int(ref)]   # gleiche Stelle, gleicher Name (mehrere Standorte können gleich heißen)
+            elif n0:   # Liste kann sich seit dem Import geändert haben: über den Namen suchen
                 x = next((s_ for s_ in li if not s_.get("zentrale") and re.sub(r"[\s.,]", "", str(s_.get("name") or "")).lower() == n0), None)
             if x is None and int(ref) < len(li):
                 x = li[int(ref)]
             if x is None:
                 continue
         si = e.get("si")
+        if attr == "_ohne":
+            if si:
+                x["standards"] = sorted({i for i in range(1, 5) if standorte.relevant_fuer(x, i)} - {int(si)})
+                x["standards_hand"] = True
+            continue
         if attr == "_relevant" or (si and not x.get("standards_hand") and not standorte.relevant_fuer(x, si)):
             if si and not standorte.relevant_fuer(x, si):
                 x["standards"] = sorted({i for i in range(1, 5) if standorte.relevant_fuer(x, i)} | {int(si)})
@@ -884,11 +930,27 @@ def konflikte_zuordnen(audit_id: str, doc_id: int, felder: list[dict]) -> list[d
         m = re.match(r"^Karte(\d+)_name$", f["name"])
         if m:
             karten.setdefault(re.sub(r"[\s.,]", "", str(f.get("wert") or "")).lower(), int(m.group(1)))
+    from . import standorte
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    li = standorte.liste(sd)
+    norm = lambda t: re.sub(r"[\s.,]", "", str(t or "")).lower()
     for k in ks:
         ziel = ""
         if k["art"] == "standort":
-            attr = k["feld"].split(":", 2)[2]
-            for kand in (k["standort"], k["b"] if attr == "name" else ""):
+            _, ref, attr = (k["feld"].split(":", 2) + ["", ""])[:3]
+            if attr == "reihenfolge":
+                k["feldname"] = ""
+                continue
+            attr = "name" if attr in ("_ohne", "_relevant") else attr
+            si = next((x["feld"].get("si") for x in _konflikt_items(audit_id) if x["_id"] == k["id"]), None)
+            if ref.isdigit() and si:
+                j = int(ref)
+                if not (j < len(li) and norm(li[j].get("name")) in (norm(k["standort"]), norm(k["b"]))):
+                    j = next((i for i, x in enumerate(li) if not x.get("zentrale") and norm(x.get("name")) == norm(k["standort"])), None)
+                pos = [i for i, x in enumerate(li) if not x.get("zentrale") and standorte._hat_adresse(x) and standorte.relevant_fuer(x, si)]
+                if j in pos and f"Karte{pos.index(j) + 1}_{attr}" in namen:
+                    ziel = f"Karte{pos.index(j) + 1}_{attr}"
+            for kand in (() if ziel else (k["standort"], k["b"] if attr == "name" else "")):
                 nr = karten.get(re.sub(r"[\s.,]", "", str(kand or "")).lower())
                 if nr and f"Karte{nr}_{attr}" in namen:
                     ziel = f"Karte{nr}_{attr}"

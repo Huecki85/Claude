@@ -893,3 +893,4 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .ik-wahl button { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ik-feld { margin-top: 4px; }
 .ik-banner { border-left: 4px solid #c92a2a; }
+.ik-wahl button.lang { white-space: normal; max-width: none; text-align: left; }

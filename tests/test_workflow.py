@@ -5854,6 +5854,27 @@ class ImportPdfZertifikatsbestellungTest(unittest.TestCase):
         li3 = standorte.karte_setzen(sd, 2, "name", "C GmbH", 2)
         self.assertEqual(next(x for x in li3 if x["name"] == "C GmbH")["standards"], [2])
 
+    def test_reihenfolge_und_fehlende_karten_als_zielkonflikt(self):
+        """Ben (17.12.2026): Reihenfolge der Karteikarten wie im Upload (A/B); Standorte ohne Karte im Upload → A/B."""
+        from app import imp_inhalt, standorte
+        aid = new_confirmed()
+        sd = audits.get_audit(aid)["stammdaten"]
+        audits.update_stammdaten(aid, {"Standorte": [
+            {"name": "Nord GmbH", "strasse": "A 1", "plz": "11111", "ort": "Aort"},
+            {"name": "Glas GmbH", "strasse": "", "plz": "", "ort": "Glasgow", "land": "UK"},
+            {"name": "Ost GmbH", "strasse": "B 2", "plz": "22222", "ort": "Bort"}]})
+        std = audits.get_audit(aid)["stammdaten"].get("Standard1")
+        karten = [{"name": "Ost GmbH", "strasse": "B 2", "plzort": "22222 Bort"}, {"name": "Nord GmbH", "strasse": "A 1", "plzort": "11111 Aort"}]
+        out, _ = imp_inhalt.standort_eintraege(aid, karten, std)
+        ohne = [e for e in out if e["name"].endswith(":_ohne")]
+        ord_ = next(e for e in out if e["name"].endswith(":reihenfolge"))
+        self.assertEqual([e["standort"] for e in ohne], ["Glas GmbH"])
+        self.assertEqual(ord_["wert"], "Ost GmbH → Nord GmbH")
+        imp_inhalt.standorte_schreiben(aid, [ord_] + ohne)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual([x["name"] for x in standorte.weitere(sd, 1)], ["Ost GmbH", "Nord GmbH"])
+        self.assertIn("Glas GmbH", [x["name"] for x in standorte.weitere(sd)])     # bleibt in der Liste
+
 
 if __name__ == "__main__":
     unittest.main()
