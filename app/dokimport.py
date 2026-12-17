@@ -1287,7 +1287,7 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
 
 # ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
 
-LUECKEN_MARKE = ".import_luecken_20261217b"   # b: weitere Überschriften, ungültige Datumswerte
+LUECKEN_MARKE = ".import_luecken_20261217c"   # b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
 
 
 def luecken_nachziehen(audit_id: str) -> dict:
@@ -1315,9 +1315,19 @@ def luecken_nachziehen(audit_id: str) -> dict:
                     erg["entfernt"].append({"feld": feld, "wert": sd.get(feld), "datei": q.get("datei")})
                     sd[feld] = ""
                     qu.pop(feld, None)
+            # Ben (17.12.2026, Land „Geltungsbereich“): reine Formular-Überschriften sind nie ein Wert – auch nicht,
+            # wenn sie über eine Klärung bestätigt wurden (Quelle „manuell“)
+            for feld, v in list(sd.items()):
+                f = fm.get(feld) or {}
+                if isinstance(v, str) and v.strip() and _kopf_norm(v) in KOPFWOERTER and v not in (f.get("optionen") or []) \
+                        and f.get("typ") in ("text", "auswahl") and feld in fm:
+                    erg["entfernt"].append({"feld": feld, "wert": v, "datei": (qu.get(feld) or {}).get("datei", "")})
+                    sd[feld] = str(f.get("vorbelegung") or "")
+                    qu.pop(feld, None)
             if erg["entfernt"] or len(ka_neu) != len(ka):
                 con.execute("UPDATE audits SET stammdaten=?, quellen=?, kandidaten=?, updated_at=? WHERE id=?",
                             (db.j(sd), db.j(qu), db.j(ka_neu), db.now(), audit_id))
+    erg["standards"] = standards_pruefen(audit_id)
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     leer = lambda f: str(sd.get(f) or "").strip() in ("", "---")
@@ -1352,6 +1362,38 @@ def luecken_nachziehen(audit_id: str) -> dict:
     elif erg["entfernt"] and a["phase"] == "angelegt":
         audits.sync_all(audit_id)
     return erg
+
+
+def _ziffern_nah(a: str, b: str) -> bool:
+    """„ISO 21001“ ≈ „ISO 27001“: gleiche Länge, genau eine Ziffer anders (typischer Lesefehler 7 ↔ 1)."""
+    x, y = re.sub(r"\D", "", a), re.sub(r"\D", "", b)
+    return len(x) == len(y) >= 4 and sum(1 for i, j in zip(x, y) if i != j) == 1
+
+
+def standards_pruefen(audit_id: str) -> list[dict]:
+    """Ben (17.12.2026): „ISO 21001“ stand als Standard 1, obwohl Kalkulation und Beauftragung ISO 27001 nennen.
+    Ein Standard aus einer Quelldatei, der nur in einer Ziffer von einem Standard der Kalkulation abweicht und selbst
+    nicht in der Kalkulation steht, wird durch den der Kalkulation ersetzt (Lesefehler)."""
+    from . import tnc_kalkulation
+    k = tnc_kalkulation.gespeichert(audit_id)
+    if not k:
+        return []
+    soll = {z["standard"] for z in k["daten"].get("zertifikate") or [] if z.get("standard")}
+    soll |= {s["standard"] for j in k["daten"].get("jahre") or [] for s in j.get("standards") or [] if s.get("standard")}
+    a = audits.get_audit(audit_id)
+    sd, qu = a["stammdaten"], a["quellen"]
+    werte, out = {}, []
+    for i in range(1, 5):
+        v = str(sd.get(f"Standard{i}") or "")
+        if not v or v in soll or (qu.get(f"Standard{i}") or {}).get("manuell") and not (qu.get(f"Standard{i}") or {}).get("datei"):
+            continue
+        treffer = [x for x in soll if _ziffern_nah(v, x) and x not in [sd.get(f"Standard{j}") for j in range(1, 5)]]
+        if len(treffer) == 1:
+            werte[f"Standard{i}"] = treffer[0]
+            out.append({"feld": f"Standard{i}", "alt": v, "neu": treffer[0]})
+    if werte:
+        audits.update_stammdaten(audit_id, werte)
+    return out
 
 
 def luecken_nachziehen_alle() -> dict:

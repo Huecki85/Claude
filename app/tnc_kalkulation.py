@@ -402,7 +402,8 @@ def hauptstandort(daten: dict, sd: dict) -> dict | None:
         return None
     felder = [("strasse", "Strasse", "Straße"), ("plz", "PLZ", "PLZ"), ("ort", "Ort", "Ort"), ("land", "Land", "Land")]
     abw = [{"feld": f, "label": label, "kalkulation": h[k], "stammdaten": str(sd.get(f) or "")}
-           for k, f, label in felder if h[k] and str(sd.get(f) or "").strip() and so._n(h[k]) != so._n(sd.get(f))]
+           for k, f, label in felder if h[k] and str(sd.get(f) or "").strip() and so._n(h[k]) != so._n(sd.get(f))
+           and so._n(sd.get(f)) not in ("geltungsbereich", "land", "strasse", "ort", "plz")]
     liste = so.liste(sd)
     als_standort = bool(abw) and any(so._n(x.get("strasse")) == so._n(h["strasse"]) and so._n(x.get("plz") or x.get("ort")) == so._n(h["plz"] or h["ort"])
                                      for x in liste[1:])
@@ -488,12 +489,15 @@ def standorte_uebernehmen(audit_id: str, zeilen: list[dict] | None, haupt: str =
         for x in hs["abweichungen"]:
             werte[x["feld"]] = x["kalkulation"]
         sd.update(werte)
-    elif hs and hs["konflikt"] and haupt != "standort" and nur_neue:
-        zeilen = [z for z in zeilen if str(z.get("nr")) != "0"]   # Entscheidung bleibt im Reiter Kalkulation
     elif hs and hs["konflikt"] and haupt != "standort":
-        raise audits.Fehler("Die Anschrift des Hauptstandorts weicht von der Unternehmensanschrift ab. Bitte wählen: "
-                            "Unternehmensanschrift anpassen oder als Standort anlegen.")
+        # Ben (17.12.2026): ohne Wahl beim Hauptstandort nicht alles blockieren – die übrigen Standorte kommen in die
+        # Liste, der Hauptstandort wartet auf die Entscheidung im Reiter Kalkulation
+        zeilen = [z for z in zeilen if str(z.get("nr")) != "0"]
+        ergebnis["haupt_offen"] = True
     liste = so.liste(sd)
+    # leere Zeilen (ohne Firmierung, Anschrift und Zeiten) fallen bei der Übernahme weg
+    liste = [x for i, x in enumerate(liste) if i == 0 or so._hat_adresse(x)
+             or any(str(x.get(k) or "").strip() for k in ("personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4", "von", "bis"))]
     if haupt == "standort" and not liste:
         # Sitz zuerst anlegen (Anschrift der Stammdaten), sonst würde der gleichnamige Hauptstandort zum Sitz
         liste = [{"name": str(sd.get("Organisation") or ""), "strasse": str(sd.get("Strasse") or ""), "plz": str(sd.get("PLZ") or ""),
@@ -526,7 +530,8 @@ def standorte_uebernehmen(audit_id: str, zeilen: list[dict] | None, haupt: str =
     if neu_anz or akt or len(werte) > 1:
         audits.update_stammdaten(audit_id, werte)
     return {"neu": neu_anz, "aktualisiert": akt, "anschrift_angepasst": [x for x in werte if x != "Standorte"],
-            "uebernommen": ergebnis.get("uebernommen", []), "konflikte": ergebnis.get("konflikte", [])}
+            "uebernommen": ergebnis.get("uebernommen", []), "konflikte": ergebnis.get("konflikte", []),
+            "haupt_offen": bool(ergebnis.get("haupt_offen"))}
 
 
 # ------------------------------------------------------------------ Ablage

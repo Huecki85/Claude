@@ -458,8 +458,9 @@ class KalkulationTest(unittest.TestCase):
         self.assertTrue(sa[0]["hauptstandort"])
         zeilen = [{"nr": x["nr"], "auditiert": x["nr"] != "2", **x["vorschlag"]} for x in sa]
         zeilen[1]["dauer"] = "7,5"
-        with self.assertRaises(audits.Fehler):
-            tk.standorte_uebernehmen(aid, zeilen, "")
+        r0 = tk.standorte_uebernehmen(aid, zeilen, "")   # ohne Wahl: übrige Standorte ja, Hauptstandort wartet
+        self.assertTrue(r0["haupt_offen"])
+        self.assertNotIn("Teststraße 5", [x["strasse"] for x in audits.standorte.liste(audits.get_audit(aid)["stammdaten"])])
         # als Standort anlegen: Unternehmensanschrift bleibt, Hauptstandort der Kalkulation wird zusätzlicher Standort
         tk.standorte_uebernehmen(aid, zeilen, "standort")
         sd = audits.get_audit(aid)["stammdaten"]
@@ -481,6 +482,28 @@ class KalkulationTest(unittest.TestCase):
         self.assertEqual((sd2["Strasse"], st2[0]["strasse"], st2[0]["auditiert"]), ("Teststraße 5", "Teststraße 5", True))
         self.assertEqual(len(st2), 3)
         self.assertFalse(tk.ansicht(aid2)["hauptstandort"]["konflikt"])
+
+    def test_kalkulation_land_ueberschrift_und_standard_lesefehler(self):
+        """Ben (17.12.2026): Land „Geltungsbereich“ (auch nach Klärung) und „ISO 21001“ statt ISO 27001."""
+        from app import tnc_kalkulation as tk
+        fi.kalkulation(TMP / "kalk5.xlsx")
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Organisation": "Beispiel AG", "Strasse": "Teststr. 5", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Land": "Geltungsbereich", "Standard1": "ISO 21001", "Vorgabe_RelevDat": "2026-11-22"})
+        tk.speichern(aid, "kalk.xlsm", (TMP / "kalk5.xlsx").read_bytes())
+        self.assertFalse(tk.hauptstandort(tk.gespeichert(aid)["daten"], audits.get_audit(aid)["stammdaten"])["konflikt"])
+        e = dokimport.luecken_nachziehen(aid)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual((sd["Land"], sd["Standard1"]), ("Deutschland", "ISO 27001"))
+        self.assertEqual(e["standards"], [{"feld": "Standard1", "alt": "ISO 21001", "neu": "ISO 27001"}])
+        # Überschriften kommen über Kandidaten nicht mehr hinein
+        audits.update_stammdaten(aid, {"Land": ""})
+        audits.apply_candidates(aid, [{"feld": "Land", "wert": "Geltungsbereich", "datei": "x.pdf", "fundstelle": ""}], [])
+        self.assertNotEqual(audits.get_audit(aid)["stammdaten"]["Land"], "Geltungsbereich")
+        # Standorte kommen alle in die Liste
+        r = tk.standorte_uebernehmen(aid, None, kundendaten=True)
+        self.assertEqual(len(audits.standorte.liste(audits.get_audit(aid)["stammdaten"])), 3)
+        self.assertFalse(r["haupt_offen"])
 
     def test_kalkulation_im_import(self):
         fi.kalkulation(TMP / "kalk2.xlsx")

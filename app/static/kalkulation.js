@@ -111,7 +111,7 @@ function kalkZeigen(r) {
     ${d.bnetza.map(b => `<tr><td>${esc(b.typ)}</td><td>${esc(b.name)}</td><td style="text-align:right">${esc(b.anzahl)}</td><td style="text-align:right">${esc(b.stichprobe)}</td><td>${esc(b.kritikalitaet)}</td><td>${esc(b.adresse)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
   const alles = async () => {
     const wahl = $("input[name=kalk-haupt]:checked", box);
-    if (hs && hs.konflikt && !wahl) { toast("Bitte beim Hauptstandort wählen: Unternehmensanschrift anpassen oder als Standort anlegen.", true, 8000); $("#kalk-haupt").scrollIntoView({ block: "center" }); return; }
+
     const zeilen = [...box.querySelectorAll("#kalk-standorte tr[data-nr]")].map(tr => {
       const z = { nr: tr.dataset.nr };
       tr.querySelectorAll("[data-k]").forEach(el => { z[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value.trim(); });
@@ -120,7 +120,8 @@ function kalkZeigen(r) {
     try {
       const x = await api("POST", `/api/audits/${S.audit.id}/kalkulation/standorte`, { zeilen, haupt: wahl ? wahl.value : "", kundendaten: true });
       S.audit = x.audit;
-      toast(`${x.uebernommen.length} Angabe(n) übernommen${x.konflikte.length ? `, ${x.konflikte.length} Konflikt(e) im Stammdatenblatt zur Auswahl` : ""}. Standortliste: ${x.neu} neu, ${x.aktualisiert} aktualisiert${x.anschrift_angepasst.length ? `; Unternehmensanschrift angepasst (${x.anschrift_angepasst.join(", ")})` : ""}.`, false, 8000);
+      if (x.haupt_offen) toast("Der Hauptstandort wurde noch nicht übernommen: bitte beim Hinweis oben „Unternehmensanschrift anpassen“ oder „Als zusätzlichen Standort anlegen“ wählen und erneut übernehmen.", true, 12000);
+      else toast(`${x.uebernommen.length} Angabe(n) übernommen${x.konflikte.length ? `, ${x.konflikte.length} Konflikt(e) im Stammdatenblatt zur Auswahl` : ""}. Standortliste: ${x.neu} neu, ${x.aktualisiert} aktualisiert${x.anschrift_angepasst.length ? `; Unternehmensanschrift angepasst (${x.anschrift_angepasst.join(", ")})` : ""}.`, false, 8000);
       kalkZeigen(x);
     } catch (e) { toast(e.message, true, 8000); }
   };

@@ -701,6 +701,12 @@ def apply_candidates(audit_id: str, candidates: list[dict], notes: list[str]) ->
     """Ausgelesene Werte übernehmen: eindeutige Werte füllen leere Felder (mit Herkunft),
     widersprüchliche Werte werden als Konflikt markiert und nicht übernommen."""
     fmap = fields()
+    try:   # reine Formular-Überschriften („Geltungsbereich“ als Land) sind nie ein Wert (Ben, 17.12.2026)
+        from .dokimport import KOPFWOERTER, _kopf_norm
+        candidates = [c for c in candidates if not (isinstance(c.get("wert"), str) and _kopf_norm(c["wert"]) in KOPFWOERTER
+                                                    and c["wert"] not in ((fmap.get(c.get("feld")) or {}).get("optionen") or []))]
+    except ImportError:
+        pass
     with audit_lock(audit_id):
         a = get_audit(audit_id)
         angelegt = a["phase"] == "angelegt"
