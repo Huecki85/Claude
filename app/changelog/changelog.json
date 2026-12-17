@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-17T13:24",
+ "stand": "2026-12-17T13:37",
  "eintraege": [
+  {
+   "hash": "91d8ef1",
+   "datum": "2026-12-17T13:37",
+   "titel": "Import: Auditplan vollständig in den Reiter Auditplanung, Kalkulation liest alle Standorte und Jahre",
+   "text": "Ben (17.12.2026): „ich will die Auditplanung nicht in den Stammdaten haben, sondern in der Auditplanung … mit Themen“.\n- Stammdaten-Import zeigt den Plan nur noch kurz; „In die Auditplanung übernehmen“ legt ihn sofort im Reiter an\n  (POST …/import/<lauf>/plan), die spätere Stammdaten-Übernahme legt ihn nicht doppelt an.\n- Themen werden auf die Themenleiste abgebildet (Leerzeichen, Tippfehler); Normbezüge wie in der Themenleiste\n  bleiben automatisch, abweichende werden eigene Einträge. „Maßnahmen“ (Inhalt) und Bemerkungen werden mitgenommen\n  und in der Zeile gezeigt; fehlende Formelergebnisse kommen aus dem Blatt „Themen“. „remote“ als Standort = remote.\n- Kalkulation: Standortliste und Year 1–4 ohne feste Zeilengrenze, Leerzeilen beenden die Liste nicht.",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 21,
+     "minus": 2
+    },
+    {
+     "pfad": "app/imp_excelplan.py",
+     "plus": 103,
+     "minus": 6
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 27,
+     "minus": 16
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 10,
+     "minus": 9
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 25,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "498a74c",
    "datum": "2026-12-17T13:24",
