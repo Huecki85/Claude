@@ -105,11 +105,11 @@ def lesen(roh: bytes) -> dict:
         wb = openpyxl.load_workbook(io.BytesIO(roh), data_only=True, read_only=True, keep_links=False)
     try:
         md = _blatt(wb, "Main data", 120, 12)
-        sc = _blatt(wb, "Site Core Process List", 120, 30)
+        sc = _blatt(wb, "Site Core Process List", 520, 30)
         ag = _blatt(wb, "Aggregation", 60, 30)
         at = _blatt(wb, "Audittype Selection", 15, 8)
         ka = _blatt(wb, "Kalkulation", 70, 8)
-        jahre_bl = {n: _blatt(wb, f"Year {n}", 80, 50) for n in (1, 2, 3)}
+        jahre_bl = {n: _blatt(wb, f"Year {n}", 520, 50) for n in (1, 2, 3, 4) if f"Year {n}" in wb.sheetnames}
     finally:
         wb.close()
     # Ben (17.12.2026) hat den Umfang festgelegt: Kundendaten (EAC, Mitarbeiter, Zertifikatsnummern, ZE), Standorte,
@@ -165,12 +165,12 @@ def _standorte(b: dict) -> list[dict]:
     # Kopfzeile suchen („Site name*“), danach je Zeile ein Standort, bis die Namensspalte leer ist
     kopf = next((r for (r, c), v in b.items() if c == 1 and str(v).startswith("Site name")), 6)
     out = []
-    for r in range(kopf + 1, kopf + 100):
+    # Ben (17.12.2026): alle Standorte der Liste – Leerzeilen dazwischen beenden die Liste nicht
+    ende = max((r for (r, c) in b if c == 1), default=kopf)
+    for r in range(kopf + 1, ende + 1):
         name = _t(b.get((r, 1)))
-        if not name:
-            if r > kopf + 3 and not _t(b.get((r + 1, 1))):
-                break
-            continue
+        if not name or not (b.get((r, 2)) is not None or _t(b.get((r, 5))) or _t(b.get((r, 4)))):
+            continue   # nur Zeilen mit Standortnummer, Ort oder PLZ (keine Anmerkungen unter der Liste)
         out.append({"nr": _t(b.get((r, 2))) or ("0" if b.get((r, 2)) == 0 else ""), "name": name,
                     "kernprozess": _t(b.get((r, 3))), "plz": _t(b.get((r, 4))), "ort": _t(b.get((r, 5))),
                     "strasse": _t(b.get((r, 6))), "land": LAND_ISO.get(_t(b.get((r, 7))), _t(b.get((r, 7)))),
@@ -214,9 +214,10 @@ def _jahr_standorte(b: dict) -> list[dict]:
         if n and c % 2 == 1:
             spalten[n] = c
     out = []
-    for r in range(kopf + 1, kopf + 60):
+    ende = max((r for (r, c) in b if c == 12), default=kopf)
+    for r in range(kopf + 1, ende + 1):
         name = _t(b.get((r, 12)))
-        if not name:
+        if not name or not any(isinstance(b.get((r, c)), (int, float)) for c in (10, 11, 18, 45, 46)):
             continue
         je = {"ISO 27001 (ISMS)": (_z(b.get((r, 24))), _z(b.get((r, 26))))}
         for n, c in spalten.items():

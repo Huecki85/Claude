@@ -780,6 +780,24 @@ def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | 
     return res
 
 
+def plan_uebernehmen(audit_id: str, lid: str, plan_modus: str = "") -> dict:
+    """Ben (17.12.2026): Die Auditplanung aus dem Import gehört in den Reiter Auditplanung, nicht in die Stammdaten –
+    der Auditplan lässt sich darum allein (vor oder nach den Stammdaten) in die Auditplanung übernehmen."""
+    with audits.audit_lock(audit_id):
+        lauf = _lauf(audit_id, lid)
+        if lauf.get("status") == "verworfen":
+            raise Fehler("Dieser Import ist verworfen.")
+        r = _plaene_uebernehmen(audit_id, lauf, plan_modus)
+        if not r:
+            raise Fehler("In diesem Import ist kein Auditplan.")
+        lauf["plan_offen"] = bool(r.get("offen"))
+        lauf["plan_uebernommen"] = not r.get("offen")
+        _speichern(audit_id, lauf)
+    res = ansicht(audit_id)
+    res["ergebnis"] = {"felder": [], "plan": r, "dqs": [], "nicht_aktualisiert": [], "veraendert": [], "hinweise": []}
+    return res
+
+
 def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str, erwartet: dict) -> dict:
     sd = a["stammdaten"]
     entwurf = lauf.get("entwurf") or {}
@@ -834,8 +852,9 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
                 mod.speichern(audit_id, name, roh, r[1])
                 ergebnis["dqs"].append(name)
     # Planung
-    ergebnis["plan"] = _plaene_uebernehmen(audit_id, lauf, plan_modus)
-    lauf["plan_offen"] = bool(ergebnis["plan"] and ergebnis["plan"].get("offen"))
+    if not lauf.get("plan_uebernommen"):   # schon über „In die Auditplanung übernehmen“ erledigt → nicht doppelt
+        ergebnis["plan"] = _plaene_uebernehmen(audit_id, lauf, plan_modus)
+        lauf["plan_offen"] = bool(ergebnis["plan"] and ergebnis["plan"].get("offen"))
     if veraendert:
         ergebnis["hinweise"].append("Seit der Vorschau geändert, nicht überschrieben: " + ", ".join(fmap[k]["label"] for k in veraendert))
     lauf["status"] = "uebernommen"

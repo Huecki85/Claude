@@ -161,6 +161,31 @@ class DokImportTest(unittest.TestCase):
         self.assertTrue(tage[0]["zeilen"][2].get("parallel"))                   # parallele Session verschiedener Auditoren
         self.assertEqual(planung.dauer(tage[0]["zeilen"][1]), 90)
 
+    def test_05b_plan_nur_in_die_auditplanung(self):
+        """Ben (17.12.2026): Auditplan aus der Excel vollständig in den Reiter Auditplanung, im Format des Reiters:
+        Thema der Themenleiste (auch bei Tippfehlern), Normbezüge der Themenleiste bleiben automatisch, abweichende
+        Einträge und Bemerkungen bleiben erhalten, „remote“ in der Standortspalte = remote."""
+        aid = neu_tnc()
+        d1 = dt.date(2027, 3, 1)
+        fi.excel_klassisch(TMP / "plan5b.xlsx", [
+            {"nr": 1, "datum": d1, "beginn": dt.time(9, 0), "dauer_min": 90, "prozess": "Kontext   und ISMS", "auditor": "BB",
+             "norm": {0: "ISO27001:2022; \n• Kap 4.1\n• Kap 4.2"}, "ort": "remote"},
+            {"nr": 2, "datum": d1, "beginn": dt.time(10, 30), "dauer_min": 90, "prozess": "Physische Sicherheiit", "auditor": "PT",
+             "norm": {0: "ISO 27001 Kap 9.9"}, "bemerkung": "Muster mitbringen"}])
+        self.assertEqual(imp_excelplan._tokens("ISO27019:2024\n• A 5.31"), {"A.5.31"})
+        r = dokimport.analysieren(aid, [datei(TMP / "plan5b.xlsx", "plan.xlsx")])
+        lid = r["lauf"]["id"]
+        dokimport.plan_uebernehmen(aid, lid)
+        z = planung.tage(aid)[0]["zeilen"]
+        self.assertEqual([x["prozess"] for x in z], ["Kontext und ISMS", "Physische Sicherheit"])
+        self.assertNotIn("norm_sp", z[0])                     # entspricht der Themenleiste → automatisch
+        self.assertTrue(z[0]["remote"])
+        self.assertEqual(z[1]["norm_sp"], {"ISO 27001": "ISO 27001 Kap 9.9"})
+        self.assertEqual(z[1]["bemerkung"], "Muster mitbringen")
+        # danach „Eindeutige Daten übernehmen“: Plan nicht doppelt
+        dokimport.uebernehmen(aid, lid)
+        self.assertEqual(sum(len(t["zeilen"]) for t in planung.tage(aid)), 2)
+
     def test_06_optimierte_vorlage_leer_und_befuellt(self):
         """Fall 5/6: leere Vorlage → nichts; 90-min-Session mit 30+60 Control-Minuten → eine Session, zwei Zuordnungen;
         Hybrid 40 % → 36 min remote; Überschneidung derselben Person wird markiert, Pause zählt nicht."""

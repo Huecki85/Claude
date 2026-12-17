@@ -140,30 +140,24 @@ function importPlan(l) {
   const best = l.plan_bestand || {};
   const dauer = m => m == null ? "–" : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
   const h = m => String(Math.round(m / 6) / 10).replace(".", ",");
-  return `<details class="imp-block" open><summary><b>Auditplanung</b> – ${plaene.map(x => esc(x.name)).join(", ")}</summary>
+  return `<details class="imp-block" open><summary><b>Auditplan</b> → Reiter Auditplanung</summary>
   ${best.tage ? `<div class="hinweis warn"><b>Es gibt schon eine Planung</b> (${best.tage} Tag(e), ${best.sessions} Session(s)). Wie soll übernommen werden?
     <div class="row imp-modus" role="radiogroup">
       ${[["ergaenzen", "Ergänzen", "nur neue Sessions hinzufügen"], ["abgleichen", "Änderungen abgleichen", "geänderte Sessions aktualisieren, Notizen bleiben; Entfallenes nur als Vorschlag"],
          ["ersetzen", "Plan ersetzen", "bisherige Planung wird gesichert und ersetzt"]].map(([k, t, e]) =>
         `<label title="${esc(e)}"><input type="radio" name="imp-modus" value="${k}" ${IMP.planModus === k ? "checked" : ""}> ${t}</label>`).join("")}</div></div>` : ""}
-  ${plaene.map(x => { const p = x.plan;
-    if (p.art !== "excel") return `<div class="klein">📄 ${esc(x.name)}: ${p.sessions || 0} Zeile(n)${p.tage_n ? ` an ${p.tage_n} Tag(en)` : ""}${p.vorlage_leer ? " – leere Vorlage" : ""}</div>`;
-    const g = (p.summen && p.summen.gesamt) || {};
-    return `<div class="imp-plan"><div class="row"><b>${esc(x.name)}</b><span class="badge">${p.variante === "optimiert" ? "optimierte Vorlage" : "klassische Vorlage"}</span>
-      ${p.vorlage_leer ? `<span class="badge">leer – keine Sessions</span>` : ""}<span class="spacer"></span>
-      <span class="klein">Auditzeit ${h(g.session_min || 0)} h · Personenstunden ${h(g.personen_min || 0)} h · remote ${h(g.remote_min || 0)} h · nicht Auditzeit ${h(g.nicht_auditzeit_min || 0)} h</span></div>
-      ${(p.tage || []).map(t => `<div class="imp-tag"><b>${t.datum ? impDe(t.datum) : "ohne Datum"}</b> ${t.stufe1 ? `<span class="badge">Stufe 1</span>` : ""}
-        <table class="kompakt"><tbody>${t.sessions.map(s => `<tr class="${s.anrechenbar ? "" : "muted"}"><td>${esc(s.id || "")}</td><td>${esc(s.beginn || "")}–${esc(s.ende || "")}</td>
-          <td>${dauer(s.dauer)}</td><td>${esc(s.prozess || "")}</td><td>${esc((s.auditoren || []).join(", "))}</td><td>${esc(s.standort || "")}</td>
-          <td>${s.remote_anteil ? `${s.remote_anteil} % remote` : ""}</td><td>${s.pruefobjekte ? `🔗 ${s.pruefobjekte}` : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}
-      ${p.summen && p.summen.je_auditor ? `<div class="klein">Je Auditor: ${Object.entries(p.summen.je_auditor).map(([k, m]) => `${esc(k)} ${h(m)} h`).join(" · ") || "–"}</div>` : ""}
-      ${(p.ohne_datum || []).length ? `<details class="klein"><summary>${p.ohne_datum.length} Zeile(n) ohne Datum – sichtbar, aber nicht terminiert</summary>
-        <ul>${p.ohne_datum.map(o => `<li>Zeile ${o.zeile}: ${esc(o.prozess || "")}${o.auditoren && o.auditoren.length ? " · " + esc(o.auditoren.join(", ")) : ""}</li>`).join("")}</ul></details>` : ""}
-    </div>`; }).join("")}</details>`;
+  ${plaene.map(x => { const p = x.plan, g = (p.summen && p.summen.gesamt) || {};
+    const tage = p.art === "excel" ? (p.tage || []).length : (p.tage_n || 0);
+    return `<div class="klein">📅 <b>${esc(x.name)}</b>: ${p.vorlage_leer ? "leere Vorlage – keine Sessions" : `${p.sessions || 0} Session(s)${tage ? ` an ${tage} Tag(en)` : ""}`}${p.art === "excel" && !p.vorlage_leer ? ` · Auditzeit ${h(g.session_min || 0)} h` : ""}${(p.ohne_datum || []).length ? ` · ${p.ohne_datum.length} Zeile(n) ohne Datum werden nicht terminiert` : ""}</div>`; }).join("")}
+  <div class="row" style="margin-top:6px">
+    ${l.plan_uebernommen ? `<span class="badge ok">✓ in der Auditplanung</span>` : `<button type="button" id="imp-plan-jetzt">📅 In die Auditplanung übernehmen</button>`}
+    <button type="button" class="sekundaer" id="imp-zur-planung">Zur Auditplanung →</button>
+    <span class="muted klein">Der Plan wird vollständig im Reiter Auditplanung angelegt (Tage, Sessions, Themen mit Normbezug und Inhalt, Auditoren, Gesprächspartner, remote) und dort bearbeitet.</span></div>
+  </details>`;
 }
 
 function importAktionen(l) {
-  const n = l.felder.filter(z => z.status === "neu").length + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) ? 1 : 0)
+  const n = l.felder.filter(z => z.status === "neu").length + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) && !l.plan_uebernommen ? 1 : 0)
     + (l.dateien.some(x => x.dqs_datensatz || x.kalk_datensatz) ? 1 : 0);
   const ub = l.status === "uebernommen";
   return `<div class="row imp-aktionen">
@@ -269,6 +263,23 @@ function importBinden(l, klaer) {
     ub.disabled = true; ub.textContent = "Wird übernommen …";
     ueb({ plan_modus: IMP.planModus, erwartet }, "Eindeutige Daten übernehmen");
   };
+  const pj = $("#imp-plan-jetzt", box);
+  if (pj) pj.onclick = async () => {
+    const best = (IMP.daten && IMP.daten.lauf && IMP.daten.lauf.plan_bestand) || {};
+    if (best.tage && !IMP.planModus) return toast("Es gibt schon eine Planung: bitte zuerst „Ergänzen“, „Änderungen abgleichen“ oder „Plan ersetzen“ wählen.", true, 8000);
+    if (IMP.planModus === "ersetzen" && !confirm("Bisherige Planung wirklich ersetzen? Sie wird vorher gesichert und lässt sich mit „↶ Rückgängig“ wiederherstellen.")) return;
+    try {
+      const r = await api("POST", `/api/audits/${S.audit.id}/import/${l.id}/plan`, { plan_modus: IMP.planModus });
+      S.audit = r.audit;
+      const p = r.ergebnis.plan || {};
+      IMP.daten = r;
+      if (p.offen) { toast((p.hinweise || []).join(" ") || "Planung nicht übernommen.", true, 9000); importZeigen(); return; }
+      toast(`Auditplanung: ${p.sessions} Session(s), ${p.tage} neue(r) Tag(e)${(p.hinweise || []).length ? ". " + p.hinweise.join(" ") : ""}`, false, 8000);
+      location.hash = `#/audit/${S.audit.id}/planung`;
+    } catch (e) { toast(e.message, true, 8000); }
+  };
+  const zp = $("#imp-zur-planung", box);
+  if (zp) zp.onclick = () => { location.hash = `#/audit/${S.audit.id}/planung`; };
   const pk = $("#imp-plan", box);
   if (pk) pk.onclick = () => { if (!IMP.planModus) return toast("Bitte zuerst „Ergänzen“, „Änderungen abgleichen“ oder „Plan ersetzen“ wählen.", true); ueb({ plan_modus: IMP.planModus }, "Planung übernehmen"); };
   const vw = $("#imp-verwerfen", box);

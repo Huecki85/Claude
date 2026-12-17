@@ -1629,7 +1629,9 @@ async function tabPlanung(t) {
         title="Übergeordnetes Thema; bei angehakten Zeilen gilt es für den ganzen Auditblock">${esc(z.oberthema || "")}</textarea></td>
       <td class="mitte"><input type="checkbox" data-block ${z.block ? "checked" : ""} aria-label="zum Auditblock"
         title="Zum Auditblock: übernimmt das übergeordnete Thema der angehakten Nachbarzeilen; das Thema dieser Zeile wird Unterthema"></td>
-      <td class="${z.block ? "unterthema" : ""}"><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Prozess / Thema" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
+      <td class="${z.block ? "unterthema" : ""}"><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Prozess / Thema" title="${esc(z.inhalt || (kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea>
+        ${z.inhalt ? `<details class="klein muted"><summary>Inhalt lt. Excel</summary><div style="white-space:pre-wrap">${esc(z.inhalt)}</div></details>` : ""}
+        ${z.bemerkung ? `<div class="klein muted" title="Bemerkung aus dem Excel-Auditplan">📝 ${esc(z.bemerkung)}</div>` : ""}</td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
       <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
       <td>${auditorWahl(z, belegtIn(tag, i))}</td>

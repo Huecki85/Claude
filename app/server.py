@@ -408,6 +408,13 @@ def post_import_uebernehmen(h, body, q, aid, lid):
     return res
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/plan")
+def post_import_plan(h, body, q, aid, lid):
+    res = dokimport.plan_uebernehmen(aid, lid, str(body.get("plan_modus") or ""))
+    res["audit"] = _detail(aid)
+    return res
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/klaerung/(?P<kid>\w+)")
 def post_import_klaerung(h, body, q, aid, lid, kid):
     res = dokimport.entscheiden(aid, lid, kid, str(body.get("aktion") or ""), body.get("wert"), str(body.get("feld") or ""))

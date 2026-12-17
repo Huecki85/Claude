@@ -39,6 +39,8 @@ KOPF_PLAN = {
     "pruefung": ["prueffokusoderstichprobe", "prüffokusoderstichprobe", "prueffokus", "prüffokus", "stichprobe", "prueffokusstichprobe", "prüffokusstichprobe"],
     "kriterien": ["kriterienodernormbezug", "kriterien", "normbezug", "kriteriennormbezug"],
     "bemerkung": ["bemerkungenundmassnahmen", "bemerkungenundmaßnahmen", "bemerkungen", "bemerkung", "massnahmen", "maßnahmen", "hinweiseodernotizen", "hinweise", "notizen", "hinweisenotizen"],
+    # Ben (17.12.2026): „Maßnahmen“ der klassischen Vorlage = Inhalt des Themas (VLOOKUP aus dem Blatt „Themen“)
+    "inhalt": ["massnahmen", "maßnahmen", "prozesseoptional", "inhalt", "themeninhalt"],
     "auditor": ["auditor", "auditoren", "auditorin", "auditorinnen", "auditorenkuerzel", "auditorenkürzel", "kuerzel", "kürzel"],
     "partner": ["gespraechspartner", "gesprächspartner", "ansprechpartner", "teilnehmer"],
 }
@@ -306,6 +308,14 @@ def lesen(roh: bytes, datei: str = "") -> dict:
     out["kopf"] = {"blatt": bp, "zeile": kopf[0], "tabelle": tname, "spalten": {k: (_col(v - 1) if isinstance(v, int) else v)
                                                                                 for k, v in kopf[1].items() if not k.startswith("_")}}
     _sessions_lesen(m, bp, kopf, art, out)
+    out["themen"] = _themen_lesen(m)
+    for s_ in out["sessions"]:   # Formeln ohne gespeichertes Ergebnis: Inhalt/Normbezug aus dem Blatt „Themen“
+        th = out["themen"].get(_n(s_.get("prozess")))
+        if th:
+            if not s_.get("norm"):
+                s_["norm"] = dict(th["norm"])
+            if not s_.get("inhalt"):
+                s_["inhalt"] = th["inhalt"]
     _team_lesen(m, out)
     if art == "optimiert":
         _mapping_lesen(m, out)
@@ -340,7 +350,7 @@ def _sessions_lesen(m: Mappe, bp: str, kopf, art: str, out: dict) -> None:
         eingaben = {}
         for key in ("session_id", "nr", "stufe", "datum", "beginn", "ende", "dauer", "dauer_h", "zeitkategorie", "standort",
                     "schicht", "format", "remote_anteil", "prozess", "schwerpunkt", "pruefung", "kriterien", "bemerkung",
-                    "auditor", "partner"):
+                    "inhalt", "auditor", "partner"):
             v, ist_f, f = w(key)
             eingaben[key] = (v, ist_f, f)
         hat_eingabe = any(not ist_f and not _leer(v) for k_, (v, ist_f, _) in eingaben.items() if k_ not in ("nr", "session_id"))
@@ -420,6 +430,7 @@ def _sessions_lesen(m: Mappe, bp: str, kopf, art: str, out: dict) -> None:
         s["pruefung"] = txt("pruefung")
         s["kriterien"] = txt("kriterien")
         s["bemerkung"] = txt("bemerkung")
+        s["inhalt"] = txt("inhalt")
         s["partner"] = txt("partner")
         s["norm"] = norm
         aud = []
@@ -459,6 +470,36 @@ def fingerprint(s: dict) -> str:
     teile = [s.get("datum") or "", s.get("beginn") or "", s.get("ende") or "", s.get("standort") or "", s.get("prozess") or "",
              ",".join(sorted(s.get("auditoren") or [])), s.get("partner") or ""]
     return hashlib.sha1("|".join(teile).lower().encode()).hexdigest()[:16]
+
+
+def _themen_lesen(m: Mappe) -> dict:
+    """Blatt „Themen“ der klassischen Vorlage: Thema → Inhalt („Prozesse (optional)“) und Normbezug je Normspalte."""
+    try:
+        b = m.blatt("Themen")
+    except Exception:
+        return {}
+    if not b:
+        return {}
+    ws = m.werte[b]
+    out = {}
+    kopf = [ws.cell(row=1, column=c).value for c in range(1, min(ws.max_column, 30) + 1)]
+    norm_sp = {}
+    for c, v in enumerate(kopf, 1):
+        ns = next((sp for k, sp in NORM_KOPF if k in _n(v)), None)
+        if ns and c > 2:
+            norm_sp.setdefault(ns, c)
+    for r in range(2, ws.max_row + 1):
+        name = ws.cell(row=r, column=1).value
+        if _leer(name) or not isinstance(name, str):
+            continue
+        inhalt = ws.cell(row=r, column=2).value
+        norm = {}
+        for sp, c in norm_sp.items():
+            v = ws.cell(row=r, column=c).value
+            if not _leer(v) and v not in (0, "0"):
+                norm[sp] = str(v).strip()
+        out.setdefault(_n(name), {"thema": " ".join(name.split()), "inhalt": "" if _leer(inhalt) else str(inhalt).strip(), "norm": norm})
+    return out
 
 
 def _team_lesen(m: Mappe, out: dict) -> None:
@@ -704,17 +745,59 @@ def stufe1(s: dict, sd: dict) -> bool:
     return bool(v and d and v <= d <= (b or v))
 
 
+_STD_NAME = re.compile(r"ISO\s*/?\s*(?:IEC)?\s*\d{4,5}(?:-\d+)?(?::\d{4})?|B3S\s*SAE|IT-?SiKat[^\n]*|§\s*\d+\s*a?\s*BSiG|EnWG", re.I)
+
+
+def _tokens(text) -> set:
+    """Normbezüge vergleichbar machen: „ISO27001:2022; • Kap 4.1“ ≙ „4.1“, „A 5.31“ ≙ „A.5.31“. Wörter ohne Ziffer
+    (Vorgaben, TNC …) zählen nicht, einzelne Großbuchstaben/röm. Gliederung (B, D.II) schon (IT-SiKat)."""
+    t = _STD_NAME.sub(" ", str(text or ""))
+    t = re.sub(r"\bA\s*\.?\s*(?=\d)", "A.", t)
+    t = re.sub(r"(?i)\bkap\.?", " ", t)
+    out = set()
+    for w in re.split(r"[\s;,•'\"()]+", t):
+        w = w.strip(".-:")
+        if w and (re.search(r"\d", w) or re.fullmatch(r"[A-Z](\.[IVX]+)?", w)):
+            out.add(re.sub(r"\b0+(\d)", r"\1", w.upper()))
+    return out
+
+
+def _zeilen_text(text) -> list[str]:
+    return [x for x in (re.sub(r"^[\s•'\-–]+", "", z).strip().lower() for z in str(text or "").split("\n")) if x]
+
+
+def katalog_name(name: str, kat: dict) -> str:
+    """Thema der Excel auf das Thema der Themenleiste abbilden (Leerzeichen/Zeilenumbrüche, Tippfehler wie „Sicherheiit“)."""
+    import difflib
+    roh = " ".join(str(name or "").split())
+    if not roh or roh in kat:
+        return roh
+    klein = {k.lower(): k for k in kat}
+    if roh.lower() in klein:
+        return klein[roh.lower()]
+    m = difflib.get_close_matches(roh.lower(), list(klein), n=1, cutoff=0.92)
+    return klein[m[0]] if m else roh
+
+
 def als_zeilen(plan: dict, quelle: dict) -> dict:
     """Sessions → Audittage der Planung: {(stufe1, datum): [zeile, …]} mit dauerhaften IDs und Quellbezug.
     Mehrere Control-Zuordnungen je Session → eine Session mit mehreren Prüfobjekten (zeile.pruefobjekte)."""
     import uuid
     tage: dict = {}
     sd = quelle.get("sd") or {}
+    kat = quelle.get("katalog")
+    if kat is None:
+        from . import planung
+        kat = {t["thema"]: t for t in planung.themen()}
     for s in sorted(plan["sessions"], key=lambda s: (s["datum"] or "9999", s["beginn"] or "99:99", s["zeile"])):
-        z = {"uid": uuid.uuid4().hex[:10], "prozess": s["prozess"] or s["schwerpunkt"] or s["zeitkategorie"],
+        name = katalog_name(s["prozess"], kat) if s["prozess"] else ""
+        th = kat.get(name) or {}
+        z = {"uid": uuid.uuid4().hex[:10], "prozess": name or s["schwerpunkt"] or s["zeitkategorie"],
              "ort": " / ".join(x for x in (s["standort"], s["schicht"]) if x) if not quelle.get("dqs") else s["schicht"],
              "standort": s["standort"], "auditor": ", ".join(s["auditoren"]), "partner": s["partner"],
              "remote": (s.get("remote_anteil") or 0) >= 100, "anrechenbar": s["anrechenbar"]}
+        if re.fullmatch(r"(?i)\s*remote\s*", z["ort"] or ""):   # „remote“ in der Standortspalte = Format, kein Ort
+            z["remote"], z["ort"], z["standort"] = True, "", ""
         if s["beginn"]:
             z["von"] = s["beginn"]
         if s["ende"]:
@@ -729,11 +812,25 @@ def als_zeilen(plan: dict, quelle: dict) -> dict:
         for k in ("zeitkategorie", "schwerpunkt", "pruefung", "kriterien", "bemerkung"):
             if s.get(k):
                 z[k] = s[k]
-        if s["norm"]:
-            z["norm_sp"] = dict(s["norm"])
-            z["norm"] = "; ".join(f"{k} {v}" for k, v in s["norm"].items())
-        elif s["kriterien"]:
+        # Ben (17.12.2026): Format der Auditplanung – Normbezüge, die der Themenleiste entsprechen, bleiben automatisch
+        # (aus dem Thema); nur abweichende Einträge der Excel werden als eigene Einträge der Zeile gespeichert.
+        eigen = {}
+        for sp, v in (s["norm"] or {}).items():
+            if th:
+                kv = th.get("norm") or {}
+                basis = _tokens("\n".join(kv.get(sp) or []) + "\n" + str(th.get("norm_allgemein") or ""))
+                tv = _tokens(v)
+                if tv <= basis:
+                    continue
+            eigen[sp] = v
+        if eigen:
+            z["norm_sp"] = eigen
+            z["norm"] = "; ".join(f"{k} {v}" for k, v in eigen.items())
+        elif s["kriterien"] and not th:
             z["norm"] = s["kriterien"]
+        if s.get("inhalt") and _zeilen_text(s["inhalt"]) != [x.lower() for x in (th.get("inhalt") or [])] and \
+                _zeilen_text(s["inhalt"]) != [_zeilen_text(name)[0] if name else ""]:
+            z["inhalt"] = s["inhalt"]
         po = [x for x in plan["mappings"] if s.get("session_id") and x["session_id"] == s["session_id"]]
         if po:
             z["pruefobjekte"] = [dict(x) for x in po]
