@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-17T23:18",
+ "stand": "2026-12-17T23:31",
  "eintraege": [
+  {
+   "hash": "91ee279",
+   "datum": "2026-12-17T23:31",
+   "titel": "Dubletten strenger: Wortstämme/Normpunkt, Aufnahme und Übernahme möglicher Feststellungen, DQS-Textfeld im Abgleich",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 6,
+     "minus": 2
+    },
+    {
+     "pfad": "app/dubletten.py",
+     "plus": 93,
+     "minus": 0
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 90,
+     "minus": 4
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 44,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 44,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "26082d2",
    "datum": "2026-12-17T23:18",
