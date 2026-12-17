@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T11:31",
+ "stand": "2026-12-17T11:59",
  "eintraege": [
+  {
+   "hash": "25ffb93",
+   "datum": "2026-12-17T11:59",
+   "titel": "Audittrail: Abhaken als Knopf neben Feststellung und Löschen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 9,
+     "minus": 7
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 4,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "812f7b5",
    "datum": "2026-12-17T11:31",
