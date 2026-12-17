@@ -908,7 +908,8 @@ Audit spätestens am: 19.08.2027
             {"feld": "@standard", "wert": r, "datei": "x", "fundstelle": ""} for r in recs + k_recs])
         c = {x["feld"]: x["wert"] for x in cands}
         self.assertEqual((c["Standard1"], c["ZNR1"], c["Gueltig1"]), ("ISO 9001", "44100000001", "2029-01-29"))
-        self.assertEqual((c["Standard2"], c["Stand2"], c["ZE"]), ("Sonstiges", "ISO 27017", "35400001, 35400002"))
+        self.assertEqual((c["Standard2"], c["Stand2"]), ("Sonstiges", "ISO 27017"))
+        self.assertNotIn("ZE", c)   # Ben (17.12.2026): ZE ist die Servicemeldung (300…), nicht die 354…-Nummer
         r = audits.apply_candidates(aid, cands, [])
         a = audits.get_audit(aid)
         self.assertEqual(a["stammdaten"]["Auftragsnummer"], "8003100001")

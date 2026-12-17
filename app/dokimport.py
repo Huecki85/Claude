@@ -189,6 +189,8 @@ def _datei_analysieren(audit_id: str, a: dict, name: str, roh: bytes, sha: str, 
     if fam in PLANFAMILIEN:
         d["werte"] = []   # Ben (15.12.2026): ein Auditplan liefert nur Sessions, nie Stammdaten
         d["plan"] = _plan_lesen(audit_id, a, fam, name, lese, sha)
+        # Ben (17.12.2026): Auditzeitraum = erster bis letzter Tag des Auditplans (Stufe 1 getrennt)
+        d["werte"] = _plan_zeitraum(d["plan"].pop("daten", []), name)
     else:
         d["werte"] = _werte(audit_id, fam, name, lese, lf, dok)
         if fam in ("dqs_bestellung", "dqs_jat"):
@@ -285,10 +287,39 @@ def _werte(audit_id: str, fam: str, name: str, roh: bytes, fmt: str, dok: dict) 
              "genauigkeit": k.get("genauigkeit", "exakt")} for k in c if k.get("feld") in audits.fields()]
 
 
+# Ben (17.12.2026): In Kalkulationen (A00F100) wurden Spaltenüberschriften als Werte übernommen
+# (Standard 1 = „Norm“, Standort = „Strasse“). Ein Wert, der selbst eine Feldbezeichnung ist, ist keine Angabe.
+KOPFWOERTER = {"norm", "normen", "strasse", "straße", "standort", "standorte", "name", "wert", "werte", "datum", "ort", "plz",
+               "plz/ort", "firma", "anschrift", "adresse", "bezeichnung", "feld", "angabe", "angaben", "beschreibung", "land",
+               "regelwerk", "standard", "auditart", "telefon", "e-mail", "email", "ansprechpartner", "mitarbeiter", "anzahl",
+               "funktion", "stunden", "tage", "zeit", "von", "bis", "nr", "nr.", "nummer", "hausnummer"}
+
+
+def _kopfwoerter() -> set:
+    out = set(KOPFWOERTER)
+    for k, f in audits.fields().items():
+        for x in [k, f.get("label")] + list(f.get("synonyme") or []):
+            if x:
+                out.add(_kopf_norm(x))
+    return out
+
+
+def _kopf_norm(x) -> str:
+    return re.sub(r"\s+", " ", str(x)).strip().strip(":*").strip().lower()
+
+
+def ist_ueberschrift(wert, kopf: set | None = None) -> bool:
+    """Wert ist nur eine Überschrift/Feldbezeichnung (z. B. „Norm“, „Strasse“), keine echte Angabe."""
+    if not isinstance(wert, str):
+        return False
+    return _kopf_norm(wert) in (kopf if kopf is not None else _kopfwoerter())
+
+
 def _platzhalter_filtern(werte: list[dict]) -> tuple[list[dict], int]:
     """Platzhalter, Ausfüllhinweise, unmarkierte Auswahl („---“), leere Werte und Standardwerte eines Formulars
     (Vorbelegung wie Land „Deutschland“, Sprache „Deutsch“) sind keine Bestätigung realer Stammdaten."""
     fmap = audits.fields()
+    kopf = _kopfwoerter()
     out, weg = [], 0
     for w in werte:
         f = fmap.get(w["feld"], {})
@@ -298,7 +329,8 @@ def _platzhalter_filtern(werte: list[dict]) -> tuple[list[dict], int]:
             continue
         s = str(v).strip()
         if PLATZHALTER.match(s) or s in (f.get("leerwerte") or []) or (f.get("vorbelegung") and s == str(f["vorbelegung"])) \
-                or (f.get("typ") == "auswahl" and (f.get("optionen") or [None])[0] == s and s in ("---", "")):
+                or (f.get("typ") == "auswahl" and (f.get("optionen") or [None])[0] == s and s in ("---", "")) \
+                or (ist_ueberschrift(s, kopf) and s not in (f.get("optionen") or [])):
             weg += 1
             continue
         out.append(w)
@@ -344,22 +376,48 @@ def _plan_lesen(audit_id: str, a: dict, fam: str, name: str, roh: bytes, sha: st
                 "mappings": len(p.get("mappings") or []), "ohne_datum": p.get("ohne_datum") or [],
                 "vorlage_leer": p.get("vorlage_leer"), "probleme": probleme + p.get("probleme", []), "soll": soll,
                 "summen": imp_excelplan.summen(p) if p.get("art") else {}, "team": p.get("team") or [],
-                "kopf": p.get("kopf"), "tage": _tage_vorschau(p, sd)}
+                "kopf": p.get("kopf"), "tage": _tage_vorschau(p, sd),
+                "daten": [(_iso_tag(x["datum"]), imp_excelplan.stufe1(x, sd)) for x in (p.get("sessions") or []) if x.get("datum")]}
     from . import uebernahme
     try:
         if fam == "dqs_zeitplan":
             from . import dqs_zeitplan
             zp = dqs_zeitplan.lesen(roh)
-            return {"art": "dqs_zeitplan", "sessions": len(zp["zeilen"]), "vorlage_leer": not zp["zeilen"], "probleme": []}
+            return {"art": "dqs_zeitplan", "sessions": len(zp["zeilen"]), "vorlage_leer": not zp["zeilen"], "probleme": [],
+                    "daten": [(_iso_tag(z.get("datum")), False) for z in zp["zeilen"] if z.get("datum")]}
         if fam == "dqs_plan":
             from . import dqs_plan
             pl = dqs_plan.lesen(roh, name)
             return {"art": "dqs_plan", "sessions": sum(len(t.get("zeilen") or []) for t in pl["tage"]), "tage_n": len(pl["tage"]),
-                    "stufe1": pl.get("stufe1"), "probleme": []}
+                    "stufe1": pl.get("stufe1"), "probleme": [],
+                    "daten": [(_iso_tag(t.get("datum")), bool(pl.get("stufe1"))) for t in pl["tage"] if t.get("zeilen")]}
         tage = uebernahme.plan_lesen(name if Path(name).suffix.lower() in (".docx", ".pdf") else name + ".pdf", roh)
-        return {"art": "word", "sessions": sum(len(t["zeilen"]) for t in tage), "tage_n": len(tage), "probleme": []}
+        st1 = fam == "tnc_auditplan_s1"
+        return {"art": "word", "sessions": sum(len(t["zeilen"]) for t in tage), "tage_n": len(tage), "probleme": [],
+                "daten": [(_iso_tag(t.get("datum")), bool(t.get("stufe1", st1))) for t in tage if t.get("zeilen")]}
     except Exception as e:
         return {"art": "fehler", "sessions": 0, "probleme": [{"art": "technisch", "text": f"Plan nicht lesbar: {e}", "blockierend": True}]}
+
+
+def _plan_zeitraum(daten: list, name: str) -> list[dict]:
+    """[(iso, stufe1)] → Kandidaten Von/Bis bzw. Stufe1Von/Stufe1Bis (erster/letzter Tag des Plans)."""
+    out = []
+    for st1, (fv, fb) in ((False, ("Von", "Bis")), (True, ("Stufe1Von", "Stufe1Bis"))):
+        tage = sorted({x for x, s in daten if x and bool(s) == st1})
+        if tage:
+            wo = "Auditplan Stufe 1" if st1 else "Auditplan"
+            out.append({"feld": fv, "wert": tage[0], "datei": name, "fundstelle": f"{wo}: erster Audittag", "genauigkeit": "exakt"})
+            out.append({"feld": fb, "wert": tage[-1], "datei": name, "fundstelle": f"{wo}: letzter Audittag", "genauigkeit": "exakt"})
+    return out
+
+
+def _iso_tag(x) -> str:
+    if not x:
+        return ""
+    if hasattr(x, "isoformat"):
+        return x.isoformat()[:10]
+    d = wordsync.parse_date(str(x))
+    return d.isoformat() if d else ""
 
 
 def _tage_vorschau(p: dict, sd: dict) -> list[dict]:
@@ -1167,3 +1225,87 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
                     (zeile and str(imp.get("zeile")) == str(zeile)):
                 return {"tag": t["_id"], "i": i, "stufe1": bool(t.get("stufe1")), "datum": t.get("datum"), "uid": z.get("uid")}
     return {}
+
+
+# ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
+
+LUECKEN_MARKE = ".import_luecken_20261217"
+
+
+def luecken_nachziehen(audit_id: str) -> dict:
+    """Für ein vorhandenes Audit:
+    1. als Wert übernommene Überschriften (z. B. Standard 1 „Norm“, Standort „Strasse“ aus A00F100) entfernen –
+       nur, wenn der Wert aus einer Quelldatei stammt;
+    2. leere Felder aus den abgelegten Arbeitskopien früherer Importe mit den neuen Regeln füllen
+       (ZE = Servicemeldung, Auditart aus englischen Positionen, Standards „ISMS“/„BNetzA1b“, V/N englisch);
+    3. leere Audit von/bis (Stufe 1 getrennt) aus erstem/letztem Tag der Auditplanung.
+    Vorhandene Eingaben bleiben unangetastet; abweichende Angaben erscheinen wie gewohnt als Konflikt."""
+    kopf = _kopfwoerter()
+    erg = {"entfernt": [], "gefuellt": [], "konflikte": []}
+    with audits.audit_lock(audit_id):
+        with db.tx() as con:
+            r = con.execute("SELECT stammdaten, quellen, kandidaten FROM audits WHERE id=?", (audit_id,)).fetchone()
+            if not r:
+                return erg
+            sd, qu, ka = db.pj(r["stammdaten"], {}), db.pj(r["quellen"], {}), db.pj(r["kandidaten"], [])
+            ka_neu = [k for k in ka if not (isinstance(k, dict) and ist_ueberschrift(k.get("wert"), kopf))]
+            for feld, q in list(qu.items()):
+                if isinstance(q, dict) and q.get("datei") and ist_ueberschrift(sd.get(feld), kopf) \
+                        and str(sd.get(feld)) not in (audits.fields().get(feld, {}).get("optionen") or []):
+                    erg["entfernt"].append({"feld": feld, "wert": sd.get(feld), "datei": q.get("datei")})
+                    sd[feld] = ""
+                    qu.pop(feld, None)
+            if erg["entfernt"] or len(ka_neu) != len(ka):
+                con.execute("UPDATE audits SET stammdaten=?, quellen=?, kandidaten=?, updated_at=? WHERE id=?",
+                            (db.j(sd), db.j(qu), db.j(ka_neu), db.now(), audit_id))
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    leer = lambda f: str(sd.get(f) or "").strip() in ("", "---")
+    cands = []
+    for lauf in laeufe(audit_id):
+        if lauf.get("status") != "uebernommen":
+            continue
+        for d in lauf.get("dateien", []):
+            if d.get("ausgeschlossen") or not d.get("kopie") or d.get("status") == "fehler":
+                continue
+            if (d.get("auditbezug") or {}).get("passt") is False and not d.get("zuordnung_bestaetigt"):
+                continue
+            p = _ordner(audit_id) / d["kopie"]
+            if not p.exists():
+                continue
+            try:
+                neu = _datei_analysieren(audit_id, a, d["name"], p.read_bytes(), d["sha"], d.get("familie_manuell", ""))
+            except Exception:
+                continue
+            for w in neu.get("werte") or []:
+                if leer(w["feld"]):
+                    cands.append({"feld": w["feld"], "wert": w["wert"], "datei": d["name"], "fundstelle": w.get("fundstelle", "")})
+    # Auditzeitraum aus der Planung
+    daten = [(_iso_tag(t.get("datum")), bool(t.get("stufe1"))) for t in planung.tage(audit_id) if t.get("zeilen")]
+    for w in _plan_zeitraum(daten, "Auditplanung"):
+        if leer(w["feld"]) and not any(c["feld"] == w["feld"] for c in cands):
+            cands.append({"feld": w["feld"], "wert": w["wert"], "datei": "Auditplanung", "fundstelle": w["fundstelle"]})
+    if cands:
+        r = audits.apply_candidates(audit_id, cands, [])
+        erg["gefuellt"] = r.get("uebernommen", [])
+        erg["konflikte"] = r.get("konflikte", [])
+    elif erg["entfernt"] and a["phase"] == "angelegt":
+        audits.sync_all(audit_id)
+    return erg
+
+
+def luecken_nachziehen_alle() -> dict:
+    """Einmalig beim Start: alle vorhandenen Audits nachziehen (Marke im Datenordner)."""
+    marke = config.data_dir() / LUECKEN_MARKE
+    if marke.exists():
+        return {}
+    out = {}
+    for r in db.conn().execute("SELECT id FROM audits").fetchall():
+        try:
+            e = luecken_nachziehen(r["id"])
+            if e["entfernt"] or e["gefuellt"]:
+                out[r["id"]] = e
+        except Exception as ex:   # Start nicht blockieren
+            out[r["id"]] = {"fehler": str(ex)}
+    marke.write_text(db.now())
+    return out

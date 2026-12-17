@@ -152,7 +152,8 @@ class DokImportTest(unittest.TestCase):
         r = dokimport.analysieren(aid, [datei(TMP / "plan.xlsx", "irgendwas.xlsx")])
         d = r["lauf"]["dateien"][0]
         self.assertEqual((d["familie"], d["profil"]), ("excel_plan_klassisch", "neutral"))
-        self.assertEqual(d["werte"], [])                                          # ein Plan ist nie Stammdatenquelle
+        # Ben (17.12.2026): aus dem Plan nur der Auditzeitraum (erster/letzter Tag), sonst keine Stammdaten
+        self.assertEqual({w["feld"]: w["wert"] for w in d["werte"]}, {"Von": "2027-03-01", "Bis": "2027-03-01"})
         dokimport.uebernehmen(aid, r["lauf"]["id"])
         tage = planung.tage(aid)
         self.assertEqual(len(tage), 1)
@@ -286,3 +287,61 @@ class DokImportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LueckenTest(unittest.TestCase):
+    """Ben (17.12.2026): Lücken nach dem ersten Import mit echten Unterlagen (hier anonymisiert nachgebaut)."""
+
+    def test_englische_beauftragung_servicemeldung_und_kurzformen(self):
+        from app import quellen_tuevnord as tn
+        text = ("Beauftragung TÜV\nAuftrags-Nr. 8003100009 Datum Blatt\nServicemeldung 30012345 04.08.2026 1/3\n"
+                "Anschrift Kunde: Beispiel AG\nTeststr. 5\n12345 Musterstadt\nFrau Erika Muster\nTel: 0123 4567\nMitarbeiter: 76\n"
+                "Zertifikat-Nr:\n44100000009 35400009 ISMS Beispiel, Musterstadt\n- Gültig bis: 02.06.2028\n"
+                "44100000010 35400010 BNetzA1b Beispiel, Musterstadt\n- Gültig bis: 02.06.2028\n"
+                "900 2. Surveillance ISO 27001:2022\n910 On-site audit in 2026 34,000 H\n920 Preparation and follow-up 10,000 H\n"
+                "930 Process package (inclusive) 1,000 ST\n1000 2. Surveilla. BNetzA EnWG §11 Para. 1b\n1010 On-site audit in 2026 16,000 H\n"
+                "1020 Preparation and follow-up 4,000 H\n1040 Travel expenses (inclusive)\n1440 Assessment regarding BSI-KritisV\n"
+                "1450 Preparation 0,500 H\n1470 Audit on site 3,000 H\n1480 post-processing 0,500 H\n")
+        einfach, recs = tn.beauftragung(text, "b.pdf")
+        e = {c["feld"]: c["wert"] for c in einfach}
+        self.assertEqual((e["ZE"], e["Beauftragt_Auditzeit"], e["Beauftragt_VN"]), ("30012345", "53", "15"))
+        r = {x["std"]: x for x in recs}
+        self.assertEqual((r["ISO 27001"]["auditart"], r["ISO 27001"]["h_audit"], r["ISO 27001"]["tp"]), ("2. Überwachungsaudit", "34", "44100000009"))
+        self.assertEqual((r["ITSiKat 1b"]["auditart"], r["ITSiKat 1b"]["h_audit"]), ("2. Überwachungsaudit", "16"))
+        c = {x["feld"]: x["wert"] for x in tn.zuordnen(recs, {}, ["ISO 27001", "ITSiKat 1b"])}
+        self.assertEqual((c["Standard1"], c["Auditart1"], c["Standard2"], c["Auditart2"]),
+                         ("ISO 27001", "2. Überwachungsaudit", "ITSiKat 1b", "2. Überwachungsaudit"))
+        self.assertNotIn("ZE", c)
+
+    def test_ueberschriften_sind_keine_werte(self):
+        werte = [{"feld": "Standard1", "wert": "Norm"}, {"feld": "Standort", "wert": "Strasse"},
+                 {"feld": "Standort", "wert": "Hauptstraße 5, Musterstadt"}, {"feld": "Standard1", "wert": "ISO 27001"}]
+        rest, weg = dokimport._platzhalter_filtern(werte)
+        self.assertEqual([w["wert"] for w in rest], ["Hauptstraße 5, Musterstadt", "ISO 27001"])
+        self.assertEqual(weg, 2)
+
+    def test_vorhandenes_audit_nachziehen(self):
+        """Überschrift „Norm“ aus einer Kalkulation entfernen, ZE/Auditart aus der abgelegten Beauftragung, Zeitraum aus dem Plan."""
+        from app import db as _db
+        aid = neu_tnc()
+        fi.text_pdf(TMP / "bf2.pdf", [BEAUFTRAGUNG[:1] + ["Auftrags-Nr. 8003100002 Datum Blatt", "Servicemeldung 30054321 01.08.2026 1/3"]
+                                       + BEAUFTRAGUNG[2:]])
+        r = dokimport.analysieren(aid, [datei(TMP / "bf2.pdf")])
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        # Altzustand simulieren: ZE fehlt (alte Regel), Standort = Überschrift aus einer Kalkulation
+        with _db.tx() as con:
+            row = con.execute("SELECT stammdaten, quellen FROM audits WHERE id=?", (aid,)).fetchone()
+            sd, qu = _db.pj(row["stammdaten"], {}), _db.pj(row["quellen"], {})
+            sd.update(ZE="", Standort="Strasse")
+            qu.pop("ZE", None)
+            qu["Standort"] = {"datei": "A00F100.xlsx", "fundstelle": "Blatt „Standorte“, Zelle D6", "wert": "Strasse"}
+            con.execute("UPDATE audits SET stammdaten=?, quellen=? WHERE id=?", (_db.j(sd), _db.j(qu), aid))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", _db.j({"datum": "2027-05-04", "zeilen": [{"prozess": "Eröffnung", "dauer": 30}]}), 1, _db.now(), _db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", _db.j({"datum": "2027-05-06", "zeilen": [{"prozess": "Abschluss", "dauer": 30}]}), 2, _db.now(), _db.now()))
+        e = dokimport.luecken_nachziehen(aid)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual([x["feld"] for x in e["entfernt"]], ["Standort"])
+        self.assertEqual((sd["Standort"], sd["ZE"], sd["Auditart1"]), ("", "30054321", "1. Überwachungsaudit"))
+        self.assertEqual((sd["Von"], sd["Bis"]), ("2027-05-04", "2027-05-06"))

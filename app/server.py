@@ -1870,6 +1870,12 @@ def main():
         uebernahme.auditplan_quellen_bereinigen()   # einmalig: Auditpläne nicht mehr als Stammdatenquelle
     except Exception as e:  # Start nicht blockieren
         print(f"Bereinigung der Auditplan-Quellen fehlgeschlagen: {e}")
+    try:
+        n = dokimport.luecken_nachziehen_alle()   # einmalig (Ben, 17.12.2026): Import-Lücken in vorhandenen Audits schließen
+        if n:
+            print(f"Import-Lücken nachgezogen in {len(n)} Audit(s).")
+    except Exception as e:  # Start nicht blockieren
+        print(f"Nachziehen der Import-Lücken fehlgeschlagen: {e}")
     if not args.kein_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

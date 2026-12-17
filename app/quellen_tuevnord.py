@@ -17,22 +17,49 @@ DATUM = r"(\d{1,2}\.\d{1,2}\.\d{4})"
 _STD = re.compile(r"(?:DIN\s+EN\s+)?IS[O0](?:\s*/\s*IEC)?\s*(\d{4,5}(?:-\d)?)(?:\s*:\s*(\d{4}))?", re.I)
 
 _AUDITART = [
-    (r"\b1\.\s*(?:ÜA|Überwachung)", "1. Überwachungsaudit"),
-    (r"\b2\.\s*(?:ÜA|Überwachung)", "2. Überwachungsaudit"),
-    (r"\b3\.\s*(?:ÜA|Überwachung)", "3. Überwachungsaudit"),
-    (r"\b4\.\s*(?:ÜA|Überwachung)", "4. Überwachungsaudit"),
-    (r"\b5\.\s*(?:ÜA|Überwachung)", "5. Überwachungsaudit"),
-    (r"\b(?:RZ|Re-?Zert|Rezert)", "Re-Zertifizierungsaudit"),
+    # Ben (17.12.2026): Beauftragungen sind teils englisch („900 2. Surveillance ISO 27001:2022“, abgekürzt „2. Surveilla.“)
+    (r"\b1\.\s*(?:ÜA|Überwachung|Surveill)", "1. Überwachungsaudit"),
+    (r"\b2\.\s*(?:ÜA|Überwachung|Surveill)", "2. Überwachungsaudit"),
+    (r"\b3\.\s*(?:ÜA|Überwachung|Surveill)", "3. Überwachungsaudit"),
+    (r"\b4\.\s*(?:ÜA|Überwachung|Surveill)", "4. Überwachungsaudit"),
+    (r"\b5\.\s*(?:ÜA|Überwachung|Surveill)", "5. Überwachungsaudit"),
+    (r"\b(?:RZ|Re-?Zert|Rezert|Re-?cert)", "Re-Zertifizierungsaudit"),
     (r"\bTransfer", "Transfer Audit"),
-    (r"\bVoraudit", "Voraudit"),
-    (r"\b(?:ZA|Erstzert|Zertifizierungsaudit)\b", "Zertifizierungsaudit"),
+    (r"\b(?:Voraudit|Pre-?audit)", "Voraudit"),
+    (r"\b(?:ZA|Erstzert|Zertifizierungsaudit|Initial\s+cert\w*|Certification\s+audit)\b", "Zertifizierungsaudit"),
+]
+
+# Standards ohne ISO-Nummer in Zertifikats- und Positionszeilen („ISMS“, „BNetzA1b“, „BNetzA EnWG §11 Para. 1b“)
+_ALIAS = [
+    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|ITSiKat)[^\n]*?\b1\s*b\b|BNetzA\s*1b", re.I), "ITSiKat 1b"),
+    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|ITSiKat)[^\n]*?\b1\s*a\b|BNetzA\s*1a", re.I), "ITSiKat 1a"),
+    (re.compile(r"\bISMS\b"), "ISO 27001"),
+    (re.compile(r"\bQMS\b"), "ISO 9001"),
+    (re.compile(r"\bUMS\b"), "ISO 14001"),
+    (re.compile(r"\bEnMS\b"), "ISO 50001"),
 ]
 
 
+def standards_in(zeile: str) -> list[tuple[str, str]]:
+    """Alle Standards einer Zeile: [('ISO 27001', '2022'), ('ITSiKat 1b', '')]."""
+    out = []
+    for sm in _STD.finditer(zeile or ""):
+        st = f"ISO {sm.group(1)}"
+        if st not in [x[0] for x in out]:
+            out.append((st, sm.group(2) or ""))
+    for rx, st in _ALIAS:
+        if rx.search(zeile or "") and st not in [x[0] for x in out]:
+            out.append((st, ""))
+    return out
+
+
 def norm_standard(text: str) -> tuple[str, str] | None:
-    """('ISO 27017', '2015') aus beliebiger Schreibweise."""
+    """('ISO 27017', '2015') aus beliebiger Schreibweise; ohne ISO-Nummer die Kurzformen („ISMS“, „BNetzA1b“)."""
     m = _STD.search(text or "")
     if not m:
+        for rx, st in _ALIAS:
+            if rx.search(text or ""):
+                return st, ""
         return None
     return f"ISO {m.group(1)}", m.group(2) or ""
 
@@ -68,6 +95,10 @@ def beauftragung(text: str, datei: str) -> tuple[list[dict], list[dict]]:
     m = re.search(r"Auftrags-?\s*Nr\.?\s*(80031\d+|\d{8,})", text)
     if m:
         add("Auftragsnummer", m.group(1), "Kopf „Auftrags-Nr.“")
+    # Ben (17.12.2026): Die Vertragsnummer (ZE) ist immer die Servicemeldung (beginnt mit 300).
+    m = re.search(r"Servicemeldung\s+(300\d{5,})", text)
+    if m:
+        add("ZE", m.group(1), "Kopf „Servicemeldung“")
     m = re.search(r"Audit\s+spätestens\s+am:?\s*" + DATUM, text)
     if m:
         add("Vorgabe_RelevDat", _iso(m.group(1)), "„Audit spätestens am“")
@@ -114,13 +145,13 @@ def beauftragung(text: str, datei: str) -> tuple[list[dict], list[dict]]:
         art = next((a for pat, a in _AUDITART if re.search(pat, zeile)), None)
         if not art:
             continue
-        for sm in _STD.finditer(zeile):
-            r = _rec(recs, f"ISO {sm.group(1)}")
+        for st, ausgabe in standards_in(zeile):
+            r = _rec(recs, st)
             r.setdefault("auditart", art)
             r.setdefault("datei", datei)
             r.setdefault("quelle", "Position „" + zeile.strip()[:60] + "“")
-            if sm.group(2):
-                r.setdefault("ausgabe", sm.group(2))
+            if ausgabe:
+                r.setdefault("ausgabe", ausgabe)
     # Zeiten je Position: „710  Audit vor Ort in 2026   46,500 H“, „720  Vor- und Nachbereitung   20,500 H“
     z = beauftragte_zeiten(text)
     if z["audit"]:
@@ -145,6 +176,10 @@ def beauftragung(text: str, datei: str) -> tuple[list[dict], list[dict]]:
     return out, recs
 
 
+# Vor- und Nachbereitung, auch englisch („Preparation and follow-up“, „Preparation“, „post-processing“)
+VN_MUSTER = r"Vor-?\s*und\s*Nachbereitung|V\s*/\s*N|\bVorbereitung|\bNachbereitung|Preparation|follow-?up|post-?processing"
+
+
 def _zahl(x: float) -> str:
     return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
 
@@ -160,25 +195,23 @@ def positionen(text: str) -> list[dict]:
     """Positionen der Beauftragung: [{standards, audit, stufe1, vn}] – Kopfzeile mit Standard(s), darunter Stunden."""
     out, cur = [], None
     for zeile in text.splitlines():
-        stds = []
-        for sm in _STD.finditer(zeile):
-            st = f"ISO {sm.group(1)}"
-            if st not in stds:
-                stds.append(st)
+        stds = [x[0] for x in standards_in(zeile)]
         h = _stunden(zeile)
-        if stds and h is None:
+        menge = re.search(r"\d+(?:[.,]\d+)?\s*[A-Za-z]{1,3}\.?\s*$", zeile.strip())   # „1,000 ST“ = Position mit Menge
+        if h is None and (stds or (re.match(r"\s*\d{3,4}\s+\S", zeile) and not menge)):
+            # neue Position; ohne Standard (z. B. „1440 Assessment regarding BSI-KritisV“) werden die Stunden keinem Standard zugeordnet
             cur = {"standards": stds, "audit": 0.0, "stufe1": 0.0, "vn": 0.0}
             out.append(cur)
             continue
         if cur is None or h is None:
             continue
-        if re.search(r"Vor-?\s*und\s*Nachbereitung|V\s*/\s*N", zeile, re.I):
+        if re.search(VN_MUSTER, zeile, re.I):
             cur["vn"] += h
         elif re.search(r"Audit|Prüfung|Stufe", zeile, re.I):
             cur["audit"] += h
             if re.search(r"Stufe\s*-?\s*1|\bS1\b", zeile, re.I):
                 cur["stufe1"] += h
-    return [p for p in out if p["audit"] or p["vn"]]
+    return [p for p in out if p["standards"] and (p["audit"] or p["vn"])]
 
 
 def beauftragte_zeiten(text: str) -> dict:
@@ -189,13 +222,13 @@ def beauftragte_zeiten(text: str) -> dict:
         if not m or re.search(r"Reise|km\b|Pauschale", zeile, re.I):
             continue
         h = float(m.group(1).replace(".", "").replace(",", ".")) if "," in m.group(1) else float(m.group(1))
-        if re.search(r"Vor-?\s*und\s*Nachbereitung|V\s*/\s*N", zeile, re.I):
+        if re.search(VN_MUSTER, zeile, re.I):
             out["vn"] += h
         elif re.search(r"Audit|Prüfung|Stufe", zeile, re.I) and not re.search(r"^\s*\S+:\s", zeile.strip()):
             out["audit"] += h
             if re.search(r"Stufe\s*-?\s*1|\bS1\b", zeile, re.I):
                 out["stufe1"] += h
-    m = re.search(r"Stundenaufteilung\s*\n((?:\s*[^\n:]{2,40}:\s*\d+(?:,\d+)?\s*h\s*\n?)+)", text)
+    m = re.search(r"Stundenaufteilung:?\s*\n((?:\s*[^\n:]{2,40}:\s*\d+(?:,\d+)?\s*h\s*\n?)+)", text)
     if m:
         for n, h in re.findall(r"([^\n:]{2,40}):\s*(\d+(?:,\d+)?)\s*h", m.group(1)):
             out["aufteilung"].append((n.strip(), float(h.replace(",", "."))))
@@ -326,8 +359,5 @@ def zuordnen(recs: list[dict], sd: dict, optionen: list[str], modus: str = "ze")
             add(f"ZA{i}", r.get("tp", ""))
             if r.get("audit"):
                 ze.append((i, r["audit"], datei, wo))
-    if ze:
-        ze.sort()
-        out.append({"feld": "ZE", "wert": ", ".join(x[1] for x in ze), "datei": ze[0][2],
-                    "fundstelle": "Zertifikatszeilen (354…-Nummern je Standard)"})
+    # Ben (17.12.2026): ZE ist immer die Servicemeldung der Beauftragung (300…), nicht die 354…-Nummer.
     return out
