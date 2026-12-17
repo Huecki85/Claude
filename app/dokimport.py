@@ -491,6 +491,36 @@ def _aktiv(d: dict, entsch: dict) -> bool:
     return True
 
 
+# Ben (17.12.2026): „Nimm die ZE aus der Beauftragung.“ Feld → maßgebliche Dokumentfamilie.
+VORRANG = {"ZE": "tnc_beauftragung"}
+VORRANG_TEXT = {"tnc_beauftragung": "Beauftragung"}
+
+
+def _vorrang_schreiben(audit_id: str, werte: dict) -> list[str]:
+    """Werte des maßgeblichen Dokuments setzen, auch wenn schon ein anderer Wert drinsteht (mit Herkunft und Vorwert)."""
+    if not werte:
+        return []
+    out = []
+    with audits.audit_lock(audit_id):
+        with db.tx() as con:
+            r = con.execute("SELECT stammdaten, quellen FROM audits WHERE id=?", (audit_id,)).fetchone()
+            sd, qu = db.pj(r["stammdaten"], {}), db.pj(r["quellen"], {})
+            for f, (w, datei, wo) in werte.items():
+                alt = str(sd.get(f) or "")
+                if alt == str(w):
+                    continue
+                sd[f] = w
+                alt_q = qu.get(f) or {}
+                qu[f] = {"wert": w, "datei": datei, "fundstelle": wo, "konflikt": False, "bestaetigt": True,
+                         "alternativen": alt_q.get("alternativen") or [],
+                         "korrigiert": {"vorher": alt, "zeit": db.now(), "grund": "maßgebliches Dokument"}}
+                out.append(f)
+            if out:
+                con.execute("UPDATE audits SET stammdaten=?, quellen=?, updated_at=? WHERE id=?",
+                            (db.j(sd), db.j(qu), db.now(), audit_id))
+    return out
+
+
 def _auswerten(audit_id: str, lauf: dict) -> None:
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
@@ -514,6 +544,7 @@ def _auswerten(audit_id: str, lauf: dict) -> None:
                         d["auditbezug"].update(passt=False, gruende=[f"anderer Kunde als die übrigen Dokumente („{d['auditbezug'].get('kunde')}“)"])
             aktive = [d for d in lauf["dateien"] if _aktiv(d, entsch)]
     felder: dict = {}
+    familie_von = {d["name"]: d.get("familie", "") for d in aktive}
     for d in aktive:
         for w in d["werte"]:
             felder.setdefault(w["feld"], []).append(w)
@@ -522,6 +553,13 @@ def _auswerten(audit_id: str, lauf: dict) -> None:
         f = fmap.get(key)
         if not f:
             continue
+        # Ben (17.12.2026): Für manche Felder ist ein Dokument maßgeblich (ZE → Beauftragung). Liefert es einen Wert,
+        # zählen die übrigen Quellen nicht, und der Wert ersetzt einen abweichenden vorhandenen Wert ohne Klärung.
+        vorrang = VORRANG.get(key)
+        if vorrang and any(familie_von.get(w["datei"]) == vorrang for w in ws):
+            ws = [w for w in ws if familie_von.get(w["datei"]) == vorrang]
+        else:
+            vorrang = None
         gruppen: dict = {}
         for w in ws:
             g = gruppen.setdefault(_vergleich(f, w["wert"]), {"wert": w["wert"], "quellen": []})
@@ -534,14 +572,19 @@ def _auswerten(audit_id: str, lauf: dict) -> None:
         werte = list(gruppen.values())
         q = a["quellen"].get(key) or {}
         bekannt = {_vergleich(f, x.get("wert")) for x in q.get("alternativen") or []} | {cur_c}
+        ersetzt = False
         if len(gruppen) == 1 and (leer or cur_c in gruppen):
             status = "identisch" if not leer and cur_c in gruppen else "neu"
+        elif vorrang and len(gruppen) == 1:
+            status, ersetzt = "neu", True   # maßgebliches Dokument: abweichenden Wert ersetzen
         elif (q.get("bestaetigt") or q.get("manuell")) and not leer and set(gruppen) <= bekannt:
             status = "entschieden"   # früher entschieden: dieselben Quellwerte öffnen den Widerspruch nicht wieder
         else:
             status = "konflikt"
         z = {"feld": key, "label": f.get("label", key), "gruppe": f.get("gruppe", ""), "typ": f.get("typ", "text"),
              "aktuell": "" if cur is None else cur, "status": status, "werte": werte}
+        if ersetzt:
+            z["ersetzt"] = VORRANG_TEXT.get(vorrang, vorrang)
         kid = _kid("feld", key, *sorted(str(k) for k in gruppen))
         e = entsch.get(kid)
         if status == "konflikt" or (status in ("entschieden", "identisch") and e):
@@ -791,6 +834,16 @@ def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | 
             _speichern(audit_id, lauf)
             raise Fehler("Bitte zuerst bei den Inhalten für die Auditdoku entscheiden, was maßgeblich ist: " + "; ".join(offen[:5])
                          + (f" (und {len(offen) - 5} weitere)" if len(offen) > 5 else ""))
+        # Tabellen/Text schreibt die App nur in geschlossene Dokumente – vorher prüfen, damit nichts halb übernommen wird
+        offen_word = sorted({ih["datei"] for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
+                             for ih in [d.get("inhalt") or {}] if ih.get("datei") and any(
+                                 f.get("art") and (f["status"] == "neu" or wahl.get(imp_inhalt.schluessel(d["sha"], f["name"])) == "upload")
+                                 for f in ih.get("felder") or [])
+                             and wordsync.lock_file(audits.audit_folder(a) / ih["datei"])})
+        if offen_word:
+            _speichern(audit_id, lauf)
+            raise Fehler("Bitte zuerst in Word schließen: " + ", ".join(offen_word)
+                         + ". Tabellen und Text werden nur in geschlossene Dokumente eingetragen.")
         lauf["status"] = "uebernahme_laeuft"
         lauf["uebernahme_start"] = db.now()
         _speichern(audit_id, lauf)
@@ -828,7 +881,7 @@ def plan_uebernehmen(audit_id: str, lid: str, plan_modus: str = "") -> dict:
 def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str, erwartet: dict) -> dict:
     sd = a["stammdaten"]
     entwurf = lauf.get("entwurf") or {}
-    kand, manuell = [], {}
+    kand, manuell, vorrang = [], {}, {}
     veraendert = [k for k in erwartet if k in fmap and wordsync.canonical(fmap[k], erwartet[k]) != wordsync.canonical(fmap[k], sd.get(k))]
     for z in lauf["felder"]:
         if z["status"] != "neu":
@@ -840,6 +893,8 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
         q = g["quellen"][0]
         if key in entwurf and wordsync.canonical(fmap[key], entwurf[key]) != wordsync.canonical(fmap[key], g["wert"]):
             manuell[key] = entwurf[key]
+        elif z.get("ersetzt"):
+            vorrang[key] = (g["wert"], q["datei"], q["fundstelle"])
         else:
             for q_ in g["quellen"]:
                 kand.append({"feld": key, "wert": g["wert"], "datei": q_["datei"], "fundstelle": q_["fundstelle"]})
@@ -854,6 +909,11 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
         ergebnis["konflikte_neu"] = r["konflikte"]
         if r.get("sync"):
             ergebnis["nicht_aktualisiert"] = _nicht_aktualisiert(r["sync"])
+    if vorrang:
+        ersetzt = _vorrang_schreiben(audit_id, vorrang)
+        ergebnis["felder"] += ersetzt
+        if ersetzt and a["phase"] == "angelegt" and not manuell:
+            ergebnis["nicht_aktualisiert"] += _nicht_aktualisiert(audits.sync_all(audit_id))
     if manuell:
         audits.update_stammdaten(audit_id, manuell)
         ergebnis["felder"] += list(manuell)
@@ -880,8 +940,9 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
                 ergebnis["dqs"].append(name)
     # Inhalte hochgeladener Auditdokumente → passendes Dokument im Auditordner (Ben, 17.12.2026)
     from . import imp_inhalt
-    geschrieben, _ = imp_inhalt.uebernehmen(audit_id, [d for d in lauf["dateien"] if _aktiv(d, {})], lauf.get("inhalt_wahl") or {})
+    geschrieben, nicht = imp_inhalt.uebernehmen(audit_id, [d for d in lauf["dateien"] if _aktiv(d, {})], lauf.get("inhalt_wahl") or {})
     ergebnis["inhalte"] = geschrieben
+    ergebnis["hinweise"] += [x for x in nicht if "seit der Vorschau" in x]
     # Planung
     if not lauf.get("plan_uebernommen"):   # schon über „In die Auditplanung übernehmen“ erledigt → nicht doppelt
         ergebnis["plan"] = _plaene_uebernehmen(audit_id, lauf, plan_modus)
@@ -1318,7 +1379,7 @@ def plan_ziel(audit_id: str, datei: str = "", session: str = "", zeile: str = ""
 
 # ------------------------------------------------------------------ Nachziehen vorhandener Audits (Ben, 17.12.2026)
 
-LUECKEN_MARKE = ".import_luecken_20261217e"   # e: Stunden je Standard der Beauftragung neu gelesen; d: Standortzeiten aus der Kalkulation; b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
+LUECKEN_MARKE = ".import_luecken_20261217f"   # f: ZE aus der Beauftragung; e: Stunden je Standard der Beauftragung neu gelesen; d: Standortzeiten aus der Kalkulation; b: weitere Überschriften, ungültige Datumswerte; c: Überschriften auch manuell, Standard aus Kalkulation
 
 
 def luecken_nachziehen(audit_id: str) -> dict:
@@ -1501,6 +1562,36 @@ def _zahl_de(v) -> float | None:
         return None
 
 
+def vorrang_korrigieren(audit_id: str) -> list[str]:
+    """Ben (17.12.2026, Iberdrola): Die ZE stand auf 30084054 aus einem älteren Auditstammdatenblatt (A00F200_….pdf);
+    die Servicemeldung der Beauftragung (30099188) lag nur als Alternative vor. Felder mit maßgeblichem Dokument
+    (VORRANG) bekommen den Wert dieses Dokuments – aus den Importläufen oder aus den gespeicherten Alternativen."""
+    a = audits.get_audit(audit_id)
+    sd, qu = a["stammdaten"], a["quellen"]
+    neu = {}
+    for feld, fam in VORRANG.items():
+        treffer = []
+        for lauf in laeufe(audit_id):
+            for d in lauf.get("dateien", []):
+                if d.get("familie") == fam and not d.get("ausgeschlossen"):
+                    treffer += [(str(w["wert"]), d["name"], w.get("fundstelle", "")) for w in d.get("werte") or [] if w.get("feld") == feld and w.get("wert")]
+        if not treffer and fam == "tnc_beauftragung":
+            q = qu.get(feld) or {}
+            for x in [q] + list(q.get("alternativen") or []):
+                if x.get("wert") and re.search(r"beauftragung", str(x.get("datei") or ""), re.I):
+                    treffer.append((str(x["wert"]), x["datei"], x.get("fundstelle", "")))
+        if not treffer:
+            continue
+        w = treffer[-1]   # jüngster Lesestand
+        q = qu.get(feld) or {}
+        if str(sd.get(feld) or "") != w[0] and not q.get("manuell"):
+            neu[feld] = w
+    out = _vorrang_schreiben(audit_id, neu)
+    if out and a["phase"] == "angelegt":
+        audits.sync_all(audit_id)
+    return out
+
+
 def luecken_nachziehen_alle() -> dict:
     """Einmalig beim Start: alle vorhandenen Audits nachziehen (Marke im Datenordner)."""
     marke = config.data_dir() / LUECKEN_MARKE
@@ -1513,6 +1604,7 @@ def luecken_nachziehen_alle() -> dict:
             from . import tnc_kalkulation
             tnc_kalkulation.zeiten_nachziehen(r["id"])
             beauftragung_korrigieren(r["id"])
+            vorrang_korrigieren(r["id"])
             if e["entfernt"] or e["gefuellt"]:
                 out[r["id"]] = e
         except Exception as ex:   # Start nicht blockieren

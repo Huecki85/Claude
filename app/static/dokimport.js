@@ -121,12 +121,13 @@ function importDateien(l, d) {
 function importInhalte(l) {
   const ds = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen);
   if (!ds.length) return "";
-  const wert = (v, typ) => typ === "checkbox" ? (v ? "☒" : "☐") : esc(String(v ?? ""));
+  const wert = (v, typ) => typ === "checkbox" ? (v ? "☒" : "☐")
+    : typ === "textarea" ? `<div style="white-space:pre-wrap;max-height:9em;overflow:auto">${esc(String(v ?? ""))}</div>` : esc(String(v ?? ""));
   const key = (x, f) => `${x.sha.slice(0, 20)}:${f.name}`;
   const nKonf = ds.reduce((a, x) => a + (x.inhalt.felder || []).filter(f => f.status === "konflikt").length, 0);
   return `<details class="imp-block" open><summary><b>Inhalte für die Auditdoku</b>${nKonf ? ` – <span class="badge err">${nKonf} Konflikt(e): bitte entscheiden</span>` : ""}</summary>
     <div class="muted klein">Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo. Aus anderen Dokumenten wird nur der Inhalt
-      (ausgefüllte Felder) in das passende Dokument im Auditordner übernommen – der Kopf bleibt wie in der Auditdoku. Leere Felder werden gefüllt,
+      (ausgefüllte Felder, Tabellen und freier Text) in das passende Dokument im Auditordner übernommen – der Kopf bleibt wie in der Auditdoku. Leere Felder werden gefüllt,
       bei abweichendem Inhalt entscheidest du.</div>
     ${ds.map(x => { const ih = x.inhalt;
       return `<div style="margin-top:8px"><b>${esc(x.name)}</b> → ${ih.datei ? `<span class="badge">${esc(ih.datei)}</span>` : `<span class="muted">kein Zieldokument</span>`}
@@ -152,7 +153,8 @@ function importFelder(l) {
   return `<details class="imp-block" open><summary><b>Vorschau der Änderungen</b> – ${neu.length} neu, ${gleich.length} identisch${konf.length ? `, ${konf.length} im Klärungsbedarf` : ""}</summary>
     ${neu.length ? `<table class="kompakt imp-felder"><thead><tr><th>Feld</th><th>Neuer Wert (bearbeitbar)</th><th>Quelle</th><th>Ziele</th></tr></thead><tbody>
       ${neu.map(z => { const w = z.werte[0]; const v = impWert(ent[z.feld] ?? w.wert, z.typ);
-        return `<tr><td><span class="badge info">＋</span> ${esc(z.label)}<div class="muted klein">${esc(z.gruppe)}</div></td>
+        return `<tr><td><span class="badge info">${z.ersetzt ? "↻" : "＋"}</span> ${esc(z.label)}<div class="muted klein">${esc(z.gruppe)}</div>
+            ${z.ersetzt ? `<div class="klein">ersetzt „${esc(impWert(z.aktuell, z.typ))}“ – maßgeblich ist die ${esc(z.ersetzt)}</div>` : ""}</td>
           <td>${z.typ === "textarea" ? `<textarea data-imp-entwurf="${esc(z.feld)}" rows="2">${esc(v)}</textarea>` : `<input data-imp-entwurf="${esc(z.feld)}" value="${esc(v)}">`}
             ${ent[z.feld] !== undefined ? `<div class="muted klein">✎ geändert (Quelle: ${esc(impWert(w.wert, z.typ))})</div>` : ""}</td>
           <td class="klein">${w.quellen.map(q => quelle(q, w.wert)).join("<br>")}</td><td class="klein">${ziele(z)}</td></tr>`; }).join("")}</tbody></table>`

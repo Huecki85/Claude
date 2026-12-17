@@ -5752,6 +5752,65 @@ class ImportInhaltTest(unittest.TestCase):
         vals = wordsync.read_values(wordsync.WordDoc(ziel), {"TeamEmpfehlung": {"typ": "auswahl"}}, {})
         self.assertEqual(vals["TeamEmpfehlung"]["wert"], "den Fortbestand")   # Auditdoku blieb maßgeblich
 
+    def test_tabellen_und_freitext_in_die_auditdoku(self):
+        """Ben (17.12.2026): Auch Tabellen und freier Text der hochgeladenen Dokumente gehen in die Auditdoku."""
+        import base64
+        from docx import Document
+        from app import dokimport, imp_inhalt
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F251 - Freigabeprotokoll.docx"))
+        audits.create_audit_folder(aid)
+        a = audits.get_audit(aid)
+        ziel = next(p for p in Path(a["folder"]).glob("A00F251*.docx"))
+        # Auditdokument: Abschnitt „Bemerkungen“ und eine freie Tabelle mit leerer Zeile (wie in einer Vorlage)
+        doc = Document(str(ziel))
+        doc.add_paragraph("Bemerkungen zur Prüfung")
+        doc.add_paragraph("Schlusswort der Vorlage")
+        t = doc.add_table(rows=2, cols=2)
+        t.cell(0, 0).text, t.cell(0, 1).text = "Dokument", "Bewertung"
+        doc.save(str(ziel))
+        doc_id = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (aid, ziel.name)).fetchone()[0]
+        audits.sync_document(aid, doc_id, force=True)
+        # Upload: Tabelle ausgefüllt, eine Zeile mehr, Text unter „Bemerkungen“
+        up = TMP / "upload_tab_A00F251.docx"
+        shutil.copy(ziel, up)
+        doc = Document(str(up))
+        t = doc.tables[-1]
+        t.cell(1, 0).text, t.cell(1, 1).text = "ISMS-Handbuch", "angemessen"
+        r = t.add_row()
+        r.cells[0].text, r.cells[1].text = "Risikoanalyse", "vollständig"
+        bem = next(p for p in doc.paragraphs if p.text == "Bemerkungen zur Prüfung")
+        neu = bem.insert_paragraph_before("x")
+        bem._p.addnext(neu._p)
+        neu.text = "Keine Auffälligkeiten in der Dokumentation."
+        doc.save(str(up))
+        r = dokimport.analysieren(aid, [{"name": "A00F251 - Freigabeprotokoll Upload.docx", "daten": base64.b64encode(up.read_bytes()).decode()}])
+        d = r["lauf"]["dateien"][0]
+        st = {(x["art"], x["status"]) for x in d["inhalt"]["felder"] if x.get("art")}
+        self.assertEqual(st, {("zelle", "neu"), ("zeile", "neu"), ("text", "neu")})
+        txt = next(x for x in d["inhalt"]["felder"] if x.get("art") == "text")
+        self.assertIn("Bemerkungen zur Prüfung", txt["label"])
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        doc = Document(str(ziel))
+        t = doc.tables[-1]
+        self.assertEqual([[c.text for c in row.cells] for row in t.rows],
+                         [["Dokument", "Bewertung"], ["ISMS-Handbuch", "angemessen"], ["Risikoanalyse", "vollständig"]])
+        texte = [p.text for p in doc.paragraphs]
+        i = texte.index("Bemerkungen zur Prüfung")
+        self.assertEqual(texte[i + 1:i + 3], ["Keine Auffälligkeiten in der Dokumentation.", "Schlusswort der Vorlage"])
+        self.assertTrue(list((Path(a["folder"]) / ".auditmanager" / "sicherungen").rglob("A00F251*")))
+        # zweiter Upload mit anderer Bewertung → Konflikt; „Upload“ gewählt → ersetzt
+        doc = Document(str(up))
+        doc.tables[-1].cell(1, 1).text = "teilweise angemessen"
+        doc.save(str(up))
+        r = dokimport.analysieren(aid, [{"name": "A00F251 - Freigabeprotokoll Upload2.docx", "daten": base64.b64encode(up.read_bytes()).decode()}])
+        d = r["lauf"]["dateien"][0]
+        k = [x for x in d["inhalt"]["felder"] if x.get("art")]
+        self.assertEqual([(x["art"], x["status"], x["aktuell"]) for x in k], [("zelle", "konflikt", "angemessen")])
+        with self.assertRaises(audits.Fehler):
+            dokimport.uebernehmen(aid, r["lauf"]["id"])
+        dokimport.uebernehmen(aid, r["lauf"]["id"], inhalt_wahl={imp_inhalt.schluessel(d["sha"], k[0]["name"]): "upload"})
+        self.assertEqual(Document(str(ziel)).tables[-1].cell(1, 1).text, "teilweise angemessen")
+
 
 if __name__ == "__main__":
     unittest.main()

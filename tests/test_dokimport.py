@@ -381,6 +381,33 @@ class LueckenTest(unittest.TestCase):
         self.assertEqual((sd["Standort"], sd["ZE"], sd["Auditart1"]), ("", "30054321", "1. Überwachungsaudit"))
         self.assertEqual((sd["Von"], sd["Bis"]), ("2027-05-04", "2027-05-06"))
 
+    def test_ze_immer_aus_der_beauftragung(self):
+        """Ben (17.12.2026): „Nimm die ZE aus der Beauftragung.“ Ein anderer Wert (älteres Stammdatenblatt) wird ersetzt."""
+        from app import db as _db
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"ZE": "30084054"})
+        fi.text_pdf(TMP / "bf_ze.pdf", [BEAUFTRAGUNG[:1] + ["Auftrags-Nr. 8003100003 Datum Blatt", "Servicemeldung 30099188 01.08.2026 1/3"]
+                                         + BEAUFTRAGUNG[2:]])
+        r = dokimport.analysieren(aid, [datei(TMP / "bf_ze.pdf")])
+        z = next(x for x in r["lauf"]["felder"] if x["feld"] == "ZE")
+        self.assertEqual((z["status"], z.get("ersetzt")), ("neu", "Beauftragung"))
+        self.assertFalse(any(k.get("feld") == "ZE" for k in r["lauf"]["klaerungen"]))
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        a = audits.get_audit(aid)
+        self.assertEqual(a["stammdaten"]["ZE"], "30099188")
+        self.assertEqual(a["quellen"]["ZE"]["korrigiert"]["vorher"], "30084054")
+        # Altzustand wie bei Iberdrola: ZE aus A00F200, Beauftragung nur als Alternative → Korrektur beim Start
+        with _db.tx() as con:
+            row = con.execute("SELECT stammdaten, quellen FROM audits WHERE id=?", (aid,)).fetchone()
+            sd, qu = _db.pj(row["stammdaten"], {}), _db.pj(row["quellen"], {})
+            sd["ZE"] = "30084054"
+            qu["ZE"] = {"wert": "30084054", "datei": "A00F200_Beispiel.pdf", "fundstelle": "Seite 1", "bestaetigt": True,
+                        "alternativen": [{"feld": "ZE", "wert": "30099188", "datei": "BEAUFTRAGUNG_1.PDF", "fundstelle": "Kopf"}]}
+            con.execute("UPDATE audits SET stammdaten=?, quellen=? WHERE id=?", (_db.j(sd), _db.j(qu), aid))
+        self.assertEqual(dokimport.vorrang_korrigieren(aid), ["ZE"])
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["ZE"], "30099188")
+        self.assertEqual(dokimport.vorrang_korrigieren(aid), [])
+
     def test_alte_klaerung_schon_erledigt(self):
         """Ben (17.12.2026): Eine Klärung aus einem früheren Import, die die neue Auswertung nicht mehr erzeugt, lässt sich
         als „Schon erledigt“ abhaken; die „seit der Vorschau geändert“-Klärung überlebt eine neue Auswertung."""
