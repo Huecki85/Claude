@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-17T06:35",
+ "stand": "2026-12-17T08:24",
  "eintraege": [
+  {
+   "hash": "0d6e57a",
+   "datum": "2026-12-17T08:24",
+   "titel": "DQS: CF33 nur bei Remote-Zeit in der Auditplanung",
+   "text": "- Remote-Zeit (Stufe 1/2) vorhanden: CF33 wird angelegt (vor dem Anlegen: Haken in der Dokumentauswahl)\n- Remote fällt weg: CF33 wird wiederherstellbar nach .auditmanager/entfernt verschoben, Reiter verschwindet\n- Entfernte Dokumente gehen über db.verschieben (auch über Rückgängig)",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 18,
+     "minus": 3
+    },
+    {
+     "pfad": "app/dqs.py",
+     "plus": 71,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 11,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 5,
+     "minus": 1
+    },
+    {
+     "pfad": "app/uebernahme.py",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 50,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "b7610a7",
    "datum": "2026-12-17T06:35",
