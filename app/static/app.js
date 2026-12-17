@@ -1580,6 +1580,9 @@ async function tabPlanung(t) {
   function render() {
     const stufe = S.planStufe, s1 = stufe === "stufe1";
     const tage = sortiert(alleTage.filter(x => tagStufe(x) === stufe && !(x.stufe1 && !noetig)));
+    // Ben (17.12.2026): je Audittag ein Reiter; gezeigt wird der zuletzt bearbeitete, sonst der Tag, der heute dran ist
+    if (!tage.some(x => String(x._id) === String(aktiverTag))) aktiverTag = tage.length ? stufeFuerHeute(tage.map(x => [x._id, x.datum]), tage[0]._id) : null;
+    const zeigeTag = aktiverTag;
     const fremd = alleTage.filter(x => x.stufe1 && !noetig);
     const [von, bis] = info.zeitraum[stufe] || ["", ""];
     const probleme = sortiert([...alleTage]).flatMap(tag => tagHinweise(tag).map(h => `${noetig ? STUFEN_NAME[tagStufe(tag)] + ", " : ""}${tag.datum ? deDatum(tag.datum) : "Tag ohne Datum"}: ${h}`));
@@ -1716,10 +1719,13 @@ async function tabPlanung(t) {
       <span class="muted klein">(vorausgewählt nach den auditierten Standards; ${istDqs ? "daraus entsteht je Zeile „Regelwerke und Referenzen“, IT-SiKat 1a/1b = Controls der ISO 27001:2022 und ISO 27019:2024" : "im Auditplan werden die gewählten Spalten je Zeile zusammengefasst"})</span></div>
     <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
+      ${tage.length ? `<nav class="tabs tagreiter">${tage.map((tag, n) => `<a href="#" data-tagwahl="${tag._id}" class="${String(tag._id) === String(zeigeTag) ? "aktiv" : ""} ${tagHinweise(tag).length ? "fehler" : ""}"
+        title="Zum Verschieben eine Zeile oder ein Thema auf diesen Reiter ziehen">${n + 1}. Audittag <span class="muted klein">${esc(tag.datum ? `${wochentag(tag.datum).slice(0, 2)} ${deDatum(tag.datum)}` : "ohne Datum")}</span>${tagHinweise(tag).length ? " ⚠" : ""}</a>`).join("")}
+        <a href="#" id="tag-neu-reiter" class="tag-neu" title="Neuen Audittag anlegen">+ Audittag</a></nav>` : ""}
       ${tage.map((tag, n) => {
         const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z, i) => s + (z.parallel && i > 0 ? 0 : zeilenDauer(z) || 0), 0);
         const ende = zt.length ? zt[zt.length - 1][1] || zt[zt.length - 1][0] : "";
-        return `<div class="card plantag ${h.length ? "fehler" : ""}" data-tag="${tag._id}">
+        return `<div class="card plantag ${h.length ? "fehler" : ""}" data-tag="${tag._id}" ${String(tag._id) === String(zeigeTag) ? "" : "hidden"}>
         <div class="row"><b>${n + 1}. Audittag</b>
           <input type="date" data-datum value="${esc(tag.datum || "")}" ${von ? `min="${von}"` : ""} ${bis ? `max="${bis}"` : ""} style="width:auto">
           <span class="muted">${esc(wochentag(tag.datum))}</span>
@@ -1733,7 +1739,7 @@ async function tabPlanung(t) {
           <tbody class="ablage">${(tag.zeilen || []).map((z, i) => zeile(tag, z, i, zt[i])).join("")
             || `<tr class="leer-zeile"><td colspan="${istDqs ? 15 : 14 + spAus.length}">Themen hierher ziehen</td></tr>`}</tbody></table></div>
       </div>`; }).join("") || `<div class="card leer">Noch keine Audittage${noetig ? " für " + STUFEN_NAME[stufe] : ""}. ${von ? "„+ Audittag“ legt den ersten Tag mit dem ersten Datum des Auditzeitraums an." : ""}</div>`}
-      <div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>
+      ${tage.length ? "" : `<div class="row" style="margin-top:10px"><button class="sekundaer" id="tag-neu">+ Audittag</button></div>`}
       <div class="card" style="margin-top:14px"><b>Auditzeit${noetig ? " " + STUFEN_NAME[stufe] : ""}</b> <span class="muted klein">(wie „Auditaufteilung“: Dauer je Zeile für jedes Kürzel in der Spalte Auditor; „Team“ zählt für alle)</span>
         ${team.length ? `<table class="zeiten"><thead><tr><th>Auditor</th><th>Kürzel</th><th>Auditzeit</th><th>Tage (8 h)</th></tr></thead><tbody>
           ${team.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.kuerzel)}</td><td>${esc(dauerText(ist[p.kuerzel]))} h</td><td>${(ist[p.kuerzel] / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr>`).join("")}
@@ -1748,7 +1754,7 @@ async function tabPlanung(t) {
       <aside class="plan-themen card" ${S.planThemenAus ? "hidden" : ""}>
         <div class="th-kopf"><b>Themen</b><a href="#/einstellungen" class="klein" id="th-einst" title="Themen, Standards und Prüfgrundlagen gelten für alle Audits">bearbeiten in Einstellungen → Auditplanung</a></div>
         <input id="th-suche" placeholder="Thema suchen …" style="margin:6px 0">
-        <div class="muted klein">In einen Audittag ziehen – oder anklicken, dann kommt es ans Ende des zuletzt bearbeiteten Tages.</div>
+        <div class="muted klein">In den gezeigten Audittag ziehen (oder auf einen Tagesreiter) – oder anklicken, dann kommt es ans Ende des gezeigten Tages.</div>
         ${(info.pflicht || []).length ? `<div class="reihe-titel pflicht" style="margin-top:8px" title="Pflicht in Überwachungsaudits (ISO/IEC 17021-1)">Pflichtthemen Überwachungsaudit (ISO/IEC 17021-1)</div>
         ${info.pflicht.map(n => info.themen.find(x => x.thema === n) || { thema: n, art: "fachlich", dauer: 90 }).map(x => chip(x, true)).join("")}
         ${info.ueberwachung && info.pflicht.some(n => !genutzt[n]) ? `<div class="klein" style="color:#c2410c;margin:2px 0 4px">⚠ Überwachungsaudit: noch nicht eingeplant – ${esc(info.pflicht.filter(n => !genutzt[n]).join(", "))}</div>` : ""}` : ""}
@@ -1785,7 +1791,18 @@ async function tabPlanung(t) {
       for (const x of alleTage.filter(x => x.stufe1)) { x.stufe1 = false; await speichern(x, true); }
       render();
     };
-    $("#tag-neu", t).onclick = async () => {
+    const tagZeigen = id => {
+      aktiverTag = tagVon(id)?._id ?? aktiverTag;
+      $$(".plantag", t).forEach(c => c.hidden = String(c.dataset.tag) !== String(aktiverTag));
+      $$("[data-tagwahl]", t).forEach(r => r.classList.toggle("aktiv", String(r.dataset.tagwahl) === String(aktiverTag)));
+    };
+    $$("[data-tagwahl]", t).forEach(r => {
+      r.onclick = e => { e.preventDefault(); tagZeigen(r.dataset.tagwahl); };
+      // beim Ziehen einer Zeile oder eines Themas auf den Reiter wechselt der Tag
+      r.ondragover = e => { if ([...e.dataTransfer.types].some(x => x === "text/x-thema" || x === "text/x-zeile")) { e.preventDefault(); if (String(aktiverTag) !== r.dataset.tagwahl) tagZeigen(r.dataset.tagwahl); } };
+    });
+    $$("#tag-neu, #tag-neu-reiter", t).forEach(b => b.onclick = async e => {
+      e.preventDefault();
       const letzte = tage.map(x => x.datum).filter(Boolean).sort().pop();
       let datum = letzte ? naechsterTag(letzte) : (von || "");
       if (letzte && bis && datum > bis) { datum = ""; toast("Der Auditzeitraum laut Stammdatenblatt ist bereits verplant – bitte Datum prüfen.", true); }
@@ -1793,7 +1810,7 @@ async function tabPlanung(t) {
       const d = { datum, stufe1: stufe === "stufe1", beginn: "09:00", zeilen: [neueZeile(erster ? "Eröffnungsgespräch" : "Abstimmung des Audittages")] };
       const r = await api("POST", `/api/audits/${a.id}/eintraege`, { art: "audittag", daten: d });
       alleTage.push({ ...d, _id: r.id }); aktiverTag = r.id; planSync(); render();
-    };
+    });
     $("#th-suche", t).oninput = e => { const q = e.target.value.toLowerCase(); $$(".thema-chip", t).forEach(c => c.style.display = c.dataset.thema.toLowerCase().includes(q) ? "" : "none"); };
     $$("#th-einst, [data-einst-link]", t).forEach(l => l.onclick = () => { S.einstTab = "planung"; });
     let ziehThema = null;
@@ -1817,7 +1834,7 @@ async function tabPlanung(t) {
       $("[data-tagweg]", card).onclick = async () => {
         if (!confirm("Diesen Audittag mit allen Zeilen löschen?")) return;
         await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${tag._id}`);
-        alleTage.splice(alleTage.indexOf(tag), 1); planSync(); render();
+        alleTage.splice(alleTage.indexOf(tag), 1); if (aktiverTag === tag._id) aktiverTag = null; planSync(); render();
       };
       const tbody = $("tbody.ablage", card);
       const zielIndex = e => {
