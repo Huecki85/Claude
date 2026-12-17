@@ -609,8 +609,15 @@ class Ablauf(unittest.TestCase):
         self.assertFalse(by["Sachverhalt"]["leer"])
         self.assertEqual(by["Sachverhalt"]["wert"], "")
         self.assertEqual(r["ansicht"]["gefuellt"], vorher + 1)
+        # Ben (17.12.2026): n.A. steht auch im Word-Feld
+        lies = lambda rel, n: wordsync.read_values(wordsync.WordDoc(docpath(aid, rel)), {}, {n: n})[n]["wert"]
+        self.assertEqual(lies("A00F241 - NK Management.docx", "Sachverhalt"), "n.A.")
+        r = dokfelder.speichern(aid, did, {}, {"Sachverhalt": False})
+        self.assertEqual(lies("A00F241 - NK Management.docx", "Sachverhalt"), "")
+        r = dokfelder.speichern(aid, did, {}, {"Sachverhalt": True})
         # Wert eintragen hebt n.A. auf
         r = dokfelder.speichern(aid, did, {"Sachverhalt": "doch etwas"})
+        self.assertEqual(lies("A00F241 - NK Management.docx", "Sachverhalt"), "doch etwas")
         self.assertNotIn("na", {f["name"]: f for f in r["ansicht"]["felder"]}["Sachverhalt"])
         # Stammdatenfeld n.A. (auch Pflichtfeld): leer in allen Dokumenten, Prüfung vollständig
         a = audits.update_stammdaten(aid, {}, na={"Auditleiter": True})
@@ -622,8 +629,12 @@ class Ablauf(unittest.TestCase):
         f = {x["name"]: x for x in dokfelder.ansicht(aid, did0)["felder"]}["Auditleiter"]
         self.assertTrue(f["na"])
         self.assertFalse(f["leer"])
+        self.assertEqual(f["wert"], "")
+        self.assertEqual(lies("A00F200 - Stammdatenblatt.docx", "Auditleiter"), "n.A.")
         a = audits.update_stammdaten(aid, {"Auditleiter": "Ben"})
         self.assertNotIn("Auditleiter", a["na"])
+        audits.sync_all(aid)
+        self.assertEqual(lies("A00F200 - Stammdatenblatt.docx", "Auditleiter"), "Ben")
         # Standorte durch Komma getrennt -> Einträge der Standortliste und Zeilen im Dokument
         a = audits.update_stammdaten(aid, {"Standort": "Hamburg, Norden, Rendsburg"})
         # zusätzliche Standorte; vorn steht der Sitz der Organisation (Ben, 14.12.2026)
@@ -5762,6 +5773,28 @@ class ImportInhaltTest(unittest.TestCase):
         self.assertEqual(dokfelder.ansicht(aid, doc_id)["importkonflikte"], [])
         with self.assertRaises(audits.Fehler):
             imp_inhalt.konflikt_entscheiden(aid, fk["id"], "a")               # schon entschieden
+
+    def test_na_im_upload_wird_als_na_uebernommen(self):
+        """Ben (17.12.2026): Mit n.A. gekennzeichnete Felder werden auch als n.A. übernommen."""
+        import base64
+        from app import dokimport
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F241 - NK Management.docx"))
+        audits.create_audit_folder(aid)
+        ziel = docpath(aid, "A00F241 - NK Management.docx")
+        up = TMP / "upload_na_A00F241.docx"
+        shutil.copy(ziel, up)
+        wd = wordsync.WordDoc(up)
+        wd.formfields["Sachverhalt"][0].set_text("n.a.")
+        wd.save()
+        r = dokimport.analysieren(aid, [{"name": "A00F241 - NK Management alt.docx", "daten": base64.b64encode(up.read_bytes()).decode()}])
+        d = r["lauf"]["dateien"][0]
+        f = next(x for x in d["inhalt"]["felder"] if x["name"] == "Sachverhalt")
+        self.assertEqual((f["wert"], f["status"], f.get("na")), ("n.A.", "neu", True))
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        doc_id = db.conn().execute("SELECT id FROM documents WHERE audit_id=? AND rel_path=?", (aid, ziel.name)).fetchone()[0]
+        g = {x["name"]: x for x in dokfelder.ansicht(aid, doc_id)["felder"]}["Sachverhalt"]
+        self.assertTrue(g.get("na"))
+        self.assertEqual(wordsync.read_values(wordsync.WordDoc(ziel), {}, {"Sachverhalt": "Sachverhalt"})["Sachverhalt"]["wert"], "n.A.")
 
     def test_tabellen_und_freitext_in_die_auditdoku(self):
         """Ben (17.12.2026): Auch Tabellen und freier Text der hochgeladenen Dokumente gehen in die Auditdoku."""

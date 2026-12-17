@@ -65,6 +65,17 @@ def _leer(v) -> bool:
     return v in (None, "", False) or (isinstance(v, str) and not v.strip())
 
 
+NA_MUSTER = re.compile(r"^\s*(n\.?\s?a\.?|n/a|nicht\s+anwendbar|entf[äa]llt)\s*$", re.I)
+
+
+NA = object()   # Markierung „als n.A. übernehmen“
+
+
+def ist_na(v) -> bool:
+    """„n.A.“ (nicht anwendbar) als Feldinhalt, auch n.a., N/A, entfällt."""
+    return isinstance(v, str) and bool(NA_MUSTER.match(v))
+
+
 def _abgleich(an: dict, vals: dict, karten: bool = False) -> list[dict]:
     """Gelesene Werte gegen die Felder der Auditdoku: leer → neu, abweichend → Konflikt. Kopf/Stammdaten bleiben außen vor;
     Karteikarten der Zertifikatsbestellung (→ Standortliste) nur, wenn karten=True."""
@@ -79,9 +90,15 @@ def _abgleich(an: dict, vals: dict, karten: bool = False) -> list[dict]:
         neu = vals[n]
         if _leer(neu) or dokfelder.ist_leer(f.get("typ", "text"), neu) or _gleich(neu, f.get("wert")):
             continue   # leer oder Platzhalter („--- Bitte auswählen ---“) im Upload, oder schon gleich
-        ziel_leer = _leer(f.get("wert")) or bool(dokfelder.ist_leer(f.get("typ", "text"), f.get("wert")))
+        na = ist_na(neu)   # Ben (17.12.2026): mit n.A. gekennzeichnete Felder werden als n.A. übernommen
+        if na:
+            if f.get("na") or ist_na(f.get("wert")) or f.get("quelle") != "dokument" or f.get("typ") == "checkbox":
+                continue
+            neu = "n.A."
+        ziel_leer = (_leer(f.get("wert")) or bool(dokfelder.ist_leer(f.get("typ", "text"), f.get("wert")))) and not f.get("na")
         out.append({"name": n, "label": f.get("label") or n, "abschnitt": f.get("abschnitt", ""), "typ": f.get("typ", "text"),
-                    "wert": neu, "aktuell": "" if ziel_leer else f.get("wert"), "status": "neu" if ziel_leer else "konflikt"})
+                    "wert": neu, "aktuell": "" if ziel_leer else (f.get("wert") or ("n.A." if f.get("na") else "")),
+                    "status": "neu" if ziel_leer else "konflikt", **({"na": True} if na else {})})
     return out
 
 
@@ -151,7 +168,7 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
                     elif f.get("art"):
                         keys.add(f["name"])
                     else:
-                        je_dok.setdefault((ih["doc_id"], ih["datei"]), {})[f["name"]] = f["wert"]
+                        je_dok.setdefault((ih["doc_id"], ih["datei"]), {})[f["name"]] = NA if f.get("na") else f["wert"]
                 elif f["status"] == "konflikt" and wahl.get(k) != "auditdoku":
                     konfl.append({"doc_id": ih["doc_id"], "datei": ih["datei"], "feld": f, "quelle": d.get("name", ""),
                                   "kopie": d.get("kopie", "")})
@@ -159,7 +176,8 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
                 struktur.append((ih["doc_id"], ih["datei"], dokimport._ordner(audit_id) / d["kopie"], keys))
     geschrieben = []
     for (doc_id, datei), werte in je_dok.items():
-        dokfelder.speichern(audit_id, doc_id, werte)
+        na = {n: True for n, v in werte.items() if v is NA}
+        dokfelder.speichern(audit_id, doc_id, {n: v for n, v in werte.items() if v is not NA}, na=na)
         geschrieben += [f"{datei}: {n}" for n in werte]
     geschrieben += standorte_schreiben(audit_id, st_eintraege)
     if struktur:
@@ -990,6 +1008,8 @@ def konflikt_entscheiden(audit_id: str, iid: int, wahl: str) -> dict:
             if not g:
                 raise audits.Fehler("Die Stelle hat sich im Dokument geändert – bitte den Upload erneut ablegen.")
             audits.sync_document(audit_id, x["doc_id"], force=True)
+        elif f.get("na"):
+            dokfelder.speichern(audit_id, x["doc_id"], {}, na={f["name"]: True})
         else:
             dokfelder.speichern(audit_id, x["doc_id"], {f["name"]: f["wert"]})
     x["status"] = "erledigt"

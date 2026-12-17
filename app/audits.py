@@ -69,7 +69,8 @@ def audit_year(sd: dict) -> str:
 
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
-SYNC_VERSION = "17"  # 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+NA_TEXT = "n.A."
+SYNC_VERSION = "18"  # 17.12.2026 abends: n.A.-Felder stehen als „n.A.“ in Word; davor 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -1851,6 +1852,15 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                     fmap = {**fmap, k: {"key": k, "typ": "text", "label": label}}
                     app_vals[k] = wert
                     derived[k] = k
+        # Ben (17.12.2026): Felder mit n.A.-Kennzeichnung (Stammdaten oder Dokument) stehen auch in Word als „n.A.“
+        na_alle = set(a.get("na") or []) | (set(db.pj(r["na"], [])) if "na" in r.keys() else set())
+        if na_alle:
+            for k in set(wd.formfields) & (set(fmap) | set(derived)):
+                quelle_ = k if k in na_alle else derived.get(k) if derived.get(k) in na_alle else None
+                fdef_ = fmap.get(k) or fmap.get(derived.get(k, ""), {}) or {}
+                if (quelle_ and fdef_.get("typ", "text") in ("text", "textarea", "zahl")
+                        and audits_empty(fdef_, app_vals.get(k, ""))):
+                    app_vals[k] = NA_TEXT
         lw: dict = db.pj(r["last_written"], {})
         docread = wordsync.read_values(wd, fmap, derived)
         to_write: dict = {}

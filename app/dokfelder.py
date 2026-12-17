@@ -425,6 +425,8 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
         if na and leer is not None:
             d["na"] = True
             leer = False  # n.A.: leer, gilt aber als bearbeitet
+            if str(d.get("wert") or "").strip() == audits.NA_TEXT:
+                d["wert"] = ""   # in Word steht „n.A.“ (Ben, 17.12.2026), in der App die Kennzeichnung
         d["leer"] = leer
         if f.get("hilfe"):
             d["hilfe"] = f["hilfe"]
