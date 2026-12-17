@@ -200,7 +200,22 @@ def _datei_analysieren(audit_id: str, a: dict, name: str, roh: bytes, sha: str, 
     d["werte"], verworfen = _platzhalter_filtern(d["werte"])
     if verworfen:
         d["verworfen"] = verworfen
-    if not d["werte"] and not d.get("plan") and d["status"] == "gelesen" and fam not in PLANFAMILIEN:
+    # Ben (17.12.2026): Stammdaten kommen bei TNC ausschließlich aus Beauftragung, Kalkulation und Kundeninfo. Bei allen
+    # anderen Dokumenten sind die erzeugten Dokumente im Auditordner maßgeblich: ihr Kopf kommt aus den Vorlagen, der
+    # Inhalt des hochgeladenen Dokuments geht in das passende Auditdokument (Konflikte entscheidet Ben).
+    from . import imp_inhalt
+    if audits.stelle_von(a) != "DQS" and fam not in imp_inhalt.STAMMQUELLEN and fam not in PLANFAMILIEN:
+        if d["werte"]:
+            d["kopf_ignoriert"] = len(d["werte"])
+            d["kopf_werte"] = d["werte"]   # nur für den Auditbezug (Kunde, Zeitraum), nicht für die Stammdaten
+            d["werte"] = []
+        if a.get("phase") == "angelegt":
+            try:
+                d["inhalt"] = imp_inhalt.inhalt_lesen(audit_id, fname, name, lese, lf, text)
+            except Exception as e:   # Import nicht blockieren
+                d["inhalt"] = {"felder": [], "hinweis": f"Inhalt konnte nicht gelesen werden ({e.__class__.__name__})."}
+    if not d["werte"] and not d.get("plan") and d["status"] == "gelesen" and fam not in PLANFAMILIEN \
+            and not (d.get("inhalt") or {}).get("felder") and not d.get("kopf_ignoriert"):
         d["status"] = "ohne_werte"
         if verworfen:
             d["probleme"].append(f"Nur Platzhalter oder Standardwerte gefunden ({verworfen} Stück) – vermutlich leere Vorlage; nichts übernommen.")
@@ -353,7 +368,8 @@ def _auditbezug(a: dict, d: dict, text: str) -> dict:
     """Passt das Dokument zu diesem Audit (Kunde, Zertifizierungsstelle, Jahr)?"""
     sd = a["stammdaten"]
     org_audit = str(sd.get("Organisation") or "").strip()
-    org_dok = next((w["wert"] for w in d["werte"] if w["feld"] == "Organisation"), "")
+    kw = d["werte"] + (d.get("kopf_werte") or [])
+    org_dok = next((w["wert"] for w in kw if w["feld"] == "Organisation"), "")
     erg = {"kunde": org_dok, "passt": True, "gruende": []}
     if org_audit and org_dok:
         g = kl.org_gleich(org_audit, org_dok)
@@ -367,7 +383,7 @@ def _auditbezug(a: dict, d: dict, text: str) -> dict:
         erg["profil_abweichung"] = True
         erg["gruende"].append(f"{d['profil']}-Dokument in einem {stelle}-Audit")
     von = wordsync.parse_date(str(sd.get("Von") or ""))
-    dok_von = next((wordsync.parse_date(str(w["wert"])) for w in d["werte"] if w["feld"] == "Von"), None)
+    dok_von = next((wordsync.parse_date(str(w["wert"])) for w in kw if w["feld"] == "Von"), None)
     if von and dok_von and abs(von.year - dok_von.year) >= 1 and (von - dok_von).days > 200:
         erg["historisch"] = True
         erg["gruende"].append(f"früheres Audit ({dok_von:%d.%m.%Y})")
@@ -745,7 +761,7 @@ def verwerfen(audit_id: str, lid: str) -> dict:
 
 # ------------------------------------------------------------------ Übernahme
 
-def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | None = None) -> dict:
+def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | None = None, inhalt_wahl: dict | None = None) -> dict:
     """„Eindeutige Daten übernehmen“: alle unstrittigen Änderungen in einem Schritt. Konflikte bleiben zurückgestellt.
     Vor dem Schreiben wird geprüft, ob sich die Stammdaten seit der Vorschau geändert haben (erwartet = {feld: wert}
     aus der Vorschau); abweichende Felder werden nicht geschrieben, sondern als Klärung gezeigt."""
@@ -764,6 +780,17 @@ def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | 
         _auswerten(audit_id, lauf)
         a = audits.get_audit(audit_id)
         fmap = audits.fields()
+        # Ben (17.12.2026): Konflikte bei Inhalten für die Auditdoku entscheidet Ben vor der Übernahme
+        from . import imp_inhalt
+        wahl = {**(lauf.get("inhalt_wahl") or {}), **(inhalt_wahl or {})}
+        lauf["inhalt_wahl"] = wahl
+        offen = [f"{(d.get('inhalt') or {}).get('datei')}: {f['label']}" for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
+                 for f in (d.get("inhalt") or {}).get("felder") or []
+                 if f["status"] == "konflikt" and wahl.get(imp_inhalt.schluessel(d["sha"], f["name"])) not in ("upload", "auditdoku")]
+        if offen:
+            _speichern(audit_id, lauf)
+            raise Fehler("Bitte zuerst bei den Inhalten für die Auditdoku entscheiden, was maßgeblich ist: " + "; ".join(offen[:5])
+                         + (f" (und {len(offen) - 5} weitere)" if len(offen) > 5 else ""))
         lauf["status"] = "uebernahme_laeuft"
         lauf["uebernahme_start"] = db.now()
         _speichern(audit_id, lauf)
@@ -851,6 +878,10 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
             if r:
                 mod.speichern(audit_id, name, roh, r[1])
                 ergebnis["dqs"].append(name)
+    # Inhalte hochgeladener Auditdokumente → passendes Dokument im Auditordner (Ben, 17.12.2026)
+    from . import imp_inhalt
+    geschrieben, _ = imp_inhalt.uebernehmen(audit_id, [d for d in lauf["dateien"] if _aktiv(d, {})], lauf.get("inhalt_wahl") or {})
+    ergebnis["inhalte"] = geschrieben
     # Planung
     if not lauf.get("plan_uebernommen"):   # schon über „In die Auditplanung übernehmen“ erledigt → nicht doppelt
         ergebnis["plan"] = _plaene_uebernehmen(audit_id, lauf, plan_modus)

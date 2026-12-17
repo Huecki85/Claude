@@ -383,7 +383,10 @@ def _zuordnen(daten: dict, liste: list[dict], haupt_als_standort: bool = False) 
         treffer = 0 if s["nr"] == "0" and 0 in vergeben and not haupt_als_standort else None
         for pruef in (lambda x: so._n(x.get("strasse")) and so._n(x.get("strasse")) == so._n(s["strasse"])
                       and so._n(x.get("plz") or x.get("ort")) == so._n(s["plz"] or s["ort"]),
-                      lambda x: so._n(x.get("name")) == so._n(s["name"]) and so._n(x.get("ort")) == so._n(s["ort"])):
+                      lambda x: so._n(x.get("name")) == so._n(s["name"]) and so._n(x.get("ort")) == so._n(s["ort"]),
+                      # Ben (17.12.2026): in der Liste steht der vollständige Name („Baltic Eagle GmbH & Co. KG“)
+                      lambda x: so._n(s["name"]) and so._n(x.get("name")).startswith(so._n(s["name"]))
+                      and so._n(x.get("ort")) == so._n(s["ort"])):
             if treffer is not None:
                 break
             treffer = next((i for i, x in enumerate(liste) if i not in vergeben and pruef(x)), None)
@@ -391,6 +394,31 @@ def _zuordnen(daten: dict, liste: list[dict], haupt_als_standort: bool = False) 
             vergeben.add(treffer)
         out.append(treffer)
     return out
+
+
+RECHTSFORM = re.compile(r"\b(GmbH|AG|SE|KG|KGaA|OHG|GbR|UG|e\.\s?V\.?|eG|mbH|Ltd\.?|Limited|PLC|LLC|Inc\.?|Corp\.?|S\.?\s?A\.?|"
+                        r"S\.?\s?L\.?(?:U\.?)?|S\.?\s?p\.?\s?A\.?|S\.?\s?r\.?\s?l\.?|B\.?\s?V\.?|N\.?\s?V\.?|A/S|ApS|AB|Oy|AS|SAS|SARL|"
+                        r"Sp\.\s?z\s?o\.?\s?o\.?|s\.\s?r\.\s?o\.|Stiftung|Anstalt|KöR|AöR)\b", re.I)
+
+
+def hat_rechtsform(name: str) -> bool:
+    return bool(RECHTSFORM.search(str(name or "")))
+
+
+def name_pruefen(kalk_name: str, sd: dict, liste_name: str = "") -> dict:
+    """Ben (17.12.2026): In der Kalkulation steht oft nur ein Kurzname („Baltic Eagle“); maßgeblich ist der vollständige
+    Unternehmensname („Baltic Eagle GmbH & Co. KG“). Vorschlag: Name aus der Standortliste, sonst ein bekannter
+    vollständiger Name (Organisation, Standortliste), der mit dem Kurznamen beginnt; sonst Hinweis."""
+    from . import standorte as so
+    if liste_name and so._n(liste_name).startswith(so._n(kalk_name)):
+        name = liste_name
+    else:
+        bekannt = [str(sd.get("Organisation") or "")] + [str(x.get("name") or "") for x in so.liste(sd)]
+        name = next((b for b in bekannt if b and hat_rechtsform(b) and so._n(b).startswith(so._n(kalk_name))
+                     and so._n(b) != so._n(kalk_name)), kalk_name)
+    hinweis = "" if hat_rechtsform(name) else \
+        "Unternehmensname ohne Rechtsform – bitte den vollständigen Namen eintragen (z. B. „… GmbH & Co. KG“)."
+    return {"name": name, "kalkulation": kalk_name, "geaendert": name != kalk_name, "hinweis": hinweis}
 
 
 def hauptstandort(daten: dict, sd: dict) -> dict | None:
@@ -441,6 +469,7 @@ def standorte_abgleich(daten: dict, sd: dict) -> list[dict]:
              "personen": s["personen"], "vor_ort_h": dies["vor_ort_h"], "off_h": dies["off_h"], "je_standard": dies["je_standard"],
              "jahre": jahre, "vorschlag": {k: v.get(k, "") for k in ("personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4")},
              "auditiert": False, "status": "neu", "abweichungen": [], "stammdaten": ""}
+        e["name_pruefung"] = name_pruefen(s["name"], sd, liste[treffer].get("name", "") if treffer is not None else "")
         if treffer is not None:
             x = liste[treffer]
             e["stammdaten"] = so.anzeige(x)
@@ -554,8 +583,12 @@ def standorte_uebernehmen(audit_id: str, zeilen: list[dict] | None, haupt: str =
             continue
         z = {**{f: x for f, x in vorschlag.get(s["nr"], {}).items() if f.startswith("dauer") or f == "personen"}, **z}
         ein = bool(z.get("auditiert"))
-        e = dict(liste[treffer]) if treffer is not None else {"name": s["name"], "strasse": s["strasse"], "plz": s["plz"],
+        np = name_pruefen(s["name"], sd, liste[treffer].get("name", "") if treffer is not None else "")
+        e = dict(liste[treffer]) if treffer is not None else {"name": np["name"], "strasse": s["strasse"], "plz": s["plz"],
                                                                 "ort": s["ort"], "land": s["land"], "zentrale": False}
+        # Ben (17.12.2026): im Reiter Kalkulation geprüfter/vervollständigter Unternehmensname
+        if str(z.get("name") or "").strip() and not e.get("zentrale"):
+            e["name"] = str(z["name"]).strip()
         for f in ("name", "strasse", "plz", "ort", "land"):
             if not str(e.get(f) or "").strip():
                 e[f] = s[f]

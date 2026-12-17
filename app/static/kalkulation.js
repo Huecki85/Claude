@@ -106,7 +106,12 @@ function kalkZeigen(r) {
       const zahl = x => x ? h(x) : `<span class="muted">–</span>`;
       return `<tbody class="kalk-standort ${s.status === "abweichend" ? "imp-treffer" : ""}" data-nr="${esc(s.nr)}">${zeilen.map((z, i) => `<tr class="${z.gesamt ? "kalk-gesamt" : "klein"}">
         ${i === 0 ? `<td rowspan="${zeilen.length}" class="mitte"><input type="checkbox" data-k="auditiert" ${s.auditiert ? "checked" : ""} aria-label="${esc(s.name)} ${r.jahr || ""} auditiert"></td>
-          <td rowspan="${zeilen.length}"><b>${esc(s.nr)}. ${esc(s.name)}</b> ${s.hauptstandort ? `<span class="badge">Hauptstandort</span>` : ""}${geplant ? ` <span class="badge info">geplant ${r.jahr}</span>` : ""}
+          <td rowspan="${zeilen.length}">${(np => s.hauptstandort ? `<b>${esc(s.nr)}. ${esc(s.name)}</b>`
+            : `<b>${esc(s.nr)}.</b> <input data-k="name" value="${esc(np.name)}" style="width:15em" aria-label="Unternehmensname Standort ${esc(s.nr)}"
+                title="Vollständiger Unternehmensname für die Standortliste">
+              ${np.geaendert ? `<div class="muted klein">Kalkulation: „${esc(np.kalkulation)}“</div>` : ""}
+              ${np.hinweis ? `<div class="klein" style="color:var(--rot,#b42318)">⚠ ${esc(np.hinweis)}</div>` : ""}`)(s.name_pruefung || { name: s.name })}
+            ${s.hauptstandort ? `<span class="badge">Hauptstandort</span>` : ""}${geplant ? ` <span class="badge info">geplant ${r.jahr}</span>` : ""}
             <div class="muted klein">${esc(s.anschrift)}</div></td>
           <td rowspan="${zeilen.length}"><input data-k="personen" value="${esc(s.vorschlag.personen)}" style="width:4.5em" aria-label="Personen ${esc(s.name)}"></td>` : ""}
         <td>${z.gesamt ? `<b>Summe Standort ${esc(s.nr)}</b>` : esc(z.name)}</td>

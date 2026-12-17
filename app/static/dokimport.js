@@ -3,7 +3,7 @@
    Rechte Seitenleiste „Klärungsbedarf“: Zur Quelle / Zum Ziel / Entscheidungen, Filter, Tastatur (J/K, N, Esc). */
 "use strict";
 
-const IMP = { daten: null, filter: "offen", fokus: 0, leiste: true, planModus: "" };
+const IMP = { daten: null, filter: "offen", fokus: 0, leiste: true, planModus: "", inhaltWahl: {} };
 const IMP_STATUS = {
   gelesen: ["✓", "ok", "gelesen"], ohne_werte: ["○", "", "keine Werte"], leer: ["○", "warn", "leer"], fehler: ["✗", "err", "nicht lesbar"],
 };
@@ -76,6 +76,7 @@ function importZeigen() {
       </div>
       ${importDateien(l, d)}
       ${importFelder(l)}
+      ${importInhalte(l)}
       ${importPlan(l)}
       ${importAktionen(l)}` : `<div class="hinweis">Kein offener Import. Neue Dateien einfach oben ablegen.</div>`}
       ${importVerlauf(d)}
@@ -98,7 +99,9 @@ function importDateien(l, d) {
       ? `<span class="badge err" title="${esc((ab.gruende || []).join("; "))}">⚠ zurückgestellt</span>`
       : (ab.profil_abweichung || ab.historisch) && !x.zweck ? `<span class="badge warn" title="${esc((ab.gruende || []).join("; "))}">? Zweck wählen</span>`
       : x.zweck ? `<span class="badge info">${esc(IMP_OPT[x.zweck] || x.zweck)}</span>` : `<span class="badge ok">✓ ${esc(ab.kunde || "passt")}</span>`;
-    const werte = x.plan ? `${x.plan.sessions || 0} Sess.` : (x.werte || []).length;
+    const ihn = ((x.inhalt || {}).felder || []).length;
+    const werte = x.plan ? `${x.plan.sessions || 0} Sess.` : ihn ? `${ihn} Inhalt(e)` : (x.werte || []).length
+      + (x.kopf_ignoriert ? `<div class="muted klein" title="Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo">Kopf nicht übernommen</div>` : "");
     return `<tr data-sha="${esc(x.sha)}"><td><b>${esc(x.name)}</b><div class="muted klein">${esc((x.format || "?").toUpperCase())}${x.weg && x.weg !== "direkt" ? " · " + esc(x.weg) : ""}
       ${x.unterstuetzung ? ` <span title="${esc(x.unterstuetzung)}">ⓘ</span>` : ""}</div></td>
       <td><select data-imp-typ aria-label="Dokumenttyp ändern" ${x.status === "fehler" ? "disabled" : ""}>
@@ -111,6 +114,31 @@ function importDateien(l, d) {
         <button type="button" class="klein ghost" data-imp-aus title="${x.ausgeschlossen ? "Wieder einbeziehen" : "Ausschließen"}">${x.ausgeschlossen ? "↺" : "⊘"}</button>
         <button type="button" class="klein ghost" data-imp-weg title="Aus dem Import nehmen">✕</button></td></tr>`;
   }).join("")}</tbody></table></div></details>`;
+}
+
+// Ben (17.12.2026): Inhalte hochgeladener Auditdokumente → passendes Dokument im Auditordner; Kopf (Stammdaten) kommt
+// aus den Vorlagen. Bei Konflikten entscheidet Ben, was maßgeblich ist.
+function importInhalte(l) {
+  const ds = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen);
+  if (!ds.length) return "";
+  const wert = (v, typ) => typ === "checkbox" ? (v ? "☒" : "☐") : esc(String(v ?? ""));
+  const key = (x, f) => `${x.sha.slice(0, 20)}:${f.name}`;
+  const nKonf = ds.reduce((a, x) => a + (x.inhalt.felder || []).filter(f => f.status === "konflikt").length, 0);
+  return `<details class="imp-block" open><summary><b>Inhalte für die Auditdoku</b>${nKonf ? ` – <span class="badge err">${nKonf} Konflikt(e): bitte entscheiden</span>` : ""}</summary>
+    <div class="muted klein">Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo. Aus anderen Dokumenten wird nur der Inhalt
+      (ausgefüllte Felder) in das passende Dokument im Auditordner übernommen – der Kopf bleibt wie in der Auditdoku. Leere Felder werden gefüllt,
+      bei abweichendem Inhalt entscheidest du.</div>
+    ${ds.map(x => { const ih = x.inhalt;
+      return `<div style="margin-top:8px"><b>${esc(x.name)}</b> → ${ih.datei ? `<span class="badge">${esc(ih.datei)}</span>` : `<span class="muted">kein Zieldokument</span>`}
+        ${ih.hinweis ? `<span class="muted klein"> ${esc(ih.hinweis)}</span>` : ""}
+        ${(ih.felder || []).length ? `<table class="kompakt"><thead><tr><th>Feld</th><th>Upload</th><th>Auditdoku</th><th>Maßgeblich</th></tr></thead><tbody>
+          ${ih.felder.map(f => `<tr class="${f.status === "konflikt" && !IMP.inhaltWahl[key(x, f)] ? "imp-treffer" : ""}"><td>${esc(f.label)}<div class="muted klein">${esc(f.abschnitt || "")}</div></td>
+            <td>${wert(f.wert, f.typ)}</td><td>${f.status === "neu" ? `<span class="muted">leer</span>` : wert(f.aktuell, f.typ)}</td>
+            <td>${f.status === "neu" ? `<span class="badge info">＋ wird übernommen</span>`
+              : `<label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="upload" ${IMP.inhaltWahl[key(x, f)] === "upload" ? "checked" : ""}> Upload</label>
+                 <label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="auditdoku" ${IMP.inhaltWahl[key(x, f)] === "auditdoku" ? "checked" : ""}> Auditdoku bleibt</label>`}</td></tr>`).join("")}
+          </tbody></table>` : ""}</div>`; }).join("")}
+  </details>`;
 }
 
 function importFelder(l) {
@@ -161,7 +189,7 @@ function importPlan(l) {
 }
 
 function importAktionen(l) {
-  const n = l.felder.filter(z => z.status === "neu").length + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) && !l.plan_uebernommen ? 1 : 0)
+  const n = l.felder.filter(z => z.status === "neu").length + l.dateien.reduce((a, x) => a + ((x.inhalt || {}).felder || []).length, 0) + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) && !l.plan_uebernommen ? 1 : 0)
     + (l.dateien.some(x => x.dqs_datensatz || x.kalk_datensatz) ? 1 : 0);
   const ub = l.status === "uebernommen";
   return `<div class="row imp-aktionen">
@@ -245,6 +273,7 @@ function importBinden(l, klaer) {
     try { await api("POST", `/api/audits/${S.audit.id}/import/${l.id}/entwurf`, { feld: el.dataset.impEntwurf, wert }); l.entwurf = { ...(l.entwurf || {}), [el.dataset.impEntwurf]: wert }; }
     catch (e) { toast(e.message, true); }
   });
+  $$("[data-ih]", box).forEach(r => r.onchange = () => { IMP.inhaltWahl[r.dataset.ih] = r.value; r.closest("tr").classList.remove("imp-treffer"); });
   $$("[name=imp-modus]", box).forEach(r => r.onchange = () => {
     IMP.planModus = r.value;
     const ok = $("#imp-plan-ok", box);
@@ -254,22 +283,26 @@ function importBinden(l, klaer) {
     if (IMP.planModus === "ersetzen" && !confirm("Bisherige Planung wirklich ersetzen? Sie wird vorher gesichert und lässt sich mit „↶ Rückgängig“ wiederherstellen.")) return;
     try {
       const r = await apiJob("POST", `/api/audits/${S.audit.id}/import/${l.id}/uebernehmen`, body, titel, `imp-${S.audit.id}`);
-      IMP.daten = r; S.audit = r.audit; renderAudit();
+      IMP.daten = r; S.audit = r.audit; IMP.inhaltWahl = {}; renderAudit();
       const e = r.ergebnis || {};
       const teile = [`${(e.felder || []).length} Feld(er) übernommen`];
       if (e.plan) teile.push(`Planung: ${e.plan.sessions} Session(s)`);
+      if ((e.inhalte || []).length) teile.push(`${e.inhalte.length} Inhalt(e) in die Auditdoku`);
       if ((e.dqs || []).length) teile.push(`gespeichert: ${e.dqs.join(", ")}`);
       toast(teile.join(" · ") + ".", false, 8000);
       const warn = [...(e.nicht_aktualisiert || []).map(x => "Nicht aktualisiert: " + x), ...(e.hinweise || []), ...((e.plan && e.plan.hinweise) || [])];
       if (warn.length) setTimeout(() => toast(warn.join(" · "), true, 14000), 400);
-    } catch (e) { toast(e.message, true, 10000); }
+    } catch (e) { toast(e.message, true, 10000); importZeigen(); }
   };
   const ub = $("#imp-uebernehmen", box);
   if (ub) ub.onclick = () => {
     const erwartet = {};
     l.felder.filter(z => z.status === "neu").forEach(z => { erwartet[z.feld] = z.aktuell || ""; });
+    const offen = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen).flatMap(x => (x.inhalt.felder || [])
+      .filter(f => f.status === "konflikt" && !IMP.inhaltWahl[`${x.sha.slice(0, 20)}:${f.name}`]).map(f => f.label));
+    if (offen.length) return toast(`Bitte zuerst unter „Inhalte für die Auditdoku“ entscheiden, was maßgeblich ist: ${offen.slice(0, 4).join(", ")}${offen.length > 4 ? " …" : ""}`, true, 9000);
     ub.disabled = true; ub.textContent = "Wird übernommen …";
-    ueb({ plan_modus: IMP.planModus, erwartet }, "Eindeutige Daten übernehmen");
+    ueb({ plan_modus: IMP.planModus, erwartet, inhalt_wahl: IMP.inhaltWahl }, "Eindeutige Daten übernehmen");
   };
   const pe = $("#imp-plan-erneut", box);
   if (pe) pe.onclick = () => { IMP.planNeu = true; IMP.planModus = ""; importZeigen(); };

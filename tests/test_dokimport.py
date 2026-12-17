@@ -39,6 +39,9 @@ def datei(p: Path, name: str | None = None) -> dict:
     return {"name": name or p.name, "daten": base64.b64encode(p.read_bytes()).decode()}
 
 
+KI = [("Branchenschlüssel (EA)", "")]   # macht eine Tabelle zur TNC-Kundeninfo
+
+
 def neu_tnc(org="Beispiel AG"):
     aid = audits.create_draft()["id"]
     if org:
@@ -82,9 +85,10 @@ class DokImportTest(unittest.TestCase):
         """Fall 2: fremder Kunde verändert das Audit nicht; ein Stammdatenkonflikt zählt einmal, auch bei vielen Dokumenten."""
         aid = neu_tnc()
         audits.update_stammdaten(aid, {"Telefon": "0111"})
+        # Ben (17.12.2026): Stammdaten nur aus Beauftragung, Kalkulation, Kundeninfo → Kundeninfo-Aufbau
         for i in range(3):
-            fi.docx_tabelle(TMP / f"k{i}.docx", f"Kontakt {i}", [("Name der Organisation", "Beispiel AG"), ("Telefon", "0999")])
-        fi.docx_tabelle(TMP / "fremd.docx", "Kontakt", [("Name der Organisation", "Ganz Andere Holding SE"), ("Telefon", "0777")])
+            fi.docx_tabelle(TMP / f"k{i}.docx", f"Kontakt {i}", KI + [("Name der Organisation", "Beispiel AG"), ("Telefonnr.", "0999")])
+        fi.docx_tabelle(TMP / "fremd.docx", "Kontakt", KI + [("Name der Organisation", "Ganz Andere Holding SE"), ("Telefonnr.", "0777")])
         r = dokimport.analysieren(aid, [datei(TMP / f"k{i}.docx") for i in range(3)] + [datei(TMP / "fremd.docx")])
         l_ = r["lauf"]
         self.assertEqual(l_["uebersicht"]["konflikte"], 1)
@@ -120,7 +124,7 @@ class DokImportTest(unittest.TestCase):
         """Fall 3/9: Übernahme schreibt nur Unstrittiges; seit der Vorschau geänderte Felder werden nicht überschrieben."""
         aid = neu_tnc()
         audits.set_selection(aid, "A00F200 - Stammdatenblatt.docx", True)
-        fi.docx_tabelle(TMP / "k.docx", "Kontakt", [("Telefon", "0123"), ("Ort", "Musterstadt")])
+        fi.docx_tabelle(TMP / "k.docx", "Kontakt", KI + [("Telefonnr.", "0123"), ("PLZ / Ort / Land", "12345 Musterstadt")])
         r = dokimport.analysieren(aid, [datei(TMP / "k.docx")])
         erwartet = {z["feld"]: z["aktuell"] for z in r["lauf"]["felder"]}
         audits.update_stammdaten(aid, {"Ort": "Andere Stadt"})        # in der Zwischenzeit geändert
@@ -255,7 +259,7 @@ class DokImportTest(unittest.TestCase):
     def test_08_navigation_quelle(self):
         """Fall 7: Fundstellen aus Excel-Zelle, Word-Tabelle und PDF-Seite lassen sich in der Vorschau markieren."""
         aid = neu_tnc()
-        fi.docx_tabelle(TMP / "w.docx", "Kontakt", [("Telefon", "0123")])
+        fi.docx_tabelle(TMP / "w.docx", "Kontakt", KI + [("Telefonnr.", "0123")])
         fi.text_pdf(TMP / "b.pdf", [["Deckblatt"], BEAUFTRAGUNG])
         fi.excel_klassisch(TMP / "x.xlsx", [{"nr": 1, "datum": dt.date(2027, 3, 1), "beginn": dt.time(9, 0), "dauer_min": 60,
                                              "prozess": "Kontext", "auditor": "XY"}])
@@ -311,7 +315,9 @@ class DokImportTest(unittest.TestCase):
         aid = neu_tnc()
         (TMP / "k.csv").write_text("Bezeichnung;Wert\nTelefon;0555\n", encoding="utf-8")
         r = dokimport.analysieren(aid, [datei(TMP / "k.csv")])
-        self.assertTrue(any(z["feld"] == "Telefon" for z in r["lauf"]["felder"]))
+        # Ben (17.12.2026): Stammdaten nur aus Beauftragung, Kalkulation und Kundeninfo – andere Dateien liefern keine
+        self.assertFalse(any(z["feld"] == "Telefon" for z in r["lauf"]["felder"]))
+        self.assertEqual(r["lauf"]["dateien"][0].get("kopf_ignoriert"), 1)
 
 
 if __name__ == "__main__":
@@ -541,6 +547,34 @@ class KalkulationTest(unittest.TestCase):
         # von Hand geänderte Werte bleiben
         audits.update_stammdaten(aid, {f"Beauftragt_Audit{z1['feld']}": "99"})
         self.assertEqual(dokimport.beauftragung_korrigieren(aid), [])
+
+    def test_kalkulation_unternehmensname_pruefen(self):
+        """Ben (17.12.2026): „Baltic Eagle“ in der Kalkulation, korrekt ist „Baltic Eagle GmbH & Co. KG“."""
+        from app import tnc_kalkulation as tk
+        np = tk.name_pruefen("Baltic Eagle", {"Organisation": "Beispiel AG"})
+        self.assertEqual(np["name"], "Baltic Eagle")
+        self.assertTrue(np["hinweis"])
+        np = tk.name_pruefen("Baltic Eagle", {}, "Baltic Eagle GmbH & Co. KG")
+        self.assertEqual((np["name"], np["hinweis"]), ("Baltic Eagle GmbH & Co. KG", ""))
+        self.assertTrue(tk.hat_rechtsform("Iberdrola Renovables S.A.U."))
+        # Übernahme: im Reiter Kalkulation eingetragener Name gilt, vorhandener vollständiger Name bleibt
+        fi.kalkulation(TMP / "kalk_nm.xlsx")
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Vorgabe_RelevDat": "2026-11-22"})
+        tk.speichern(aid, "kalk.xlsm", (TMP / "kalk_nm.xlsx").read_bytes())
+        sa = tk.ansicht(aid)["standorte_abgleich"]
+        weitere = [x for x in sa if not x["hauptstandort"]]
+        z = weitere[0]
+        tk.standorte_uebernehmen(aid, [{"nr": z["nr"], "auditiert": False, "name": z["name"] + " GmbH & Co. KG"}], "standort")
+        st = audits.standorte.liste(audits.get_audit(aid)["stammdaten"])
+        self.assertIn(z["name"] + " GmbH & Co. KG", [x["name"] for x in st])
+        # erneuter Abgleich ordnet den vollständigen Namen dem Kurznamen zu (kein neuer Standort)
+        sa2 = {x["nr"]: x for x in tk.ansicht(aid)["standorte_abgleich"]}
+        self.assertNotEqual(sa2[z["nr"]]["status"], "neu")
+        self.assertEqual(sa2[z["nr"]]["name_pruefung"]["name"], z["name"] + " GmbH & Co. KG")
+        n = len(st)
+        tk.standorte_uebernehmen(aid, None, nur_neue=True)
+        self.assertEqual(len([x for x in audits.standorte.liste(audits.get_audit(aid)["stammdaten"]) if z["name"] in x["name"]]), 1)
 
     def test_kalkulation_im_import(self):
         fi.kalkulation(TMP / "kalk2.xlsx")

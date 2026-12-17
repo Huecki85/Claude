@@ -403,7 +403,7 @@ def post_import_entwurf(h, body, q, aid, lid):
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/uebernehmen")
 def post_import_uebernehmen(h, body, q, aid, lid):
-    res = dokimport.uebernehmen(aid, lid, str(body.get("plan_modus") or ""), body.get("erwartet") or {})
+    res = dokimport.uebernehmen(aid, lid, str(body.get("plan_modus") or ""), body.get("erwartet") or {}, body.get("inhalt_wahl") or {})
     res["audit"] = _detail(aid)
     return res
 

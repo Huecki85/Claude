@@ -5704,5 +5704,54 @@ Auditsprache: Deutsch
         # TNC-Audits bleiben unberührt
         self.assertEqual(dqs.remote_abgleich(audits.create_draft("TNC")["id"]), {})
 
+class ImportInhaltTest(unittest.TestCase):
+    """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt
+    geht in das passende Dokument der Auditdoku, Konflikte entscheidet Ben."""
+
+    def test_inhalt_in_die_auditdoku(self):
+        import base64
+        from app import dokimport
+        aid = new_confirmed(("A00F200 - Stammdatenblatt.docx", "A00F251 - Freigabeprotokoll.docx"))
+        audits.create_audit_folder(aid)
+        ziel = next(p for p in Path(audits.get_audit(aid)["folder"]).glob("A00F251*.docx"))
+        # hochgeladenes Exemplar: anderer Kopf (Organisation), Inhalt „TeamEmpfehlung“ ausgefüllt
+        up = TMP / "upload_A00F251.docx"
+        shutil.copy(ziel, up)
+        wd = wordsync.WordDoc(up)
+        wd.formfields["ZNR"][0].set_text("4410000099")
+        ff = wd.formfields["TeamEmpfehlung"][0]
+        ff.set_index(ff.entries().index("den Fortbestand"))
+        wd.save()
+        r = dokimport.analysieren(aid, [{"name": "A00F251 - Freigabeprotokoll alt.docx", "daten": base64.b64encode(up.read_bytes()).decode()}])
+        d = r["lauf"]["dateien"][0]
+        self.assertEqual(d["werte"], [])                         # Kopf (Stammdaten) wird nicht übernommen
+        self.assertTrue(d.get("kopf_ignoriert"))
+        ih = d["inhalt"]
+        self.assertTrue(ih["datei"].startswith("A00F251"))
+        f = next(x for x in ih["felder"] if x["name"] == "TeamEmpfehlung")
+        self.assertEqual((f["wert"], f["status"]), ("den Fortbestand", "neu"))
+        self.assertFalse(any(x["name"] in ("Organisation", "ZNR") for x in ih["felder"]))
+        res = dokimport.uebernehmen(aid, r["lauf"]["id"])
+        self.assertTrue(any("TeamEmpfehlung" in x for x in res["ergebnis"]["inhalte"]))
+        self.assertNotEqual(audits.get_audit(aid)["stammdaten"].get("ZNR1"), "4410000099")
+        vals = wordsync.read_values(wordsync.WordDoc(ziel), {"TeamEmpfehlung": {"typ": "auswahl"}}, {})
+        self.assertEqual(vals["TeamEmpfehlung"]["wert"], "den Fortbestand")
+        # zweiter Upload mit anderem Inhalt → Konflikt, ohne Entscheidung keine Übernahme
+        wd = wordsync.WordDoc(up)
+        ff = wd.formfields["TeamEmpfehlung"][0]
+        ff.set_index(ff.entries().index("die Erteilung"))
+        wd.save()
+        r = dokimport.analysieren(aid, [{"name": "A00F251 - Freigabeprotokoll neu.docx", "daten": base64.b64encode(up.read_bytes()).decode()}])
+        d = r["lauf"]["dateien"][0]
+        f = next(x for x in d["inhalt"]["felder"] if x["name"] == "TeamEmpfehlung")
+        self.assertEqual(f["status"], "konflikt")
+        with self.assertRaises(audits.Fehler):
+            dokimport.uebernehmen(aid, r["lauf"]["id"])
+        from app import imp_inhalt
+        dokimport.uebernehmen(aid, r["lauf"]["id"], inhalt_wahl={imp_inhalt.schluessel(d["sha"], "TeamEmpfehlung"): "auditdoku"})
+        vals = wordsync.read_values(wordsync.WordDoc(ziel), {"TeamEmpfehlung": {"typ": "auswahl"}}, {})
+        self.assertEqual(vals["TeamEmpfehlung"]["wert"], "den Fortbestand")   # Auditdoku blieb maßgeblich
+
+
 if __name__ == "__main__":
     unittest.main()
