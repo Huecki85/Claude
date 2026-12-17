@@ -1378,6 +1378,8 @@ def in_feststellung(h, audit_id: str, art: str, iid: int, daten: dict, post_item
     nachweis = str(daten.get("nachweis") or "").strip()
     if not nachweis and kind == "atbefund":
         nachweis = f"Eingesehen: {x.get('dokument_name')}" + (f", {x['ort']}" if x.get("ort") else "")
+    from . import nachweis_kurz   # Ben (17.12.2026): Nachweise straffen („auch in: …“ entfällt)
+    nachweis = nachweis_kurz.straffen(nachweis)
     vid = eigennotizen._neu(audit_id, "vorschlag", {
         "sachverhalt": sv, "einstufung": str(daten.get("einstufung") or ""), "nachweis": nachweis,
         "normbezug": str(daten.get("normbezug") or x.get("normbezug") or x.get("bezug") or ""),

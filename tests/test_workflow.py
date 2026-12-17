@@ -5754,6 +5754,33 @@ Auditsprache: Deutsch
         self.assertEqual(len(report.items(aid, "feststellung")), n_vor)
         self.assertIn("5.2", next(x for x in report.items(aid, "feststellung") if x["nr"] == "1")["kriterium"])
 
+    def test_137_nachweise_straffen(self):
+        """Ben (17.12.2026): Nachweise in den Feststellungen zu umfangreich – generell straffen."""
+        from app import fs_validieren, ki, nachweis_kurz, report
+        text = ("Im Interview mit dem ISB in Session 4.5 erläutert\nSession 4.5 (Leitlinie)\n"
+                "Eingesehen: Organigramm, Stand 03/2026; Leitlinie_v3.pdf, S. 4; auch in: Leitlinie_v3 (1).pdf\n"
+                "Eingesehen: Leitlinie_v3.pdf, S. 4; Dok A; Dok B; Dok C; Dok D")
+        k = nachweis_kurz.straffen(text)
+        self.assertEqual(k.splitlines()[0], "Im Interview mit dem ISB in Session 4.5 erläutert")
+        self.assertNotIn("auch in", k)
+        self.assertEqual(k.count("Leitlinie_v3.pdf"), 1)
+        self.assertTrue(k.splitlines()[1].endswith("und 2 weitere"), k)
+        self.assertEqual(nachweis_kurz.straffen(""), "")
+        self.assertEqual(nachweis_kurz.straffen("Eingesehen: X"), "Eingesehen: X")
+        aid = new_confirmed()
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "Verbesserungspotenzial",
+                                                                "sachverhalt": "Die Leitlinie ist veraltet.", "nachweis": text}}, {}, aid)
+        server.post_item(None, {"art": "feststellung", "daten": {"nr": "2", "einstufung": "Verbesserungspotenzial",
+                                                                "sachverhalt": "Das Backup wird nicht getestet.", "nachweis": "Eingesehen: Backupkonzept"}}, {}, aid)
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            r = fs_validieren.pruefen(aid)
+        f = {x["nr"]: x for x in report.items(aid, "feststellung")}
+        self.assertEqual(f["1"]["nachweis"], k)
+        self.assertEqual(f["1"]["nachweis_vorher"], text)
+        self.assertEqual(f["2"]["nachweis"], "Eingesehen: Backupkonzept")
+        self.assertNotIn("nachweis_vorher", f["2"])
+        self.assertTrue(any("gestrafft" in h and "1" in h for h in r["hinweise"]), r["hinweise"])
+
     def test_133_dqs_cf33_nur_bei_remote(self):
         """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält
         (Stufe 1 und 2). Fällt sie weg, wird CF33 wiederherstellbar entfernt; kommt sie wieder, wird es neu angelegt."""

@@ -873,7 +873,8 @@ def _nachweis(audit_id: str, v: dict, s: dict | None) -> str:
             teile.append(f"Session {s['nr']} ({s['thema']})")
         if doks and not n:
             teile.append("Eingesehen: " + "; ".join(doks))
-    return "\n".join(teile)
+    from . import nachweis_kurz   # Ben (17.12.2026): Nachweise straffen
+    return nachweis_kurz.straffen("\n".join(teile))
 
 
 def spuren_bereinigen(audit_id: str) -> int:
@@ -933,7 +934,8 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
                 teile.append(t.strip())
         f2["kriterium"] = "; ".join(teile)
         if nachweis.strip() and nachweis.strip() not in str(f2.get("nachweis") or ""):
-            f2["nachweis"] = (str(f2.get("nachweis") or "").strip() + "\n" + nachweis.strip()).strip()
+            from . import nachweis_kurz
+            f2["nachweis"] = nachweis_kurz.straffen(str(f2.get("nachweis") or "").strip() + "\n" + nachweis.strip())
         f2.setdefault("auch_aus_vorschlag", []).append(iid)
         _speichern(audit_id, vorh["_id"], f2)
         v["status"], v["feststellung_id"], v["doppelt_zu"] = "validiert", vorh["_id"], str(vorh.get("nr") or "")

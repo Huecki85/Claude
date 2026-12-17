@@ -4861,7 +4861,7 @@ function fsValidierungBinden(t) {
 
 async function tabEintraege(kind, t = $("#tab")) {
   const a = S.audit, sc = schema(kind);
-  const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=${kind}`);
+  let liste = await api("GET", `/api/audits/${a.id}/eintraege?art=${kind}`);
   const fs = kind === "massnahme" ? await api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`) : [];
   const fsName = id => { const f = fs.find(x => String(x._id) === String(id)); return f ? `${f.nr || ""} ${f.einstufung || ""} – ${(f.sachverhalt || "").slice(0, 40)}` : ""; };
   const anzeige = (k, v, typ) => typ === "datum" ? deDatum(v) : k === "feststellung" ? fsName(v) : String(v ?? "").slice(0, 160);
@@ -4869,18 +4869,41 @@ async function tabEintraege(kind, t = $("#tab")) {
   const NORM_V = 3, nbOffen = x => kind === "feststellung" && !x.kriterium_manuell && (x.rohtext || x.sachverhalt)
     && /27001|27019|sikat/i.test(Object.values(a.stammdaten || {}).join(" ")) && (!x.normbezug_v || x.normbezug_v.v !== NORM_V);
   const typen = Object.fromEntries(sc.felder.map(f => [f[0], f[2]]));
-  t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2><span class="spacer"></span>
+  // Ben (17.12.2026): in der Übersicht standardmäßig ausblenden, was schon im DQS Audit-Manager steht
+  // (Feststellung abgehakt und seitdem unverändert; Anmerkungen, wenn das Textfeld übernommen und unverändert ist)
+  const fsDqs = kind === "feststellung" && zertstelle() === "DQS";
+  const ohneUe = fsDqs && localStorage.getItem("fsOhneUebertragene") !== "0";
+  let ueIds = new Set(), nAus = 0;
+  if (fsDqs) {
+    const r = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`).catch(() => null);
+    if (r) {
+      (r.feststellungen || []).forEach(f => { if (f.uebertragen && !f.geaendert_seit) ueIds.add(String(f.id)); });
+      const anm = r.anmerkungen || {};
+      if (anm.uebertragen && !anm.geaendert_seit)
+        liste.filter(x => /^anm/i.test(String(x.einstufung || "").trim())).forEach(x => ueIds.add(String(x._id)));
+    }
+  }
+  const alleListe = liste;
+  if (ohneUe) {
+    const rest = alleListe.filter(x => !ueIds.has(String(x._id)));
+    nAus = alleListe.length - rest.length;
+    liste = rest;
+  }
+  t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(sc.titel)}</h2>
+    ${fsDqs ? `<label class="klein" style="margin-left:14px" title="Feststellungen, die im DQS Audit-Manager als übernommen abgehakt und seitdem unverändert sind (Anmerkungen: wenn das Textfeld übernommen ist)"><input type="checkbox" id="fs-ohne-ue"${ohneUe ? " checked" : ""}> In den DQS Audit-Manager übertragene ausblenden${nAus ? ` <span class="muted">(${nAus} ausgeblendet)</span>` : ""}</label>` : ""}
+    <span class="spacer"></span>
     ${kind === "feststellung" ? `<button class="sekundaer" id="fs-validieren" title="Alle Feststellungen gegeneinander abgleichen (Doppelte zusammenführen) und jeden Text gegen den Prompt seiner Einstufung prüfen">✓ Validieren</button>` : ""}
     <button id="neu">Neuer Eintrag</button></div>
     ${kind === "feststellung" ? `<div id="fs-val-box">${fsValidierungHtml()}</div>` : ""}
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
     ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}${k === "kriterium" && nbOffen(x) ? ` <span title="Normbezug wird im Hintergrund bestimmt">⏳</span>` : ""}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
-      : `<div class="leer">Noch keine Einträge.</div>`}</div>
+      : `<div class="leer">${alleListe.length ? "Alle Feststellungen sind in den DQS Audit-Manager übertragen und ausgeblendet." : "Noch keine Einträge."}</div>`}</div>
     ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
     ${kind === "feststellung" ? `<div id="co-fs-box"></div>` : ""}`;
   if (kind === "feststellung") { coFeststellungen($("#co-fs-box", t)); fsValidierungBinden(t); fsKiBeobachten(t); }
   if (kind === "feststellung" && zertstelle() === "DQS") dqsFeststellungen($("#dqs-fs-box", t));
+  if (fsDqs) $("#fs-ohne-ue", t).onchange = e => { localStorage.setItem("fsOhneUebertragene", e.target.checked ? "1" : "0"); tabEintraege(kind, t); };
   $("#neu").onclick = () => eintragDialog(kind, {}, fs);
   $$("tr[data-id]", t).forEach(tr => tr.onclick = ev => {
     if (ev.target.dataset.del) return;
@@ -6367,7 +6390,7 @@ function atFeststellungDialog(art, x, D, fertig) {
   const einst = D.einstufungen || [];
   const vor = x.einstufung || einst.find(e => /verbesser/i.test(e)) || einst[0] || "";
   // Ben (16.12.2026): Objektiver Nachweis gleich mit der Fundstelle (Dokument, Seite/Absatz, weitere Fundstellen)
-  const nw = art === "befund" && x.dokument_name ? `Eingesehen: ${x.dokument_name}${x.ort ? ", " + x.ort : ""}${(x.auch_in || []).length ? "; auch in: " + x.auch_in.join("; ") : ""}` : "";
+  const nw = art === "befund" && x.dokument_name ? `Eingesehen: ${x.dokument_name}${x.ort ? ", " + x.ort : ""}` : "";
   const sv = art === "befund" ? [x.beschreibung || x.titel, x.zitat ? `Im Dokument „${x.dokument_name}“ (${x.ort}): „${x.zitat}“` : ""].filter(Boolean).join("\n") : x.frage;
   form.innerHTML = `<h2 style="margin-top:0">In eine Feststellung umwandeln</h2>
     <label>Einstufung<select id="atf-e">${einst.map(e => `<option ${e === vor ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label>

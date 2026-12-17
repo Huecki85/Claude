@@ -73,6 +73,7 @@ def _gruppen_lokal(fs: list[dict]) -> list[list[int]]:
 
 
 def _vorschlag(audit_id: str, glieder: list[dict], text: str = "", einst: str = "") -> dict:
+    from . import nachweis_kurz
     glieder = sorted(glieder, key=lambda x: (_rang(x.get("einstufung")), int(re.sub(r"\D", "", str(x.get("nr") or "")) or 9999)))
     haupt = glieder[0]
     nachweise = []
@@ -85,7 +86,7 @@ def _vorschlag(audit_id: str, glieder: list[dict], text: str = "", einst: str = 
                       "sachverhalt": text or max((str(x.get("sachverhalt") or "") for x in glieder), key=len),
                       "kriterium": _kriterien_vereinigen([x.get("kriterium") for x in glieder]),
                       "standard": haupt.get("standard") or "",
-                      "nachweis": "\n".join(nachweise)},
+                      "nachweis": nachweis_kurz.straffen("\n".join(nachweise))},
             "texte": [{"nr": str(x.get("nr") or ""), "einstufung": x.get("einstufung") or "", "sachverhalt": x.get("sachverhalt") or ""}
                       for x in glieder]}
 
@@ -103,6 +104,25 @@ def pruefen(audit_id: str) -> dict:
     if ist_dqs:
         from . import dqs_feststellungen
         textfeld = dubletten.absaetze(dqs_feststellungen.anmerkungen(audit_id).get("text"))
+    # 0) Ben (17.12.2026): Nachweise straffen (Doppelungen weg, höchstens 4 Dokumente) – vorheriger Text bleibt in nachweis_vorher
+    from . import nachweis_kurz
+    gestrafft = []
+    for x in fs:
+        alt_n = str(x.get("nachweis") or "")
+        neu_n = nachweis_kurz.straffen(alt_n)
+        if x.get("dqs_uebertragen"):   # schon im DQS Audit-Manager: nicht verändern (sonst „seit Übertragung geändert“)
+            continue
+        if alt_n.strip() and neu_n != alt_n.strip():
+            d = {k: v for k, v in x.items() if not k.startswith("_")}
+            d["nachweis_vorher"], d["nachweis"] = alt_n, neu_n
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='feststellung'",
+                            (db.j(d), db.now(), x["_id"], audit_id))
+            x["nachweis_vorher"], x["nachweis"] = alt_n, neu_n
+            gestrafft.append(str(x.get("nr") or x["_id"]))
+    if gestrafft:
+        hinweise.append("Objektiver Nachweis gestrafft (Doppelungen entfernt, höchstens 4 Dokumente): Feststellung "
+                        + ", ".join(gestrafft) + ".")
     # 1) Dubletten
     fortschritt.melden("Feststellungen gegeneinander abgleichen …")
     gruppen = [[fs[i] for i in g] for g in _gruppen_lokal(fs)]
@@ -201,7 +221,7 @@ def pruefen(audit_id: str) -> dict:
             neu.append({"nr": str(x.get("nr") or ""), "grund": d["validiert_grund"]})
     with db.tx() as con:
         db.log(con, audit_id, "Feststellungen validiert", f"{len(neu)} neu formuliert, {len(vorschlaege)} Gruppe(n) doppelt")
-    if neu and a["phase"] == "angelegt":
+    if (neu or gestrafft) and a["phase"] == "angelegt":
         fortschritt.melden("Dokumente aktualisieren …")
         audits.sync_all(audit_id)
         audits.write_snapshot(audit_id)
