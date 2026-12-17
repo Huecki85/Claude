@@ -3,6 +3,10 @@
    Rechte Seitenleiste „Klärungsbedarf“: Zur Quelle / Zum Ziel / Entscheidungen, Filter, Tastatur (J/K, N, Esc). */
 "use strict";
 
+// Inhalte eines Uploads: Hauptziel und weitere Zieldokumente (PDF mit mehreren Formularen)
+const impZiele = ih => ih ? [ih, ...(ih.weitere || [])] : [];
+const impFelder = x => impZiele(x.inhalt).flatMap(ih => ih.felder || []);
+const impKey = (x, f) => `${x.sha.slice(0, 20)}:${f.kname || f.name}`;
 const IMP = { daten: null, filter: "offen", fokus: 0, leiste: true, planModus: "", inhaltWahl: {} };
 const IMP_STATUS = {
   gelesen: ["✓", "ok", "gelesen"], ohne_werte: ["○", "", "keine Werte"], leer: ["○", "warn", "leer"], fehler: ["✗", "err", "nicht lesbar"],
@@ -99,7 +103,7 @@ function importDateien(l, d) {
       ? `<span class="badge err" title="${esc((ab.gruende || []).join("; "))}">⚠ zurückgestellt</span>`
       : (ab.profil_abweichung || ab.historisch) && !x.zweck ? `<span class="badge warn" title="${esc((ab.gruende || []).join("; "))}">? Zweck wählen</span>`
       : x.zweck ? `<span class="badge info">${esc(IMP_OPT[x.zweck] || x.zweck)}</span>` : `<span class="badge ok">✓ ${esc(ab.kunde || "passt")}</span>`;
-    const ihn = ((x.inhalt || {}).felder || []).length;
+    const ihn = impFelder(x).length;
     const werte = x.plan ? `${x.plan.sessions || 0} Sess.` : ihn ? `${ihn} Inhalt(e)` : (x.werte || []).length
       + (x.kopf_ignoriert ? `<div class="muted klein" title="Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo">Kopf nicht übernommen</div>` : "");
     return `<tr data-sha="${esc(x.sha)}"><td><b>${esc(x.name)}</b><div class="muted klein">${esc((x.format || "?").toUpperCase())}${x.weg && x.weg !== "direkt" ? " · " + esc(x.weg) : ""}
@@ -123,13 +127,13 @@ function importInhalte(l) {
   if (!ds.length) return "";
   const wert = (v, typ) => typ === "checkbox" ? (v ? "☒" : "☐")
     : typ === "textarea" ? `<div style="white-space:pre-wrap;max-height:9em;overflow:auto">${esc(String(v ?? ""))}</div>` : esc(String(v ?? ""));
-  const key = (x, f) => `${x.sha.slice(0, 20)}:${f.name}`;
-  const nKonf = ds.reduce((a, x) => a + (x.inhalt.felder || []).filter(f => f.status === "konflikt").length, 0);
+  const key = impKey;
+  const nKonf = ds.reduce((a, x) => a + impFelder(x).filter(f => f.status === "konflikt").length, 0);
   return `<details class="imp-block" open><summary><b>Inhalte für die Auditdoku</b>${nKonf ? ` – <span class="badge err">${nKonf} Konflikt(e): bitte entscheiden</span>` : ""}</summary>
     <div class="muted klein">Stammdaten kommen nur aus Beauftragung, Kalkulation und Kundeninfo. Aus anderen Dokumenten wird nur der Inhalt
       (ausgefüllte Felder, Tabellen und freier Text) in das passende Dokument im Auditordner übernommen – der Kopf bleibt wie in der Auditdoku. Leere Felder werden gefüllt,
       bei abweichendem Inhalt entscheidest du.</div>
-    ${ds.map(x => { const ih = x.inhalt;
+    ${ds.flatMap(x => impZiele(x.inhalt).map(ih => {
       return `<div style="margin-top:8px"><b>${esc(x.name)}</b> → ${ih.datei ? `<span class="badge">${esc(ih.datei)}</span>` : `<span class="muted">kein Zieldokument</span>`}
         ${ih.hinweis ? `<span class="muted klein"> ${esc(ih.hinweis)}</span>` : ""}
         ${(ih.felder || []).length ? `<table class="kompakt"><thead><tr><th>Feld</th><th>Upload</th><th>Auditdoku</th><th>Maßgeblich</th></tr></thead><tbody>
@@ -138,7 +142,7 @@ function importInhalte(l) {
             <td>${f.status === "neu" ? `<span class="badge info">＋ wird übernommen</span>`
               : `<label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="upload" ${IMP.inhaltWahl[key(x, f)] === "upload" ? "checked" : ""}> Upload</label>
                  <label class="klein"><input type="radio" name="ih-${esc(key(x, f))}" data-ih="${esc(key(x, f))}" value="auditdoku" ${IMP.inhaltWahl[key(x, f)] === "auditdoku" ? "checked" : ""}> Auditdoku bleibt</label>`}</td></tr>`).join("")}
-          </tbody></table>` : ""}</div>`; }).join("")}
+          </tbody></table>` : ""}</div>`; })).join("")}
   </details>`;
 }
 
@@ -191,7 +195,7 @@ function importPlan(l) {
 }
 
 function importAktionen(l) {
-  const n = l.felder.filter(z => z.status === "neu").length + l.dateien.reduce((a, x) => a + ((x.inhalt || {}).felder || []).length, 0) + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) && !l.plan_uebernommen ? 1 : 0)
+  const n = l.felder.filter(z => z.status === "neu").length + l.dateien.reduce((a, x) => a + impFelder(x).length, 0) + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) && !l.plan_uebernommen ? 1 : 0)
     + (l.dateien.some(x => x.dqs_datensatz || x.kalk_datensatz) ? 1 : 0);
   const ub = l.status === "uebernommen";
   return `<div class="row imp-aktionen">
@@ -300,8 +304,8 @@ function importBinden(l, klaer) {
   if (ub) ub.onclick = () => {
     const erwartet = {};
     l.felder.filter(z => z.status === "neu").forEach(z => { erwartet[z.feld] = z.aktuell || ""; });
-    const offen = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen).flatMap(x => (x.inhalt.felder || [])
-      .filter(f => f.status === "konflikt" && !IMP.inhaltWahl[`${x.sha.slice(0, 20)}:${f.name}`]).map(f => f.label));
+    const offen = l.dateien.filter(x => x.inhalt && !x.ausgeschlossen).flatMap(x => impFelder(x)
+      .filter(f => f.status === "konflikt" && !IMP.inhaltWahl[impKey(x, f)]).map(f => f.label));
     if (offen.length) return toast(`Bitte zuerst unter „Inhalte für die Auditdoku“ entscheiden, was maßgeblich ist: ${offen.slice(0, 4).join(", ")}${offen.length > 4 ? " …" : ""}`, true, 9000);
     ub.disabled = true; ub.textContent = "Wird übernommen …";
     ueb({ plan_modus: IMP.planModus, erwartet, inhalt_wahl: IMP.inhaltWahl }, "Eindeutige Daten übernehmen");

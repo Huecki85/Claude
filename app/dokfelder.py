@@ -524,8 +524,10 @@ def speichern(audit_id: str, doc_id: int, neu: dict, na: dict | None = None) -> 
         mk = standorte_mod.KARTE_FELD.match(n)
         if mk:   # Karteikarte der Zertifikatsbestellung → Standortliste (Ben, 14.12.2026)
             basis = {**a["stammdaten"], **({"Standorte": sd_neu["Standorte"]} if "Standorte" in sd_neu else {})}
+            _std = r["standard"] if "standard" in r.keys() else None
+            _si = audits.standard_nummer(a["stammdaten"], _std) if _std else None
             try:
-                sd_neu["Standorte"] = standorte_mod.karte_setzen(basis, int(mk.group(1)), mk.group(2), v)
+                sd_neu["Standorte"] = standorte_mod.karte_setzen(basis, int(mk.group(1)), mk.group(2), v, _si)
             except ValueError as e:
                 raise audits.Fehler(str(e))
             continue

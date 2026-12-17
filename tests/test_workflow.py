@@ -5812,5 +5812,35 @@ class ImportInhaltTest(unittest.TestCase):
         self.assertEqual(Document(str(ziel)).tables[-1].cell(1, 1).text, "teilweise angemessen")
 
 
+class ImportPdfZertifikatsbestellungTest(unittest.TestCase):
+    """Ben (17.12.2026): PDF der Zertifikatsbestellung (BNetzA) – Karteikarten über die Standortliste abgleichen."""
+
+    def test_karten_lesen_und_standorte_zuordnen(self):
+        from app import imp_inhalt, standorte
+        zeilen = ["Zertifikatsbestellung", "Organisation Beispiel AG", "Standort-Nr.: 1 Zertifikat-Registr.-Nr.:*", "Ja/",
+                  "Firmierung: Nordwind GmbH & Co.KG Anzahl", "Nein", "Straße: Hafenweg 1", "PLZ Ort 12345, Musterstadt Papier Papier",
+                  "Pdf", "Land: Deutschland A3 A4", "Geltungsbereich für die erste Sprache: Deutsch x", "Betrieb des Windparks",
+                  "Nordwind", "Geltungsbereich für eine weitere Sprache: Englisch x 2", "Operation of the Nordwind wind farm",
+                  "x_A00F261 - Zertifikatsbestellung.docx Rev. 15/06.26 4 / 5", "Geltungsbereich für eine weitere Sprache:",
+                  "Standort-Nr.: 2 Zertifikat-Registr.-Nr.:*", "Firmierung: Südwind GmbH Anzahl", "Straße: Weg 2",
+                  "PLZ Ort 54321 Neustadt Papier Papier", "Land: Deutschland A3 A4"]
+        k = imp_inhalt._karten(zeilen)
+        self.assertEqual(len(k), 2)
+        self.assertEqual((k[0]["name"], k[0]["plzort"], k[0]["pdf1"], k[0]["scope1"], k[0]["pdf2"], k[0]["a3_2"]),
+                         ("Nordwind GmbH & Co.KG", "12345 Musterstadt", "x", "Betrieb des Windparks Nordwind", "x", "2"))
+        self.assertEqual(k[0]["scope2"], "Operation of the Nordwind wind farm")
+        li = [{"name": "Beispiel AG", "zentrale": True, "ort": "Musterstadt"}, {"name": "Nordwind", "ort": "Hafenstadt"},
+              {"name": "Beispiel AG", "ort": "Bilbao"}]
+        self.assertEqual(imp_inhalt._standort_suchen(k[0], li, set()), 1)       # Kurzname ohne Rechtsform
+        self.assertIsNone(imp_inhalt._standort_suchen({"name": "Beispiel Renovables AG", "plzort": "1 Berlin"}, li, set()))
+        # Karteikarten je Standard: Karte k zeigt den k-ten für diesen Standard relevanten Standort
+        sd = {"Organisation": "Beispiel AG", "Ort": "Musterstadt", "Standorte": [
+            {"name": "A GmbH", "ort": "X", "dauer1": "8"}, {"name": "B GmbH", "ort": "Y", "dauer2": "4"}]}
+        li2 = standorte.karte_setzen(sd, 1, "strasse", "Weg 9", 2)
+        self.assertEqual([x.get("strasse") for x in li2 if x.get("name") == "B GmbH"], ["Weg 9"])
+        li3 = standorte.karte_setzen(sd, 2, "name", "C GmbH", 2)
+        self.assertEqual(next(x for x in li3 if x["name"] == "C GmbH")["standards"], [2])
+
+
 if __name__ == "__main__":
     unittest.main()

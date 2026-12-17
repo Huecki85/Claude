@@ -215,7 +215,7 @@ def _datei_analysieren(audit_id: str, a: dict, name: str, roh: bytes, sha: str, 
             except Exception as e:   # Import nicht blockieren
                 d["inhalt"] = {"felder": [], "hinweis": f"Inhalt konnte nicht gelesen werden ({e.__class__.__name__})."}
     if not d["werte"] and not d.get("plan") and d["status"] == "gelesen" and fam not in PLANFAMILIEN \
-            and not (d.get("inhalt") or {}).get("felder") and not d.get("kopf_ignoriert"):
+            and not any(ih.get("felder") for ih in imp_inhalt.ziele(d.get("inhalt") or {})) and not d.get("kopf_ignoriert"):
         d["status"] = "ohne_werte"
         if verworfen:
             d["probleme"].append(f"Nur Platzhalter oder Standardwerte gefunden ({verworfen} Stück) – vermutlich leere Vorlage; nichts übernommen.")
@@ -827,17 +827,17 @@ def uebernehmen(audit_id: str, lid: str, plan_modus: str = "", erwartet: dict | 
         from . import imp_inhalt
         wahl = {**(lauf.get("inhalt_wahl") or {}), **(inhalt_wahl or {})}
         lauf["inhalt_wahl"] = wahl
-        offen = [f"{(d.get('inhalt') or {}).get('datei')}: {f['label']}" for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
-                 for f in (d.get("inhalt") or {}).get("felder") or []
-                 if f["status"] == "konflikt" and wahl.get(imp_inhalt.schluessel(d["sha"], f["name"])) not in ("upload", "auditdoku")]
+        offen = [f"{ih.get('datei')}: {f['label']}" for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
+                 for ih in imp_inhalt.ziele(d.get("inhalt") or {}) for f in ih.get("felder") or []
+                 if f["status"] == "konflikt" and wahl.get(imp_inhalt.schluessel(d["sha"], f.get("kname", f["name"]))) not in ("upload", "auditdoku")]
         if offen:
             _speichern(audit_id, lauf)
             raise Fehler("Bitte zuerst bei den Inhalten für die Auditdoku entscheiden, was maßgeblich ist: " + "; ".join(offen[:5])
                          + (f" (und {len(offen) - 5} weitere)" if len(offen) > 5 else ""))
         # Tabellen/Text schreibt die App nur in geschlossene Dokumente – vorher prüfen, damit nichts halb übernommen wird
         offen_word = sorted({ih["datei"] for d in lauf["dateien"] if _aktiv(d, lauf.get("entscheidungen") or {})
-                             for ih in [d.get("inhalt") or {}] if ih.get("datei") and any(
-                                 f.get("art") and (f["status"] == "neu" or wahl.get(imp_inhalt.schluessel(d["sha"], f["name"])) == "upload")
+                             for ih in imp_inhalt.ziele(d.get("inhalt") or {}) if ih.get("datei") and any(
+                                 f.get("art") in ("zelle", "zeile", "text") and (f["status"] == "neu" or wahl.get(imp_inhalt.schluessel(d["sha"], f.get("kname", f["name"]))) == "upload")
                                  for f in ih.get("felder") or [])
                              and wordsync.lock_file(audits.audit_folder(a) / ih["datei"])})
         if offen_word:

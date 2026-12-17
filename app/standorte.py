@@ -462,16 +462,20 @@ def plz_ort(v: str) -> tuple[str, str]:
     return (m.group(1), m.group(2).strip()) if m else ("", str(v or "").strip())
 
 
-def karte_setzen(sd: dict, k: int, attr: str, wert: str) -> list[dict]:
+def karte_setzen(sd: dict, k: int, attr: str, wert: str, si: int | None = None) -> list[dict]:
     """Eingabe in einer Karte k (1 = erster Standort außer der Zentrale) auf die Standortliste übertragen.
+    si: Zertifikatsbestellung je Standard – dort zeigen die Karten nur die für Standard si relevanten Standorte
+    (weitere(sd, si)); ein neuer Standort gilt dann nur für diesen Standard.
     Rückgabe: neue Standortliste für das Stammdatenblatt."""
     li = liste(sd)
-    idx = [j for j, s in enumerate(li) if not s.get("zentrale") and _hat_adresse(s)]
+    idx = [j for j, s in enumerate(li) if not s.get("zentrale") and _hat_adresse(s) and (si is None or relevant_fuer(s, si))]
     wert = str(wert if not isinstance(wert, bool) else ("x" if wert else "")).strip()
     if k <= len(idx):
         s = li[idx[k - 1]]
     elif k == len(idx) + 1 and attr in KARTE_ADR:   # nächste leere Karte: neuer Standort
         s = {a: (False if a in BOOL else "") for a in ATTRS}
+        if si:
+            s.update(standards_hand=True, standards=[int(si)])
         li.append(s)
     else:
         raise ValueError("Bitte zuerst Firmierung und Anschrift dieses Standorts eintragen (bzw. die Karte davor ausfüllen).")

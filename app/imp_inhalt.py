@@ -26,20 +26,29 @@ def _formnr(text: str) -> set[str]:
     return {re.sub(r"[-_]", "", x).upper() for x in FORMNR.findall(text or "")}
 
 
-def ziel_dokument(audit_id: str, fam_name: str, name: str, text: str) -> tuple[dict | None, str]:
+def ziel_dokument(audit_id: str, fam_name: str, name: str, text: str, nrs: set | None = None) -> tuple[dict | None, str]:
     """Passendes erzeugtes Dokument im Auditordner (Zeile aus documents) und ggf. ein Hinweis."""
     rows = [dict(r) for r in db.conn().execute(
         "SELECT id, rel_path, standard FROM documents WHERE audit_id=?", (audit_id,)).fetchall()]
     rows = [r for r in rows if Path(r["rel_path"]).suffix.lower() in wordsync.EDITABLE_SUFFIXES]
     if not rows:
         return None, "Im Auditordner gibt es noch kein bearbeitbares Dokument (Audit noch nicht angelegt?)."
-    nrs = _formnr(name) or _formnr(text[:4000]) or _formnr(fam_name)
+    nrs = nrs or _formnr(name) or _formnr(text[:4000]) or _formnr(fam_name)
     kand = [r for r in rows if _formnr(Path(r["rel_path"]).name) & nrs] if nrs else []
     if not kand:
         return None, "Kein passendes Dokument im Auditordner gefunden."
-    if len(kand) > 1:   # z. B. Freigabeprotokoll je Standard: Standard im Text, sonst Dateiname
+    if len(kand) > 1:   # z. B. Freigabeprotokoll je Standard: Zertifikatsnummer, Standard im Text, sonst Dateiname
+        sd = audits.get_audit(audit_id)["stammdaten"]
+        tp = []
+        for r in kand:
+            si = audits.standard_nummer(sd, r["standard"]) if r.get("standard") else None
+            z = re.sub(r"\D", "", str(sd.get(f"ZNR{si}") or "")) if si else ""
+            if len(z) >= 6 and z in re.sub(r"[ .]", "", text[:8000]):
+                tp.append(r)
         std = [r for r in kand if r.get("standard") and re.search(re.escape(str(r["standard"])), text[:6000] + " " + name, re.I)]
-        if len(std) == 1:
+        if len(tp) == 1:
+            kand = tp
+        elif len(std) == 1:
             kand = std
         else:
             kand.sort(key=lambda r: -difflib.SequenceMatcher(None, Path(r["rel_path"]).stem.lower(), Path(name).stem.lower()).ratio())
@@ -56,9 +65,31 @@ def _leer(v) -> bool:
     return v in (None, "", False) or (isinstance(v, str) and not v.strip())
 
 
+def _abgleich(an: dict, vals: dict, karten: bool = False) -> list[dict]:
+    """Gelesene Werte gegen die Felder der Auditdoku: leer → neu, abweichend → Konflikt. Kopf/Stammdaten bleiben außen vor;
+    Karteikarten der Zertifikatsbestellung (→ Standortliste) nur, wenn karten=True."""
+    from . import dokfelder
+    out = []
+    for f in an["felder"]:
+        n = f["name"]
+        if n not in vals or f.get("nur_lesen"):
+            continue
+        if not ((f.get("quelle") == "dokument" and not f.get("karte")) or (karten and f.get("karte"))):
+            continue
+        neu = vals[n]
+        if _leer(neu) or dokfelder.ist_leer(f.get("typ", "text"), neu) or _gleich(neu, f.get("wert")):
+            continue   # leer oder Platzhalter („--- Bitte auswählen ---“) im Upload, oder schon gleich
+        ziel_leer = _leer(f.get("wert")) or bool(dokfelder.ist_leer(f.get("typ", "text"), f.get("wert")))
+        out.append({"name": n, "label": f.get("label") or n, "abschnitt": f.get("abschnitt", ""), "typ": f.get("typ", "text"),
+                    "wert": neu, "aktuell": "" if ziel_leer else f.get("wert"), "status": "neu" if ziel_leer else "konflikt"})
+    return out
+
+
 def inhalt_lesen(audit_id: str, fam_name: str, name: str, roh: bytes, fmt: str, text: str) -> dict | None:
     """Inhaltsfelder eines hochgeladenen Word-Dokuments gegen das passende Dokument der Auditdoku."""
     from . import dokfelder
+    if fmt == "pdf":
+        return pdf_inhalt(audit_id, fam_name, name, roh)
     if fmt not in ("docx", "docm"):
         return None
     ziel, hinweis = ziel_dokument(audit_id, fam_name, name, text)
@@ -78,17 +109,7 @@ def inhalt_lesen(audit_id: str, fam_name: str, name: str, roh: bytes, fmt: str, 
         an = dokfelder.ansicht(audit_id, ziel["id"])
     except audits.Fehler as e:
         return {"doc_id": ziel["id"], "datei": ziel["rel_path"], "felder": [], "hinweis": str(e)}
-    out = []
-    for f in an["felder"]:
-        n = f["name"]
-        if f.get("karte") or f.get("nur_lesen") or f.get("quelle") != "dokument" or n not in vals:
-            continue
-        neu = vals[n].get("wert")
-        if _leer(neu) or dokfelder.ist_leer(f.get("typ", "text"), neu) or _gleich(neu, f.get("wert")):
-            continue   # leer oder Platzhalter („--- Bitte auswählen ---“) im Upload, oder schon gleich
-        ziel_leer = _leer(f.get("wert")) or bool(dokfelder.ist_leer(f.get("typ", "text"), f.get("wert")))
-        out.append({"name": n, "label": f.get("label") or n, "abschnitt": f.get("abschnitt", ""), "typ": f.get("typ", "text"),
-                    "wert": neu, "aktuell": "" if ziel_leer else f.get("wert"), "status": "neu" if ziel_leer else "konflikt"})
+    out = _abgleich(an, {k: v.get("wert") for k, v in vals.items()})
     # Tabellen und Freitext (Ben, 17.12.2026)
     try:
         zpfad = audits.audit_folder(audits.get_audit(audit_id)) / ziel["rel_path"]
@@ -114,27 +135,31 @@ def uebernehmen(audit_id: str, dateien: list[dict], wahl: dict) -> tuple[list[st
     from . import dokfelder, dokimport
     je_dok: dict = {}
     struktur: list = []
+    st_eintraege: list = []
     offen = []
     for d in dateien:
-        ih = d.get("inhalt") or {}
-        if not ih.get("doc_id"):
-            continue
-        keys = set()
-        for f in ih.get("felder") or []:
-            k = schluessel(d["sha"], f["name"])
-            if f["status"] == "neu" or wahl.get(k) == "upload":
-                if f.get("art"):
-                    keys.add(f["name"])
-                else:
-                    je_dok.setdefault((ih["doc_id"], ih["datei"]), {})[f["name"]] = f["wert"]
-            elif f["status"] == "konflikt" and wahl.get(k) != "auditdoku":
-                offen.append(f"{ih['datei']}: {f['label']}")
-        if keys and d.get("kopie"):
-            struktur.append((ih["doc_id"], ih["datei"], dokimport._ordner(audit_id) / d["kopie"], keys))
+        for ih in ziele(d.get("inhalt") or {}):
+            if not ih.get("doc_id"):
+                continue
+            keys = set()
+            for f in ih.get("felder") or []:
+                k = schluessel(d["sha"], f.get("kname", f["name"]))
+                if f["status"] == "neu" or wahl.get(k) == "upload":
+                    if f.get("art") == "standort":
+                        st_eintraege.append(f)
+                    elif f.get("art"):
+                        keys.add(f["name"])
+                    else:
+                        je_dok.setdefault((ih["doc_id"], ih["datei"]), {})[f["name"]] = f["wert"]
+                elif f["status"] == "konflikt" and wahl.get(k) != "auditdoku":
+                    offen.append(f"{ih['datei']}: {f['label']}")
+            if keys and d.get("kopie"):
+                struktur.append((ih["doc_id"], ih["datei"], dokimport._ordner(audit_id) / d["kopie"], keys))
     geschrieben = []
     for (doc_id, datei), werte in je_dok.items():
         dokfelder.speichern(audit_id, doc_id, werte)
         geschrieben += [f"{datei}: {n}" for n in werte]
+    geschrieben += standorte_schreiben(audit_id, st_eintraege)
     if struktur:
         a = audits.get_audit(audit_id)
         folder = audits.audit_folder(a)
@@ -445,3 +470,343 @@ def struktur_schreiben(up_path: Path, ziel_path: Path, schluessel_: set, backup)
         backup()
         ziel.save(expected_mtime=mtime)
     return geschrieben, fehlt
+
+
+# ------------------------------------------------------------------ PDF (Ben, 17.12.2026)
+# „Ich habe das PDF eingelesen, es ist die Zertifikatsbestellung für die BNetzA – die Inhalte sind nicht übernommen.“
+# PDFs aus Word haben meist keine Formularfelder mehr. Gelesen werden deshalb:
+# - Tabellenzeilen „Bezeichnung | Wert“ und Textzeilen „Bezeichnung: Wert“, zugeordnet über die Feldbezeichnung,
+# - angekreuzte Kästchen (ein X aus zwei Linien im Kästchen), zugeordnet über den Text rechts daneben,
+# - bei der Zertifikatsbestellung (A00F261) die Sprachen/Geltungsbereiche des Hauptstandorts und die Karteikarten.
+# Ein PDF kann mehrere Formulare enthalten (Fußzeile mit Formularnummer); jedes geht in sein Auditdokument.
+
+DATUM_DE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+SEITENRAND = re.compile(r"(Rev\.\s*\d+|^Zertifikatsbestellung$|^Organisation\s|^Audits\s*\(ZA\)|^Anlage zur Auditdokumentation$)", re.I)
+
+
+def _lab(s: str) -> str:
+    s = re.sub(r"[\s\u00a0]+", " ", str(s or "")).strip().lower()
+    return re.sub(r"[:*\s]+$", "", s)
+
+
+def _feld_index(an: dict) -> dict:
+    """Bezeichnung (ganz und Teil nach dem letzten „: “) → Feldnamen."""
+    idx: dict = {}
+    for f in an["felder"]:
+        lab = f.get("label") or ""
+        for k in {_lab(lab), _lab(lab.split(": ")[-1])}:
+            if k:
+                idx.setdefault(k, []).append(f)
+    return idx
+
+
+def _wert_fuer(f: dict, v: str):
+    v = v.strip()
+    m = DATUM_DE.match(v)
+    if f.get("typ") == "datum" and m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    return v
+
+
+def _paare(seiten) -> list[tuple[str, str]]:
+    out = []
+    for pg in seiten:
+        for t in pg.extract_tables() or []:
+            for row in t:
+                zellen = [str(c).strip() for c in row if c not in (None, "")]
+                zellen = [c for c in zellen if c]
+                if len(zellen) == 2 and "\n" not in zellen[0]:
+                    out.append((zellen[0], zellen[1]))
+        for line in (pg.extract_text() or "").splitlines():
+            m = re.match(r"^([^:]{2,160}):\s+(\S.*)$", line.strip())
+            if m:
+                out.append((m.group(1), m.group(2)))
+    return out
+
+
+def _kaestchen(seiten) -> list[tuple[str, bool, float, int]]:
+    """(Text rechts neben dem Kästchen, angekreuzt, x-Position, Seite) je Kästchen."""
+    out = []
+    for si, pg in enumerate(seiten):
+        boxen = [r for r in pg.rects if 5 < r["width"] < 15 and 5 < r["height"] < 15 and abs(r["width"] - r["height"]) < 3]
+        woerter = pg.extract_words()
+        for b in sorted(boxen, key=lambda r: (round(r["top"]), r["x0"])):
+            kreuz = sum(1 for ln in pg.lines + pg.curves if ln["x0"] >= b["x0"] - 1 and ln["x1"] <= b["x1"] + 1
+                        and ln["top"] >= b["top"] - 1 and ln["bottom"] <= b["bottom"] + 1)
+            kreuz += sum(1 for c in pg.chars if c["text"] in "xX✓✔☒" and c["x0"] >= b["x0"] - 1 and c["x1"] <= b["x1"] + 1
+                         and c["top"] >= b["top"] - 2 and c["bottom"] <= b["bottom"] + 2)
+            rechts = [w for w in woerter if abs(w["top"] - b["top"]) < 4 and w["x0"] > b["x1"]]
+            rechts.sort(key=lambda w: w["x0"])
+            text, x = [], b["x1"]
+            for w in rechts:
+                if w["x0"] - x > 25 or any(o is not b and o["x0"] > b["x1"] and o["x0"] < w["x0"] and abs(o["top"] - b["top"]) < 4 for o in boxen):
+                    break
+                text.append(w["text"])
+                x = w["x1"]
+            out.append((" ".join(text), kreuz > 0, b["x0"], si))
+    return out
+
+
+def _karten(zeilen: list[str]) -> list[dict]:
+    """Karteikarten der Zertifikatsbestellung aus den Textzeilen."""
+    karten, k, sprache_i, scope = [], None, 0, None
+    rausch = re.compile(r"^(Ja/|Nein|Pdf|A3 A4|Papier Papier|Anzahl)$")
+    for z in zeilen:
+        z = z.strip()
+        if not z or SEITENRAND.search(z) or rausch.match(z):
+            continue
+        m = re.match(r"^Standort-Nr\.?:?\s*(\d+)\s*Zertifikat-Registr\.?-Nr\.?:?\*?\s*(.*)$", z)
+        if m:
+            k = {"nr": int(m.group(1)), "zertnr": m.group(2).strip()}
+            karten.append(k)
+            sprache_i, scope = 0, None
+            continue
+        if k is None:
+            continue
+        m = re.match(r"^(Firmierung|Straße|PLZ Ort|Land):?\s*(.*)$", z)
+        if m and scope is None:
+            v = re.sub(r"\s+(Anzahl|Papier Papier|A3 A4)$", "", m.group(2)).strip()
+            attr = {"Firmierung": "name", "Straße": "strasse", "PLZ Ort": "plzort", "Land": "land"}[m.group(1)]
+            k[attr] = re.sub(r"^(\d{4,5}),\s*", r"\1 ", v) if attr == "plzort" else v
+            continue
+        m = re.match(r"^Geltungsbereich für (die erste|eine weitere) Sprache:?\s*(.*)$", z)
+        if m:
+            sprache_i += 1
+            rest = m.group(2).split()
+            zahlen = []
+            while rest and re.fullmatch(r"x|X|\d+", rest[-1]):
+                zahlen.insert(0, rest.pop())
+            k[f"sprache{sprache_i}"] = " ".join(rest)
+            if zahlen and zahlen[0].lower() == "x":
+                k[f"pdf{sprache_i}"] = "x"
+                zahlen = zahlen[1:]
+            for attr, v in zip(("a3", "a4"), zahlen):
+                k[f"{attr}_{sprache_i}"] = v
+            scope = f"scope{sprache_i}"
+            continue
+        if scope:
+            k[scope] = (k.get(scope, "") + " " + z).strip()
+    return karten
+
+
+def _namen_schluessel(s: str) -> set:
+    s = re.sub(r"\b(gmbh|ag|kg|co|se|mbh|ug|ohg|e\.?v|deutschland|germany)\b|&", " ", str(s or "").lower())
+    return {w for w in re.findall(r"[a-zäöüß0-9]{3,}", s)}
+
+
+STANDORT_ATTR = ("name", "strasse", "plzort", "land", "zertnr", "sprache1", "pdf1", "a3_1", "a4_1", "scope1", "sprache2",
+                 "pdf2", "a3_2", "a4_2", "scope2", "sprache3", "pdf3", "a3_3", "a4_3", "scope3")
+
+
+def _standort_suchen(pk: dict, li: list[dict], vergeben: set) -> int | None:
+    """Standort der Liste zur Karteikarte im Upload: nach Firmierung (Rechtsform egal), bei knapper Übereinstimmung
+    zusätzlich nach Ort. Der Sitz zählt nicht – die Karten sind die weiteren Standorte."""
+    from . import standorte
+    ns = _namen_schluessel(pk.get("name"))
+    ort = standorte.plz_ort(pk.get("plzort", ""))[1].strip().lower()
+    best, wert = None, 0.0
+    for j, x in enumerate(li):
+        if j in vergeben or x.get("zentrale") or not ns:
+            continue
+        a = _namen_schluessel(x.get("name"))
+        if not a:
+            continue
+        jac = len(a & ns) / len(a | ns)
+        gleicher_ort = bool(ort) and ort == str(x.get("ort") or "").strip().lower()
+        if jac >= 0.6 or (jac >= 0.5 and gleicher_ort):
+            sc = jac + (0.1 if gleicher_ort else 0)
+            if sc > wert:
+                best, wert = j, sc
+    return best
+
+
+def standort_eintraege(audit_id: str, pdf_karten: list[dict], std: str | None) -> tuple[list[dict], list[str]]:
+    """Karteikarten aus dem Upload gegen die Standortliste (Karten der Zertifikatsbestellung kommen aus der Liste).
+    Leeres wird gefüllt, Abweichungen sind Konflikte; neue Standorte gelten nur für den Standard des Dokuments."""
+    from . import standorte
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    si = audits.standard_nummer(sd, std) if std else None
+    li = standorte.liste(sd)
+    out, hinweise, vergeben, n_neu = [], [], set(), 0
+    for pk in pdf_karten:
+        if not pk.get("name"):
+            continue
+        j = _standort_suchen(pk, li, vergeben)
+        if j is None:
+            n_neu += 1
+            ref, x = f"n{n_neu}", {}
+        else:
+            vergeben.add(j)
+            ref, x = str(j), li[j]
+        titel = x.get("name") or pk["name"]
+        for attr in STANDORT_ATTR:
+            neu = str(pk.get(attr) or "").strip()
+            if not neu:
+                continue
+            if attr == "plzort":
+                alt = " ".join(t for t in (x.get("plz"), x.get("ort")) if t)
+            else:
+                alt = str(x.get(attr) or "").strip() or (standorte.KARTE_X_VORGABE.get(attr, "") if x else "")
+            if _gleich(neu, alt) or (attr == "name" and re.sub(r"[\s.,]", "", neu).lower() == re.sub(r"[\s.,]", "", alt).lower()):
+                continue   # „Co.KG“ und „Co. KG“ sind derselbe Name
+            out.append({"name": f"st:{ref}:{attr}", "art": "standort", "typ": "textarea" if attr.startswith("scope") else "text",
+                        "label": f"Standort „{titel}“ – {standorte.KARTE_LABEL.get(attr, attr)}" + ("" if x else " (neuer Standort)"),
+                        "abschnitt": "Standortliste (Karteikarten)", "wert": neu, "aktuell": alt,
+                        "status": "neu" if not alt else "konflikt", "si": si, "std": std or ""})
+        if x and si and not standorte.relevant_fuer(x, si):
+            out.append({"name": f"st:{ref}:_relevant", "art": "standort", "typ": "text",
+                        "label": f"Standort „{titel}“ – gilt auch für {std}", "abschnitt": "Standortliste (Karteikarten)",
+                        "wert": "ja", "aktuell": "", "status": "neu", "si": si, "std": std or ""})
+    fehlen = [f"{x.get('name')} ({x.get('ort') or '–'})" for j, x in enumerate(li) if j not in vergeben and not x.get("zentrale")
+              and standorte._hat_adresse(x) and (not si or standorte.relevant_fuer(x, si))]
+    if pdf_karten and fehlen:
+        hinweise.append("In der Auditdoku, aber nicht im Upload: " + ", ".join(fehlen)
+                        + " – bei Bedarf in der Standortliste den Haken für den Standard entfernen.")
+    return out, hinweise
+
+
+def standorte_schreiben(audit_id: str, eintraege: list[dict]) -> list[str]:
+    """Gewählte Standort-Angaben in die Standortliste; danach Abgleich aller Dokumente."""
+    from . import standorte
+    if not eintraege:
+        return []
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    li = standorte.liste(sd)
+    neue: dict = {}
+    for e in eintraege:
+        _, ref, attr = e["name"].split(":", 2)
+        if ref.startswith("n"):
+            if ref not in neue:
+                x = {a: (False if a in standorte.BOOL else "") for a in standorte.ATTRS}
+                if e.get("si"):
+                    x.update(standards_hand=True, standards=[int(e["si"])])
+                li.append(x)
+                neue[ref] = x
+            x = neue[ref]
+        else:
+            x = li[int(ref)]
+        si = e.get("si")
+        if attr == "_relevant" or (si and not x.get("standards_hand") and not standorte.relevant_fuer(x, si)):
+            if si and not standorte.relevant_fuer(x, si):
+                x["standards"] = sorted({i for i in range(1, 5) if standorte.relevant_fuer(x, i)} | {int(si)})
+                x["standards_hand"] = True
+            if attr == "_relevant":
+                continue
+        if attr == "plzort":
+            x["plz"], x["ort"] = standorte.plz_ort(e["wert"])
+        else:
+            x[attr] = e["wert"]
+    audits.update_stammdaten(audit_id, {"Standorte": li})
+    audits.sync_all(audit_id)
+    return [e["label"] for e in eintraege]
+
+
+def _pdf_werte(an: dict, seiten, zertbestellung: bool) -> tuple[dict, list[str]]:
+    idx = _feld_index(an)
+    vals, hinweise = {}, []
+    namen = {f["name"]: f for f in an["felder"]}
+    for lab, v in _paare(seiten):
+        fs = [f for f in idx.get(_lab(lab), []) if f.get("quelle") == "dokument" and f.get("typ") != "checkbox"]
+        if len(fs) == 2 and {"BestellerName", "BestellerVorName"} == {f["name"] for f in fs}:
+            teile = v.rsplit(" ", 1)
+            if len(teile) == 2:
+                vals.setdefault("BestellerName", teile[0])
+                vals.setdefault("BestellerVorName", teile[1])
+            continue
+        if len(fs) == 1 and fs[0]["name"] not in vals:
+            vals[fs[0]["name"]] = _wert_fuer(fs[0], v)
+    for text, an_, x, si in _kaestchen(seiten):
+        if not text:
+            continue
+        t = _lab(text)
+        fs = [f for f in an["felder"] if f.get("typ") == "checkbox" and f.get("quelle") == "dokument"
+              and (_lab(f.get("label", "").split(": ")[-1]) == t or (len(t) > 15 and _lab(f.get("label", "")).startswith(t[:40])))]
+        if len(fs) == 1:
+            vals[fs[0]["name"]] = an_
+    if zertbestellung:
+        zeilen = [z for pg in seiten for z in (pg.extract_text() or "").splitlines()]
+        # Hauptstandort: Sprachen und Geltungsbereiche (1 = Deutsch aus den Stammdaten, 2 = SpracheE/ScopeE, 3–5)
+        sp, scope_k, i = {}, None, 0
+        for z in zeilen:
+            m = re.match(r"^(Erste|Weitere) Sprache:\s*(.*?)\s*-\s*Geltungsbereich:", z.strip())
+            if m:
+                i += 1
+                sp[i] = {"sprache": m.group(2).strip(), "scope": ""}
+                scope_k = i
+                continue
+            if scope_k and (SEITENRAND.search(z) or re.match(r"^\S*A00F\d", z)):
+                scope_k = None
+            elif scope_k:
+                sp[scope_k]["scope"] = (sp[scope_k]["scope"] + " " + z.strip()).strip()
+        for i, x in sp.items():
+            if i == 1:
+                continue
+            s_name, g_name = ("SpracheE", "ScopeE") if i == 2 else (f"Sprache{i}", f"Scope{i}")
+            if x["sprache"] and s_name in namen:
+                vals[s_name] = x["sprache"]
+            if x["scope"] and g_name in namen:
+                vals[g_name] = x["scope"]
+        # pdf-Kästchen der Sprachen (rechte Spalte der ersten Seite), der Reihe nach
+        pdfk = [k for k in _kaestchen(seiten[:1]) if k[2] > 400]
+        for j, (_t, an_, _x, _s) in enumerate(pdfk, 1):
+            if f"chkPDF{j}" in namen and an_:
+                vals[f"chkPDF{j}"] = True
+        vals["_karten"] = _karten(zeilen)
+    return vals, hinweise
+
+
+def pdf_inhalt(audit_id: str, fam_name: str, name: str, roh: bytes) -> dict | None:
+    import io
+    import pdfplumber
+    from . import dokfelder
+    with pdfplumber.open(io.BytesIO(roh)) as pdf:
+        seiten = list(pdf.pages)
+        gruppen, aktuell = [], None
+        for pg in seiten:
+            t = pg.extract_text() or ""
+            nrs = _formnr("\n".join(t.splitlines()[-3:])) or _formnr("\n".join(t.splitlines()[:3]))
+            if nrs and (aktuell is None or nrs != aktuell["nrs"]):
+                aktuell = {"nrs": nrs, "seiten": [], "text": ""}
+                gruppen.append(aktuell)
+            elif aktuell is None:
+                aktuell = {"nrs": set(), "seiten": [], "text": ""}
+                gruppen.append(aktuell)
+            aktuell["seiten"].append(pg)
+            aktuell["text"] += t + "\n"
+        ergebnisse = []
+        for g in gruppen:
+            ziel, hinweis = ziel_dokument(audit_id, fam_name, name, g["text"], g["nrs"] or None)
+            if not ziel:
+                if g["nrs"]:
+                    ergebnisse.append({"felder": [], "hinweis": f"{'/'.join(sorted(g['nrs']))}: {hinweis}"})
+                continue
+            if any(e.get("doc_id") == ziel["id"] for e in ergebnisse):
+                continue
+            try:
+                an = dokfelder.ansicht(audit_id, ziel["id"])
+            except audits.Fehler as e:
+                ergebnisse.append({"doc_id": ziel["id"], "datei": ziel["rel_path"], "felder": [], "hinweis": str(e)})
+                continue
+            zb = "A00F261" in _formnr(ziel["rel_path"])
+            vals, hw = _pdf_werte(an, g["seiten"], zb)
+            karten = vals.pop("_karten", [])
+            felder = _abgleich(an, vals)
+            if karten:
+                st, h2 = standort_eintraege(audit_id, karten, ziel.get("standard"))
+                felder += st
+                hw += h2
+            ergebnisse.append({"doc_id": ziel["id"], "datei": ziel["rel_path"], "felder": felder,
+                               "hinweis": " ".join(hw) or ("" if felder else "Keine zusätzlichen Inhalte – das Auditdokument enthält schon alles.")})
+    if not ergebnisse:
+        return None
+    haupt = next((e for e in ergebnisse if e.get("doc_id")), ergebnisse[0])
+    weitere = [e for e in ergebnisse if e is not haupt and e.get("doc_id")]
+    for e in weitere:
+        for f in e["felder"]:
+            f["kname"] = f"{e['doc_id']}:{f['name']}"
+    return {**haupt, "weitere": weitere}
+
+
+def ziele(ih: dict) -> list[dict]:
+    """Hauptziel und weitere Zieldokumente eines Uploads (PDF mit mehreren Formularen)."""
+    return [ih] + list(ih.get("weitere") or []) if ih else []
