@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T17:24",
+ "stand": "2026-12-17T17:44",
  "eintraege": [
+  {
+   "hash": "261adb9",
+   "datum": "2026-12-17T17:44",
+   "titel": "Dokumentenimport: ZE immer aus der Beauftragung (Iberdrola korrigiert), Tabellen und freier Text hochgeladener Dokumente in die Auditdoku",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 95,
+     "minus": 3
+    },
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 329,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 5,
+     "minus": 3
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 27,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 59,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c1c47fc",
    "datum": "2026-12-17T17:24",
