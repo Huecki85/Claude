@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-17T10:06",
+ "stand": "2026-12-17T10:14",
  "eintraege": [
+  {
+   "hash": "44df437",
+   "datum": "2026-12-17T10:14",
+   "titel": "Import: „Schon erledigt“ für Klärungen, veraltete Klärungen bearbeitbar, mehr Überschriften/ungültige Daten verwerfen",
+   "text": "Ben (17.12.2026): Klärung „Land“ blieb stehen, Aktionen meldeten „nicht gefunden“. Ursache:\ndie Klärung „seit der Vorschau geändert“ ging bei jeder neuen Auswertung verloren; zudem galt ein\nvorbelegter Wert (Land „Deutschland“) in der Vorschau als leer und wurde so fälschlich als geändert\nerkannt. Jetzt bleiben solche Klärungen erhalten, ältere Klärungen sind weiter bearbeitbar und jede\noffene Klärung hat „✓ Schon erledigt“. Datumsfelder nehmen nur echte Daten (nicht „Dauer Stuf“),\nweitere Überschriften („Geltungsbereich“, „Änderung“ …) werden verworfen; Nachziehen läuft erneut.",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 30,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 21,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "a1bcf68",
    "datum": "2026-12-17T10:06",
