@@ -5710,6 +5710,50 @@ Auditsprache: Deutsch
         A = server.post_dqs_anmerkungen(None, {"annehmen": False}, {}, aid, "vorschlag")   # vorigen Text wiederherstellen
         self.assertTrue(A["text"].endswith("Eigener Satz."))
 
+    def test_136_dubletten_strenger(self):
+        """Ben (17.12.2026): zu viele doppelte Punkte – umformulierte Dubletten erkennen (Validieren), mögliche
+        Feststellungen nicht doppelt aufnehmen/übernehmen, DQS-Textfeld der Anmerkungen immer mit abgleichen."""
+        from app import dqs_feststellungen, dubletten, eigennotizen, fs_validieren, ki, report
+        self.assertTrue(dubletten.doppelt("Die Schulungsnachweise für Awareness fehlen für 2026.",
+                                          "Für 2026 fehlen die Nachweise der Awareness-Schulungen."))
+        self.assertFalse(dubletten.doppelt("Die Lieferantenbewertung ist nicht dokumentiert.", "Die Risikobewertung ist nicht dokumentiert."))
+        self.assertFalse(dubletten.doppelt("Die Zugriffsrechte auf das Kundensystem werden nicht regelmäßig überprüft.",
+                                           "Die Zugriffsrechte auf das Ticketsystem werden nicht regelmäßig überprüft.", streng=True))
+        aid = new_confirmed()
+        audits.set_zertstelle(aid, "DQS")
+        for nr, e, t in (("1", "Verbesserungspotenzial", "Die Informationssicherheitsleitlinie ist nicht durch die Geschäftsführung freigegeben."),
+                         ("2", "Verbesserungspotenzial", "Eine Freigabe der Informationssicherheitsleitlinie durch die Geschäftsführung fehlt."),
+                         ("3", "Anmerkung", "Das Notfallhandbuch nennt einen veralteten Ansprechpartner."),
+                         ("4", "Verbesserungspotenzial", "Im Notfallhandbuch ist ein veralteter Ansprechpartner genannt.")):
+            server.post_item(None, {"art": "feststellung", "daten": {"nr": nr, "einstufung": e, "sachverhalt": t}}, {}, aid)
+        dqs_feststellungen.anmerkungen_speichern(aid, "Das Notfallhandbuch nennt einen veralteten Ansprechpartner.")
+        # offene mögliche Feststellungen: eine doppelt zu Feststellung 1, zwei untereinander doppelt
+        v1 = eigennotizen._neu(aid, "vorschlag", {"sachverhalt": "Die Informationssicherheitsleitlinie ist nicht durch die Geschäftsführung freigegeben.",
+                                                  "status": "offen", "einstufung": "Verbesserungspotenzial"})
+        v2 = eigennotizen._neu(aid, "vorschlag", {"sachverhalt": "Die Passwortrichtlinie verlangt nur acht Zeichen.", "status": "offen",
+                                                  "beleg": "Zitat A"})
+        v3 = eigennotizen._neu(aid, "vorschlag", {"sachverhalt": "Die Passwortrichtlinie verlangt nur acht Zeichen.", "status": "offen",
+                                                  "beleg": "Zitat B"})
+        with mock.patch.object(ki, "wahl", return_value="aus"):
+            r = fs_validieren.pruefen(aid)
+        self.assertEqual(sorted(sorted(g["nrn"]) for g in r["gruppen"]), [["1", "2"], ["3", "4"]])
+        self.assertTrue(any("DQS-Textfeld" in h and "4" in h for h in r["hinweise"]), r["hinweise"])
+        self.assertEqual(eigennotizen._eintrag(aid, v1, "vorschlag")["doppelt_zu"], "Feststellung 1")
+        self.assertEqual(eigennotizen._eintrag(aid, v3, "vorschlag")["zusammengefasst_in"], v2)
+        self.assertIn("Zitat B", eigennotizen._eintrag(aid, v2, "vorschlag")["beleg"])
+        # Aufnahme: schon offen -> nicht neu, Beleg ergänzt
+        self.assertTrue(eigennotizen._bei_aufnahme_doppelt(aid, {"sachverhalt": "Die Passwortrichtlinie verlangt nur acht Zeichen!", "beleg": "Zitat C"}))
+        self.assertIn("Zitat C", eigennotizen._eintrag(aid, v2, "vorschlag")["beleg"])
+        self.assertFalse(eigennotizen._bei_aufnahme_doppelt(aid, {"sachverhalt": "Die Firewall-Regeln werden nicht dokumentiert."}))
+        # Übernahme einer Dublette: keine neue Feststellung, sondern Ergänzung der vorhandenen
+        n_vor = len(report.items(aid, "feststellung"))
+        v4 = eigennotizen._neu(aid, "vorschlag", {"sachverhalt": "Die Informationssicherheitsleitlinie ist nicht durch die Geschäftsführung freigegeben.",
+                                                  "status": "offen", "normbezug": "ISO 27001 5.2", "einstufung": "Verbesserungspotenzial"})
+        res = eigennotizen.validieren(None, aid, v4, server.post_item)
+        self.assertEqual(res["zusammengefuehrt_mit"], "1")
+        self.assertEqual(len(report.items(aid, "feststellung")), n_vor)
+        self.assertIn("5.2", next(x for x in report.items(aid, "feststellung") if x["nr"] == "1")["kriterium"])
+
     def test_133_dqs_cf33_nur_bei_remote(self):
         """Ben (17.12.2026): DQS – CF33 (Dokument und Reiter) nur, wenn die Auditplanung Remote-Zeit enthält
         (Stufe 1 und 2). Fällt sie weg, wird CF33 wiederherstellbar entfernt; kommt sie wieder, wird es neu angelegt."""

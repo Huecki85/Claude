@@ -12,7 +12,15 @@ from __future__ import annotations
 import difflib
 import re
 
-from . import audits, db, fortschritt, ki, report
+from . import audits, db, dubletten, fortschritt, ki, report
+
+# Ben (17.12.2026): Dubletten strenger erkennen – feste Regel an jedem Abgleich-Prompt (auch an Bens eigenem)
+ABGLEICH_REGEL = ("Prüfe streng auf Dubletten: Zwei Feststellungen sind doppelt, wenn sie denselben Mangel bzw. dieselbe "
+                  "Beobachtung beschreiben – auch bei anderer Formulierung, anderer Einstufung, anderem Detailgrad oder wenn "
+                  "eine nur einen Teil der anderen enthält. Gleicher Normpunkt, gleicher Prozess oder gleiches Dokument mit "
+                  "gleichem Kern sind starke Hinweise. Nicht doppelt sind nur Feststellungen zu wirklich verschiedenen "
+                  "Sachverhalten. Einträge mit nr „Textfeld-…“ stehen bereits im DQS-Textfeld für Anmerkungen; nimm sie "
+                  "in Gruppen auf, wenn eine Feststellung dasselbe sagt.")
 
 SCHWERE = ("nc a", "nc b", "verbesserung", "identifizierte", "anmerkung", "hinweis", "positiv")
 
@@ -55,8 +63,8 @@ def _gruppen_lokal(fs: list[dict]) -> list[list[int]]:
         return i
     for i in range(len(fs)):
         for j in range(i + 1, len(fs)):
-            a, b = fs[i].get("sachverhalt") or "", fs[j].get("sachverhalt") or ""
-            if a.strip() and b.strip() and (_aehnlich(a, b) >= 0.72 or _norm(a) in _norm(b) or _norm(b) in _norm(a)):
+            # Ben (17.12.2026): auch umformulierte Dubletten (Wortstämme, gleicher Normpunkt, Mein Text) – dubletten.py
+            if dubletten.eintraege_doppelt(fs[i], fs[j]):
                 eltern[wurzel(j)] = wurzel(i)
     g: dict = {}
     for i in range(len(fs)):
@@ -89,16 +97,26 @@ def pruefen(audit_id: str) -> dict:
         return {"geprueft": 0, "neu_formuliert": [], "gruppen": [], "hinweise": ["Keine Feststellungen vorhanden."]}
     einstufungen = list(a.get("einstufungen") or [])
     hinweise = []
+    ist_dqs = (a.get("zertstelle") or "TNC") == "DQS"
+    # Ben (17.12.2026): bereits ins DQS-Textfeld übernommene Anmerkungen immer mit abgleichen
+    textfeld, im_textfeld = [], set()
+    if ist_dqs:
+        from . import dqs_feststellungen
+        textfeld = dubletten.absaetze(dqs_feststellungen.anmerkungen(audit_id).get("text"))
     # 1) Dubletten
     fortschritt.melden("Feststellungen gegeneinander abgleichen …")
     gruppen = [[fs[i] for i in g] for g in _gruppen_lokal(fs)]
     ki_gruppen = []
     if ki.wahl("feststellungen_abgleich") != "aus" and len(fs) > 1:
         liste = [{"nr": str(x.get("nr") or x["_id"]), "einstufung": x.get("einstufung") or "", "normbezug": x.get("kriterium") or "",
-                  "bereich": x.get("bereich") or "", "sachverhalt": x.get("sachverhalt") or ""} for x in fs]
+                  "bereich": x.get("bereich") or "", "sachverhalt": x.get("sachverhalt") or "",
+                  **({"mein_text": x["rohtext"]} if x.get("rohtext") and x.get("rohtext") != x.get("sachverhalt") else {})} for x in fs]
+        liste += [{"nr": f"Textfeld-{k}", "einstufung": "Anmerkung (bereits im DQS-Textfeld)", "sachverhalt": t}
+                  for k, t in enumerate(textfeld, 1)]
         anweisung = ki.prompt("feststellungen_abgleich") or (
             "Gleiche die Feststellungen eines Audits gegeneinander ab. Finde Feststellungen, die denselben Sachverhalt "
             "beschreiben (doppelt erfasst oder inhaltlich überlappend), und fasse jede solche Gruppe zu einer Feststellung zusammen.")
+        anweisung += "\n\n" + ABGLEICH_REGEL
         p = (f"{anweisung}\n\nFESTSTELLUNGEN (JSON):\n{db.j(liste)}\n\nMögliche Einstufungen: {', '.join(einstufungen)}\n\n"
              "Gib nur Gruppen mit mindestens zwei Nummern zurück; Feststellungen ohne Doppel nicht nennen. Für jede Gruppe: nrn, "
              "zusammengeführter sachverhalt (nichts erfinden, nichts weglassen, was nur in einer steht) und die zutreffende "
@@ -107,7 +125,11 @@ def pruefen(audit_id: str) -> dict:
             r = ki.frage(ki.system(), p, "feststellungen_abgleich", SCHEMA_ABGLEICH) or {}
             nr_fs = {str(x.get("nr") or x["_id"]): x for x in fs}
             for g in r.get("gruppen") or []:
+                tf = [str(n).strip() for n in g.get("nrn") or [] if str(n).strip().startswith("Textfeld-")]
                 glieder = [nr_fs[str(n).strip()] for n in g.get("nrn") or [] if str(n).strip() in nr_fs]
+                if tf and glieder:   # steht schon im DQS-Textfeld für Anmerkungen
+                    im_textfeld.update(str(x.get("nr") or x["_id"]) for x in glieder)
+                    continue
                 glieder = list({x["_id"]: x for x in glieder}.values())
                 if len(glieder) > 1:
                     e = str(g.get("einstufung") or "").strip()
@@ -128,6 +150,23 @@ def pruefen(audit_id: str) -> dict:
             continue
         belegt |= ids
         vorschlaege.append(_vorschlag(audit_id, glieder))
+    # Feststellungen (keine Anmerkungen), die inhaltlich schon im DQS-Textfeld stehen
+    if textfeld:
+        from . import dqs_feststellungen
+        for x in fs:
+            if any(dubletten.doppelt(t, q) for t in dubletten.texte_von(x) for q in textfeld):
+                im_textfeld.add(str(x.get("nr") or x["_id"]))
+        im_textfeld -= {str(x.get("nr") or x["_id"]) for x in fs if dqs_feststellungen.ist_anmerkung(x)}
+        if im_textfeld:
+            hinweise.append("Steht inhaltlich schon im DQS-Textfeld für Anmerkungen: Feststellung "
+                            + ", ".join(sorted(im_textfeld, key=lambda n: int(re.sub(r"\D", "", n) or 0)))
+                            + " – bitte prüfen, ob sie doppelt ist.")
+    # mögliche Feststellungen (Meine Notizen), die schon als Feststellung oder doppelt offen erfasst sind
+    from . import eigennotizen
+    n_vor = eigennotizen.vorschlaege_entdoppeln(audit_id)
+    if n_vor:
+        hinweise.append(f"Mögliche Feststellungen (Meine Notizen): {n_vor} Dublette(n) zusammengeführt – sie stehen unter "
+                        "„zusammengeführte Einzel-Feststellungen“.")
     # 2) Text passt zum Prompt der Einstufung?
     neu, text_geprueft = [], 0
     for n, x in enumerate(fs, 1):
@@ -166,7 +205,7 @@ def pruefen(audit_id: str) -> dict:
         fortschritt.melden("Dokumente aktualisieren …")
         audits.sync_all(audit_id)
         audits.write_snapshot(audit_id)
-    if (a.get("zertstelle") or "TNC") == "DQS":   # Ben (17.12.2026): Anmerkungen als Freitext ins DQS-Textfeld
+    if ist_dqs:   # Ben (17.12.2026): Anmerkungen als Freitext ins DQS-Textfeld
         from . import dqs_feststellungen
         r_anm = dqs_feststellungen.anmerkungen_erzeugen(audit_id)
         if r_anm["status"] == "eingefuegt":

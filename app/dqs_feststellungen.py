@@ -160,8 +160,12 @@ def anmerkungen_text(audit_id: str) -> tuple[str, int]:
     """Freitext aus allen Anmerkungen: ein Absatz je Anmerkung (Sachverhalt, sonst Mein Text)."""
     xs = sorted([x for x in report.items(audit_id, "feststellung") if ist_anmerkung(x)], key=_nr_schluessel)
     absaetze = [re.sub(r"\n{2,}", "\n", str(x.get("sachverhalt") or x.get("rohtext") or "").strip()) for x in xs]
-    absaetze = [t for t in absaetze if t]
-    return "\n\n".join(absaetze), len(absaetze)
+    from . import dubletten
+    eindeutig = []
+    for t in absaetze:   # Ben (17.12.2026): inhaltlich doppelte Anmerkungen nur einmal
+        if t and not any(dubletten.doppelt(t, u, streng=True) for u in eindeutig):
+            eindeutig.append(t)
+    return "\n\n".join(eindeutig), len(eindeutig)
 
 
 def _laden(audit_id: str) -> dict:

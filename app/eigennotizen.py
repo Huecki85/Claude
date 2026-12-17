@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import audits, bericht, config, db, fortschritt, ki, normkatalog, planung, wordsync
+from . import audits, bericht, config, db, dubletten, fortschritt, ki, normkatalog, planung, wordsync
 
 ARTEN = {"screenshot": (".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"),
          "transkript": (".txt", ".md", ".vtt", ".srt", ".docx", ".pdf", ".json"),
@@ -129,7 +129,8 @@ def uebersicht(audit_id: str) -> dict:
     vorschlaege = [v for v in alle_v if v.get("status") != "zusammengefasst"]
     # in eine andere Feststellung aufgegangen: nicht mehr offen, nur zur Kontrolle sichtbar (Ben, 14.12.2026)
     zusammengefuehrt = [{"_id": v["_id"], "sachverhalt": v.get("sachverhalt", ""), "einstufung": v.get("einstufung", ""),
-                         "in": v.get("zusammengefasst_in")} for v in alle_v if v.get("status") == "zusammengefasst"]
+                         "in": v.get("zusammengefasst_in"), "doppelt_zu": v.get("doppelt_zu") or ""}
+                        for v in alle_v if v.get("status") == "zusammengefasst"]
     gueltig = {s["id"] for s in ss}
     for d in dateien:   # Scrollleiste: neueste Screenshots oben (Ben, 14.12.2026)
         z = aufnahmezeit(d)
@@ -815,18 +816,27 @@ def analysieren(audit_id: str, iid: int) -> dict:
         for v in _items(audit_id, "vorschlag"):
             if str(v.get("quelle")) == str(iid) and v.get("status") == "offen":
                 con.execute("DELETE FROM items WHERE id=? AND audit_id=?", (v["_id"], audit_id))
-    n = 0
+    n = n_doppelt = 0
     for f in fs:
         if not isinstance(f, dict) or not str(f.get("sachverhalt") or "").strip():
             continue
         sv = ki.ohne_transkript(str(f["sachverhalt"]).strip())
         sid = f.get("session") if f.get("session") in gueltig and f.get("session") != ALLGEMEIN else ""
+        # Ben (17.12.2026): schon erfasst (offen, übernommen oder als Feststellung)? Dann nicht noch einmal aufnehmen
+        if _bei_aufnahme_doppelt(audit_id, {"sachverhalt": sv, "normbezug": str(f.get("normbezug") or ""),
+                                            "nachweis": ki.ohne_transkript(str(f.get("nachweis") or "").strip()),
+                                            "beleg": str(f.get("beleg") or "").strip(), "quelle_name": d["name"]}):
+            n_doppelt += 1
+            continue
         _neu(audit_id, "vorschlag", {"sachverhalt": sv, "einstufung": _einstufung(f.get("einstufung"), einst),
                                      "nachweis": ki.ohne_transkript(str(f.get("nachweis") or "").strip()),
                                      "normbezug": str(f.get("normbezug") or "").strip() or _norm_vorschlag(audit_id, sv, sd),
                                      "beleg": str(f.get("beleg") or "").strip(), "session": sid, "quelle": iid,
                                      "quelle_name": d["name"], "status": "offen", "modus": modus})
         n += 1
+    if n_doppelt:
+        hinweise.append(f"{n_doppelt} mögliche Feststellung(en) nicht neu aufgenommen – inhaltlich schon erfasst "
+                        "(Beleg/Nachweis beim vorhandenen Eintrag ergänzt bzw. bereits als Feststellung übernommen).")
     d = _eintrag(audit_id, iid, "eigendatei")   # frisch lesen (Zwischenstände der Abschnitte)
     d.pop("teilergebnisse", None)
     # ausgewerteter Text zum Nachlesen im Pop-up (Ben, 15.12.2026)
@@ -911,6 +921,29 @@ def validieren(h, audit_id: str, iid: int, post_item) -> dict:
         from . import dqs_feststellungen
         bereich = dqs_feststellungen.prozess_name(audit_id, nb) or bereich
     sv = ki.ohne_transkript(v.get("sachverhalt") or "")
+    # Ben (17.12.2026): Übernahme gegen die vorhandenen Feststellungen prüfen – inhaltlich gleiche nicht doppelt anlegen,
+    # sondern Normbezug und Nachweis bei der vorhandenen ergänzen
+    vorh = next((f for f in _items(audit_id, "feststellung")
+                 if dubletten.eintraege_doppelt({"sachverhalt": sv, "normbezug": nb}, f, streng=True)), None)
+    if vorh is not None:
+        f2 = _ohne_id(vorh)
+        teile = [t.strip() for t in str(f2.get("kriterium") or "").split(";") if t.strip()]
+        for t in str(nb or "").split(";"):
+            if t.strip() and t.strip() not in teile:
+                teile.append(t.strip())
+        f2["kriterium"] = "; ".join(teile)
+        if nachweis.strip() and nachweis.strip() not in str(f2.get("nachweis") or ""):
+            f2["nachweis"] = (str(f2.get("nachweis") or "").strip() + "\n" + nachweis.strip()).strip()
+        f2.setdefault("auch_aus_vorschlag", []).append(iid)
+        _speichern(audit_id, vorh["_id"], f2)
+        v["status"], v["feststellung_id"], v["doppelt_zu"] = "validiert", vorh["_id"], str(vorh.get("nr") or "")
+        _speichern(audit_id, iid, {k: x for k, x in v.items() if not k.startswith("_")})
+        if a.get("phase") == "angelegt":
+            try:
+                audits.sync_all(audit_id)
+            except Exception:
+                pass
+        return {"ok": True, "id": vorh["_id"], "zusammengefuehrt_mit": str(vorh.get("nr") or "")}
     daten = {"nr": str(nr), "einstufung": einst, "standard": std, "kriterium": nb, "bereich": bereich,
              "sachverhalt": sv, "nachweis": nachweis, "aus_vorschlag": iid}
     if v.get("modus") == "audittrail":
@@ -1001,6 +1034,59 @@ def _aehnlich(a: str, b: str) -> float:
     return difflib.SequenceMatcher(None, re.sub(r"\W+", " ", a.lower()), re.sub(r"\W+", " ", b.lower())).ratio()
 
 
+def _bei_aufnahme_doppelt(audit_id: str, neu: dict) -> bool:
+    """Neue mögliche Feststellung schon erfasst? Offener Vorschlag → Beleg/Nachweis dort ergänzen; übernommener Vorschlag
+    oder vorhandene Feststellung → nicht noch einmal aufnehmen (Ben, 17.12.2026)."""
+    for f in _items(audit_id, "feststellung"):
+        if dubletten.eintraege_doppelt(neu, f, streng=True):
+            return True
+    for v in _items(audit_id, "vorschlag"):
+        if v.get("status") == "zusammengefasst" or not dubletten.eintraege_doppelt(neu, v, streng=True):
+            continue
+        if v.get("status") == "offen":
+            v2 = _ohne_id(v)
+            for k in ("beleg", "nachweis"):
+                t = str(neu.get(k) or "").strip()
+                if t and t not in str(v2.get(k) or ""):
+                    v2[k] = (str(v2.get(k) or "").strip() + "\n" + t).strip()
+            if neu.get("quelle_name") and neu["quelle_name"] not in str(v2.get("quelle_name") or ""):
+                v2["quelle_name"] = ", ".join(x for x in (v2.get("quelle_name"), neu["quelle_name"]) if x)
+            _speichern(audit_id, v["_id"], v2)
+        return True
+    return False
+
+
+def vorschlaege_entdoppeln(audit_id: str) -> int:
+    """Offene mögliche Feststellungen, die schon als Feststellung oder als früherer offener Vorschlag erfasst sind,
+    als „zusammengefasst“ ausblenden (bleiben unter „zusammengeführte Einzel-Feststellungen“ sichtbar)."""
+    fs = _items(audit_id, "feststellung")
+    offen = sorted([v for v in _items(audit_id, "vorschlag") if v.get("status") == "offen" and str(v.get("sachverhalt") or "").strip()],
+                   key=lambda v: v["_id"])
+    behalten, n = [], 0
+    for v in offen:
+        ziel_f = next((f for f in fs if dubletten.eintraege_doppelt(v, f, streng=True)), None)
+        ziel_v = None if ziel_f else next((w for w in behalten if dubletten.eintraege_doppelt(v, w, streng=True)), None)
+        if not ziel_f and not ziel_v:
+            behalten.append(v)
+            continue
+        v2 = _ohne_id(v)
+        v2["status"] = "zusammengefasst"
+        if ziel_f:
+            v2["doppelt_zu"] = f"Feststellung {ziel_f.get('nr') or ''}".strip()
+        else:
+            v2["zusammengefasst_in"] = ziel_v["_id"]
+            w2 = _ohne_id(ziel_v)
+            for k in ("beleg", "nachweis"):
+                t = str(v.get(k) or "").strip()
+                if t and t not in str(w2.get(k) or ""):
+                    w2[k] = (str(w2.get(k) or "").strip() + "\n" + t).strip()
+            _speichern(audit_id, ziel_v["_id"], w2)
+            ziel_v.update(w2)
+        _speichern(audit_id, v["_id"], v2)
+        n += 1
+    return n
+
+
 def _keine_neue_positive(e: str, quellen: list[dict], einst: list[str]) -> str:
     """Zusammenführen darf keine positive Feststellung erzeugen, wenn nicht alle Quellen positiv waren (Ben, 15.12.2026):
     dann gilt die schwerste Einstufung der Quellen."""
@@ -1082,7 +1168,7 @@ def konsolidieren(audit_id: str, nur_feststellungen: bool = False) -> dict:
     gruppen, rest = [], list(offen)
     while rest:
         v = rest.pop(0)
-        g = [v] + [w for w in rest if _aehnlich(v.get("sachverhalt", ""), w.get("sachverhalt", "")) >= 0.75]
+        g = [v] + [w for w in rest if dubletten.eintraege_doppelt(v, w)]
         rest = [w for w in rest if w not in g]
         if len(g) > 1:
             rang = {e: i for i, e in enumerate(einst)}

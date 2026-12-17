@@ -2840,7 +2840,7 @@ async function tabMeineNotizen(t) {
           : `<p class="muted klein">Noch keine. Transkript ablegen und „Auswerten“ klicken – oder selbst eine mögliche Feststellung notieren.</p>`}
         <button type="button" class="sekundaer klein" id="mn-vor-neu" style="margin-top:8px">+ Mögliche Feststellung</button>
         ${(D.zusammengefuehrt || []).length ? `<details class="klein" style="margin-top:10px"><summary>${D.zusammengefuehrt.length} zusammengeführte Einzel-Feststellung(en) – nicht mehr offen</summary>
-          ${D.zusammengefuehrt.map(z => `<div class="mn-vor zusammen"><span class="badge grau">⇄ zusammengeführt</span> <b>${esc(z.einstufung)}</b><p style="margin:4px 0">${esc(z.sachverhalt)}</p></div>`).join("")}</details>` : ""}
+          ${D.zusammengefuehrt.map(z => `<div class="mn-vor zusammen"><span class="badge grau">${z.doppelt_zu ? `= ${esc(z.doppelt_zu)}` : "⇄ zusammengeführt"}</span> <b>${esc(z.einstufung)}</b><p style="margin:4px 0">${esc(z.sachverhalt)}</p></div>`).join("")}</details>` : ""}
       </aside>
     </div>`;
 
@@ -3105,7 +3105,8 @@ async function tabMeineNotizen(t) {
     if (!r) { b.disabled = false; return; }
     await neu();
     if (S.audit && S.audit.phase === "angelegt") ladeDokReiter();
-    if (r.auswirkung) zeigeEintragAuswirkung("Feststellung übernommen", r.auswirkung); else toast("Als Feststellung übernommen.");
+    if (r.zusammengefuehrt_mit) toast(`Inhaltlich schon erfasst: mit Feststellung ${r.zusammengefuehrt_mit} zusammengeführt (Normbezug/Nachweis ergänzt).`, false, 7000);
+    else if (r.auswirkung) zeigeEintragAuswirkung("Feststellung übernommen", r.auswirkung); else toast("Als Feststellung übernommen.");
   });
   $("#mn-vor-neu").onclick = async () => {
     await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "vorschlag", daten: { sachverhalt: "", einstufung: "Anmerkung", normbezug: "", session: cur.id === "allgemein" ? "" : cur.id, status: "offen", quelle_name: "eigene Eingabe" } });
