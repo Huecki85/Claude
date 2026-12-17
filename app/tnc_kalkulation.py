@@ -1,0 +1,459 @@
+"""TNC-Kalkulation (ACE-Tool „A50F_011“, .xlsm) lesen – Ben, 17.12.2026.
+
+Zu jedem TNC-Audit gibt es diese Kalkulation. Gelesen werden nur die Teile, die für die Durchführung des Audits
+relevant sind (Ben: „es ist nicht alles relevant“):
+- Main data: Kunde, Anschrift, Ansprechpartner, EAC/Risiko, Schichtbetrieb, Zyklus, Geltungsbereich, Zertifikate je
+  Standard (TP, gültig bis, ZE), Bemerkungen der Kalkulation, Kalkulator/Prüfer/Freigabe
+- Site Core Process List: Standorte mit Kernprozess, Anschrift, Personen, Risiko
+- Aggregation + „Year n“: Auditart und Zeiten je Standard und Jahr (vor Ort / off-site = Vor- und Nachbereitung),
+  je Standort Zeit, Mindestteam, Übernachtungen
+- Audittype Selection: Auditprogramm (Auditart je Jahr)
+- Kalkulation (BNetzA): Betriebsstätten mit Anzahl und Stichprobe
+- (Comb.) Audit Spec: Auditoren je Standard; Complexity_detail: Komplexitätsfaktoren ISO 27001
+Nicht gelesen: Preise, Angebot, Verfahrenspauschale, Parameter- und Rechentabellen, Release Notes.
+
+Makros werden nie ausgeführt, externe Verknüpfungen nicht geladen (openpyxl, nur gespeicherte Ergebnisse).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import io
+import re
+import zipfile
+from pathlib import Path
+
+from . import audits, config, db, planung
+
+KIND = "tnckalkulation"
+BLAETTER = ("Main data", "Aggregation", "Site Core Process List")
+
+AUDITART = {"CA": "Zertifizierungsaudit", "SA1": "1. Überwachungsaudit", "SA2": "2. Überwachungsaudit",
+            "SA3": "3. Überwachungsaudit", "RCA": "Re-Zertifizierungsaudit", "TA": "Transfer Audit"}
+AUDITART_KURZ = {"CA": "Erstzertifizierung", "SA1": "1. Überwachung", "SA2": "2. Überwachung", "RCA": "Rezertifizierung"}
+LAENDER = {"germany": "Deutschland", "austria": "Österreich", "switzerland": "Schweiz", "netherlands": "Niederlande",
+           "france": "Frankreich", "spain": "Spanien", "united kingdom": "Vereinigtes Königreich", "poland": "Polen",
+           "italy": "Italien", "denmark": "Dänemark", "belgium": "Belgien", "luxembourg": "Luxemburg"}
+LAND_ISO = {"DE": "Deutschland", "AT": "Österreich", "CH": "Schweiz", "NL": "Niederlande", "FR": "Frankreich", "ES": "Spanien",
+            "GB": "Vereinigtes Königreich", "UK": "Vereinigtes Königreich", "PL": "Polen", "IT": "Italien", "DK": "Dänemark",
+            "BE": "Belgien", "LU": "Luxemburg", "US": "USA"}
+
+
+def ist_kalkulation(roh: bytes) -> bool:
+    """Am Inhalt erkannt: Arbeitsmappe mit den Blättern „Main data“, „Aggregation“ und „Site Core Process List“."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(roh)) as z:
+            wb = z.read("xl/workbook.xml").decode("utf-8", "ignore")
+    except Exception:
+        return False
+    return all(f'name="{b}"' in wb for b in BLAETTER)
+
+
+# ------------------------------------------------------------------ Lesen
+
+def _blatt(wb, name: str, max_row: int, max_col: int) -> dict:
+    if name not in wb.sheetnames:
+        return {}
+    ws = wb[name]
+    out = {}
+    for r, zeile in enumerate(ws.iter_rows(min_row=1, max_row=max_row, max_col=max_col, values_only=True), 1):
+        for c, v in enumerate(zeile, 1):
+            if v not in (None, ""):
+                out[(r, c)] = v
+    return out
+
+
+def _col(s: str) -> int:
+    n = 0
+    for ch in s:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _g(b: dict, ref: str):
+    m = re.match(r"([A-Z]+)(\d+)$", ref)
+    return b.get((int(m.group(2)), _col(m.group(1))))
+
+
+def _t(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, (dt.datetime, dt.date)):
+        return v.strftime("%Y-%m-%d")
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    s = re.sub(r"[ \t]+", " ", str(v)).strip()
+    return "" if s in ("<VALUE>", "TBD", "tbd", "DD/MM/YYYY", "0") or re.match(r"^<.*>$", s) else s
+
+
+def _z(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _ja(v) -> bool | None:
+    s = str(v or "").strip().lower()
+    return True if s in ("yes", "ja", "x", "true") else False if s in ("no", "nein", "false") else None
+
+
+def lesen(roh: bytes) -> dict:
+    import warnings
+    import openpyxl
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(io.BytesIO(roh), data_only=True, read_only=True, keep_links=False)
+    try:
+        md = _blatt(wb, "Main data", 120, 12)
+        sc = _blatt(wb, "Site Core Process List", 120, 30)
+        ag = _blatt(wb, "Aggregation", 60, 30)
+        at = _blatt(wb, "Audittype Selection", 15, 8)
+        ka = _blatt(wb, "Kalkulation", 70, 8)
+        cs = _blatt(wb, "(Comb.) Audit Spec", 12, 12)
+        cx = _blatt(wb, "Complexity_detail", 26, 4)
+        jahre_bl = {n: _blatt(wb, f"Year {n}", 80, 50) for n in (1, 2, 3)}
+    finally:
+        wb.close()
+    d = {"kunde": _kunde(md), "zertifikate": _zertifikate(md), "hinweise": _hinweise(md), "standorte": _standorte(sc),
+         "jahre": _aggregation(ag), "programm": _programm(at), "bnetza": _bnetza(ka), "team": _team(cs),
+         "komplexitaet": _komplexitaet(cx), "revision": _t(_g(md, "E14"))}
+    for j in d["jahre"]:
+        bl = jahre_bl.get(j["index"])
+        if bl:
+            j["standorte"] = _jahr_standorte(bl)
+    return d
+
+
+def _kunde(b: dict) -> dict:
+    eac = []
+    for r in (26, 27, 28):
+        nr = _t(_g(b, f"B{r}"))
+        if nr:
+            eac.append({"nr": nr, "text": _t(_g(b, f"C{r}")), "risiko": _t(_g(b, f"E{r}"))})
+    land = _t(_g(b, "B17"))
+    return {"organisation": _t(_g(b, "B15")), "strasse": _t(_g(b, "B16")), "plz": _t(_g(b, "E16")), "ort": _t(_g(b, "E17")),
+            "land": LAENDER.get(land.lower(), land), "land_code": _t(_g(b, "E18")), "kontakt": _t(_g(b, "B18")),
+            "telefon": _t(_g(b, "B19")), "email": _t(_g(b, "E19")), "mobil": _t(_g(b, "B20")), "web": _t(_g(b, "E20")),
+            "audittyp": _t(_g(b, "E22")), "kombiniert": _ja(_g(b, "E23")), "eac": eac, "schicht": _ja(_g(b, "B29")),
+            "schicht_hinweis": _t(_g(b, "C29")), "zyklus": _t(_g(b, "C31")), "akquise": _t(_g(b, "C32")),
+            "umfang": _t(_g(b, "B34")), "teilorganisation": _t(_g(b, "E34")), "geltungsbereich": _t(_g(b, "A37")),
+            "geltungsbereich_9001": _t(_g(b, "E37"))}
+
+
+def _standard(name: str) -> str:
+    """„ISO 27001 (ISMS)“ → „ISO 27001“, „BNetzA 1b“ → „ITSiKat 1b“; SzA und Platzhalter → ''."""
+    from . import quellen_tuevnord as tn
+    s = tn.norm_standard(name)
+    return s[0] if s else ""
+
+
+def _zertifikate(b: dict) -> list[dict]:
+    out = []
+    for r in range(53, 61):
+        name = _t(_g(b, f"A{r}"))
+        if not name or str(_g(b, f"B{r}") or "").strip().lower() != "x":
+            continue
+        tp = re.sub(r"\s+", "", _t(_g(b, f"C{r}")))
+        out.append({"name": name, "standard": _standard(name), "tp": tp if re.match(r"^\d{8,}$", tp) else "",
+                    "gueltig": _t(_g(b, f"E{r}"))[:10] if isinstance(_g(b, f"E{r}"), (dt.date, dt.datetime)) else "",
+                    "stelle": _t(_g(b, f"F{r}")), "service": _t(_g(b, f"G{r}")),
+                    "ze": _t(_g(b, f"H{r}")) if re.match(r"^300\d{5,}$", _t(_g(b, f"H{r}"))) else ""})
+    return out
+
+
+def _hinweise(b: dict) -> dict:
+    vertraulich = _ja(_g(b, "D40"))
+    return {"bemerkungen": _t(_g(b, "A64")), "vertraulich": vertraulich, "vertraulich_begruendung": _t(_g(b, "A42")),
+            "zusatzbestaetigung": _t(_g(b, "E44")) if _ja(_g(b, "D44")) else "",
+            "kalkulator": _t(_g(b, "B82")), "kalkuliert_am": _t(_g(b, "H82")), "pruefer": _t(_g(b, "B92")),
+            "geprueft_am": _t(_g(b, "H92")), "freigabe": _t(_g(b, "E90")), "methode": _t(_g(b, "C104"))}
+
+
+def _standorte(b: dict) -> list[dict]:
+    # Kopfzeile suchen („Site name*“), danach je Zeile ein Standort, bis die Namensspalte leer ist
+    kopf = next((r for (r, c), v in b.items() if c == 1 and str(v).startswith("Site name")), 6)
+    out = []
+    for r in range(kopf + 1, kopf + 100):
+        name = _t(b.get((r, 1)))
+        if not name:
+            if r > kopf + 3 and not _t(b.get((r + 1, 1))):
+                break
+            continue
+        out.append({"nr": _t(b.get((r, 2))) or ("0" if b.get((r, 2)) == 0 else ""), "name": name,
+                    "kernprozess": _t(b.get((r, 3))), "plz": _t(b.get((r, 4))), "ort": _t(b.get((r, 5))),
+                    "strasse": _t(b.get((r, 6))), "land": LAND_ISO.get(_t(b.get((r, 7))), _t(b.get((r, 7)))),
+                    "personen": int(_z(b.get((r, 8)))), "risiko": _t(b.get((r, 13))), "nicht_anwendbar": _t(b.get((r, 14))),
+                    "unbemannt": _t(b.get((r, 28))) not in ("", "-")})
+    return out
+
+
+def _aggregation(b: dict) -> list[dict]:
+    out = []
+    starts = sorted(r for (r, c), v in b.items() if c == 1 and isinstance(v, (int, float)) and 2000 < v < 2100)
+    for r0 in starts:
+        j = {"jahr": int(_g(b, f"A{r0}")), "index": int(_z(b.get((r0, 3)))), "standards": [], "gesamt": {}, "einsatz": {}}
+        for r in range(r0 + 4, r0 + 13):
+            name = _t(b.get((r, 1)))
+            if not name:
+                continue
+            werte = {"stufe1_vor_ort_h": _z(b.get((r, 18))), "stufe1_off_h": _z(b.get((r, 19))),
+                     "vor_ort_tage": _z(b.get((r, 20))), "off_tage": _z(b.get((r, 21))),
+                     "vor_ort_h": _z(b.get((r, 22))), "off_h": _z(b.get((r, 23))), "standorte": int(_z(b.get((r, 24))))}
+            if name == "Total":
+                j["gesamt"] = werte
+            elif name in ("ISMS",):
+                continue
+            elif str(b.get((r, 2))) == "True":
+                art = _t(b.get((r, 3)))
+                j["standards"].append({"name": name, "standard": _standard(name), "art": art, "auditart": AUDITART.get(art, art), **werte})
+        for r in range(r0 + 2, r0 + 9):
+            k = _t(b.get((r, 27)))
+            if k.startswith("#"):
+                j["einsatz"][k] = int(_z(b.get((r, 29))))
+        out.append(j)
+    return out
+
+
+def _jahr_standorte(b: dict) -> list[dict]:
+    kopf = 22
+    spalten = {}
+    for c in range(39, 45):   # AM.. AR: weitere Standards (Kopf in Zeile 12, z. B. „BNetzA 1b“, „SzA“)
+        n = _t(b.get((12, c)))
+        if n and c % 2 == 1:
+            spalten[n] = c
+    out = []
+    for r in range(kopf + 1, kopf + 60):
+        name = _t(b.get((r, 12)))
+        if not name:
+            continue
+        je = {"ISO 27001 (ISMS)": (_z(b.get((r, 24))), _z(b.get((r, 26))))}
+        for n, c in spalten.items():
+            je[n] = (_z(b.get((r, c))), _z(b.get((r, c + 1))))
+        vor, off = _z(b.get((r, 45))), _z(b.get((r, 46)))
+        out.append({"nr": _t(b.get((r, 11))) or "0", "name": name, "ort": _t(b.get((r, 13))), "kernprozess": _t(b.get((r, 14))),
+                    "risiko": _t(b.get((r, 15))), "personen": int(_z(b.get((r, 18)))),
+                    "vor_ort_tage": vor, "off_tage": off,
+                    "je_standard": {k: {"vor_ort_tage": v[0], "off_tage": v[1]} for k, v in je.items() if v[0] or v[1]},
+                    "min_team": int(_z(b.get((r, 49)))), "naechte": int(_z(b.get((r, 50))))})
+    return out
+
+
+def _programm(b: dict) -> list[dict]:
+    jahre = [_g(b, f"{c}3") for c in "DEFG"]
+    out = []
+    for r in range(5, 12):
+        name = _t(_g(b, f"B{r}"))
+        if not name or str(_g(b, f"C{r}") or "").lower() != "yes":
+            continue
+        out.append({"name": name, "jahre": [{"jahr": int(_z(jahre[i])), "art": _t(_g(b, f"{c}{r}")),
+                                              "auditart": AUDITART.get(_t(_g(b, f"{c}{r}")), _t(_g(b, f"{c}{r}")))}
+                                             for i, c in enumerate("DEFG") if jahre[i]]})
+    return out
+
+
+def _bnetza(b: dict) -> list[dict]:
+    kopf = next((r for (r, c), v in b.items() if c == 2 and str(v).strip() == "Typ"), None)
+    if not kopf:
+        return []
+    out = []
+    for r in range(kopf + 1, kopf + 15):
+        typ, anzahl, name = _t(b.get((r, 2))), _t(b.get((r, 3))), _t(b.get((r, 5)))
+        if typ == "Summe":
+            break
+        if not (anzahl or name):
+            continue
+        out.append({"typ": typ, "anzahl": anzahl, "stichprobe": _t(b.get((r, 4))), "name": name,
+                    "kritikalitaet": _t(b.get((r, 6))), "adresse": _t(b.get((r, 7)))})
+    return out
+
+
+def _team(b: dict) -> list[dict]:
+    namen = {c: _t(b.get((2, c))) for c in range(2, 12)}
+    out = []
+    for r in range(4, 11):
+        std = _t(b.get((r, 1)))
+        wer = [namen[c] or f"A{c - 1}" for c in range(2, 12) if str(b.get((r, c)) or "").strip().lower() == "x"]
+        if std and wer:
+            out.append({"standard": std, "auditoren": wer})
+    return out
+
+
+def _komplexitaet(b: dict) -> list[dict]:
+    out = []
+    for r in range(4, 27):
+        nr, wert, faktor = b.get((r, 1)), _t(b.get((r, 2))), _t(b.get((r, 4)))
+        if isinstance(nr, (int, float)) and faktor and wert:
+            out.append({"faktor": faktor.split("\n")[0], "wert": wert.upper()})
+    return out
+
+
+# ------------------------------------------------------------------ Jahr des Audits, Stammdaten-Kandidaten
+
+def jahr_waehlen(daten: dict, sd: dict) -> dict | None:
+    """Das Jahr des Audits: aus Audit von, sonst „Audit spätestens am“, sonst das Auditprogramm-Jahr, das zur
+    Auditart passt, sonst das erste Jahr der Kalkulation."""
+    jahre = daten.get("jahre") or []
+    if not jahre:
+        return None
+    for k in ("Von", "Vorgabe_RelevDat", "Bis"):
+        m = re.match(r"(\d{4})", str(sd.get(k) or ""))
+        if m:
+            j = next((x for x in jahre if x["jahr"] == int(m.group(1))), None)
+            if j:
+                return j
+    art = str(sd.get("Auditart1") or "")
+    j = next((x for x in jahre if x["standards"] and x["standards"][0]["auditart"] == art), None)
+    return j or next((x for x in jahre if x["jahr"] == dt.date.today().year), None) or jahre[0]
+
+
+def _h(x: float) -> str:
+    return (f"{x:.2f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def kandidaten(daten: dict, sd: dict, datei: str) -> list[dict]:
+    """Kandidaten für die Stammdaten (wie aus anderen Quelldokumenten): leere Felder werden gefüllt, Abweichungen
+    werden Konflikte. Standards laufen über die Zuordnung auf Standard 1–4 („@standard“)."""
+    out = []
+
+    def add(feld, wert, wo):
+        if wert not in (None, ""):
+            out.append({"feld": feld, "wert": wert, "datei": datei, "fundstelle": wo})
+    k = daten["kunde"]
+    add("Organisation", k["organisation"], "Main data, B15")
+    add("Strasse", k["strasse"], "Main data, B16")
+    add("PLZ", k["plz"], "Main data, E16")
+    add("Ort", k["ort"], "Main data, E17")
+    add("Land", k["land"], "Main data, B17")
+    add("Auditbeauftragter", k["kontakt"], "Main data, B18")
+    add("Telefon", k["telefon"], "Main data, B19")
+    add("EMail", k["email"], "Main data, E19")
+    if k["eac"]:
+        add("Vorgabe_EAC", ", ".join(e["nr"] for e in k["eac"]), "Main data, B26")
+    pers = sum(s["personen"] for s in daten["standorte"])
+    if pers:
+        add("Mitarbeiter", str(pers), "Site Core Process List, Summe Personen")
+    ze = sorted({z["ze"] for z in daten["zertifikate"] if z["ze"]})
+    if len(ze) == 1:
+        add("ZE", ze[0], "Main data, „ZE (for DE/nonCrL)“")
+    j = jahr_waehlen(daten, sd)
+    if j and j["gesamt"]:
+        add("Beauftragt_Auditzeit", _h(j["gesamt"]["vor_ort_h"]), f"Aggregation {j['jahr']}, Summe vor Ort (h)")
+        add("Beauftragt_VN", _h(j["gesamt"]["off_h"]), f"Aggregation {j['jahr']}, Summe off-site (h)")
+    recs = {}
+    for z in daten["zertifikate"]:
+        if not z["standard"]:
+            continue
+        r = recs.setdefault(z["standard"], {"std": z["standard"], "datei": datei, "quelle": f"Main data „{z['name']}“"})
+        if z["tp"]:
+            r["tp"] = z["tp"]
+        if z["gueltig"]:
+            r["gueltig"] = z["gueltig"]
+        m = re.search(r":(\d{4})", z["service"])
+        if m:
+            r["ausgabe"] = m.group(1)
+    if j:
+        for s in j["standards"]:
+            if not s["standard"]:
+                continue
+            r = recs.setdefault(s["standard"], {"std": s["standard"], "datei": datei, "quelle": f"Aggregation {j['jahr']}"})
+            r["auditart"] = s["auditart"]
+            r["h_audit"] = _h(s["vor_ort_h"])
+            r["h_vn"] = _h(s["off_h"])
+    if "ISO 27001" in recs and k["geltungsbereich"]:
+        recs["ISO 27001"]["geltung"] = k["geltungsbereich"]
+    for r in recs.values():
+        out.append({"feld": "@standard", "wert": r, "datei": datei, "fundstelle": r["quelle"]})
+    return out
+
+
+def standort_vorschlag(daten: dict, sd: dict) -> dict:
+    """Vorschlag für die Standortliste (gleiches Format wie der Screenshot der Kalkulation): je Standort Anschrift,
+    Personen und die Zeit vor Ort des Auditjahres in Stunden (Tage × 8), je Standard in dauer1–4."""
+    j = jahr_waehlen(daten, sd)
+    zeiten = {s["nr"]: s for s in (j or {}).get("standorte") or []}
+    stds = [str(sd.get(f"Standard{i}") or "") for i in range(1, 5)]
+    out = []
+    for s in daten["standorte"]:
+        d = {"name": s["name"], "strasse": s["strasse"], "plz": s["plz"], "ort": s["ort"], "land": s["land"],
+             "personen": str(s["personen"]) if s["personen"] else "", "dauer": "", "zentrale": s["nr"] == "0"}
+        z = zeiten.get(s["nr"])
+        if z:
+            d["dauer"] = _h(z["vor_ort_tage"] * 8) if z["vor_ort_tage"] else ""
+            for name, w in z["je_standard"].items():
+                st = _standard(name)
+                if st and st in stds and w["vor_ort_tage"]:
+                    d[f"dauer{stds.index(st) + 1}"] = _h(w["vor_ort_tage"] * 8)
+        out.append(d)
+    return {"abgebrochen": False, "standorte": out, "quelle": "Kalkulation",
+            "einheit": f"Stunden vor Ort {j['jahr']} (Tage × 8)" if j else "Stunden"}
+
+
+# ------------------------------------------------------------------ Ablage
+
+def _ordner(audit_id: str) -> Path:
+    p = config.data_dir() / "eigene" / audit_id / "kalkulation"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def speichern(audit_id: str, name: str, roh: bytes) -> dict:
+    audits.get_audit(audit_id)
+    if not ist_kalkulation(roh):
+        raise audits.Fehler("Das ist keine TNC-Kalkulation (erwartet: Blätter „Main data“, „Aggregation“, „Site Core Process List“).")
+    daten = lesen(roh)
+    sha = hashlib.sha256(roh).hexdigest()
+    ziel = _ordner(audit_id) / f"{sha[:20]}{Path(name).suffix.lower() or '.xlsm'}"
+    if not ziel.exists():
+        with open(ziel, "xb") as f:
+            f.write(roh)
+    eintrag = {"datei": name, "sha": sha, "kopie": ziel.name, "gelesen_am": db.now(), "daten": daten}
+    with db.tx() as con:
+        alt = con.execute("SELECT id FROM items WHERE audit_id=? AND kind=?", (audit_id, KIND)).fetchone()
+        if alt:
+            con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(eintrag), db.now(), alt["id"], audit_id))
+        else:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (audit_id, KIND, db.j(eintrag), 0, db.now(), db.now()))
+        db.log(con, audit_id, "Kalkulation eingelesen", name)
+    return ansicht(audit_id)
+
+
+def gespeichert(audit_id: str) -> dict | None:
+    x = planung._items(audit_id, KIND)
+    return x[0] if x else None
+
+
+def ansicht(audit_id: str) -> dict:
+    a = audits.get_audit(audit_id)
+    k = gespeichert(audit_id)
+    if not k:
+        return {"kalkulation": None}
+    sd = a["stammdaten"]
+    j = jahr_waehlen(k["daten"], sd)
+    cands = audits.standards_zuordnen(audit_id, kandidaten(k["daten"], sd, k["datei"]))
+    fmap = audits.fields()
+    from . import wordsync
+    vergleich = []
+    for c in cands:
+        f = fmap.get(c["feld"])
+        if not f:
+            continue
+        cur = sd.get(c["feld"])
+        leer = audits.is_empty(f, cur)
+        gleich = not leer and wordsync.canonical(f, cur) == wordsync.canonical(f, c["wert"])
+        vergleich.append({"feld": c["feld"], "label": f.get("label") or c["feld"], "gruppe": f.get("gruppe", ""), "typ": f.get("typ"),
+                          "wert": c["wert"], "aktuell": cur if cur is not None else "", "fundstelle": c["fundstelle"],
+                          "status": "neu" if leer else "identisch" if gleich else "abweichend"})
+    return {"kalkulation": {kk: v for kk, v in k.items() if kk != "_id"}, "jahr": j["jahr"] if j else None, "vergleich": vergleich,
+            "standorte_vorschlag": standort_vorschlag(k["daten"], sd)}
+
+
+def stammdaten_uebernehmen(audit_id: str) -> dict:
+    k = gespeichert(audit_id)
+    if not k:
+        raise audits.Fehler("Noch keine Kalkulation eingelesen.")
+    a = audits.get_audit(audit_id)
+    cands = audits.standards_zuordnen(audit_id, kandidaten(k["daten"], a["stammdaten"], k["datei"]))
+    r = audits.apply_candidates(audit_id, cands, [])
+    return {"uebernommen": r.get("uebernommen", []), "konflikte": r.get("konflikte", [])}

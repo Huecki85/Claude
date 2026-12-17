@@ -166,3 +166,60 @@ def excel_optimiert(path: Path, sessions: list = (), mappings: list = (), team=(
     _tabelle(cm, "ControlMappings", f"A4:{get_column_letter(len(OPT_MAP))}504")
     _hilfsblaetter(wb, team)
     wb.save(path)
+
+
+def kalkulation(path: Path) -> None:
+    """Nachbau der TNC-Kalkulation (ACE-Tool A50F_011) mit anonymen Werten – nur die gelesenen Zellen."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    md = wb.active
+    md.title = "Main data"
+    for ref, v in {"A10": "Customer First Fact Sheet", "E14": "06/02.26", "A15": "Organization (full name)*", "B15": "Beispiel AG",
+                   "B16": "Teststraße 5", "E16": "12345", "B17": "Germany", "E17": "Musterstadt", "B18": "Erika Muster",
+                   "E18": "DE", "B19": "+49 123 4567", "E19": "info@beispiel.example", "E22": "Multisite sample", "E23": "YES",
+                   "B26": "25", "C26": "Electricity supply", "E26": "High", "B29": "Yes", "C31": "First certification cycle",
+                   "B34": "Part of organization", "A37": "Betrieb eines Beispielparks", "D40": "No", "D44": "Yes",
+                   "E44": "BNetzA Listen-Erweiterung", "A52": "Standard*",
+                   "A53": "ISO 9001 (QMS)", "C53": "TBD", "E53": "DD/MM/YYYY",
+                   "A55": "ISO 27001 (ISMS)", "B55": "x", "C55": "44 100 000001", "E55": dt.datetime(2028, 6, 2), "F55": "TNC",
+                   "G55": "1214 ISO/IEC 27001:2022", "H55": "30012345",
+                   "A57": "BNetzA 1b", "B57": "x", "C57": "44 100 000002", "E57": dt.datetime(2028, 6, 2), "H57": "30012345",
+                   "A58": "SzA", "B58": "x", "C58": "TBD", "H58": 0,
+                   "A64": "Remote-Anteil für Support-Funktionen gewünscht.", "B82": "Kalkulator K.", "H82": dt.datetime(2026, 7, 9),
+                   "E90": "Approved", "B92": "Prüfer P.", "C104": "Step-Function"}.items():
+        md[ref] = v
+    sc = wb.create_sheet("Site Core Process List")
+    sc.append([None] * 5)
+    for _ in range(4):
+        sc.append([None])
+    sc.append(["Site name*", "Site no.", "Core process layer (max. 7)", "Zip code*", "City*", "Street/Address", "International\ncountry code*",
+               "Effective no. of persons in organization", None, "ISMS*", None, None, "Site Risk (VH/H/M/L)", "Scope/ processes which are n.a."])
+    sc.append(["Beispiel AG", 0, None, "12345", "Musterstadt", "Teststraße 5", "DE", 15, None, "x", None, None, "High"])
+    sc.append(["Beispiel Werk", 1, "Corporate site", "54321", "Hafenstadt", "Kai 1", "DE", 31, None, "x", None, None, "Medium"])
+    sc.append(["Beispiel AG", 2, "Support functions", None, "Bilbao", None, "ES", 20, None, "x", None, None, "Medium"])
+    ag = wb.create_sheet("Aggregation")
+    def blk(r0, jahr, idx, isms, bnetza, art):
+        ag.cell(r0, 1, jahr); ag.cell(r0, 3, idx); ag.cell(r0, 27, "Operations")
+        ag.cell(r0 + 2, 27, "# Min. Team"); ag.cell(r0 + 2, 29, 1)
+        ag.cell(r0 + 3, 27, "# Nights HQ"); ag.cell(r0 + 3, 29, 3)
+        for r, (name, v) in enumerate((("ISO 27001 (ISMS)", isms), ("BNetzA 1b", bnetza)), r0 + 4):
+            ag.cell(r, 1, name); ag.cell(r, 2, "True"); ag.cell(r, 3, art)
+            for c, x in zip((20, 21, 22, 23, 24), (v[0] / 8, v[1] / 8, v[0], v[1], 2)):
+                ag.cell(r, c, x)
+        t = (isms[0] + bnetza[0], isms[1] + bnetza[1])
+        ag.cell(r0 + 7, 1, "Total")
+        for c, x in zip((20, 21, 22, 23, 24), (t[0] / 8, t[1] / 8, t[0], t[1], 3)):
+            ag.cell(r0 + 7, c, x)
+    blk(4, 2026, 1, (34, 10), (16, 4), "SA2")
+    blk(18, 2027, 2, (48, 20), (13, 6), "RCA")
+    y1 = wb.create_sheet("Year 1")
+    y1.cell(12, 39, "BNetzA 1b"); y1.cell(12, 41, "SzA")
+    for r, (nr, name, ort, vor, off, b) in enumerate(((0, "Beispiel AG", "Musterstadt", 3, 1.5, 1), (1, "Beispiel Werk", "Hafenstadt", 2, 0, 1)), 23):
+        y1.cell(r, 11, nr); y1.cell(r, 12, name); y1.cell(r, 13, ort); y1.cell(r, 18, 15)
+        y1.cell(r, 24, vor - b); y1.cell(r, 26, off); y1.cell(r, 39, b); y1.cell(r, 45, vor); y1.cell(r, 46, off)
+        y1.cell(r, 49, 1); y1.cell(r, 50, 2)
+    ka = wb.create_sheet("Kalkulation")
+    ka.cell(47, 2, "Typ"); ka.cell(48, 2, "A"); ka.cell(48, 3, 1); ka.cell(48, 4, 1); ka.cell(48, 5, "Umspannwerk")
+    ka.cell(49, 2, "B"); ka.cell(49, 3, "<VALUE>"); ka.cell(49, 4, 0); ka.cell(50, 2, "Summe")
+    wb.create_sheet("Preise").append(["Grundpreis", 400])
+    wb.save(path)

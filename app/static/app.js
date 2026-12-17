@@ -1158,7 +1158,7 @@ async function renderPrompts() {
 // Reiter mehr (Daten bleiben erhalten; das Änderungsprotokoll ist über „Dokumente verwalten“ erreichbar).
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
-  ["stammdaten", "Stammdatenblatt"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
+  ["stammdaten", "Stammdatenblatt"], ["kalkulation", "Kalkulation"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
   ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
@@ -1195,7 +1195,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -3489,7 +3489,7 @@ function standortVorschlagHtml(liste) {
   if (!V) return jobLaeuft(`st-${S.audit && S.audit.id}`) ? `<div class="hinweis">⏳ Standorte werden aus dem Screenshot gelesen …</div>` : "";
   const sd = S.audit.stammdaten;
   const std = stdAktiv(sd);
-  return `<div class="st-vorschlag hinweis"><b>Aus dem Screenshot gelesen: ${V.standorte.length} Standort(e)</b> <span class="muted klein">(Auditzeit in ${esc(V.einheit)}) – bitte prüfen. Ausgewählte Zeilen werden übernommen: bekannte Standorte (gleiche Firmierung oder Anschrift) werden aktualisiert, die übrigen neu angelegt.</span>
+  return `<div class="st-vorschlag hinweis"><b>${V.quelle ? `Aus der ${esc(V.quelle)} gelesen` : "Aus dem Screenshot gelesen"}: ${V.standorte.length} Standort(e)</b> <span class="muted klein">(Auditzeit in ${esc(V.einheit)}) – bitte prüfen. Ausgewählte Zeilen werden übernommen: bekannte Standorte (gleiche Firmierung oder Anschrift) werden aktualisiert, die übrigen neu angelegt.</span>
     <table class="st-vtab"><thead><tr><th></th><th>Firmierung</th><th>Straße</th><th>PLZ</th><th>Ort</th><th>Land</th><th>Personen</th><th>Dauer (h)</th>${std.map(([k, n]) => `<th>${esc(n)} (h)</th>`).join("")}<th>Sitz</th><th></th></tr></thead>
     <tbody>${V.standorte.map((n, j) => { const t = standortTreffer(liste, n); return `<tr><td><input type="checkbox" data-stv="${j}" checked></td>
       ${["name", "strasse", "plz", "ort", "land", "personen", "dauer"].map(k => `<td>${esc(n[k] || "")}</td>`).join("")}

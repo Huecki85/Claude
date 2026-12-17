@@ -164,7 +164,7 @@ function importPlan(l) {
 
 function importAktionen(l) {
   const n = l.felder.filter(z => z.status === "neu").length + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) ? 1 : 0)
-    + (l.dateien.some(x => x.dqs_datensatz) ? 1 : 0);
+    + (l.dateien.some(x => x.dqs_datensatz || x.kalk_datensatz) ? 1 : 0);
   const ub = l.status === "uebernommen";
   return `<div class="row imp-aktionen">
     ${ub ? `<span class="badge ok">✓ übernommen am ${esc(impDe(l.uebernommen_am))}</span>${l.plan_offen ? `<button type="button" id="imp-plan">Planung mit gewähltem Modus übernehmen</button>` : ""}`

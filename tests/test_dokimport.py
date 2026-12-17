@@ -366,3 +366,52 @@ class LueckenTest(unittest.TestCase):
         rest, _ = dokimport._platzhalter_filtern([{"feld": "Bis", "wert": "Dauer Stuf"}, {"feld": "Land", "wert": "Geltungsbereich"},
                                                   {"feld": "Bis", "wert": "2027-01-05"}])
         self.assertEqual([w["wert"] for w in rest], ["2027-01-05"])
+
+
+class KalkulationTest(unittest.TestCase):
+    """Ben (17.12.2026): TNC-Kalkulation im eigenen Reiter; nur auditrelevante Angaben."""
+
+    def test_kalkulation_lesen_und_abgleichen(self):
+        from app import tnc_kalkulation as tk
+        fi.kalkulation(TMP / "kalk.xlsx")
+        roh = (TMP / "kalk.xlsx").read_bytes()
+        self.assertTrue(tk.ist_kalkulation(roh))
+        d = tk.lesen(roh)
+        self.assertEqual((d["kunde"]["organisation"], d["kunde"]["land"], d["kunde"]["schicht"]), ("Beispiel AG", "Deutschland", True))
+        self.assertEqual([(z["standard"], z["tp"], z["ze"]) for z in d["zertifikate"]],
+                         [("ISO 27001", "44100000001", "30012345"), ("ITSiKat 1b", "44100000002", "30012345"), ("", "", "")])
+        self.assertEqual([s["name"] for s in d["standorte"]], ["Beispiel AG", "Beispiel Werk", "Beispiel AG"])
+        self.assertEqual(d["standorte"][2]["land"], "Spanien")
+        self.assertEqual([(j["jahr"], j["gesamt"]["vor_ort_h"], j["gesamt"]["off_h"]) for j in d["jahre"]], [(2026, 50, 14), (2027, 61, 26)])
+        self.assertEqual(d["bnetza"], [{"typ": "A", "anzahl": "1", "stichprobe": "1", "name": "Umspannwerk", "kritikalitaet": "", "adresse": ""}])
+        self.assertEqual(d["jahre"][0]["standorte"][0]["je_standard"]["BNetzA 1b"]["vor_ort_tage"], 1)
+        self.assertNotIn("preise", d)
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Vorgabe_RelevDat": "2026-11-22", "Telefon": "0999"})
+        r = tk.speichern(aid, "kalk.xlsm", roh)
+        self.assertEqual(r["jahr"], 2026)
+        v = {x["feld"]: x for x in r["vergleich"]}
+        self.assertEqual((v["ZE"]["wert"], v["Beauftragt_Auditzeit"]["wert"], v["Beauftragt_VN"]["wert"]), ("30012345", "50", "14"))
+        self.assertEqual(v["Telefon"]["status"], "abweichend")
+        self.assertEqual(v["Organisation"]["status"], "identisch")
+        self.assertEqual((v["Auditart1"]["wert"], v["Standard2"]["wert"]), ("2. Überwachungsaudit", "ITSiKat 1b"))
+        self.assertEqual(v["Geltungsbereich1"]["wert"], "Betrieb eines Beispielparks")
+        e = tk.stammdaten_uebernehmen(aid)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual((sd["ZE"], sd["Telefon"], sd["Standard1"]), ("30012345", "0999", "ISO 27001"))   # Telefon nicht still überschrieben
+        self.assertIn("Telefon", [k["feld"] if isinstance(k, dict) else k for k in e["konflikte"]])
+        st = tk.standort_vorschlag(d, sd)["standorte"]
+        self.assertEqual((st[0]["zentrale"], st[0]["dauer"], st[0]["dauer2"]), (True, "24", "8"))
+
+    def test_kalkulation_im_import(self):
+        fi.kalkulation(TMP / "kalk2.xlsx")
+        aid = neu_tnc()
+        r = dokimport.analysieren(aid, [datei(TMP / "kalk2.xlsx", "2026-07-27_Beispiel.xlsm")])
+        d = r["lauf"]["dateien"][0]
+        self.assertEqual(d["familie"], "tnc_kalkulation")
+        felder = {w["feld"] for w in d["werte"]}
+        self.assertIn("ZE", felder)
+        self.assertFalse([w for w in d["werte"] if w["wert"] in ("Norm", "Strasse")])
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        from app import tnc_kalkulation as tk
+        self.assertIsNotNone(tk.gespeichert(aid))

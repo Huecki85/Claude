@@ -195,6 +195,8 @@ def _datei_analysieren(audit_id: str, a: dict, name: str, roh: bytes, sha: str, 
         d["werte"] = _werte(audit_id, fam, name, lese, lf, dok)
         if fam in ("dqs_bestellung", "dqs_jat"):
             d["dqs_datensatz"] = True
+        if fam == "tnc_kalkulation":
+            d["kalk_datensatz"] = True
     d["werte"], verworfen = _platzhalter_filtern(d["werte"])
     if verworfen:
         d["verworfen"] = verworfen
@@ -229,6 +231,9 @@ def _familie_gezielt(name: str, roh: bytes, fmt: str, dok: dict):
             if uebernahme.ist_auditplan("x.docx", roh):
                 return _planfamilie(text), "Inhalt: Plan-Tabelle „Audittag / Nr. / Uhrzeit“", True
         elif fmt in ("xlsx", "xlsm"):
+            from . import tnc_kalkulation
+            if tnc_kalkulation.ist_kalkulation(roh):
+                return "tnc_kalkulation", "Blätter „Main data“, „Aggregation“, „Site Core Process List“ (ACE-Tool)", True
             if dqs_zeitplan.ist_zeitplan(name, roh):
                 return "dqs_zeitplan", "Blatt „Auditzeitplan“ (DQS Audit-Manager)", True
             art = imp_excelplan.erkennen(roh)
@@ -260,6 +265,10 @@ def _werte(audit_id: str, fam: str, name: str, roh: bytes, fmt: str, dok: dict) 
         r = dqs_jat.als_kandidaten(Path(name).stem + ".pdf", roh)
         if r:
             c = r[0]
+    elif fam == "tnc_kalkulation":
+        # Ben (17.12.2026): eigener Leser statt allgemeiner Tabellenauswertung (sonst Überschriften als Werte)
+        from . import tnc_kalkulation
+        c = tnc_kalkulation.kandidaten(tnc_kalkulation.lesen(roh), audits.get_audit(audit_id)["stammdaten"], name)
     else:
         if dok["seiten"] and any(s.get("ocr") for s in dok["seiten"]):
             # Scan/Bild: erkannter Text zeilenweise (Fundstelle = Seite/Zeile)
@@ -808,6 +817,11 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
     # DQS-Bestellung und JAT: Datensatz speichern („brauchen wir hinterher noch“), Datei in den Auditordner
     from . import dqs_bestellung, dqs_jat
     for d in lauf["dateien"]:
+        if d.get("kalk_datensatz") and _aktiv(d, {}):
+            from . import tnc_kalkulation
+            p, name = quelldatei(audit_id, d["sha"])
+            tnc_kalkulation.speichern(audit_id, name, p.read_bytes())
+            ergebnis["dqs"].append(name + " (Reiter Kalkulation)")
         if d.get("dqs_datensatz") and _aktiv(d, {}):
             p, name = quelldatei(audit_id, d["sha"])
             roh = p.read_bytes()

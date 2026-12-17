@@ -352,6 +352,7 @@ def zuordnen(recs: list[dict], sd: dict, optionen: list[str], modus: str = "ze")
         add(f"Beauftragt_VN{i}", r.get("h_vn", ""))
         add(f"Beauftragt_Gruppe{i}", r.get("gruppe", ""))
         add(f"Gueltig{i}", r.get("gueltig", ""))
+        add(f"Geltungsbereich{i}", r.get("geltung", ""))
         add(f"ZNR{i}", r.get("tp", ""))
         if modus == "za":
             add(f"ZA{i}", r.get("audit", ""))

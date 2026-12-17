@@ -36,6 +36,7 @@ SPEZIAL = {
     "tnc_beauftragung": ("Beauftragung (TÜV NORD)", "TNC", "beauftragung"),
     "tnc_kundeninfo": ("Kundeninformation (TÜV NORD)", "TNC", "beauftragung"),
     "dqs_bestellung": ("Bestellung / Auftrag zur Begutachtung (DQS)", "DQS", "beauftragung"),
+    "tnc_kalkulation": ("Kalkulation ACE-Tool (TÜV NORD, A50F_011)", "TNC", "kalkulation"),
     "dqs_jat": ("JAT – Justification of audit time (DQS)", "DQS", "kalkulation"),
     "dqs_plan": ("Auditplan (DQS)", "DQS", "planung"),
     "dqs_zeitplan": ("Auditzeitplan DQS Audit-Manager (Excel)", "DQS", "planung"),
