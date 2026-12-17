@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T15:20",
+ "stand": "2026-12-17T15:32",
  "eintraege": [
+  {
+   "hash": "843aa6d",
+   "datum": "2026-12-17T15:32",
+   "titel": "Auditplanung: je Audittag ein Reiter, heutiger Tag vorgewählt",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 23,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 7,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "5440a55",
    "datum": "2026-12-17T15:20",
