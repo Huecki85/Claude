@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T13:37",
+ "stand": "2026-12-17T13:50",
  "eintraege": [
+  {
+   "hash": "4aa7cb8",
+   "datum": "2026-12-17T13:50",
+   "titel": "Standorte aus der Kalkulation kommen an; Land „Geltungsbereich“ und „ISO 21001“ bereinigt",
+   "text": "Ben (17.12.2026): Standortliste zeigte nur den Sitz und eine leere Zeile, Land „Geltungsbereich“, Standard „ISO 21001“.\n- Ursache Standorte: Land „Geltungsbereich“ ergab einen Konflikt beim Hauptstandort, und der blockierte die ganze\n  Übernahme. Jetzt kommen die übrigen Standorte immer, der Hauptstandort wartet nur bei echter Abweichung auf die Wahl;\n  eine Überschrift im Land zählt nicht als Abweichung. Leere Zeilen fallen bei der Übernahme weg.\n- Überschriften als Wert: werden in apply_candidates abgewiesen und beim Start (Marke c) aus allen Audits entfernt,\n  auch wenn sie über eine Klärung bestätigt wurden; Land bekommt wieder die Vorbelegung.\n- Standard mit einer abweichenden Ziffer zur Kalkulation (ISO 21001 ↔ ISO 27001, Lesefehler) wird ersetzt.",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 6,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 43,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 11,
+     "minus": 6
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 25,
+     "minus": 2
+    }
+   ]
+  },
   {
    "hash": "91d8ef1",
    "datum": "2026-12-17T13:37",
