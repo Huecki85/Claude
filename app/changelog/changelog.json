@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-17T23:31",
+ "stand": "2026-12-17T23:44",
  "eintraege": [
+  {
+   "hash": "4b55897",
+   "datum": "2026-12-17T23:44",
+   "titel": "Nachweise straffen (neu, Zusammenführen, Validieren); DQS: übertragene Feststellungen in der Übersicht ausblenden",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 4,
+     "minus": 2
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 22,
+     "minus": 2
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/nachweis_kurz.py",
+     "plus": 91,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 27,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 27,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "91ee279",
    "datum": "2026-12-17T23:31",
