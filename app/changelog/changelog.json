@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-17T10:14",
+ "stand": "2026-12-17T10:18",
  "eintraege": [
+  {
+   "hash": "cf71903",
+   "datum": "2026-12-17T10:18",
+   "titel": "Stammdaten: je Standard eine Reihe (Standard, Ausgabe/Stand, Auditart, Umstellungsaudit)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 14,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 3,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "44df437",
    "datum": "2026-12-17T10:14",
