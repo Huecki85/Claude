@@ -1,6 +1,69 @@
 {
- "stand": "2026-12-17T10:18",
+ "stand": "2026-12-17T11:20",
  "eintraege": [
+  {
+   "hash": "6e0936b",
+   "datum": "2026-12-17T11:20",
+   "titel": "Reiter Kalkulation: TNC-Kalkulation (ACE-Tool) einlesen",
+   "text": "Ben (17.12.2026): Zu jedem TNC-Audit gibt es die Kalkulation (.xlsm). Eigener Reiter mit Ablagefeld; gelesen\nwerden nur auditrelevante Teile (Kundendaten, Zertifikate mit ZE, Standorte, Auditzeit je Standard/Jahr und\nje Standort, Auditprogramm, BNetzA-Betriebsstätten mit Stichprobe, Bemerkungen, Auditteam, Komplexität).\nAbgleich mit den Stammdaten wie beim Import (nur leere Felder, sonst Auswahl), Standorte als Vorschlag für\ndie Standortliste. Im Dokumentenimport eigener Leser statt allgemeiner Tabellenauswertung. Makros nie ausgeführt.",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/imp_klassifikation.py",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/quellen_tuevnord.py",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 25,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/dokimport.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/kalkulation.js",
+     "plus": 115,
+     "minus": 0
+    },
+    {
+     "pfad": "app/tnc_kalkulation.py",
+     "plus": 459,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/fixtures_import.py",
+     "plus": 57,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_dokimport.py",
+     "plus": 49,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "cf71903",
    "datum": "2026-12-17T10:18",
