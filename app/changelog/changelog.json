@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-17T21:56",
+ "stand": "2026-12-17T22:10",
  "eintraege": [
+  {
+   "hash": "17704b0",
+   "datum": "2026-12-17T22:10",
+   "titel": "n.A.-Felder: in Word als „n.A.“ und beim Import als n.A. übernehmen",
+   "text": "Ben (17.12.2026): Mit n.A. gekennzeichnete Datenfelder sollen auch in den\nDatenfeldern stehen. Felder mit n.A.-Kennzeichnung (Stammdaten oder Dokument)\nschreibt der Abgleich jetzt als „n.A.“ in die Word-Felder (Text/Zahl; Auswahl-\nund Datumsfelder bleiben leer). Im Upload mit n.A./n.a./N/A/entfällt gefüllte\nFelder werden in der Auditdoku als n.A. gekennzeichnet. SYNC_VERSION 18.",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 11,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dokfelder.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/imp_inhalt.py",
+     "plus": 24,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 33,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "456896a",
    "datum": "2026-12-17T21:56",
