@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-17T22:10",
+ "stand": "2026-12-17T23:18",
  "eintraege": [
+  {
+   "hash": "26082d2",
+   "datum": "2026-12-17T23:18",
+   "titel": "DQS: Anmerkungen als Freitext im Textfeld (Validieren erzeugt ihn), Haken übernommen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 107,
+     "minus": 1
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 16,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 41,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 35,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "17704b0",
    "datum": "2026-12-17T22:10",
