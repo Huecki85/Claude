@@ -3844,20 +3844,7 @@ function tabStammdaten(t) {
   const offen = g => !/Standard [234]$/.test(g) || felder().some(f => f.gruppe === g && sd[f.key] && !String(sd[f.key]).match(/^(---)?$/));
   t.innerHTML = `
     ${angelegt ? `<div class="hinweis">Das Audit ist angelegt. Änderungen an den Stammdaten werden gespeichert und in die zugehörigen Word-Dokumente übernommen (vorher wird jeweils eine Sicherung angelegt).</div>` : ""}
-    <div class="card"><div class="row"><div><h3 style="margin:0">${zertstelle() === "DQS" ? (angelegt ? "DQS-Bestellung und JAT einlesen" : "Aus DQS-Bestellung und JAT vorbefüllen") : angelegt ? "Mit Quelldokumenten abgleichen" : "Aus Quelldokumenten vorbefüllen"}</h3>
-      <div class="muted klein">${zertstelle() === "DQS"
-        ? "Bestellung der DQS (PDF „Bestellung B…DQS-…“) und JAT („Justification of audit time“). Alle Angaben werden ausgewertet und gespeichert; die Dateien werden im Auditordner abgelegt (vor dem Anlegen: beim Anlegen)."
-        : `Beauftragung, Kundeninformation, Kalkulation oder Vorjahres-Stammdatenblatt (.docx, .xlsx, .pdf, .txt).
-      Die Dateien werden nur gelesen und nicht in den Auditordner kopiert.`} Fehlende oder widersprüchliche Angaben werden nicht geraten.
-      ${angelegt ? "Leere Felder werden gefüllt; weicht eine Angabe von deinem Eintrag ab, wird sie beim Feld zur Auswahl angezeigt – nichts wird still überschrieben." : ""}</div></div>
-</div>
-      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Quelldokumente hierher ziehen oder klicken zum Auswählen">
-        <div class="dz-icon">⇣</div>
-        <div><b>Dateien hierher ziehen</b> – auch mehrere auf einmal</div>
-        <div class="muted klein">oder klicken zum Auswählen · .docx, .xlsx, .pdf, .txt, .csv</div>
-        <input type="file" id="quellen" multiple hidden accept="${QUELL_ENDUNGEN.join(",")}"></div>
-      <div id="dz-liste"></div>
-      <div id="quellen-ergebnis"></div></div>
+    ${importKarteHtml()}
     ${zertstelle() === "DQS" ? `<div id="dqs-best"></div>` : ""}
     ${Object.entries(gruppen).map(([g, fs]) => `<details class="gruppe" ${offen(g) ? "open" : ""}><summary>${esc(g)}
        ${fs.some(f => p.fehlend.some(x => x.feld === f.key)) ? `<span class="badge err">fehlt</span>` : ""}</summary>
@@ -3898,6 +3885,7 @@ function tabStammdaten(t) {
     renderAudit();
   });
   if ($("#dropzone")) dropzoneEinrichten();
+  importEinrichten();
   if ($("#dqs-best")) zeigeDqsBestellungen($("#dqs-best"));
   standorteBinden(t);
   gbBinden(t);

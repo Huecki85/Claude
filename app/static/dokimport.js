@@ -1,0 +1,363 @@
+/* Bestehende Auditdokumente einlesen (Ben, 17.12.2026) – Reiter „Stammdaten“, TNC und DQS.
+   Ablagefeld → Analyse je Datei → Übersicht, bearbeitbarer Entwurf, Planung → „Eindeutige Daten übernehmen“.
+   Rechte Seitenleiste „Klärungsbedarf“: Zur Quelle / Zum Ziel / Entscheidungen, Filter, Tastatur (J/K, N, Esc). */
+"use strict";
+
+const IMP = { daten: null, filter: "offen", fokus: 0, leiste: true, planModus: "" };
+const IMP_STATUS = {
+  gelesen: ["✓", "ok", "gelesen"], ohne_werte: ["○", "", "keine Werte"], leer: ["○", "warn", "leer"], fehler: ["✗", "err", "nicht lesbar"],
+};
+const IMP_ART = { zielkonflikt: "⇄", unklare_zuordnung: "?", inkonsistenz: "≠", fehlende_angabe: "∅", technisch: "⚙", hinweis: "ℹ" };
+const IMP_FELD_STATUS = { neu: ["＋", "info", "neu"], identisch: ["＝", "ok", "bereits identisch"], konflikt: ["⇄", "err", "Konflikt"],
+  entschieden: ["✓", "ok", "entschieden"], ausgeschlossen: ["–", "", "ausgeschlossen"] };
+const IMP_OPT = { diesem_audit: "Doch diesem Audit zuordnen", zertifiziererwechsel: "Zertifiziererwechsel", vorjahr: "Als Vorjahresunterlage (Historie)",
+  aktuelles_audit: "Gehört zum aktuellen Audit", ausschliessen: "Ausschließen" };
+
+function importKarteHtml() {
+  return `<div class="card imp" id="imp">
+    <div class="imp-kopf"><h3 style="margin:0">Bestehende Auditdokumente einlesen</h3><span id="imp-kontext" class="imp-kontext"></span></div>
+    <div class="muted klein">Unterlagen gesammelt ablegen – ohne Umbenennen, Sortieren oder Typ wählen. Erkannt werden Typ, Aussteller, Auditbezug und Stand;
+      eindeutige Angaben landen im Entwurf, Widersprüche rechts unter „Klärungsbedarf“. Nichts wird still überschrieben, alles bleibt lokal.</div>
+    <div class="dropzone imp-drop" id="imp-drop" tabindex="0" role="button" aria-label="Auditdokumente hierher ziehen oder Dateien auswählen">
+      <div class="dz-icon">⇣</div><div><b>Dateien hierher ziehen</b> – auch gemischte Stapel und später weitere</div>
+      <div class="muted klein">oder <u>Dateien auswählen</u> · Word, Excel, PDF (auch Scans), Bilder, CSV, Text, RTF, OpenDocument</div>
+      <input type="file" id="imp-datei" multiple hidden></div>
+    <div id="imp-inhalt"></div></div>`;
+}
+
+async function importEinrichten() {
+  const dz = $("#imp-drop"), inp = $("#imp-datei");
+  if (!dz) return;
+  const los = async files => {
+    files = [...files];
+    if (!files.length) return;
+    $("#imp-inhalt").insertAdjacentHTML("afterbegin", `<div class="hinweis" id="imp-laeuft">⏳ ${files.length} Datei(en) werden analysiert …</div>`);
+    try {
+      const d = await apiJob("POST", `/api/audits/${S.audit.id}/import/analysieren`, { dateien: await dateienAlsBase64(files) },
+        `Auditdokumente einlesen (${files.length})`, `imp-${S.audit.id}`);
+      IMP.daten = d; importZeigen();
+    } catch (e) { toast(e.message, true, 8000); const x = $("#imp-laeuft"); if (x) x.remove(); }
+  };
+  dz.onclick = () => inp.click();
+  dz.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inp.click(); } };
+  inp.onchange = e => { los(e.target.files); inp.value = ""; };
+  let tiefe = 0;
+  dz.ondragenter = e => { e.preventDefault(); tiefe++; dz.classList.add("aktiv"); };
+  dz.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; };
+  dz.ondragleave = () => { if (--tiefe <= 0) { tiefe = 0; dz.classList.remove("aktiv"); } };
+  dz.ondrop = e => { e.preventDefault(); tiefe = 0; dz.classList.remove("aktiv"); los(e.dataTransfer.files); };
+  try { IMP.daten = await api("GET", `/api/audits/${S.audit.id}/import`); } catch (e) { return; }
+  importZeigen();
+}
+
+function impDe(iso) { return iso ? (typeof deDatum === "function" ? deDatum(String(iso).slice(0, 10)) : iso) : ""; }
+function impWert(v, typ) { return typ === "datum" ? impDe(v) : String(v ?? ""); }
+
+function importZeigen() {
+  const d = IMP.daten, box = $("#imp-inhalt");
+  if (!d || !box) return;
+  const k = d.kontext || {};
+  $("#imp-kontext").innerHTML = `<span class="badge" title="Aktiver Kunde">🏢 ${esc(k.kunde || "Kunde noch offen")}</span>
+    ${k.auditkennung ? `<span class="badge" title="Auditkennung">${esc(k.auditkennung)}</span>` : ""}
+    <span class="badge info" title="Profil der Zertifizierungsstelle">Profil ${esc(k.profil || "")}</span>`;
+  const l = d.lauf;
+  const klaer = [...((l && l.klaerungen) || []).map(x => ({ ...x, lauf: l.id })), ...(d.fruehere_klaerungen || [])];
+  if (!l && !klaer.length) { box.innerHTML = importVerlauf(d); return; }
+  const u = (l && l.uebersicht) || {};
+  const kach = (zahl, text, cls = "", sym = "") => `<div class="imp-kachel ${cls}"><b>${sym ? sym + " " : ""}${zahl ?? 0}</b><span>${text}</span></div>`;
+  box.innerHTML = `<div class="imp-layout ${IMP.leiste ? "" : "ohne-leiste"}">
+    <div class="imp-haupt">
+      ${l ? `<div class="imp-uebersicht">
+        ${kach(`${u.erkannt}/${u.dateien}`, "Dokumente erkannt", u.fehler ? "warn" : "ok", "📄")}
+        ${kach(u.neu, "Felder neu", "info", "＋")}${kach(u.identisch, "bereits identisch", "ok", "＝")}
+        ${kach(u.konflikte, "Stammdatenkonflikte", u.konflikte ? "err" : "", "⇄")}
+        ${kach(u.sessions, "Sessions", "", "🗓")}${kach(u.zuordnungen, "Zuordnungen", "", "🔗")}
+        ${kach(u.offen, "Klärungen offen", u.offen ? "err" : "ok", "⚑")}${kach(u.ausgeschlossen, "zurückgestellt/ausgeschlossen", "", "⊘")}
+      </div>
+      ${importDateien(l, d)}
+      ${importFelder(l)}
+      ${importPlan(l)}
+      ${importAktionen(l)}` : `<div class="hinweis">Kein offener Import. Neue Dateien einfach oben ablegen.</div>`}
+      ${importVerlauf(d)}
+    </div>
+    <aside class="imp-leiste" id="imp-leiste" aria-label="Klärungsbedarf">${importLeiste(klaer)}</aside>
+  </div>
+  <button type="button" class="klein sekundaer imp-leiste-knopf" id="imp-leiste-knopf" aria-expanded="${IMP.leiste}">⚑ Klärungsbedarf (${klaer.filter(x => x.status === "offen" && x.art !== "hinweis").length})</button>`;
+  importBinden(l, klaer);
+}
+
+function importDateien(l, d) {
+  const fam = d.familien || [];
+  return `<details class="imp-block" open><summary><b>Dateien (${l.dateien.length})</b></summary>
+  <div class="imp-tabelle-wrap"><table class="kompakt imp-dateien"><thead><tr><th>Datei</th><th>Erkannter Typ</th><th>Aussteller</th><th>Auditbezug</th>
+    <th>Stand</th><th>Status</th><th style="text-align:right">Werte</th><th>Probleme</th><th></th></tr></thead><tbody>
+  ${l.dateien.map(x => {
+    const st = IMP_STATUS[x.status] || ["•", "", x.status];
+    const ab = x.auditbezug || {};
+    const bezug = x.ausgeschlossen ? `<span class="badge">⊘ ausgeschlossen</span>` : ab.passt === false && !x.zuordnung_bestaetigt
+      ? `<span class="badge err" title="${esc((ab.gruende || []).join("; "))}">⚠ zurückgestellt</span>`
+      : (ab.profil_abweichung || ab.historisch) && !x.zweck ? `<span class="badge warn" title="${esc((ab.gruende || []).join("; "))}">? Zweck wählen</span>`
+      : x.zweck ? `<span class="badge info">${esc(IMP_OPT[x.zweck] || x.zweck)}</span>` : `<span class="badge ok">✓ ${esc(ab.kunde || "passt")}</span>`;
+    const werte = x.plan ? `${x.plan.sessions || 0} Sess.` : (x.werte || []).length;
+    return `<tr data-sha="${esc(x.sha)}"><td><b>${esc(x.name)}</b><div class="muted klein">${esc((x.format || "?").toUpperCase())}${x.weg && x.weg !== "direkt" ? " · " + esc(x.weg) : ""}
+      ${x.unterstuetzung ? ` <span title="${esc(x.unterstuetzung)}">ⓘ</span>` : ""}</div></td>
+      <td><select data-imp-typ aria-label="Dokumenttyp ändern" ${x.status === "fehler" ? "disabled" : ""}>
+        ${fam.map(f => `<option value="${esc(f.id)}" ${f.id === x.familie ? "selected" : ""}>${esc(f.name)}${f.profil !== "neutral" ? " · " + f.profil : ""}</option>`).join("")}</select>
+        <div class="muted klein">${x.sicher === false ? "⚠ unsicher: " : ""}${esc(x.erkennung || "")}${x.version ? " · " + esc(x.version) : ""}</div></td>
+      <td>${esc(x.aussteller || "–")}</td><td>${bezug}</td><td>${esc(impDe(x.stand) || "–")}</td>
+      <td><span class="badge ${st[1]}">${st[0]} ${esc(st[2])}</span></td><td style="text-align:right">${werte}</td>
+      <td class="klein">${(x.probleme || []).map(p => `<div>⚠ ${esc(p)}</div>`).join("")}${x.naechster_schritt ? `<div class="muted">→ ${esc(x.naechster_schritt)}</div>` : ""}</td>
+      <td style="white-space:nowrap">${x.kopie ? `<button type="button" class="klein ghost" data-imp-quelle="${esc(x.sha)}" title="Vorschau">👁</button>` : ""}
+        <button type="button" class="klein ghost" data-imp-aus title="${x.ausgeschlossen ? "Wieder einbeziehen" : "Ausschließen"}">${x.ausgeschlossen ? "↺" : "⊘"}</button>
+        <button type="button" class="klein ghost" data-imp-weg title="Aus dem Import nehmen">✕</button></td></tr>`;
+  }).join("")}</tbody></table></div></details>`;
+}
+
+function importFelder(l) {
+  const neu = l.felder.filter(z => z.status === "neu"), gleich = l.felder.filter(z => z.status === "identisch" || z.status === "entschieden");
+  const konf = l.felder.filter(z => z.status === "konflikt");
+  const quelle = (q, w) => `<button type="button" class="link klein" data-imp-quelle="${esc(q.sha || "")}" data-ort="${esc(q.fundstelle || "")}" data-wert="${esc(w ?? "")}"
+      title="Zur Quelle">${esc(q.datei)}${q.fundstelle ? ", " + esc(q.fundstelle) : ""}</button>${q.genauigkeit === "ocr" ? ` <span class="badge warn" title="Texterkennung – bitte prüfen">OCR</span>` : ""}`;
+  const ziele = z => (z.ziele || []).length ? z.ziele.map(x => `<span class="badge" title="${esc(x.status || "")}">${esc(x.datei)}${x.kopfzeile ? " · Kopfzeile" : ""}</span>`).join(" ")
+    : `<span class="muted klein">Zieldokument noch nicht ausgewählt – Wert bleibt im Audit</span>`;
+  const ent = l.entwurf || {};
+  return `<details class="imp-block" open><summary><b>Vorschau der Änderungen</b> – ${neu.length} neu, ${gleich.length} identisch${konf.length ? `, ${konf.length} im Klärungsbedarf` : ""}</summary>
+    ${neu.length ? `<table class="kompakt imp-felder"><thead><tr><th>Feld</th><th>Neuer Wert (bearbeitbar)</th><th>Quelle</th><th>Ziele</th></tr></thead><tbody>
+      ${neu.map(z => { const w = z.werte[0]; const v = impWert(ent[z.feld] ?? w.wert, z.typ);
+        return `<tr><td><span class="badge info">＋</span> ${esc(z.label)}<div class="muted klein">${esc(z.gruppe)}</div></td>
+          <td>${z.typ === "textarea" ? `<textarea data-imp-entwurf="${esc(z.feld)}" rows="2">${esc(v)}</textarea>` : `<input data-imp-entwurf="${esc(z.feld)}" value="${esc(v)}">`}
+            ${ent[z.feld] !== undefined ? `<div class="muted klein">✎ geändert (Quelle: ${esc(impWert(w.wert, z.typ))})</div>` : ""}</td>
+          <td class="klein">${w.quellen.map(q => quelle(q, w.wert)).join("<br>")}</td><td class="klein">${ziele(z)}</td></tr>`; }).join("")}</tbody></table>`
+      : `<div class="muted">Keine neuen eindeutigen Angaben.</div>`}
+    ${gleich.length ? `<details><summary class="muted">${gleich.length} Angabe(n) bereits identisch oder früher entschieden</summary>
+      <ul class="klein">${gleich.map(z => `<li>＝ ${esc(z.label)}: „${esc(impWert(z.werte[0].wert, z.typ))}“ – ${z.werte.map(g => g.quellen.map(q => quelle(q, g.wert)).join(", ")).join("; ")}</li>`).join("")}</ul></details>` : ""}
+  </details>`;
+}
+
+function importPlan(l) {
+  const plaene = l.dateien.filter(x => x.plan);
+  if (!plaene.length) return "";
+  const best = l.plan_bestand || {};
+  const dauer = m => m == null ? "–" : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+  const h = m => String(Math.round(m / 6) / 10).replace(".", ",");
+  return `<details class="imp-block" open><summary><b>Auditplanung</b> – ${plaene.map(x => esc(x.name)).join(", ")}</summary>
+  ${best.tage ? `<div class="hinweis warn"><b>Es gibt schon eine Planung</b> (${best.tage} Tag(e), ${best.sessions} Session(s)). Wie soll übernommen werden?
+    <div class="row imp-modus" role="radiogroup">
+      ${[["ergaenzen", "Ergänzen", "nur neue Sessions hinzufügen"], ["abgleichen", "Änderungen abgleichen", "geänderte Sessions aktualisieren, Notizen bleiben; Entfallenes nur als Vorschlag"],
+         ["ersetzen", "Plan ersetzen", "bisherige Planung wird gesichert und ersetzt"]].map(([k, t, e]) =>
+        `<label title="${esc(e)}"><input type="radio" name="imp-modus" value="${k}" ${IMP.planModus === k ? "checked" : ""}> ${t}</label>`).join("")}</div></div>` : ""}
+  ${plaene.map(x => { const p = x.plan;
+    if (p.art !== "excel") return `<div class="klein">📄 ${esc(x.name)}: ${p.sessions || 0} Zeile(n)${p.tage_n ? ` an ${p.tage_n} Tag(en)` : ""}${p.vorlage_leer ? " – leere Vorlage" : ""}</div>`;
+    const g = (p.summen && p.summen.gesamt) || {};
+    return `<div class="imp-plan"><div class="row"><b>${esc(x.name)}</b><span class="badge">${p.variante === "optimiert" ? "optimierte Vorlage" : "klassische Vorlage"}</span>
+      ${p.vorlage_leer ? `<span class="badge">leer – keine Sessions</span>` : ""}<span class="spacer"></span>
+      <span class="klein">Auditzeit ${h(g.session_min || 0)} h · Personenstunden ${h(g.personen_min || 0)} h · remote ${h(g.remote_min || 0)} h · nicht Auditzeit ${h(g.nicht_auditzeit_min || 0)} h</span></div>
+      ${(p.tage || []).map(t => `<div class="imp-tag"><b>${t.datum ? impDe(t.datum) : "ohne Datum"}</b> ${t.stufe1 ? `<span class="badge">Stufe 1</span>` : ""}
+        <table class="kompakt"><tbody>${t.sessions.map(s => `<tr class="${s.anrechenbar ? "" : "muted"}"><td>${esc(s.id || "")}</td><td>${esc(s.beginn || "")}–${esc(s.ende || "")}</td>
+          <td>${dauer(s.dauer)}</td><td>${esc(s.prozess || "")}</td><td>${esc((s.auditoren || []).join(", "))}</td><td>${esc(s.standort || "")}</td>
+          <td>${s.remote_anteil ? `${s.remote_anteil} % remote` : ""}</td><td>${s.pruefobjekte ? `🔗 ${s.pruefobjekte}` : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+      ${p.summen && p.summen.je_auditor ? `<div class="klein">Je Auditor: ${Object.entries(p.summen.je_auditor).map(([k, m]) => `${esc(k)} ${h(m)} h`).join(" · ") || "–"}</div>` : ""}
+      ${(p.ohne_datum || []).length ? `<details class="klein"><summary>${p.ohne_datum.length} Zeile(n) ohne Datum – sichtbar, aber nicht terminiert</summary>
+        <ul>${p.ohne_datum.map(o => `<li>Zeile ${o.zeile}: ${esc(o.prozess || "")}${o.auditoren && o.auditoren.length ? " · " + esc(o.auditoren.join(", ")) : ""}</li>`).join("")}</ul></details>` : ""}
+    </div>`; }).join("")}</details>`;
+}
+
+function importAktionen(l) {
+  const n = l.felder.filter(z => z.status === "neu").length + (l.dateien.some(x => x.plan && !x.plan.vorlage_leer) ? 1 : 0)
+    + (l.dateien.some(x => x.dqs_datensatz) ? 1 : 0);
+  const ub = l.status === "uebernommen";
+  return `<div class="row imp-aktionen">
+    ${ub ? `<span class="badge ok">✓ übernommen am ${esc(impDe(l.uebernommen_am))}</span>${l.plan_offen ? `<button type="button" id="imp-plan">Planung mit gewähltem Modus übernehmen</button>` : ""}`
+      : `<button type="button" id="imp-uebernehmen" ${n ? "" : "disabled"}>✓ Eindeutige Daten übernehmen</button>
+         <button type="button" class="sekundaer" id="imp-verwerfen">Import verwerfen</button>
+         <span class="muted klein">Ungeklärte Punkte bleiben zurückgestellt und können später übernommen werden.</span>`}
+    ${l.status === "abgebrochen" ? `<div class="hinweis err">Letzte Übernahme abgebrochen: ${esc(l.abbruch || "")}. Bereits geschriebene Schritte lassen sich mit „↶ Rückgängig“ zurücknehmen; die Übernahme kann wiederholt werden.</div>` : ""}
+  </div>`;
+}
+
+function importVerlauf(d) {
+  const v = (d.verlauf || []).filter(x => x.status === "uebernommen");
+  if (!v.length) return "";
+  return `<details class="imp-block"><summary class="muted">Frühere Importe (${v.length})</summary><ul class="klein">
+    ${v.map(x => `<li>${esc(impDe(x.uebernommen_am))}: ${esc(x.dateien.join(", "))} – ${x.protokoll} protokollierte Änderung(en)</li>`).join("")}</ul></details>`;
+}
+
+function importLeiste(klaer) {
+  const filter = { offen: x => x.status === "offen" && x.art !== "hinweis", blockierend: x => x.status === "offen" && x.blockierend,
+    hinweise: x => x.status === "offen" && x.art === "hinweis", zurueckgestellt: x => x.status === "zurueckgestellt",
+    erledigt: x => x.status === "erledigt" || x.status === "ausgeschlossen", alle: () => true };
+  const f = filter[IMP.filter] || filter.offen;
+  const liste = klaer.filter(f);
+  const zahl = k => klaer.filter(filter[k]).length;
+  return `<div class="imp-leiste-kopf"><h3 style="margin:0">⚑ Klärungsbedarf</h3>
+    <div class="imp-filter" role="tablist">${[["offen", "Offen"], ["blockierend", "Blockierend"], ["hinweise", "Hinweise"], ["zurueckgestellt", "Zurückgestellt"], ["erledigt", "Erledigt"], ["alle", "Alle"]]
+      .map(([k, t]) => `<button type="button" role="tab" class="klein ${IMP.filter === k ? "" : "sekundaer"}" data-imp-filter="${k}" aria-selected="${IMP.filter === k}">${t} ${zahl(k)}</button>`).join("")}</div>
+    <div class="row"><button type="button" class="klein" id="imp-naechster" title="Taste N">Nächster offener Punkt ↓</button>
+      <span class="muted klein">Tasten: J/K blättern, N nächster, Esc schließen</span></div></div>
+    <div class="imp-karten">${liste.length ? liste.map((k, i) => importKarte(k, i)).join("") : `<div class="muted">Keine Punkte in dieser Ansicht.</div>`}</div>`;
+}
+
+function importKarte(k, i) {
+  const fm = typeof feldMap === "function" ? feldMap() : {};
+  const typ = (fm[k.feld] || {}).typ;
+  const quelle = (q, w) => `<button type="button" class="link klein" data-imp-quelle="${esc(q.sha || k.sha || "")}" data-ort="${esc(q.fundstelle || "")}" data-wert="${esc(w ?? "")}">↗ ${esc(q.datei)}${q.fundstelle ? ", " + esc(q.fundstelle) : ""}</button>`;
+  const fs = k.fundstelle && k.fundstelle.blatt ? `Blatt „${k.fundstelle.blatt}“, Zelle ${k.fundstelle.zelle || ""}` : "";
+  const offen = k.status === "offen" || k.status === "zurueckgestellt";
+  const feldK = !!k.feld && (k.werte || []).length && k.art === "zielkonflikt" && k.label !== "Auditzeit (Soll/Plan)";
+  return `<div class="imp-karte ${k.blockierend ? "block" : ""} st-${k.status}" tabindex="0" data-kid="${esc(k.id)}" data-lauf="${esc(k.lauf)}" data-i="${i}">
+    <div class="row"><span class="badge ${k.art === "hinweis" ? "info" : k.blockierend ? "err" : "warn"}">${IMP_ART[k.art] || "•"} ${esc(k.art_text || k.art)}${k.blockierend ? " · blockierend" : ""}</span>
+      <span class="spacer"></span><span class="badge ${k.status === "offen" ? "" : "ok"}">${{ offen: "offen", erledigt: "✓ entschieden", zurueckgestellt: "⏸ zurückgestellt", ausgeschlossen: "⊘ ausgeschlossen" }[k.status] || k.status}</span></div>
+    <div><b>${esc(k.label || k.datei || "")}</b>${k.kunde ? ` <span class="muted klein">· Kunde: ${esc(k.kunde)}</span>` : ""}${k.datei && k.label !== k.datei ? `<div class="muted klein">${esc(k.datei)}</div>` : ""}</div>
+    ${feldK ? `<div class="imp-werte"><div class="imp-wert vorhanden"><span class="muted klein">Vorhanden</span><b>${esc(impWert(k.vorhanden, typ) || "– leer –")}</b></div>
+      ${k.werte.map((g, gi) => `<div class="imp-wert"><span class="muted klein">Quelle ${gi + 1}</span><b>${esc(impWert(g.wert, typ))}</b>${g.quellen.map(q => quelle(q, g.wert)).join("")}
+        ${offen ? `<button type="button" class="klein" data-imp-aktion="quelle" data-wert="${esc(g.wert)}">Diesen übernehmen</button>` : ""}</div>`).join("")}</div>`
+      : (k.werte || []).length ? `<div class="klein">${k.werte.map(g => `${esc(String(g.wert))} (${esc(g.quellen.map(q => q.datei).join(", "))})`).join(" ↔ ")}</div>` : ""}
+    <div class="klein">${esc(k.erklaerung || "")}</div>
+    ${k.naechster_schritt ? `<div class="klein muted">→ ${esc(k.naechster_schritt)}</div>` : ""}
+    ${k.empfehlung ? `<div class="klein imp-empf">💡 Empfehlung: „${esc(impWert(k.empfehlung.wert, typ))}“ – ${esc(k.empfehlung.grund)}</div>` : ""}
+    <div class="imp-nav">${k.sha ? `<button type="button" class="link klein" data-imp-quelle="${esc(k.sha)}" data-ort="${esc(fs)}">↗ Zur Quelle${fs ? ` (${esc(fs)})` : ""}</button>` : ""}
+      ${k.ziel ? `<button type="button" class="link klein" data-imp-ziel='${esc(JSON.stringify({ ...k.ziel, zeile: ((k.fundstelle && k.fundstelle.zelle) || "").replace(/^[A-Z]+/, "") }))}'>→ Zum Ziel</button>` : ""}</div>
+    <div class="imp-knoepfe">
+      ${offen && feldK ? `<button type="button" class="klein sekundaer" data-imp-aktion="behalten">Bestehenden Wert behalten</button>
+        <button type="button" class="klein sekundaer" data-imp-aktion="manuell">Manuell korrigieren …</button>
+        <button type="button" class="klein sekundaer" data-imp-aktion="zuordnung">Zuordnung ändern …</button>
+        ${typ === "textarea" ? `<button type="button" class="klein sekundaer" data-imp-aktion="zusammenfuehren">Zusammenführen</button>` : ""}` : ""}
+      ${offen ? (k.optionen || []).map(o => `<button type="button" class="klein sekundaer" data-imp-aktion="${o}">${esc(IMP_OPT[o] || o)}</button>`).join("") : ""}
+      ${k.status === "offen" ? `<button type="button" class="klein ghost" data-imp-aktion="zurueckstellen">⏸ Zurückstellen</button>` : ""}
+      ${offen && !(k.optionen || []).includes("ausschliessen") ? `<button type="button" class="klein ghost" data-imp-aktion="ausschliessen">⊘ Ausschließen</button>` : ""}
+      ${k.art === "hinweis" && k.status === "offen" ? `<button type="button" class="klein ghost" data-imp-aktion="erledigt">✓ Gesehen</button>` : ""}
+      ${k.entscheidung ? `<button type="button" class="klein ghost" data-imp-aktion="rueckgaengig">↶ Rückgängig</button>` : ""}
+    </div></div>`;
+}
+
+function importBinden(l, klaer) {
+  const box = $("#imp-inhalt");
+  const neu = async (pfad, body) => {
+    try { IMP.daten = await api("POST", `/api/audits/${S.audit.id}/import/${pfad}`, body); importZeigen(); }
+    catch (e) { toast(e.message, true, 7000); }
+  };
+  $$("[data-imp-typ]", box).forEach(s => s.onchange = () => neu(`${l.id}/datei/${s.closest("tr").dataset.sha}`, { familie: s.value }));
+  $$("[data-imp-aus]", box).forEach(b => b.onclick = () => { const sha = b.closest("tr").dataset.sha, x = l.dateien.find(y => y.sha === sha);
+    neu(`${l.id}/datei/${sha}`, { ausschliessen: !x.ausgeschlossen }); });
+  $$("[data-imp-weg]", box).forEach(b => b.onclick = () => neu(`${l.id}/datei/${b.closest("tr").dataset.sha}`, { entfernen: true }));
+  $$("[data-imp-entwurf]", box).forEach(el => el.onchange = async () => {
+    const z = l.felder.find(x => x.feld === el.dataset.impEntwurf) || {};
+    let wert = el.value;
+    if (z.typ === "datum") { const iso = isoAusDe(wert); if (iso === null) { toast("Bitte Datum als TT.MM.JJJJ eingeben.", true); el.focus(); return; } wert = iso; }
+    try { await api("POST", `/api/audits/${S.audit.id}/import/${l.id}/entwurf`, { feld: el.dataset.impEntwurf, wert }); l.entwurf = { ...(l.entwurf || {}), [el.dataset.impEntwurf]: wert }; }
+    catch (e) { toast(e.message, true); }
+  });
+  $$("[name=imp-modus]", box).forEach(r => r.onchange = () => { IMP.planModus = r.value; });
+  const ueb = async (body, titel) => {
+    if (IMP.planModus === "ersetzen" && !confirm("Bisherige Planung wirklich ersetzen? Sie wird vorher gesichert und lässt sich mit „↶ Rückgängig“ wiederherstellen.")) return;
+    try {
+      const r = await apiJob("POST", `/api/audits/${S.audit.id}/import/${l.id}/uebernehmen`, body, titel, `imp-${S.audit.id}`);
+      IMP.daten = r; S.audit = r.audit; renderAudit();
+      const e = r.ergebnis || {};
+      const teile = [`${(e.felder || []).length} Feld(er) übernommen`];
+      if (e.plan) teile.push(`Planung: ${e.plan.sessions} Session(s)`);
+      if ((e.dqs || []).length) teile.push(`gespeichert: ${e.dqs.join(", ")}`);
+      toast(teile.join(" · ") + ".", false, 8000);
+      const warn = [...(e.nicht_aktualisiert || []).map(x => "Nicht aktualisiert: " + x), ...(e.hinweise || []), ...((e.plan && e.plan.hinweise) || [])];
+      if (warn.length) setTimeout(() => toast(warn.join(" · "), true, 14000), 400);
+    } catch (e) { toast(e.message, true, 10000); }
+  };
+  const ub = $("#imp-uebernehmen", box);
+  if (ub) ub.onclick = () => {
+    const erwartet = {};
+    l.felder.filter(z => z.status === "neu").forEach(z => { erwartet[z.feld] = z.aktuell || ""; });
+    ub.disabled = true; ub.textContent = "Wird übernommen …";
+    ueb({ plan_modus: IMP.planModus, erwartet }, "Eindeutige Daten übernehmen");
+  };
+  const pk = $("#imp-plan", box);
+  if (pk) pk.onclick = () => { if (!IMP.planModus) return toast("Bitte zuerst „Ergänzen“, „Änderungen abgleichen“ oder „Plan ersetzen“ wählen.", true); ueb({ plan_modus: IMP.planModus }, "Planung übernehmen"); };
+  const vw = $("#imp-verwerfen", box);
+  if (vw) vw.onclick = () => { if (confirm("Import verwerfen? Stammdaten und Planung bleiben unverändert.")) neu(`${l.id}/verwerfen`, {}); };
+  // Seitenleiste
+  $$("[data-imp-filter]", box).forEach(b => b.onclick = () => { IMP.filter = b.dataset.impFilter; IMP.fokus = 0; importZeigen(); });
+  const knopf = $("#imp-leiste-knopf");
+  if (knopf) knopf.onclick = () => { IMP.leiste = !IMP.leiste; importZeigen(); };
+  const karten = () => $$(".imp-karte", box);
+  const fokus = i => { const k = karten(); if (!k.length) return; IMP.fokus = (i + k.length) % k.length; k[IMP.fokus].focus(); k[IMP.fokus].scrollIntoView({ block: "nearest" }); };
+  const naechster = () => { const k = karten(); const i = k.findIndex((x, j) => j > IMP.fokus - 1 && x.classList.contains("st-offen") && !x.matches(":focus"));
+    fokus(i >= 0 ? i : k.findIndex(x => x.classList.contains("st-offen"))); };
+  const nb = $("#imp-naechster", box);
+  if (nb) nb.onclick = naechster;
+  const leiste = $("#imp-leiste", box);
+  if (leiste) leiste.onkeydown = e => {
+    if (e.target.matches("input, textarea, select")) return;
+    if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); fokus(IMP.fokus + 1); }
+    else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); fokus(IMP.fokus - 1); }
+    else if (e.key === "n") { e.preventDefault(); naechster(); }
+    else if (e.key === "Escape" && window.innerWidth < 1100) { IMP.leiste = false; importZeigen(); }
+  };
+  $$("[data-imp-aktion]", box).forEach(b => b.onclick = async () => {
+    const karte = b.closest(".imp-karte"), kid = karte.dataset.kid, lid = karte.dataset.lauf, aktion = b.dataset.impAktion;
+    const k = klaer.find(x => x.id === kid) || {};
+    let wert = b.dataset.wert, feld = "";
+    if (aktion === "manuell") { wert = prompt(`Wert für „${k.label}“:`, String(k.vorhanden || (k.werte && k.werte[0] && k.werte[0].wert) || "")); if (wert === null) return; }
+    if (aktion === "zuordnung") {
+      const fm = feldMap();
+      feld = prompt("Zielfeld (Feldname, z. B. „Auditbeauftragter“ oder „EMailAuditleiter“):\n" + Object.keys(fm).slice(0, 40).join(", ") + " …", "");
+      if (!feld) return;
+      if (!fm[feld]) { const t = Object.values(fm).find(f => (f.label || "").toLowerCase() === feld.toLowerCase()); if (!t) return toast("Feld nicht gefunden.", true); feld = t.key; }
+      wert = "0";
+    }
+    try {
+      const r = await api("POST", `/api/audits/${S.audit.id}/import/${lid}/klaerung/${kid}`, { aktion, wert, feld });
+      IMP.daten = r;
+      if (r.audit) { S.audit = r.audit; const sy = window.scrollY; renderAudit(); window.scrollTo(0, sy); } else importZeigen();
+    } catch (e) { toast(e.message, true, 7000); }
+  });
+  $$("[data-imp-quelle]", box).forEach(b => b.onclick = e => { e.preventDefault(); importQuelle(b.dataset.impQuelle, b.dataset.ort || "", b.dataset.wert || ""); });
+  $$("[data-imp-ziel]", box).forEach(b => b.onclick = () => importZiel(JSON.parse(b.dataset.impZiel)));
+}
+
+// Zur Quelle: eigene schreibgeschützte Vorschau mit markierter Fundstelle und Kontext; Filter/Scroll/Konflikt bleiben erhalten
+async function importQuelle(sha, ort, wert = "") {
+  if (!sha) return toast("Keine Quelldatei hinterlegt.", true);
+  let v;
+  try { v = await api("GET", `/api/audits/${S.audit.id}/import/quelle/${sha}?ort=${encodeURIComponent(ort)}&wert=${encodeURIComponent(wert)}`); } catch (e) { return toast(e.message, true); }
+  const dlg = document.createElement("dialog");
+  dlg.className = "imp-vorschau";
+  const ex = v.excel;
+  dlg.innerHTML = `<form method="dialog"><div class="row"><h3 style="margin:0">📄 ${esc(v.name)}</h3><span class="spacer"></span>
+      <span class="badge ${v.genauigkeit === "grob" ? "warn" : "ok"}">${v.genauigkeit === "grob" ? "Fundstelle nur ungefähr" : "Fundstelle markiert"}</span>
+      <button class="sekundaer klein" value="x">Schließen</button></div>
+    <div class="muted klein">${esc(ort || "")}${v.weg ? " · " + esc(v.weg) : ""} · schreibgeschützte Vorschau</div>
+    ${v.fehler ? `<div class="hinweis err">${esc(v.fehler)}</div>` : ""}
+    ${ex ? `<div class="imp-excel"><b>Blatt „${esc(ex.blatt)}“, Zelle ${esc(ex.zelle)}</b><table class="kompakt"><thead><tr><th></th>${ex.spalten.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>
+      ${ex.zeilen.map(z => `<tr><th>${z.nr}</th>${z.zellen.map(c => `<td class="${c.treffer ? "imp-treffer" : ""}" title="${esc(c.ref)}">${esc(c.wert)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="imp-abschnitte">${v.abschnitte.map(a => `<div class="imp-abschnitt ${a.treffer ? "imp-treffer" : ""}" ${a.treffer ? 'id="imp-ziel"' : ""}>
+      <span class="muted klein">${esc(a.ort)}${a.ocr ? " · OCR" : ""}</span><div>${esc(a.text)}</div></div>`).join("")}</div></form>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.showModal();
+  const z = dlg.querySelector("#imp-ziel");
+  if (z) z.scrollIntoView({ block: "center" });
+}
+
+// Zum Ziel: Stammdatenfeld, Planungssession oder Dokument
+async function importZiel(ziel) {
+  if (ziel.art === "stammdaten" && ziel.feld) {
+    if (S.tab !== "stammdaten") { location.hash = `#/audit/${S.audit.id}/stammdaten`; await new Promise(r => setTimeout(r, 400)); }
+    const el = document.getElementById(`wrap_${ziel.feld}`);
+    if (!el) return toast("Feld ist in diesem Profil nicht sichtbar.", true);
+    const g = el.closest("details"); if (g) g.open = true;
+    el.scrollIntoView({ block: "center" }); el.classList.add("imp-ziel-blink"); setTimeout(() => el.classList.remove("imp-ziel-blink"), 2500);
+    const inp = el.querySelector("input, select, textarea"); if (inp) inp.focus({ preventScroll: true });
+    return;
+  }
+  if (ziel.art === "planung") {
+    let z = {};
+    try { z = await api("GET", `/api/audits/${S.audit.id}/import/planziel?datei=${encodeURIComponent(ziel.datei || "")}&session=${encodeURIComponent(ziel.session || "")}&zeile=${encodeURIComponent(ziel.zeile || "")}`); } catch (e) { /* noch nicht übernommen */ }
+    if (!z.tag) return toast("Die Session ist noch nicht in der Planung – erst nach „Eindeutige Daten übernehmen“ erreichbar.", true, 7000);
+    S.planStufe = z.stufe1 ? "stufe1" : "audit";
+    location.hash = `#/audit/${S.audit.id}/planung`;
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 150));
+      const tr = document.querySelector(`tr[data-tag="${z.tag}"][data-i="${z.i}"]`);
+      if (tr) { tr.scrollIntoView({ block: "center" }); tr.classList.add("imp-ziel-blink"); setTimeout(() => tr.classList.remove("imp-ziel-blink"), 3000); return; }
+    }
+  }
+}

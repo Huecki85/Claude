@@ -1,0 +1,288 @@
+"""Tests „Bestehende Auditdokumente einlesen“ (Ben, 17.12.2026) – anonymisierte Daten, TNC und DQS.
+Ausführen: python3 -m unittest discover -s tests"""
+from __future__ import annotations
+import base64
+import datetime as dt
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_workflow as tw  # noqa: E402  (gleicher Datenordner und Testvorlagen)
+import fixtures_import as fi  # noqa: E402
+from app import audits, db, dokimport, imp_excelplan, imp_lesen, planung  # noqa: E402
+
+TMP = Path(tempfile.mkdtemp(prefix="am-import-"))
+
+BEAUFTRAGUNG = ["Beauftragung TÜV", "Auftrags-Nr. 8003100001 Datum Blatt", "Anschrift Kunde: Beispiel AG", "Teststr. 5",
+                "12345 Musterstadt", "Frau Erika Muster", "Tel: 0123/456789", "Mitarbeiter: 50", "Zertifikat-Nr:",
+                "44100000001 35400001 ISO 9001 Beispiel, Musterstadt", "- Gültig bis: 29.01.2029", "800 1. ÜA gemäß DIN EN ISO 9001",
+                "Auditteamleiter/Prüfer: Ben Beispiel", "Audit spätestens am: 19.08.2027"]
+BESTELLUNG = ["DQS GmbH | Musterweg 1 | 60433 Frankfurt am Main", "Unternehmen: Beispiel AG, Hauptstraße 5 12345 Musterstadt",
+              "Bestellung B100001DQS-1", "Auftrag zur Begutachtung", "Regelwerk(e) ISO / IEC 27001:2022",
+              "Auftragsnummer: A100001DQS Kreditorennummer: 11112222 AZ Standort: 99887766",
+              "Pos. Beschreibung Regelwerk Menge Einheit Betrag EUR 110", "2,00 Audit ISMS22 3,00 PT 2.700,00", "Erstzertifizierung",
+              "AZ/Standort: 99887766", "Regelwerk: ISO / IEC 27001:2022", "Termin: 07.12.2026-09.12.2026", "Auditleiter: Max Prüfer",
+              "Positionssumme 2.700,00 EUR", "Auditsprache: Deutsch"]
+
+
+def setUpModule():
+    try:
+        tw.setUpModule()
+    except FileExistsError:
+        pass
+
+
+def datei(p: Path, name: str | None = None) -> dict:
+    return {"name": name or p.name, "daten": base64.b64encode(p.read_bytes()).decode()}
+
+
+def neu_tnc(org="Beispiel AG"):
+    aid = audits.create_draft()["id"]
+    if org:
+        audits.update_stammdaten(aid, {"Organisation": org})
+    return aid
+
+
+def lauf(aid):
+    return dokimport.ansicht(aid)["lauf"]
+
+
+class DokImportTest(unittest.TestCase):
+
+    def test_01_gemischter_stapel(self):
+        """Fall 1: korrekt benannt, umbenannt, Scan/Bild, geschützt, unlesbar – die übrigen werden verarbeitet."""
+        aid = neu_tnc()
+        fi.text_pdf(TMP / "b.pdf", [BEAUFTRAGUNG])
+        fi.docx_tabelle(TMP / "kontakt.docx", "Ansprechpartner", [("Telefon", "0123 456789"), ("E-Mail", "info@beispiel.example")])
+        (TMP / "geschuetzt.docx").write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + "EncryptedPackage".encode("utf-16-le") + b"\0" * 100)
+        (TMP / "kaputt.xlsx").write_bytes(b"PK\x03\x04kaputt")
+        (TMP / "scan.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\0" * 20)
+        r = dokimport.analysieren(aid, [datei(TMP / "b.pdf", "Scan_0001.pdf"), datei(TMP / "kontakt.docx"), datei(TMP / "geschuetzt.docx"),
+                                        datei(TMP / "kaputt.xlsx"), datei(TMP / "scan.png")])
+        ds = {d["name"]: d for d in r["lauf"]["dateien"]}
+        self.assertEqual(ds["Scan_0001.pdf"]["familie"], "tnc_beauftragung")   # umbenannt: am Inhalt erkannt
+        self.assertEqual(ds["Scan_0001.pdf"]["profil"], "TNC")
+        self.assertIn("Kennwort", ds["geschuetzt.docx"]["probleme"][0])
+        self.assertTrue(ds["geschuetzt.docx"]["naechster_schritt"])
+        self.assertEqual(ds["kaputt.xlsx"]["status"], "fehler")
+        self.assertEqual(ds["scan.png"]["status"], "fehler")          # hier ohne Texterkennung: Ursache statt Abbruch
+        felder = {z["feld"]: z for z in r["lauf"]["felder"]}
+        self.assertEqual(felder["Telefon"]["status"], "neu")
+        self.assertEqual(felder["Organisation"]["status"], "identisch")
+        self.assertEqual(r["lauf"]["uebersicht"]["fehler"], 3)
+        self.assertTrue(any(k["art"] == "technisch" for k in r["lauf"]["klaerungen"]))
+        # erneutes Ablegen derselben Datei: keine Dublette
+        r2 = dokimport.analysieren(aid, [datei(TMP / "kontakt.docx")])
+        self.assertEqual(len(r2["lauf"]["dateien"]), 5)
+
+    def test_02_fremder_kunde_und_einmaliger_konflikt(self):
+        """Fall 2: fremder Kunde verändert das Audit nicht; ein Stammdatenkonflikt zählt einmal, auch bei vielen Dokumenten."""
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Telefon": "0111"})
+        for i in range(3):
+            fi.docx_tabelle(TMP / f"k{i}.docx", f"Kontakt {i}", [("Name der Organisation", "Beispiel AG"), ("Telefon", "0999")])
+        fi.docx_tabelle(TMP / "fremd.docx", "Kontakt", [("Name der Organisation", "Ganz Andere Holding SE"), ("Telefon", "0777")])
+        r = dokimport.analysieren(aid, [datei(TMP / f"k{i}.docx") for i in range(3)] + [datei(TMP / "fremd.docx")])
+        l_ = r["lauf"]
+        self.assertEqual(l_["uebersicht"]["konflikte"], 1)
+        tel = next(z for z in l_["felder"] if z["feld"] == "Telefon")
+        self.assertEqual(len(tel["werte"]), 1)                 # 0777 (fremder Kunde) zählt nicht
+        self.assertEqual(len(tel["werte"][0]["quellen"]), 3)   # alle Fundstellen
+        fremd = next(d for d in l_["dateien"] if d["name"] == "fremd.docx")
+        self.assertFalse(fremd["auditbezug"]["passt"])
+        self.assertTrue(any(k["art"] == "unklare_zuordnung" and k.get("sha") == fremd["sha"] for k in l_["klaerungen"]))
+        res = dokimport.uebernehmen(aid, l_["id"])
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Telefon"], "0111")   # nie still überschrieben
+        self.assertNotIn("Telefon", res["ergebnis"]["felder"])
+        # Klärung: Quellwert übernehmen, dann Rückgängig
+        k = next(x for x in res["fruehere_klaerungen"] if x.get("feld") == "Telefon")
+        dokimport.entscheiden(aid, k["lauf"], k["id"], "quelle", "0999")
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Telefon"], "0999")
+        r3 = dokimport.ansicht(aid)
+        self.assertFalse(any(x.get("feld") == "Telefon" for x in r3["fruehere_klaerungen"]))
+        dokimport.entscheiden(aid, k["lauf"], k["id"], "rueckgaengig")
+        self.assertEqual(audits.get_audit(aid)["stammdaten"]["Telefon"], "0111")
+
+    def test_03_platzhalter_und_leere_vorlage(self):
+        aid = neu_tnc()
+        fi.docx_tabelle(TMP / "leer.docx", "Formular", [("Telefon", "Klicken oder tippen Sie hier, um Text einzugeben."),
+                                                         ("E-Mail", "---"), ("Land", "Deutschland"), ("Sprache", "Deutsch"), ("Ort", "Leer")])
+        r = dokimport.analysieren(aid, [datei(TMP / "leer.docx")])
+        d = r["lauf"]["dateien"][0]
+        self.assertEqual(d["werte"], [])
+        self.assertTrue(d.get("leere_vorlage"))
+        self.assertEqual(r["lauf"]["uebersicht"]["neu"], 0)
+
+    def test_04_eindeutige_daten_mit_ziel_und_vorschau_staleness(self):
+        """Fall 3/9: Übernahme schreibt nur Unstrittiges; seit der Vorschau geänderte Felder werden nicht überschrieben."""
+        aid = neu_tnc()
+        audits.set_selection(aid, "A00F200 - Stammdatenblatt.docx", True)
+        fi.docx_tabelle(TMP / "k.docx", "Kontakt", [("Telefon", "0123"), ("Ort", "Musterstadt")])
+        r = dokimport.analysieren(aid, [datei(TMP / "k.docx")])
+        erwartet = {z["feld"]: z["aktuell"] for z in r["lauf"]["felder"]}
+        audits.update_stammdaten(aid, {"Ort": "Andere Stadt"})        # in der Zwischenzeit geändert
+        res = dokimport.uebernehmen(aid, r["lauf"]["id"], erwartet=erwartet)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual((sd["Telefon"], sd["Ort"]), ("0123", "Andere Stadt"))
+        self.assertIn("Ort", res["ergebnis"]["veraendert"])
+        self.assertEqual(audits.get_audit(aid)["quellen"]["Telefon"]["datei"], "k.docx")
+
+    def test_05_klassischer_excelplan(self):
+        """Fall 4: mehrere Auditorenkürzel, Normspalten, Berechnungen, wiederholte laufende Nummer, Zeilen ohne Datum."""
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Auditleiter": "Ben Beispiel", "Auditor1": "Paula Test", "Von": "2027-03-01", "Bis": "2027-03-02"})
+        d1 = dt.date(2027, 3, 1)
+        fi.excel_klassisch(TMP / "plan.xlsx", [
+            {"nr": 1, "datum": d1, "beginn": dt.time(9, 0), "dauer_min": 30, "prozess": "Eröffnungsgespräch", "auditor": "BB, PT",
+             "norm": {0: "ISO 27001 Kap 4.1", 7: "ISO 9001 Kap 8.6"}},
+            {"nr": 1, "datum": d1, "beginn": dt.time(9, 30), "dauer_min": 90, "prozess": "Kontext und ISMS", "auditor": "BB", "ort": "Zentrale"},
+            {"nr": 2, "datum": d1, "beginn": dt.time(9, 30), "dauer_min": 90, "prozess": "Risikomanagement", "auditor": "PT"},
+            {"nr": 3, "datum": None, "beginn": dt.time(9, 0), "dauer_min": 1, "prozess": "Abstimmung des Audittages", "auditor": "BB, PT"}])
+        p = imp_excelplan.lesen((TMP / "plan.xlsx").read_bytes(), "plan.xlsx")
+        self.assertEqual(p["art"], "klassisch")
+        self.assertEqual(len(p["sessions"]), 3)
+        self.assertEqual(p["sessions"][0]["auditoren"], ["BB", "PT"])
+        self.assertEqual(p["sessions"][0]["norm"], {"ISO 27001": "ISO 27001 Kap 4.1", "ISO 9001": "ISO 9001 Kap 8.6"})
+        self.assertEqual(p["sessions"][1]["ende"], "11:00")                      # Ende = Beginn + Dauer (Formel nachgerechnet)
+        self.assertEqual(len(p["ohne_datum"]), 1)                                 # nicht eigenmächtig terminiert
+        self.assertEqual([t["kuerzel"] for t in p["team"]], ["BB", "PT"])
+        r = dokimport.analysieren(aid, [datei(TMP / "plan.xlsx", "irgendwas.xlsx")])
+        d = r["lauf"]["dateien"][0]
+        self.assertEqual((d["familie"], d["profil"]), ("excel_plan_klassisch", "neutral"))
+        self.assertEqual(d["werte"], [])                                          # ein Plan ist nie Stammdatenquelle
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        tage = planung.tage(aid)
+        self.assertEqual(len(tage), 1)
+        self.assertEqual([z["auditor"] for z in tage[0]["zeilen"]], ["BB, PT", "BB", "PT"])
+        self.assertTrue(tage[0]["zeilen"][2].get("parallel"))                   # parallele Session verschiedener Auditoren
+        self.assertEqual(planung.dauer(tage[0]["zeilen"][1]), 90)
+
+    def test_06_optimierte_vorlage_leer_und_befuellt(self):
+        """Fall 5/6: leere Vorlage → nichts; 90-min-Session mit 30+60 Control-Minuten → eine Session, zwei Zuordnungen;
+        Hybrid 40 % → 36 min remote; Überschneidung derselben Person wird markiert, Pause zählt nicht."""
+        fi.excel_optimiert(TMP / "leer.xlsx")
+        p = imp_excelplan.lesen((TMP / "leer.xlsx").read_bytes(), "leer.xlsx")
+        self.assertEqual((p["art"], len(p["sessions"]), len(p["mappings"]), p["vorlage_leer"]), ("optimiert", 0, 0, True))
+        d = dt.date(2027, 3, 1)
+        fi.excel_optimiert(TMP / "voll.xlsx", sessions=[
+            {"id": "S001", "phase": "Stufe 2", "datum": d, "beginn": dt.time(9, 0), "dauer_h": 1.5, "format": "Hybrid", "remote": 0.4,
+             "thema": "Zugriffssteuerung", "auditoren": ["BB", "PT", "BB"]},
+            {"id": "S002", "phase": "Stufe 2", "datum": d, "beginn": dt.time(10, 30), "dauer_h": 0.5, "kategorie": "Pause", "thema": "Pause",
+             "auditoren": ["BB"]},
+            {"id": "S003", "phase": "Stufe 2", "datum": d, "beginn": dt.time(10, 0), "dauer_h": 1.0, "thema": "Lieferanten", "auditoren": ["PT"]}],
+            mappings=[{"id": "S001", "thema": "AD", "prozess": "IAM", "minuten": 30, "status": "Auditiert", "norm": "A.5.15"},
+                      {"id": "S001", "thema": "VPN", "prozess": "Netz", "minuten": 60, "status": "Teilweise auditiert"},
+                      {"id": "S999", "thema": "Waise", "minuten": 10}])
+        p = imp_excelplan.lesen((TMP / "voll.xlsx").read_bytes(), "voll.xlsx")
+        self.assertEqual(len(p["sessions"]), 3)
+        s1 = p["sessions"][0]
+        self.assertEqual((s1["dauer"], s1["ende"], s1["auditoren"], s1["remote_anteil"]), (90, "10:30", ["BB", "PT"], 40.0))
+        su = imp_excelplan.summen(p)["gesamt"]
+        self.assertEqual((su["remote_min"], su["nicht_auditzeit_min"]), (36, 30))
+        self.assertEqual(su["personen_min"], 90 * 2 + 60)
+        pr = imp_excelplan.pruefen(p, {}, [("Ben Beispiel", "BB"), ("Paula Test", "PT")])
+        texte = " ".join(x["text"] for x in pr)
+        self.assertIn("PT: Zeitüberschneidung", texte)          # S001 (9–10:30) und S003 (10–11) teilen PT
+        self.assertNotIn("BB: Zeitüberschneidung", texte)       # BB: S001 und Pause 10:30 grenzen nur an
+        self.assertIn("S999 ohne passende Session", texte)
+        self.assertNotIn("Control-Minuten", texte)              # 30 + 60 = 90
+        aid = neu_tnc()
+        r = dokimport.analysieren(aid, [datei(TMP / "voll.xlsx")])
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        zeilen = [z for t in planung.tage(aid) for z in t["zeilen"]]
+        self.assertEqual(len(zeilen), 3)
+        s = next(z for z in zeilen if z["import"]["session_id"] == "S001")
+        self.assertEqual([x["status"] for x in s["pruefobjekte"]], ["Auditiert", "Teilweise auditiert"])
+        self.assertFalse(next(z for z in zeilen if z["prozess"] == "Pause")["anrechenbar"])
+
+    def test_07_wiederimport_verschobene_zeile_und_abgleich(self):
+        """Fall 8: verschobene Excel-Zeile → keine doppelte Session, uid/Notizen bleiben; entfallene Termine nur als Vorschlag."""
+        aid = neu_tnc()
+        d = dt.date(2027, 3, 1)
+        a = {"nr": 1, "datum": d, "beginn": dt.time(9, 0), "dauer_min": 60, "prozess": "Kontext und ISMS", "auditor": "BB"}
+        b = {"nr": 2, "datum": d, "beginn": dt.time(10, 0), "dauer_min": 60, "prozess": "Risikomanagement", "auditor": "BB"}
+        c = {"nr": 3, "datum": d, "beginn": dt.time(11, 0), "dauer_min": 60, "prozess": "Lieferanten", "auditor": "BB"}
+        fi.excel_klassisch(TMP / "p1.xlsx", [a, b, c])
+        r = dokimport.analysieren(aid, [datei(TMP / "p1.xlsx")])
+        dokimport.uebernehmen(aid, r["lauf"]["id"])
+        uid = next(z["uid"] for z in planung.tage(aid)[0]["zeilen"] if z["prozess"] == "Risikomanagement")
+        fi.excel_klassisch(TMP / "p2.xlsx", [b, {**a, "beginn": dt.time(9, 15)}])   # vertauscht, verschoben, „Lieferanten“ entfallen
+        r = dokimport.analysieren(aid, [datei(TMP / "p2.xlsx")])
+        res = dokimport.uebernehmen(aid, r["lauf"]["id"])                # ohne Modus: bestehende Planung bleibt
+        self.assertEqual(len(planung.tage(aid)[0]["zeilen"]), 3)
+        self.assertIn("Ergänzen", " ".join(res["ergebnis"]["plan"]["hinweise"]))
+        lid = r["lauf"]["id"]
+        res = dokimport.uebernehmen(aid, lid, plan_modus="abgleichen")   # Planung nachträglich mit Modus übernehmen
+        zeilen = planung.tage(aid)[0]["zeilen"]
+        self.assertEqual(len(zeilen), 3)                                  # keine Dublette, nichts gelöscht
+        self.assertEqual(next(z["uid"] for z in zeilen if z["prozess"] == "Risikomanagement"), uid)
+        ex = res["ergebnis"]["plan"]["excel"][0]
+        self.assertEqual(len(ex["entfallen"]), 1)                         # „Lieferanten“ nur als Vorschlag gemeldet
+
+    def test_08_navigation_quelle(self):
+        """Fall 7: Fundstellen aus Excel-Zelle, Word-Tabelle und PDF-Seite lassen sich in der Vorschau markieren."""
+        aid = neu_tnc()
+        fi.docx_tabelle(TMP / "w.docx", "Kontakt", [("Telefon", "0123")])
+        fi.text_pdf(TMP / "b.pdf", [["Deckblatt"], BEAUFTRAGUNG])
+        fi.excel_klassisch(TMP / "x.xlsx", [{"nr": 1, "datum": dt.date(2027, 3, 1), "beginn": dt.time(9, 0), "dauer_min": 60,
+                                             "prozess": "Kontext", "auditor": "XY"}])
+        r = dokimport.analysieren(aid, [datei(TMP / "w.docx"), datei(TMP / "b.pdf"), datei(TMP / "x.xlsx")])
+        ds = {d["name"]: d for d in r["lauf"]["dateien"]}
+        tel = next(w for w in ds["w.docx"]["werte"] if w["feld"] == "Telefon")
+        v = dokimport.vorschau(aid, ds["w.docx"]["sha"], tel["fundstelle"])
+        self.assertIn("0123", v["abschnitte"][v["ziel"]]["text"])
+        v = dokimport.vorschau(aid, ds["b.pdf"]["sha"], "Seite 2, Zeile 3")
+        self.assertTrue(v["abschnitte"][v["ziel"]]["ort"].startswith("Seite 2"))
+        k = next(x for x in r["lauf"]["klaerungen"] if "XY" in x["erklaerung"])   # unbekanntes Kürzel mit Zellbezug
+        fs = k["fundstelle"]
+        v = dokimport.vorschau(aid, ds["x.xlsx"]["sha"], f"Blatt „{fs['blatt']}“, Zelle {fs['zelle']}")
+        self.assertEqual(v["excel"]["zelle"], fs["zelle"])
+        self.assertTrue(any(c["treffer"] and c["wert"] == "XY" for z in v["excel"]["zeilen"] for c in z["zellen"]))
+
+    def test_09_sollwerte_fiktiver_prueffall(self):
+        """Beauftragung 16 h, Auditaufteilung 14 h, Planung 13,5 h: Sollkonflikt getrennt von der Planabweichung."""
+        d = dt.date(2027, 3, 1)
+        fi.excel_klassisch(TMP / "s.xlsx", [{"nr": 1, "datum": d, "beginn": dt.time(8, 0), "dauer_min": 810, "prozess": "Audit", "auditor": "BB"}],
+                           team=(("Ben", "Beispiel", "BB"),), soll_h=14)
+        p = imp_excelplan.lesen((TMP / "s.xlsx").read_bytes(), "s.xlsx")
+        sw = imp_excelplan.sollwerte(p, {"Beauftragt_Auditzeit": "16"})
+        self.assertEqual(sw[0]["art"], "zielkonflikt")
+        self.assertIn("16 h", sw[0]["text"])
+        self.assertIn("14 h", sw[0]["text"])
+        self.assertIn("es fehlen 2,5 h", sw[1]["text"])
+
+    def test_10_dqs_bestellung_und_profil(self):
+        """DQS: Bestellung im DQS-Audit erkannt und zugeordnet; TNC-Dokument im DQS-Audit → Zweck wählen."""
+        aid = audits.create_draft("DQS")["id"]
+        fi.text_pdf(TMP / "best.pdf", [BESTELLUNG])
+        fi.text_pdf(TMP / "b.pdf", [BEAUFTRAGUNG])
+        r = dokimport.analysieren(aid, [datei(TMP / "best.pdf", "Unterlagen.pdf"), datei(TMP / "b.pdf")])
+        ds = {d["name"]: d for d in r["lauf"]["dateien"]}
+        self.assertEqual((ds["Unterlagen.pdf"]["familie"], ds["Unterlagen.pdf"]["profil"]), ("dqs_bestellung", "DQS"))
+        self.assertTrue(any(k["art"] == "unklare_zuordnung" and k.get("sha") == ds["b.pdf"]["sha"] and "zertifiziererwechsel" in k.get("optionen", [])
+                            for k in r["lauf"]["klaerungen"]))
+        res = dokimport.uebernehmen(aid, r["lauf"]["id"])
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual((sd["DQSAZ"], sd["Von"]), ("99887766", "2026-12-07"))
+        self.assertNotEqual(sd.get("Auftragsnummer"), "8003100001")      # TNC-Beauftragung blieb zurückgestellt
+        self.assertEqual(res["ergebnis"]["dqs"], ["Unterlagen.pdf"])
+
+    def test_11_formate(self):
+        self.assertEqual(imp_lesen.dateityp("a.txt", b"%PDF-1.4")[0], "pdf")
+        self.assertEqual(imp_lesen.dateityp("a.csv", "Feld;Wert\nTelefon;0123\n".encode())[0], "csv")
+        self.assertEqual(imp_lesen.dateityp("a.heic", b"\0\0\0\x18ftypheic" + b"\0" * 20)[0], "heic")
+        self.assertEqual(imp_excelplan.minuten_dauer(dt.time(1, 30)), 90)
+        self.assertEqual(imp_excelplan.minuten_dauer(1.5, "h"), 90)
+        self.assertEqual(imp_excelplan.minuten_dauer("1,5", "h"), 90)
+        self.assertEqual(imp_excelplan.minuten_dauer(dt.timedelta(hours=26)), 1560)   # Dauer über 24 h
+        aid = neu_tnc()
+        (TMP / "k.csv").write_text("Bezeichnung;Wert\nTelefon;0555\n", encoding="utf-8")
+        r = dokimport.analysieren(aid, [datei(TMP / "k.csv")])
+        self.assertTrue(any(z["feld"] == "Telefon" for z in r["lauf"]["felder"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

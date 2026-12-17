@@ -27,7 +27,7 @@ VALS = {"Organisation": "Muster GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345",
 
 def setUpModule():
     tpl = TMP / "vorlagen"
-    (tpl / "Anlagen").mkdir(parents=True)
+    (tpl / "Anlagen").mkdir(parents=True, exist_ok=True)
     fixtures.stammdatenblatt(tpl / "A00F200 - Stammdatenblatt.docx")
     fixtures.notizen_englisch(tpl / "A00F211 - Notes 1a.docx")
     fixtures.ohne_kopfzeile(tpl / "Anlagen" / "Anlage 1b.docx")

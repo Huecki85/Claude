@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, audits, dokimport, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -376,6 +376,58 @@ def post_sources(h, body, q, aid):
     res["audit"] = _detail(aid)
     res["kandidaten"] = allc
     return res
+
+
+# ------------------------------------------------------------------ Bestehende Auditdokumente einlesen (Ben, 17.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/import")
+def get_import(h, body, q, aid):
+    audits.get_audit(aid)
+    return dokimport.ansicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/analysieren")
+def post_import_analysieren(h, body, q, aid):
+    return dokimport.analysieren(aid, body.get("dateien") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/datei/(?P<sha>[0-9a-f]+)")
+def post_import_datei(h, body, q, aid, lid, sha):
+    return dokimport.datei_setzen(aid, lid, sha, body or {})
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/entwurf")
+def post_import_entwurf(h, body, q, aid, lid):
+    return dokimport.entwurf_setzen(aid, lid, str(body.get("feld") or ""), body.get("wert"))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/uebernehmen")
+def post_import_uebernehmen(h, body, q, aid, lid):
+    res = dokimport.uebernehmen(aid, lid, str(body.get("plan_modus") or ""), body.get("erwartet") or {})
+    res["audit"] = _detail(aid)
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/klaerung/(?P<kid>\w+)")
+def post_import_klaerung(h, body, q, aid, lid, kid):
+    res = dokimport.entscheiden(aid, lid, kid, str(body.get("aktion") or ""), body.get("wert"), str(body.get("feld") or ""))
+    res["audit"] = _detail(aid)
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/import/(?P<lid>\w+)/verwerfen")
+def post_import_verwerfen(h, body, q, aid, lid):
+    return dokimport.verwerfen(aid, lid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/import/planziel")
+def get_import_planziel(h, body, q, aid):
+    return dokimport.plan_ziel(aid, (q.get("datei") or [""])[0], (q.get("session") or [""])[0], (q.get("zeile") or [""])[0])
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/import/quelle/(?P<sha>[0-9a-f]+)")
+def get_import_quelle(h, body, q, aid, sha):
+    return dokimport.vorschau(aid, sha, (q.get("ort") or [""])[0], (q.get("wert") or [""])[0])
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/dqs-bestellungen")
