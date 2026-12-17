@@ -1307,8 +1307,8 @@ def _screenshots_mitziehen(audit_id: str, iid: int, sid: str) -> None:
 
 
 def notiz_texte(audit_id: str) -> dict:
-    """Session -> Text der bearbeiteten Prüfpunkte (mit Vermerk oder Screenshot) für das Notizen-Dokument:
-    Sachverhalt, Normbezug und Vermerk zur Abarbeitung. Die Screenshots setzt planung.notiz_texte dahinter."""
+    """Session -> Vermerke der bearbeiteten Prüfpunkte für das Notizen-Dokument (ohne den Prüfpunkt selbst).
+    Die Screenshots der Prüfpunkte setzt planung.notiz_texte dazu."""
     mit_bild = _screenshots_je_befund(audit_id)
     out: dict = {}
     for b in _items(audit_id, "atbefund"):
@@ -1316,11 +1316,15 @@ def notiz_texte(audit_id: str) -> dict:
             continue
         if not str(b.get("notiz") or "").strip() and not mit_bild.get(b["_id"]):
             continue
-        t = f"Prüfpunkt „{b.get('titel') or ''}“" + (f" ({b['normbezug']})" if b.get("normbezug") else "") + ": " \
-            + str(b.get("beschreibung") or "").strip()
-        if str(b.get("notiz") or "").strip():
-            t += f"\nAbarbeitung: {str(b['notiz']).strip()}"
-        out.setdefault(b["session"], []).append(t)
+        # Ben (17.12.2026): der Prüfpunkt selbst (Titel, Sachverhalt, Normbezug) bleibt nur zum Bearbeiten in der App;
+        # in die Notizen kommen nur sein Vermerk und – über planung.notiz_texte – seine Screenshots
+        t = str(b.get("notiz") or "").strip()
+        if t:
+            out.setdefault(b["session"], []).append(t)
+    for f in _items(audit_id, "atfrage"):   # auch Bens Vermerke zu Fragen, ohne die Frage selbst
+        t = str(f.get("notiz") or "").strip()
+        if t and f.get("status") != "geloescht" and f.get("session") and f["session"] != ALLGEMEIN:
+            out.setdefault(f["session"], []).append(t)
     return {k: "\n\n".join(v) for k, v in out.items()}
 
 

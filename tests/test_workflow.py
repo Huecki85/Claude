@@ -5081,7 +5081,7 @@ Auditsprache: Deutsch
         self.assertTrue((neu / audits.MANAGED_DIR / "audit-id").is_file())
 
     def test_116_audittrail_screenshot_und_vermerk_in_notizen(self):
-        """Ben (16.12.2026): Screenshot neben dem Vermerk; Sachverhalt, Vermerk und Screenshot kommen in die Notizen der Session."""
+        """Ben (16./17.12.2026): Screenshot neben dem Vermerk; Vermerk und Screenshot kommen in die Notizen der Session, der Prüfpunkt selbst nicht."""
         import base64, io
         from unittest import mock
         from PIL import Image
@@ -5097,11 +5097,19 @@ Auditsprache: Deutsch
         d = eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")
         self.assertEqual((d["befund"], d["session"], d["thema"], d["session_quelle"]), (iid, "s1", "Backup-Konzept Wiederherstellung", "hand"))
         txt = audittrail.notiz_texte(aid)["s1"]
-        self.assertIn("Prüfpunkt „Backup-Konzept Wiederherstellung“ (ISO 27001 A.8.13): Test fehlt.", txt)
-        self.assertIn("Abarbeitung: Wiederherstellungstest vom 10.12. vorgelegt.", txt)
+        self.assertEqual(txt, "Wiederherstellungstest vom 10.12. vorgelegt.")   # Ben (17.12.): Prüfpunkt selbst nicht in die Notizen
         n = planung.notiz_texte(aid)["s1"]
-        self.assertIn("Abarbeitung:", n)
+        self.assertIn("Wiederherstellungstest vom 10.12. vorgelegt.", n)
+        self.assertNotIn("Prüfpunkt", n); self.assertNotIn("Test fehlt.", n); self.assertNotIn("A.8.13", n)
         self.assertIn(planung.BILD_MARKE, n)
+        b = eigennotizen._eintrag(aid, iid, "atbefund"); b["notiz"] = ""          # nur Screenshot, kein Vermerk
+        eigennotizen._speichern(aid, iid, {k: v for k, v in b.items() if k != "_id"})
+        self.assertNotIn("s1", audittrail.notiz_texte(aid))
+        n = planung.notiz_texte(aid)["s1"]
+        self.assertIn(planung.BILD_MARKE, n); self.assertNotIn("Test fehlt.", n)
+        eigennotizen._neu(aid, "atfrage", {"session": "s1", "frage": "Gibt es ein Restore-Protokoll?", "status": "offen", "notiz": "Protokoll Q4 gesehen."})
+        n = audittrail.notiz_texte(aid)["s1"]
+        self.assertEqual(n, "Protokoll Q4 gesehen.")
         audittrail.aendern(aid, "befund", iid, {"session": "s2"})                     # Screenshot geht mit
         self.assertEqual(eigennotizen._eintrag(aid, r["neu"][0], "eigendatei")["session"], "s2")
 

@@ -892,7 +892,7 @@ def notiz_texte(audit_id: str) -> dict:
         text = "\n\n".join(t for t in teile if t)
         if text and n.get("session"):
             out[n["session"]] = text
-    # Ben (16.12.2026): bearbeitete Prüfpunkte aus dem Audittrail (Sachverhalt, Vermerk, Screenshots) mit in die Notizen
+    # Ben (16./17.12.2026): aus dem Audittrail nur Bens Vermerke und die Screenshots in die Notizen, nicht die Prüfpunkte selbst
     try:
         from . import audittrail
         for sid, t in audittrail.notiz_texte(audit_id).items():
