@@ -978,6 +978,7 @@ const PROMPT_ORTE = {
   audittrail_recherche: ["audittrail", "#at-recherche"],
   audittrail_dokumente: ["audittrail", "#at-zone"],
   normbezug_bestimmen: ["feststellung", "#nb-bestimmen", "Die Stelle ist „⚖ Normbezug bestimmen“ im Dialog einer Feststellung. Läuft außerdem automatisch im Hintergrund."],
+  audit_chat: ["stammdaten", "#btn-chat", "Die Stelle ist der Knopf „💬 Chat“ oben rechts in jedem geöffneten Audit."],
   feststellung: ["feststellung", "#ki-form", "Die Stelle ist „✨ Mit KI formulieren“ im Dialog einer Feststellung (Feststellung öffnen oder „Neuer Eintrag“)."],
 };
 const promptOrt = k => PROMPT_ORTE[k] || (k.startsWith("feststellung_") ? PROMPT_ORTE.feststellung : null);
@@ -1084,6 +1085,7 @@ async function renderPrompts() {
       ["audittrail_recherche", "Recherche zum Unternehmen", "Reiter „Audittrail“, Knopf „🔎 Recherche“ (läuft auch bei „Audittrail erstellen“): Unternehmensprofil und Anlässe (Vorfälle, Übernahmen, neue Dienstleistungen …) werden zu Fragen in der passenden Session. Eine echte Internetrecherche gibt es nur mit Claude und Haken 🌐; dabei gehen Organisation, Anschrift und Geltungsbereich an Claude.", true],
       ["audittrail_dokumente", "Dokumente der Organisation prüfen", "Reiter „Audittrail“, Ablagefeld im Dashboard: Das Dokument wird mit nummerierten Absätzen an die gewählte KI gegeben; sie nennt Feststellungen, Inkonsistenzen und offene Prüfpunkte mit Fundstelle und wörtlichem Zitat (die App prüft das Zitat nach). Ohne KI: Stichwortsuche (in Bearbeitung, TBD, abgelaufene Prüftermine, abweichende Versionen).", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ unter Einstellungen → Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
+    ["Chat zum Audit", [["audit_chat", "Fragen zum geöffneten Audit beantworten und Inkonsistenzen prüfen", "Knopf „💬 Chat“ oben rechts im geöffneten Audit: Die KI bekommt die Daten dieses Audits (Stammdaten, Prüfung, Kalkulation, Planung, Teilnehmer, Feststellungen, offene Klärungen, gekürzte Notizen) und den bisherigen Chatverlauf. Sie ändert nichts; Korrekturen an Stammdatenfeldern schlägt sie nur vor, übernommen wird erst per Klick (mit ↶ Rückgängig).", true]]],
   ];
   const optWahl = k => {
     const w = ["lokal", "claude", "aus"].includes(wahl[k]) ? wahl[k] : "lokal";

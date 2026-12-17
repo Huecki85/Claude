@@ -393,3 +393,12 @@ die lokal installierte Claude-Code-CLI (`claude -p`) mit deinem Claude-Abo (Pro/
 
 Die App ruft die CLI ohne Werkzeuge, ohne Sitzungsspeicherung und in einem leeren Ordner auf und entfernt einen evtl.
 gesetzten `ANTHROPIC_API_KEY`, damit sicher das Abo genutzt wird. Rückfall: „API-Schlüssel“ (separat abgerechnet).
+
+## Chat zum Audit (Knopf „💬 Chat“)
+
+In jedem geöffneten Audit öffnet „💬 Chat“ oben rechts ein Fenster unten rechts. Dort lassen sich Fragen zum Audit
+stellen, z. B. „Prüfe die Auditdaten auf Inkonsistenzen“. Die KI (Seite „Prompts“ → „Chat zum Audit“: lokale KI,
+Claude oder keine) bekommt Stammdaten, Prüfergebnis, Kalkulation, Auditplanung, Teilnehmer, Feststellungen, offene
+Klärungen aus dem Dokumentenimport und gekürzte Notizen dieses Audits (`app/chat.py`). Private Kommunikation bleibt wie
+überall außen vor. Der Chat ändert nichts: Korrekturen an Stammdatenfeldern erscheinen nur als Vorschlag und werden erst
+mit „Übernehmen“ gespeichert (mit „↶ Rückgängig“). Der Verlauf bleibt lokal im Browser, je Audit; „Leeren“ löscht ihn.

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, audits, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -438,6 +438,13 @@ def get_import_quelle(h, body, q, aid, sha):
 
 
 # TNC-Kalkulation (ACE-Tool, Ben 17.12.2026): eigener Reiter mit Ablagefeld
+@route("POST", r"/api/audits/(?P<aid>\w+)/chat")
+def post_chat(h, body, q, aid):
+    """Chatfenster (Ben, 17.12.2026): Frage zum geöffneten Audit; liest nur, Änderungen nur als Vorschlag."""
+    audits.get_audit(aid)
+    return chat.antworten(aid, body.get("frage"), body.get("verlauf"))
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/kalkulation")
 def get_kalkulation(h, body, q, aid):
     return tnc_kalkulation.ansicht(aid)

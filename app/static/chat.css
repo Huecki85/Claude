@@ -1,0 +1,24 @@
+/* Chatfenster zum Audit (Ben, 17.12.2026) */
+.chat { position: fixed; right: 16px; bottom: 16px; width: 420px; max-width: calc(100vw - 32px); height: 520px;
+  max-height: calc(100vh - 90px); background: #fff; border: 1px solid var(--rand); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.18); display: flex; flex-direction: column; z-index: 900; }
+.chat[hidden] { display: none; }
+.chat.gross { width: 760px; height: calc(100vh - 90px); }
+.chat-kopf { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px;
+  background: var(--blau); color: #fff; border-radius: 10px 10px 0 0; }
+.chat-kopf a { color: #fff; margin-right: 4px; }
+.chat-knoepfe { display: flex; align-items: center; gap: 4px; }
+.chat-verlauf { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: #f7f9fb; }
+.chat-b { max-width: 92%; padding: 8px 10px; border-radius: 8px; line-height: 1.4; }
+.chat-b.ich { align-self: flex-end; background: var(--blau-hell); }
+.chat-b.ki { align-self: flex-start; background: #fff; border: 1px solid var(--rand); }
+.chat-b.fehler { border-color: #d9534f; color: #a12622; }
+.chat-denkt { color: var(--grau); font-style: italic; }
+.chat-leer { color: var(--grau); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.chat-hinweis { color: var(--grau); margin-top: 6px; }
+.chat-vorschlag-aend { margin-top: 8px; padding: 6px 8px; border: 1px dashed var(--blau); border-radius: 6px; background: #fbfdff; }
+.chat-vorschlag-aend button { margin: 4px 4px 0 0; }
+.chat-status { color: var(--grau); margin-top: 4px; }
+.chat-eingabe { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--rand); }
+.chat-eingabe textarea { flex: 1; resize: vertical; min-height: 42px; }
+#btn-chat.aktiv { background: rgba(255,255,255,.2); }
