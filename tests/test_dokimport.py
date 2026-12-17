@@ -469,3 +469,19 @@ class KalkulationTest(unittest.TestCase):
         dokimport.uebernehmen(aid, r["lauf"]["id"])
         from app import tnc_kalkulation as tk
         self.assertIsNotNone(tk.gespeichert(aid))
+        # Ben (17.12.2026): Standorte kommen beim Import in die Standortliste (nicht angehakt)
+        st = audits.standorte.liste(audits.get_audit(aid)["stammdaten"])
+        self.assertEqual(len(st), 3)
+        self.assertFalse(any(x["auditiert"] for x in st))
+
+    def test_kalkulation_ein_knopf_und_schreibweise(self):
+        from app import tnc_kalkulation as tk
+        fi.kalkulation(TMP / "kalk4.xlsx")
+        aid = neu_tnc()
+        audits.update_stammdaten(aid, {"Standard1": "ISO/IEC 27001", "Standard2": "IT-SiKat 1b", "Vorgabe_RelevDat": "2026-11-22"})
+        tk.speichern(aid, "kalk.xlsm", (TMP / "kalk4.xlsx").read_bytes())
+        r = tk.standorte_uebernehmen(aid, [{"nr": "0", "auditiert": True}], kundendaten=True)
+        self.assertTrue(r["uebernommen"])
+        sd = audits.get_audit(aid)["stammdaten"]
+        sitz = audits.standorte.liste(sd)[0]
+        self.assertEqual((sitz["auditiert"], sitz["dauer1"], sitz["dauer2"]), (True, "16", "8"))

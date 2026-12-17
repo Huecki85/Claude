@@ -63,7 +63,8 @@ function kalkZeigen(r) {
     ${vg.map(v => `<tr class="${v.status === "abweichend" ? "imp-treffer" : ""}"><td>${kalkStatus(v.status)}</td>
       <td>${esc(v.label)}<div class="muted klein">${esc(v.gruppe)}</div></td><td>${esc(wert(v))}</td><td>${esc(v.typ === "datum" ? deDatum(v.aktuell) : v.aktuell) || `<span class="muted">leer</span>`}</td>
       <td class="klein muted">${esc(v.fundstelle)}</td></tr>`).join("")}</tbody></table>
-    <div class="row" style="margin-top:8px"><button type="button" id="kalk-sd" ${neu.length || ab.length ? "" : "disabled"}>✓ In die Stammdaten übernehmen</button></div></div>
+    <div class="row" style="margin-top:8px"><button type="button" id="kalk-sd">✓ Kundendaten und Standorte in die Stammdaten übernehmen</button>
+      <span class="muted klein">übernimmt auch die Standorte mit Haken und Stunden aus der Tabelle „Standorte“ unten</span></div></div>
 
   ${j ? `<div class="card"><h3 style="margin-top:0">Auditzeiten ${j.jahr}</h3>
     <div class="muted klein">Vor Ort = Auditzeit, off-site = Vor- und Nachbereitung (V/N). 1 PT = 8 h. Abgleich mit „Beauftragte Auditzeit“ und „V/N“ steht oben.</div>
@@ -101,22 +102,14 @@ function kalkZeigen(r) {
         ${stds.map(([i, n]) => `<div><label>${esc(n)} <input data-k="dauer${i}" value="${esc(s.vorschlag["dauer" + i])}" style="width:4.5em"> h</label></div>`).join("")}</td>
       <td class="klein">${kalkStatus(s.status)} ${s.status === "neu" ? `<span class="muted">wird neu angelegt</span>` : esc(s.stammdaten)}
         ${s.abweichungen.map(x => `<div>≠ ${esc(x.label)}: Kalkulation <b>${esc(x.kalkulation)}</b>, Stammdaten <b>${esc(x.stammdaten) || "leer"}</b></div>`).join("")}</td></tr>`; }).join("")}</tbody></table></div>
-    <div class="row" style="margin-top:8px"><button type="button" id="kalk-st">✓ Standorte in die Stammdaten übernehmen</button>
+    <div class="row" style="margin-top:8px"><button type="button" id="kalk-st">✓ Kundendaten und Standorte in die Stammdaten übernehmen</button>
       <span class="muted klein">Standorte der Liste, die nicht in der Kalkulation stehen, bleiben unverändert. „↶ Rückgängig“ nimmt die Übernahme zurück.</span></div></div>
 
   ${(d.bnetza || []).length ? `<div class="card"><h3 style="margin-top:0">BNetzA – Betriebsstätten</h3>
     <div class="muted klein">Nur zur Ansicht: Die Stammdaten haben dafür kein Feld, daher gibt es keinen Abgleich.</div>
     <table class="kompakt"><thead><tr><th>Typ</th><th>Art / Name / Gruppe</th><th style="text-align:right">Anzahl</th><th style="text-align:right">Stichprobe</th><th>Kritikalität</th><th>Adresse</th></tr></thead><tbody>
     ${d.bnetza.map(b => `<tr><td>${esc(b.typ)}</td><td>${esc(b.name)}</td><td style="text-align:right">${esc(b.anzahl)}</td><td style="text-align:right">${esc(b.stichprobe)}</td><td>${esc(b.kritikalitaet)}</td><td>${esc(b.adresse)}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
-  $("#kalk-sd", box).onclick = async () => {
-    try {
-      const x = await api("POST", `/api/audits/${S.audit.id}/kalkulation/stammdaten`, {});
-      S.audit = x.audit;
-      toast(`${x.uebernommen.length} Angabe(n) übernommen${x.konflikte.length ? `, ${x.konflikte.length} abweichend – im Stammdatenblatt zur Auswahl` : ""}.`, !!x.konflikte.length, 8000);
-      kalkZeigen(x);
-    } catch (e) { toast(e.message, true, 8000); }
-  };
-  $("#kalk-st", box).onclick = async () => {
+  const alles = async () => {
     const wahl = $("input[name=kalk-haupt]:checked", box);
     if (hs && hs.konflikt && !wahl) { toast("Bitte beim Hauptstandort wählen: Unternehmensanschrift anpassen oder als Standort anlegen.", true, 8000); $("#kalk-haupt").scrollIntoView({ block: "center" }); return; }
     const zeilen = [...box.querySelectorAll("#kalk-standorte tr[data-nr]")].map(tr => {
@@ -125,10 +118,12 @@ function kalkZeigen(r) {
       return z;
     });
     try {
-      const x = await api("POST", `/api/audits/${S.audit.id}/kalkulation/standorte`, { zeilen, haupt: wahl ? wahl.value : "" });
+      const x = await api("POST", `/api/audits/${S.audit.id}/kalkulation/standorte`, { zeilen, haupt: wahl ? wahl.value : "", kundendaten: true });
       S.audit = x.audit;
-      toast(`Standortliste: ${x.neu} neu, ${x.aktualisiert} aktualisiert${x.anschrift_angepasst.length ? `; Unternehmensanschrift angepasst (${x.anschrift_angepasst.join(", ")})` : ""}.`, false, 8000);
+      toast(`${x.uebernommen.length} Angabe(n) übernommen${x.konflikte.length ? `, ${x.konflikte.length} Konflikt(e) im Stammdatenblatt zur Auswahl` : ""}. Standortliste: ${x.neu} neu, ${x.aktualisiert} aktualisiert${x.anschrift_angepasst.length ? `; Unternehmensanschrift angepasst (${x.anschrift_angepasst.join(", ")})` : ""}.`, false, 8000);
       kalkZeigen(x);
     } catch (e) { toast(e.message, true, 8000); }
   };
+  $("#kalk-sd", box).onclick = alles;
+  $("#kalk-st", box).onclick = alles;
 }

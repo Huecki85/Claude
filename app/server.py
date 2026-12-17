@@ -459,7 +459,7 @@ def post_kalkulation_standorte(h, body, q, aid):
     zeilen = body.get("zeilen") or []
     if not isinstance(zeilen, list):
         raise audits.Fehler("Ungültige Standortauswahl.")
-    res = tnc_kalkulation.standorte_uebernehmen(aid, zeilen, str(body.get("haupt") or ""))
+    res = tnc_kalkulation.standorte_uebernehmen(aid, zeilen, str(body.get("haupt") or ""), kundendaten=bool(body.get("kundendaten")))
     a = audits.get_audit(aid)
     if a["phase"] == "angelegt":
         res["sync"] = audits.sync_all(aid)

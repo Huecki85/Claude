@@ -31,8 +31,8 @@ _AUDITART = [
 
 # Standards ohne ISO-Nummer in Zertifikats- und Positionszeilen („ISMS“, „BNetzA1b“, „BNetzA EnWG §11 Para. 1b“)
 _ALIAS = [
-    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|ITSiKat)[^\n]*?\b1\s*b\b|BNetzA\s*1b", re.I), "ITSiKat 1b"),
-    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|ITSiKat)[^\n]*?\b1\s*a\b|BNetzA\s*1a", re.I), "ITSiKat 1a"),
+    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|IT-?SiKat)[^\n]*?\b1\s*b\b|BNetzA\s*1b", re.I), "ITSiKat 1b"),
+    (re.compile(r"(?:BNetzA|EnWG|IT-?Sicherheitskatalog|IT-?SiKat)[^\n]*?\b1\s*a\b|BNetzA\s*1a", re.I), "ITSiKat 1a"),
     (re.compile(r"\bISMS\b"), "ISO 27001"),
     (re.compile(r"\bQMS\b"), "ISO 9001"),
     (re.compile(r"\bUMS\b"), "ISO 14001"),

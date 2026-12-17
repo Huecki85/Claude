@@ -821,7 +821,10 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
             from . import tnc_kalkulation
             p, name = quelldatei(audit_id, d["sha"])
             tnc_kalkulation.speichern(audit_id, name, p.read_bytes())
-            ergebnis["dqs"].append(name + " (Reiter Kalkulation)")
+            # Ben (17.12.2026): Standorte der Kalkulation kommen in die Standortliste (neue, nicht angehakt);
+            # Haken „dieses Jahr auditiert“ und Stunden setzt Ben im Reiter Kalkulation
+            st = tnc_kalkulation.standorte_uebernehmen(audit_id, None, nur_neue=True)
+            ergebnis["dqs"].append(name + f" (Reiter Kalkulation; {st['neu']} Standort(e) neu in der Standortliste)")
         if d.get("dqs_datensatz") and _aktiv(d, {}):
             p, name = quelldatei(audit_id, d["sha"])
             roh = p.read_bytes()
