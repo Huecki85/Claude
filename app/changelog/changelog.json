@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-18T09:13",
+ "stand": "2026-12-18T09:22",
  "eintraege": [
+  {
+   "hash": "f120840",
+   "datum": "2026-12-18T09:22",
+   "titel": "Meine Notizen: Haken „erledigte ausblenden“ im Audittrail-Kasten, ganzer Audittrail als Leiste rechts (🧭 Audittrail)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 64,
+     "minus": 9
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 14,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "1f7bd95",
    "datum": "2026-12-18T09:13",
