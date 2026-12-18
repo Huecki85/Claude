@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-18T14:01",
+ "stand": "2026-12-18T14:02",
  "eintraege": [
+  {
+   "hash": "ecbc0d6",
+   "datum": "2026-12-18T14:02",
+   "titel": "Auditierte Themen: Auditdetails als kurzer Absatz ohne Dokumentliste, Referenzdokumente aus eingesehenen Dokumenten mit Datum/Version (ohne „Tagesaktuelle Einsicht“, ohne Fälligkeiten), Gesprächspartner nicht mehr an „/“ getrennt",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_themen.py",
+     "plus": 42,
+     "minus": 20
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 11,
+     "minus": 6
+    }
+   ]
+  },
   {
    "hash": "eeb87fd",
    "datum": "2026-12-18T14:01",
