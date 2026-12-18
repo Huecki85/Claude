@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T06:50",
+ "stand": "2026-12-18T06:54",
  "eintraege": [
+  {
+   "hash": "1d77b29",
+   "datum": "2026-12-18T06:54",
+   "titel": "Auditplanung: Remote-Zeit zusätzlich in Prozent (je Auditor, Summe, je Audittag)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "e90d69c",
    "datum": "2026-12-18T06:50",
