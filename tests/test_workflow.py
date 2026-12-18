@@ -6132,16 +6132,16 @@ Auditsprache: Deutsch
         # Rücksync (Ben, 18.12.): in Excel geändert, App unverändert → Excel-Wert gilt in der App
         wb = openpyxl.load_workbook(pfad)
         wb["Annex A"]["E10"] = "In Excel geschrieben"
-        wb["Annex A"]["G10"] = "str"
+        wb["Annex A"]["G11"] = "n.a."
         wb.save(pfad)
         v = dqs_checkliste.ansicht(aid)
         self.assertEqual(v["abweichungen"], {})
         self.assertEqual(v["zeilen"][1]["felder"]["E"]["wert"], "In Excel geschrieben")
-        self.assertEqual(v["zeilen"][1]["felder"]["G"]["wert"], "str")
-        self.assertEqual(sorted(v["aus_excel"]["felder"]), ["E10", "G10"])
+        self.assertEqual(v["zeilen"][2]["felder"]["G"]["wert"], "n.a.")
+        self.assertEqual(sorted(v["aus_excel"]["felder"]), ["E10", "G11"])
         dqs_checkliste.feld_setzen(aid, "J9", "egal")      # schreibt, ohne die Excel-Werte zu überschreiben
         ws = openpyxl.load_workbook(pfad)["Annex A"]
-        self.assertEqual((ws["E10"].value, ws["G10"].value, ws["J9"].value), ("In Excel geschrieben", "str", "egal"))
+        self.assertEqual((ws["E10"].value, ws["G11"].value, ws["J9"].value), ("In Excel geschrieben", "n.a.", "egal"))
         # Konflikt: App-Änderung konnte nicht geschrieben werden (Datei offen), dasselbe Feld in Excel geändert
         sperre = pfad.parent / ("~$" + pfad.name)
         sperre.write_text("x")
@@ -6243,6 +6243,57 @@ Auditsprache: Deutsch
         with mock.patch.object(dqs_bewertung, "anstossen"):
             f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
         self.assertEqual(f["eigner"]["status"], "auto")
+
+    def test_137_checkliste_eins_zu_eins_feststellungen(self):
+        """Ben (18.12.2026): Checkliste muss 1:1 zur validierten Feststellungsliste passen (1 NC dort = 1 NC hier)."""
+        import openpyxl
+        from app import dqs_checkliste
+        cfg = config.load()
+        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_checkliste": "aus"}})
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        rel = "ISMS_F003_Checkliste AM_ISO 27001.xlsx"
+        fixtures.dqs_iso_checkliste(tpl / "DQS" / rel)
+        self.addCleanup(lambda: (tpl / "DQS" / rel).unlink())
+        aid = audits.create_draft("DQS")["id"]
+        sd = {"Organisation": "Eins GmbH", "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Rezertifizierungsaudit",
+              "Auditleiter": "Ben Hücker", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-78"}
+        audits.update_stammdaten(aid, sd)
+        fs = [{"einstufung": "NC B", "kriterium": "ISO 27001 A.5.15", "kriterium_weitere": "A.5.01, A.8.05",
+               "sachverhalt": "Zugänge werden nicht rezertifiziert.", "nr": 1},
+              {"einstufung": "Verbesserungspotenzial (VP)", "kriterium": "ISO 27001 A.5.15", "kriterium_weitere": "A.8.05",
+               "sachverhalt": "MFA nur teilweise.", "nr": 2},
+              {"einstufung": "Positive Feststellung", "kriterium": "ISO 27001 6.1", "sachverhalt": "Gutes Risikomanagement.", "nr": 3}]
+        with db.tx() as con:
+            for i, f in enumerate(fs):
+                con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (aid, "feststellung", db.j(f), i, db.now(), db.now()))
+        audits.confirm(aid)
+        pfad = Path(audits.create_audit_folder(aid)["ordner"]) / rel
+        dqs_checkliste.ausgeben(aid)
+        ws = openpyxl.load_workbook(pfad)["Annex A"]
+        spalte = [ws[f"G{r}"].value for r in (9, 10, 11)]
+        self.assertEqual(spalte.count("nc2"), 1)                     # nicht auch auf den weiteren Controls
+        self.assertEqual(ws["G10"].value, "nc2")                      # Hauptbezug
+        self.assertEqual(ws["G11"].value, "OFI")                      # Hauptbezug belegt → nächstes freies Control
+        self.assertNotIn(ws["G9"].value, ("nc2", "OFI", "NC1"))
+        v = dqs_checkliste.ansicht(aid)
+        je = {x["wert"]: (x["feststellungen"], x["checkliste"]) for x in v["fs_abgleich"]["je"]}
+        self.assertEqual(je["nc2"], (1, 1))
+        self.assertEqual(je["OFI"], (1, 1))
+        self.assertEqual(je["str"], (1, 0))                           # 6.1 hat kein Annex-A-Control
+        self.assertFalse(v["fs_abgleich"]["ok"])
+        self.assertEqual([f["nr"] for f in v["fs_abgleich"]["ohne"]], [3])
+        # eigene NC-Bewertung ohne Feststellung wird von der Liste überstimmt
+        dqs_checkliste.feld_setzen(aid, "G9", "NC1")
+        v = dqs_checkliste.ansicht(aid)
+        self.assertIn("G9", v["ueberstimmt"])
+        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["G9"].value, "checked")
+        self.assertEqual(dqs_checkliste.fuellstand(aid)["fs_ok"], False)
+        # Feststellung korrigiert → passt
+        with db.tx() as con:
+            con.execute("DELETE FROM items WHERE audit_id=? AND kind='feststellung' AND json_extract(data,'$.nr')=3", (aid,))
+        self.assertTrue(dqs_checkliste.ansicht(aid)["fs_abgleich"]["ok"])
 
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt

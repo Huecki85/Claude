@@ -40,7 +40,8 @@
   Spalte K) und der Kopf (C1–C5, F1, D7), direkt im XML (Auswahllisten bleiben), mit Sicherung. Rücksync (ausdrücklicher Wunsch Ben 18.12.2026): In Excel geänderte
   Zellen werden automatisch als eigene Werte übernommen, wenn die App dasselbe Feld seit dem letzten Schreiben nicht
   geändert hat; wurde ein Feld in beiden geändert, wird nichts geschrieben, bis Ben entscheidet (Excel-Werte übernehmen
-  oder App-Stand schreiben).
+  oder App-Stand schreiben). Die Bewertungen NC1/nc2/OFI/str der Hauptspalte kommen nur aus der validierten
+  Feststellungsliste, je Feststellung genau ein Control (Ben 18.12.2026: „führend ist meine validierte Liste“, 1:1).
   Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der

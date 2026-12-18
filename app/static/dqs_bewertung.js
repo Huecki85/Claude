@@ -152,7 +152,7 @@ async function tabIsoCheckliste(t) {
       <button type="button" id="ck-neu">↻ Aus dem Audit aktualisieren</button></div>
     <p class="muted klein">Gefüllt aus den Notizen der Sessions (Normbezug der Auditplanung), den eingesehenen Dokumenten und den Feststellungen;
       aktualisiert sich, sobald sich Notizen oder Feststellungen ändern. Eigene Eingaben (✎) gehen vor und werden nie automatisch überschrieben. Was Sie direkt in der Excel-Datei ändern, übernimmt der Reiter beim Öffnen automatisch.
-      Bewertung: checked = auditiert ohne Befund, str = Stärke, OFI = Verbesserungspotenzial, nc2/NC1 = Neben-/Hauptabweichung.</p>
+      Die Bewertungen NC1/nc2/OFI/str kommen ausschließlich aus der validierten Feststellungsliste, je Feststellung genau ein Control (Hauptbezug). Bewertung: checked = auditiert ohne Befund, str = Stärke, OFI = Verbesserungspotenzial, nc2/NC1 = Neben-/Hauptabweichung.</p>
     ${Object.keys(C.abweichungen || {}).length ? `<div class="hinweis warn"><b>In Excel und in der App unterschiedlich geändert</b> (${Object.keys(C.abweichungen).length} Felder: ${esc(Object.keys(C.abweichungen).slice(0, 8).join(", "))}).
       Alle anderen Excel-Änderungen sind schon übernommen. Bis zur Entscheidung schreibt die App nichts in die Datei.
       <div class="row" style="margin-top:6px"><span class="spacer"></span><button type="button" class="sekundaer" id="ck-app">App-Stand schreiben (Excel-Fassung wird gesichert)</button>
@@ -180,13 +180,22 @@ async function tabIsoCheckliste(t) {
       <aside class="zf-seite"><div class="card" id="ck-status"></div></aside>
     </div>`;
   const zeigeStatus = () => {
-    const ok = !C.offen.length;
+    const fa = C.fs_abgleich || { ok: true, je: [], ohne: [], geteilt: [] };
+    const ok = !C.offen.length && fa.ok;
     const je = {};
     C.offen.forEach(o => (je[o.control] = je[o.control] || []).push(o));
     $("#ck-status", t).innerHTML = `
-      <div class="row"><span class="ck-lampe ${ok ? "gruen" : "rot"}" title="${ok ? "alle Pflichtfelder gefüllt" : "Pflichtfelder offen"}"></span>
-        <h3 style="margin:0">${ok ? "Alles ausgefüllt" : `${C.offen.length} Felder offen`}</h3><span class="spacer"></span>
-        <span class="badge ${ok ? "ok" : "err"}">${C.gefuellt} / ${C.gesamt}</span></div>
+      <div class="row"><span class="ck-lampe ${ok ? "gruen" : "rot"}" title="${ok ? "alle Pflichtfelder gefüllt, passt zur Feststellungsliste" : "noch nicht vollständig"}"></span>
+        <h3 style="margin:0">${ok ? "Alles ausgefüllt" : C.offen.length ? `${C.offen.length} Felder offen` : "Feststellungen passen nicht"}</h3><span class="spacer"></span>
+        <span class="badge ${!C.offen.length ? "ok" : "err"}">${C.gefuellt} / ${C.gesamt}</span></div>
+      <div class="ck-fsabgleich ${fa.ok ? "" : "warn"}">
+        <div class="klein"><b>Abgleich mit der validierten Feststellungsliste</b> ${fa.ok ? "✓ passt 1:1" : "✗ passt nicht"}</div>
+        <table class="klein"><tr><th></th><th>Feststellungen</th><th>Checkliste</th></tr>
+          ${fa.je.map(x => `<tr class="${x.feststellungen === x.checkliste ? "" : "ck-fs-diff"}"><td>${esc(x.label)}</td><td>${x.feststellungen}</td><td>${x.checkliste}</td></tr>`).join("")}</table>
+        ${fa.ohne.length ? `<div class="klein">Ohne passendes Annex-A-Control (Hauptbezug ergänzen): ${fa.ohne.map(f => esc(`${f.einstufung} ${f.nr}${f.kriterium ? " (" + f.kriterium + ")" : ""}`)).join(", ")}</div>` : ""}
+        ${fa.geteilt.length ? `<div class="klein">Teilen sich ein Control mit einer anderen Feststellung: ${esc(fa.geteilt.join(", "))}</div>` : ""}
+        ${(C.ueberstimmt || []).length ? `<div class="klein muted">Von der Feststellungsliste überstimmt: ${esc(C.ueberstimmt.join(", "))}</div>` : ""}
+      </div>
       <div class="muted klein" style="margin:4px 0 8px">Pflicht laut Prüfplan für ${esc(C.spalten[C.spalte])}. Klick springt zum Feld.</div>
       ${Object.entries(je).map(([c, l]) => `<div class="ck-offen-eintrag"><b class="klein">${esc(c)}</b> <span class="muted klein">${esc(l[0].titel || "")}</span>
         ${l.map(o => `<a href="#" class="klein ck-sprung" data-sprung="${o.ref}">${esc(o.label)}</a>`).join(" · ")}</div>`).join("")}
