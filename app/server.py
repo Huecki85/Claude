@@ -1003,7 +1003,7 @@ def put_item(h, body, q, aid, iid):
             data["bereich_manuell"] = True
         # KI-Fassung (Ben, 16.12.2026): ändert Ben den Sachverhalt selbst, bleibt er; sonst gehört er weiter zu ki_quelle
         for k in ("ki_quelle", "ki_fehler", "norm_aus", "ki_kriterium", "normbezug_v", "norm_gruende", "kriterium_manuell",
-                  "weitere_manuell", "norm_verworfen"):
+                  "weitere_manuell", "norm_verworfen", "normfrei_aus"):
             if k in old and k not in data:
                 data[k] = old[k]
         # Hauptbezug von Ben geändert (andere Punkte, nicht nur Schreibweise) → bleibt, wird nicht neu bestimmt

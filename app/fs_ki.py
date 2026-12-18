@@ -17,7 +17,7 @@ import re
 import threading
 from datetime import datetime, timedelta
 
-from . import audits, db, fs_norm, fs_normbezug, ki
+from . import audits, db, fs_norm, fs_normbezug, fs_normfrei, ki
 
 _lock = threading.Lock()
 _laeuft: set = set()
@@ -119,6 +119,26 @@ def nachziehen(audit_id: str) -> dict:
             geaendert = True
             fs_normbezug.anwenden(d, stds, erg)
             doku = doku or d.get("kriterium") != vorher[2]
+    # Ben (18.12.2026): keine Normverweise im Text von NC/VP/IS – auch bestehende Texte anpassen. Die genannten Punkte
+    # kommen vorher in Hauptbezug/weitere (fs_normfrei.anwenden), der alte Text bleibt in sachverhalt_vorher.
+    nf_todo = [(iid, d) for iid, d in eintraege if not offen(d) and fs_normfrei.anwenden(dict(d), stds, mit_ki=False)]
+    for i, (iid, d) in enumerate(nf_todo):
+        fortschritt.melden(f"Normverweise aus Feststellung {d.get('nr') or iid} entfernen", i, len(nf_todo))
+        kopie = dict(d)
+        fs_normfrei.anwenden(kopie, stds)   # ggf. mit KI geglättet – außerhalb der Transaktion
+        sv_alt = d.get("sachverhalt")
+
+        def nf_setzen(jetzt, kopie=kopie, sv_alt=sv_alt):
+            if _n(jetzt.get("sachverhalt")) != _n(sv_alt) or quelle(jetzt) != quelle(kopie):
+                return False   # inzwischen geändert → beim nächsten Lauf
+            for k in ("sachverhalt", "sachverhalt_vorher", "kriterium", "kriterium_weitere", "standard", "norm_aus", "normfrei_aus"):
+                if k in kopie:
+                    jetzt[k] = kopie[k]
+            return True
+        if _aendern(audit_id, iid, nf_setzen):
+            geaendert = True
+            doku = doku or _n(kopie.get("sachverhalt")) != _n(sv_alt)
+            d.update(kopie)
     todo = [(iid, d) for iid, d in eintraege if offen(d)]
     for i, (iid, d) in enumerate(todo):
         einst = _n(d.get("einstufung")) or "Anmerkung"
@@ -130,10 +150,11 @@ def nachziehen(audit_id: str) -> dict:
             text = ki.formulieren("feststellung", d.get("rohtext") or "",
                                   {"einstufung": einst, "normbezug": d.get("kriterium") or "",
                                    "weitere Normbezüge": d.get("kriterium_weitere") or "", "bereich": d.get("bereich") or ""},
-                                  audit_id)
+                                  audit_id, normfrei=False)
             neu, err = text, None
+            sauber = fs_normfrei.bereinigen(text, einst)   # Ben (18.12.2026): ohne Normverweise (NC/VP/IS)
         except ki.KiFehler as e:
-            neu, err = None, str(e)
+            neu, err, sauber = None, str(e), None
         ergebnis = {}
 
         def setzen(jetzt):
@@ -148,7 +169,11 @@ def nachziehen(audit_id: str) -> dict:
                     jetzt["sachverhalt_vorher"] = jetzt.get("sachverhalt")
                 jetzt["sachverhalt"], jetzt["ki_quelle"] = neu, q
                 jetzt["ki_kriterium"] = jetzt.get("kriterium") or ""
-                fs_norm.anwenden(jetzt, stds)
+                fs_norm.anwenden(jetzt, stds)          # genannte Punkte in Hauptbezug/weitere …
+                if sauber != neu:                      # … dann aus dem Text entfernen
+                    jetzt["sachverhalt"] = sauber
+                    jetzt["norm_aus"] = fs_norm.stempel(sauber)
+                jetzt["normfrei_aus"] = fs_normfrei.stempel(jetzt["sachverhalt"])
                 jetzt.pop("ki_fehler", None)
                 jetzt.pop("ki_hinweis", None)
                 ergebnis["ok"] = True
@@ -189,6 +214,7 @@ def braucht_arbeit(audit_id: str) -> int:
     """Zahl der Einträge, bei denen etwas nachzutragen oder zu formulieren ist."""
     stds = _standards(audit_id)
     return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds)
+               or fs_normfrei.anwenden(dict(d), stds, mit_ki=False)
                or fs_normbezug.offen(d, False) or ((d.get("normbezug_v") or {}).get("modus") == "lokal" and fs_normbezug.ki_bereit()))
 
 

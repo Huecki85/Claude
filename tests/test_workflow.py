@@ -5363,7 +5363,7 @@ Auditsprache: Deutsch
         bereit = {"bereit": True, "anbieter": "lokal"}
         aufrufe = []
 
-        def formulieren(art, text, kontext=None, audit_id=""):
+        def formulieren(art, text, kontext=None, audit_id="", **_):
             aufrufe.append(text)
             if "Fehler" in text:
                 raise ki.KiFehler("Zeitlimit")
@@ -5435,7 +5435,8 @@ Auditsprache: Deutsch
         with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", frage):
             fs_ki.anstossen(aid, warten=True)
         x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
-        self.assertTrue(x["sachverhalt"].startswith("Gemäß ISO/IEC 27001 A.8.8"))
+        # Ben (18.12.2026): keine Normverweise im Text von NC/VP – der Punkt steht in den Normfeldern
+        self.assertEqual(x["sachverhalt"], "Gemäß der Norm sind Patches zeitnah einzuspielen. Nur 9 von 17 Geräten waren aktuell.")
         self.assertEqual(x["sachverhalt_vorher"], geruest)
 
     def test_128_normbezuege_aus_ki_text(self):
@@ -5501,7 +5502,7 @@ Auditsprache: Deutsch
             "sachverhalt": "Nebenabweichung zur Verwaltung von Werten gemäß A.8.1."}}, {}, aid)["id"]
         texte = []
 
-        def formulieren(art, text, kontext=None, audit_id=""):
+        def formulieren(art, text, kontext=None, audit_id="", **_):
             texte.append(kontext.get("normbezug"))
             return f"Gemäß {kontext.get('normbezug')}: Patches fehlen."
         with mock.patch.object(ki, "status", return_value={"bereit": False}):
@@ -5515,7 +5516,7 @@ Auditsprache: Deutsch
             fs_ki.anstossen(aid, warten=True)        # KI da: neu bestimmt, Text zum neuen Hauptbezug formuliert
         x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
         self.assertEqual(x["normbezug_v"]["modus"], "ki")
-        self.assertEqual(x["sachverhalt"], "Gemäß ISO 27001 A.8.8: Patches fehlen.")
+        self.assertEqual(x["sachverhalt"], "Patches fehlen.")   # Ben (18.12.2026): Normverweis nur in den Normfeldern
         self.assertIn("9.1", x["kriterium_weitere"])
         self.assertEqual(x["norm_gruende"]["A.8.8"], "Patches fehlen")
         # Ben setzt den Hauptbezug selbst → bleibt, auch wenn sich der Text ändert
@@ -5556,13 +5557,72 @@ Auditsprache: Deutsch
             "nr": "18", "einstufung": "NC B (minor)", "kriterium": "ISO 27001 A.8.1", "kriterium_weitere": "ISO 27001 4.2",
             "rohtext": roh, "sachverhalt": sv}}, {}, aid)["id"]
         with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", return_value=unsinn), \
-                mock.patch.object(ki, "formulieren", lambda art, text, kontext=None, audit_id="": f"Gemäß {kontext['normbezug']} fehlen Patches."):
+                mock.patch.object(ki, "formulieren", lambda art, text, kontext=None, audit_id="", **_: f"Gemäß {kontext['normbezug']} fehlen Patches."):
             fs_ki.anstossen(aid, warten=True)
         x = next(f for f in report.items(aid, "feststellung") if f["_id"] == iid)
         self.assertEqual(x["kriterium"], "ISO 27001 A.8.8")
         self.assertNotIn("4.2", x["kriterium_weitere"])
         self.assertIn("A.8.1", x["kriterium_weitere"])
-        self.assertEqual(x["sachverhalt"], "Gemäß ISO 27001 A.8.8 fehlen Patches.")
+        self.assertEqual(x["sachverhalt"], "Gemäß der Norm fehlen Patches.")   # Ben (18.12.2026): ohne Nummer im Text
+
+    def test_130b_keine_normverweise_im_text(self):
+        """Ben (18.12.2026): Im Text von VP/NC keine Normverweise – die stehen in Hauptbezug/weiteren Feldern.
+        Gilt künftig (Prompt + Bereinigung) und für bestehende Texte (alter Text bleibt in sachverhalt_vorher)."""
+        from app import fs_ki, fs_normfrei, ki, server, report
+        alt = ("Die Planung für die anstehende Neubewertung der Risiken RL-01 und RL-05 war im Rahmen des Risikomanagements "
+               "gemäß ISO 27001, Kapitel 6.1, bereits dokumentiert und terminiert. Eine noch frühere Durchführung der "
+               "Risikobewertungen könnte die Aktualität der Informationssicherheitsmaßnahmen im Hinblick auf die Anforderungen "
+               "der ISO 27001, Kapitel 6.1.3, 8.1 und 9.1 weiter stärken.")
+        soll = ("Die Planung für die anstehende Neubewertung der Risiken RL-01 und RL-05 war im Rahmen des Risikomanagements "
+                "bereits dokumentiert und terminiert. Eine noch frühere Durchführung der Risikobewertungen könnte die Aktualität "
+                "der Informationssicherheitsmaßnahmen weiter stärken.")
+        self.assertEqual(fs_normfrei.entfernen(alt), soll)
+        faelle = {
+            "Im Rahmen des Schwachstellenmanagements gemäß ISO 27001 A.5.29 wurde ein Prozess implementiert.":
+                "Im Rahmen des Schwachstellenmanagements wurde ein Prozess implementiert.",
+            "Die Anforderung aus ISO 27001 Kapitel 8.1 ist damit nicht erfüllt.": "Die Anforderung ist damit nicht erfüllt.",
+            "Für SYSL13 (Kafka) lag keine Restrisikofreigabe vor (ISO 27001, 6.1.3 e).": "Für SYSL13 (Kafka) lag keine Restrisikofreigabe vor.",
+            "Ticket Nr. 4711 vom 10.12.2026 war offen; vgl. Maßnahme A.8.8.": "Ticket Nr. 4711 vom 10.12.2026 war offen.",
+            "Die Maßnahme 3 aus dem Plan fehlte, die Version 2.4.1 ist veraltet.": "Die Maßnahme 3 aus dem Plan fehlte, die Version 2.4.1 ist veraltet.",
+            "In Session 4.2 wurde der Prozess besprochen.": "In Session 4.2 wurde der Prozess besprochen.",
+        }
+        for a, b in faelle.items():
+            self.assertEqual(fs_normfrei.entfernen(a), b)
+        self.assertFalse(fs_normfrei.betroffen("Anmerkung"))
+        self.assertFalse(fs_normfrei.betroffen("Positive Feststellung"))
+        self.assertTrue(fs_normfrei.betroffen("NC A (major)") and fs_normfrei.betroffen("Verbesserungspotenzial (VP)"))
+        # bestehende Feststellung wird angepasst, genannte Punkte kommen in die Normfelder; Anmerkung bleibt
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Normfrei GmbH", "Standard1": "ISO 27001"})
+        post = lambda d: server.post_item(None, {"art": "feststellung", "daten": d}, {}, aid)["id"]
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            vp = post({"nr": "1", "einstufung": "Verbesserungspotenzial (VP)", "rohtext": "roh", "sachverhalt": alt,
+                       "kriterium": "ISO 27001 6.1.2", "kriterium_manuell": True})
+            anm = post({"nr": "2", "einstufung": "Anmerkung", "rohtext": "roh2", "sachverhalt": "Hinweis gemäß ISO 27001 A.5.1."})
+            fs_ki.anstossen(aid, warten=True)
+            lesen = lambda i: next(x for x in report.items(aid, "feststellung") if x["_id"] == i)
+            x = lesen(vp)
+            self.assertEqual(x["sachverhalt"], soll)
+            self.assertEqual(x["sachverhalt_vorher"], alt)
+            self.assertEqual(x["kriterium"], "ISO 27001 6.1.2")
+            for k in ("6.1.3", "8.1", "9.1"):
+                self.assertIn(k, x["kriterium_weitere"])
+            self.assertEqual(lesen(anm)["sachverhalt"], "Hinweis gemäß ISO 27001 A.5.1.")
+            # zweiter Lauf ändert nichts mehr
+            self.assertEqual(fs_ki.braucht_arbeit(aid), 0)
+        # künftig: Regel im Prompt, Ausgabe bereinigt
+        prompts = []
+
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            prompts.append(prompt)
+            return {"text": "Die Leitlinie wurde gemäß ISO 27001 Kapitel 5.2 nicht überprüft."}
+        with mock.patch.object(ki, "frage", frage):
+            out = ki.formulieren("feststellung", "Leitlinie alt", {"einstufung": "NC B (minor)"})
+        self.assertEqual(out, "Die Leitlinie wurde nicht überprüft.")
+        self.assertIn("KEINE NORMVERWEISE", prompts[0])
+        with mock.patch.object(ki, "frage", frage):
+            ki.formulieren("feststellung", "Leitlinie alt", {"einstufung": "Anmerkung"})
+        self.assertNotIn("KEINE NORMVERWEISE", prompts[-1])
 
     def test_131_dqs_feststellung_uebertragen(self):
         """Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt."""

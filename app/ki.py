@@ -688,7 +688,9 @@ SACHVERHALT_REGEL = ("AUSGABE: Nur der Text für das Feld „Sachverhalt“ als 
                      "Einstufung, Kurzbezeichnung, Norm/Regelwerk, Normkapitel und Bereich stehen in eigenen Feldern: nicht "
                      "als Zeilen oder Felder wiederholen, keine Feldbezeichnungen wie „Einstufung:“, „Kurzbezeichnung:“, "
                      "„Norm:“ oder „Feststellung:“, keine Überschriften, keine Aufzählungszeichen, kein Markdown. "
-                     "Die Anforderung (Norm und Kapitel) wird, wo der Prompt es verlangt, im Satz genannt.")
+                     "Die Anforderung (Norm und Kapitel) wird, wo der Prompt es verlangt, im Satz genannt – außer bei "
+                     "Nichtkonformitäten, Verbesserungspotenzialen und identifizierten Schwachstellen: dort keine Normverweise "
+                     "im Text (Ben, 18.12.2026).")
 _FELD = re.compile(r"^\s*(?:[-*•]\s*)?\**\s*(einstufung|kurzbezeichnung|kurztitel|titel|norm\s*/\s*regelwerk|regelwerk|norm(?:kapitel|bezug|punkt)?|"
                    r"kapitel|standard|bereich(?:\s*/\s*prozess)?|prozess|klassifizierung|kategorie|art der feststellung|"
                    r"feststellung|sachverhalt|beschreibung|objektive[rn]? nachweis(?:e)?|nachweis(?:e)?|anforderung|bewertung|"
@@ -741,13 +743,17 @@ def sachverhalt_bereinigen(text: str) -> str:
     return t
 
 
-def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str = "") -> str:
-    """Freitext (Feststellung je Einstufung, Auditnotiz) mit dem passenden Prompt umformulieren."""
+def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str = "", normfrei: bool = True) -> str:
+    """Freitext (Feststellung je Einstufung, Auditnotiz) mit dem passenden Prompt umformulieren.
+    normfrei=False: Normverweise bei NC/VP/IS nicht entfernen (fs_ki übernimmt sie vorher in die Normfelder)."""
+    from . import fs_normfrei
     kontext = kontext or {}
+    einst = str(kontext.get("einstufung") or "").strip()
     if art == "feststellung":
-        einst = str(kontext.get("einstufung") or "").strip()
         anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
         anweisung += "\n\n" + SACHVERHALT_REGEL
+        if fs_normfrei.betroffen(einst):   # Ben (18.12.2026): keine Normverweise im Text von NC/VP
+            anweisung += "\n\n" + fs_normfrei.NORMFREI_REGEL
     else:
         anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
     ktext = "\n".join(f"- {k}: {v}" for k, v in kontext.items() if str(v or "").strip())
@@ -773,6 +779,8 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
             except KiFehler:
                 pass
         out = sachverhalt_bereinigen(out)
+        if normfrei:
+            out = fs_normfrei.bereinigen(out, einst)
     if not out:
         raise KiFehler("Die KI hat keinen Text geliefert.")
     return out
