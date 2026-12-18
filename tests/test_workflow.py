@@ -4740,9 +4740,9 @@ Auditsprache: Deutsch
                         d = d.decode().replace("</sheetData>", "</sheetData><dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"D2:D150\"><formula1>&quot;" + std + "&quot;</formula1></dataValidation></dataValidations>", 1).encode()
                     zo.writestr(i, d)
             return out.getvalue()
-        a = datei([["P.01", "Führung", "Nein", sv, "A.5.01;A.5.02", "", "", ""],
-                   ["P.02", "Physische Sicherheit", "Nein", sv, "A.7.01;A.7.02", "", "", ""]], sv)
-        b = datei([["P.01", "Führung", "Nein", "ISO/IEC 27001:2022", "A.5.03", "GF", "", ""]], "ISO/IEC 27001:2022")
+        a = datei([["P.01", "Steuerung der Informationssicherheit (Governance)", "Nein", sv, "A.5.01;A.5.02", "", "", ""],
+                   ["P.05", "Physische Sicherheit", "Nein", sv, "A.7.01;A.7.02", "", "", ""]], sv)
+        b = datei([["P.01", "Steuerung der Informationssicherheit (Governance)", "Nein", "ISO/IEC 27001:2022", "A.5.03", "GF", "", ""]], "ISO/IEC 27001:2022")
         self.assertTrue(dqs_prozesse.ist_prozesse("Prozesse_1.xlsx", a))
         self.assertFalse(dqs_zeitplan.ist_zeitplan("Prozesse_1.xlsx", a))
         aid = audits.create_draft("DQS")["id"]
@@ -4754,8 +4754,8 @@ Auditsprache: Deutsch
         D = dqs_prozesse.aufbauen(aid)
         self.assertEqual(D["haken"], {"iso27001": True, "1a": False, "1b": True})
         namen = [p["prozess"] for p in D["prozesse"]]
-        self.assertEqual(namen.count("Führung"), 1)   # jeder Prozess genau einmal
-        f = next(p for p in D["prozesse"] if p["prozess"] == "Führung")
+        self.assertEqual(namen.count("Steuerung der Informationssicherheit (Governance)"), 1)   # jeder Prozess genau einmal
+        f = next(p for p in D["prozesse"] if p["prozess"] == "Steuerung der Informationssicherheit (Governance)")
         self.assertEqual(f["eigner"], "GF")
         self.assertTrue(f["referenz"].startswith("A.5.01;A.5.02;A.5.03"))
         self.assertEqual(D["standard"], sv)
@@ -4766,7 +4766,7 @@ Auditsprache: Deutsch
         nrn = [p["nr"] for p in D["prozesse"]]
         # Kennungen der DQS bleiben; Ergänztes kommt in den Prozess des DQS-Prozessmodells (Ben, 18.12.2026: K01…, P01…)
         self.assertIn("P.01", nrn)
-        self.assertIn("P.02", nrn)
+        self.assertIn("P.05", nrn)
         self.assertEqual(nrn[:4], ["K01", "K02", "K03", "K04"])
         self.assertFalse([n for n in nrn if n.startswith("E.")], nrn)
         self.assertNotIn("P01", nrn)   # „P.01“ ist schon P01
@@ -4776,20 +4776,20 @@ Auditsprache: Deutsch
         self.assertGreaterEqual(len(zeilen), 2)
         # nur 27001: eine Zeile, Standard ISO 27001
         D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1a": False, "1b": False}})
-        self.assertNotIn("\n", next(p for p in D["prozesse"] if p["prozess"] == "Führung")["referenz"])
+        self.assertNotIn("\n", next(p for p in D["prozesse"] if p["prozess"] == "Steuerung der Informationssicherheit (Governance)")["referenz"])
         self.assertEqual(D["abdeckung"]["iso27019"], 0)
         dqs_prozesse.aendern(aid, {"haken": {"iso27001": True, "1b": True}})
         # Angaben, eigener Prozess, Entfernen
         dqs_prozesse.aendern(aid, {"prozess": {"prozess": "Physische Sicherheit", "refdok": "Zutrittsrichtlinie", "referenz_eigen": "A.7.01"}})
         dqs_prozesse.aendern(aid, {"neu": "OT-Sicherheit"})
-        D = dqs_prozesse.aendern(aid, {"entfernen": "Führung"})
+        D = dqs_prozesse.aendern(aid, {"entfernen": "Steuerung der Informationssicherheit (Governance)"})
         ps = {p["prozess"]: p for p in D["prozesse"]}
-        self.assertNotIn("Führung", ps)
+        self.assertNotIn("Steuerung der Informationssicherheit (Governance)", ps)
         self.assertEqual(ps["Physische Sicherheit"]["referenz"], "A.7.01")
         self.assertIn("OT-Sicherheit", ps)
         self.assertFalse(D["fehlend"]["iso27001"])   # A.5.1 … kommen über die Themenliste in einen anderen Prozess
         D = dqs_prozesse.aendern(aid, {"wiederherstellen": True})
-        self.assertIn("Führung", [p["prozess"] for p in D["prozesse"]])
+        self.assertIn("Steuerung der Informationssicherheit (Governance)", [p["prozess"] for p in D["prozesse"]])
         with mock.patch.object(audits, "open_path"):
             e = dqs_prozesse.exportieren(aid)
         self.assertTrue(e["aus_vorlage"])
@@ -5265,7 +5265,9 @@ Auditsprache: Deutsch
         self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "feststellung"), "KI-Fassung der Feststellung.")
         server.put_item(None, {"daten": {**{k: v for k, v in x.items() if not k.startswith("_")}, "bereich": "Mein Prozess"}}, {}, aid, str(x["_id"]))
         d = dqs_feststellungen.felder(aid)["feststellungen"][0]
-        self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "thema"), "Mein Prozess")
+        # Ben (18.12.2026): Thema/Prozess immer ein Prozess der DQS-Auswahlliste; die eigene Bezeichnung bleibt als Hinweis
+        self.assertEqual(next(f["wert"] for f in d["felder"] if f["key"] == "thema"), name)
+        self.assertEqual(d["thema_bisher"], f"{name} – Mein Prozess")
 
     def test_123_rueckgaengig(self):
         """Ben (16.12.2026): Rückgängig – versehentlich Gelöschtes (auch Dateien) und Änderungen zurückholen."""

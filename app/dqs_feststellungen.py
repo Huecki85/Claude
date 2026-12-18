@@ -13,7 +13,7 @@ import json
 import re
 from datetime import datetime
 
-from . import audits, audittrail, dqs_prozesse, planung, report
+from . import audits, audittrail, dqs_prozesse, dqs_prozessmodell, planung, report
 
 ABSCHNITT1 = [("thema", "Thema/Prozess", True), ("standard", "Standard", True), ("referenz", "Referenz", True),
               ("weitere", "Weitere Referenzen (optional)", False),
@@ -81,7 +81,9 @@ def felder(audit_id: str) -> dict:
         w_punkte, w_sonst = _referenzen(x.get("kriterium_weitere"))   # weitere betroffene Controls (Ben, 16.12.2026)
         if not punkte and w_punkte:
             punkte, w_punkte = w_punkte[:1], w_punkte[1:]
-        p = namen.get(str(x.get("bereich") or "").strip().lower()) or _prozess(punkte, pl.get("prozesse") or [])
+        bereich = str(x.get("bereich") or "").strip()
+        p = namen.get(bereich.lower()) or namen.get(str(dqs_prozessmodell.dqs_name(bereich) or "").lower()) \
+            or _prozess(punkte, pl.get("prozesse") or [])
         neu = False
         if p and not x.get("bereich_manuell") and x.get("bereich") != p.get("prozess"):
             # Ben (16.12.2026): Bereich/Prozess der Feststellung = Thema/Prozess im DQS-Formular
@@ -92,8 +94,14 @@ def felder(audit_id: str) -> dict:
             _bereich_speichern(audit_id, x)
         std = str(x.get("standard") or "")
         standard = pl.get("standard") if (not std or "27001" in std or re.search(r"1a|1b|enwg|itsikat", std, re.I)) else std
+        # Ben (18.12.2026): Thema/Prozess genau wie in der Auswahlliste des DQS Audit-Managers, sonst scheitert der Import.
+        # Eine abweichende eigene Bezeichnung bleibt als Hinweis „DQS-Prozess – bisheriger Text“ sichtbar.
+        thema = (p.get("prozess") if p else "") or bereich
+        if x.get("bereich_manuell") and bereich:
+            thema = dqs_prozessmodell.dqs_name(bereich) or (p.get("prozess") if p else "") or bereich
+        bisher = dqs_prozessmodell.mit_bisher(thema, bereich) if bereich and bereich != thema else ""
         werte = {
-            "thema": str(x.get("bereich") or "") if x.get("bereich_manuell") else ((p.get("prozess") if p else "") or str(x.get("bereich") or "")),
+            "thema": thema,
             "standard": standard or "",
             "referenz": punkte[0] if punkte else "",
             "weitere": "; ".join(dict.fromkeys(punkte[1:] + [c for c in w_punkte if c not in punkte] + sonst + w_sonst)),
@@ -105,6 +113,7 @@ def felder(audit_id: str) -> dict:
             werte = _auto_aenderung_zuruecknehmen(audit_id, x, werte, ue)
         out.append({"id": x["_id"], "nr": x.get("nr") or "", "einstufung": x.get("einstufung") or "",
                     "prozess_nr": p.get("nr") if p else "",
+                    "thema_bisher": bisher,
                     # Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt
                     "uebertragen": ue.get("am") or "",
                     "geaendert_seit": bool(ue.get("am")) and ue.get("stand") != _stand(werte),

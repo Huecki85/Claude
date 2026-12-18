@@ -5259,7 +5259,7 @@ async function dqsFeststellungen(box) {
         ${f.geaendert_seit ? `<span class="badge warn" title="Die Felder haben sich seit der Übertragung geändert – bitte im DQS Audit-Manager nachziehen">seit Übertragung geändert</span>` : ""}
         ${f.fehlt.length ? `<span class="badge warn" title="Pflichtfeld im DQS-Formular">fehlt: ${f.fehlt.map(esc).join(", ")}</span>` : ""}</div>
       ${f.felder.map(x => `<div class="dqs-feld"><div class="dqs-label">${x.pflicht ? `<span class="pflicht">*</span> ` : ""}${esc(x.label)}:</div>
-        <div class="dqs-wert ${x.wert ? "" : "muted"}">${x.wert ? esc(x.wert) : "–"}</div>
+        <div class="dqs-wert ${x.wert ? "" : "muted"}">${x.wert ? esc(x.wert) : "–"}${x.key === "thema" && f.thema_bisher ? `<div class="klein muted" title="Bisherige Bezeichnung – im DQS Audit-Manager gilt nur der Prozessname aus der Auswahlliste">${esc(f.thema_bisher)}</div>` : ""}</div>
         <button type="button" class="mini sekundaer" data-dqskopie="${i},${x.key}" ${x.wert ? "" : "disabled"} title="In die Zwischenablage kopieren">📋</button></div>`).join("")}
       <label class="row dqs-ue" style="gap:6px;margin:8px 0 0"><input type="checkbox" data-dqsue="${f.id}" ${f.uebertragen && !f.geaendert_seit ? "checked" : ""}>
         ${f.geaendert_seit ? "Änderung in den DQS Audit-Manager übernommen" : "In den DQS Audit-Manager übernommen"}</label>
@@ -6694,7 +6694,7 @@ async function tabMsProzesse(t) {
       <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div>
     <p class="muted klein" style="margin:6px 0 0">✨ liest die Dokumente im Audittrail, Screenshots und Notizen (mit der lokalen KI einige Minuten). Die Vorschau erscheint im Chat rechts; in die Tabelle kommt sie erst mit „Ausführen“.</p></div>
   <div class="card" style="overflow:auto"><table class="tabelle klein mp-tab"><thead><tr><th>Nr.</th><th>Prozess</th><th>Neu</th><th>Referenz</th><th>Eigner/Verantwortlicher</th><th>Referenzdokumente</th><th>Relevante Anforderungen</th><th></th></tr></thead>
-    <tbody>${D.prozesse.map((p, i) => `<tr data-mp="${i}"><td>${esc(p.nr)}</td><td><b>${esc(p.prozess)}</b>${herkunft[p.quelle] ? `<br><span class="badge grau">${herkunft[p.quelle]}</span>` : ""}</td>
+    <tbody>${D.prozesse.map((p, i) => `<tr data-mp="${i}"><td>${esc(p.nr)}</td><td><b>${esc(p.prozess)}</b>${p.bezeichnung_alt ? `<br><span class="klein muted" title="Bezeichnung wie im DQS Audit-Manager; bisher">${esc(p.prozess)} – ${esc(p.bezeichnung_alt)}</span>` : ""}${herkunft[p.quelle] ? `<br><span class="badge grau">${herkunft[p.quelle]}</span>` : ""}</td>
       <td><select data-mpf="neu"><option ${p.neu !== "Ja" ? "selected" : ""}>Nein</option><option ${p.neu === "Ja" ? "selected" : ""}>Ja</option></select></td>
       <td><textarea data-mpf="referenz_eigen" rows="3" class="${p.referenz_eigen ? "" : "auto"}">${esc(p.referenz_eigen || p.referenz)}</textarea></td>
       <td><textarea data-mpf="eigner" rows="2">${esc(p.eigner || "")}</textarea></td><td><textarea data-mpf="refdok" rows="2">${esc(p.refdok || "")}</textarea></td>

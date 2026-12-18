@@ -106,3 +106,53 @@ class ProzessExportTest(unittest.TestCase):
         self.assertEqual(len(hinweise), 2)
         self.assertEqual([r[1] for r in dqs_zeitplan._zeilen(z, b2["Prozesse"])[1:4]],
                          ["Kontext und ISMS", "Personalsicherheit", "Aufrechterhaltung der Informationssicherheit"])
+
+
+class DqsNamenTest(unittest.TestCase):
+    """Ben (18.12.2026): Bezeichnungen wie in der Auswahlliste des DQS Audit-Managers, sonst klappt der Import nicht."""
+
+    def test_namen(self):
+        self.assertEqual(m.NAMEN[12], "Identitäts- und Zugangsverwaltung")
+        self.assertEqual(m.dqs_name("Recht und Einhaltung"), "Recht und Einhaltung (Compliance)")
+        self.assertEqual(m.dqs_name("Sicherheit im Personalwesen"), "Personalsicherheit")
+        self.assertEqual(m.dqs_name("irgendwas", "P.09"), "Identitäts- und Zugangsverwaltung")
+        self.assertIsNone(m.dqs_name("Netzstrukturplan und Prozesse der Netzsteuerung"))
+        self.assertEqual(m.mit_bisher("Personalsicherheit", "Sicherheit im Personalwesen"),
+                         "Personalsicherheit – Sicherheit im Personalwesen")
+
+    def test_tabelle_mit_anderen_namen(self):
+        import base64, io
+        from openpyxl import Workbook
+        wb = Workbook(); ws = wb.active; ws.title = "Prozesse"; ws.append(dqs_prozesse.KOPF)
+        ws.append(["K02", "Führung", "Nein", "ISO 27001:2022", "5.1;5.2", "GF", "", ""])
+        ws.append(["P13", "Recht und Einhaltung", "Nein", "ISO 27001:2022", "A.5.31", "", "", ""])
+        b = io.BytesIO(); wb.save(b)
+        aid = audits.create_draft("DQS")["id"]
+        dqs_prozesse.ablegen(aid, [{"name": "Prozesse_x.xlsx", "daten": base64.b64encode(b.getvalue()).decode()}])
+        dqs_prozesse.aendern(aid, {"prozess": {"prozess": "Führung", "refdok": "Leitlinie (Version 1)"}})
+        ps = {p["nr"]: p for p in dqs_prozesse.aufbauen(aid)["prozesse"]}
+        self.assertEqual(ps["K02"]["prozess"], "Führungs- und Steuerungsprozess")
+        self.assertEqual(ps["K02"]["bezeichnung_alt"], "Führung")
+        self.assertEqual(ps["K02"]["eigner"], "GF")
+        self.assertEqual(ps["K02"]["refdok"], "Leitlinie (Version 1)")   # Angabe zur alten Bezeichnung bleibt
+        self.assertEqual(ps["P13"]["prozess"], "Recht und Einhaltung (Compliance)")
+        self.assertTrue(all(p["prozess"] in m.NAMEN for p in ps.values() if p["nr"] in m.NR))
+        # neue Angabe unter dem DQS-Namen hat Vorrang
+        dqs_prozesse.aendern(aid, {"prozess": {"prozess": "Führungs- und Steuerungsprozess", "refdok": "Neu (Version 2)"}})
+        ps = {p["nr"]: p for p in dqs_prozesse.aufbauen(aid)["prozesse"]}
+        self.assertEqual(ps["K02"]["refdok"], "Neu (Version 2)")
+
+    def test_feststellung_thema(self):
+        from app import db, dqs_feststellungen
+        aid = audits.create_draft("DQS")["id"]
+        with db.tx() as c:
+            for daten in ({"einstufung": "NCB", "kriterium": "A.5.31", "sachverhalt": "x", "bereich": "Recht und Einhaltung",
+                           "bereich_manuell": True},
+                          {"einstufung": "NCB", "kriterium": "A.8.8", "sachverhalt": "y", "bereich": "Patchmanagement",
+                           "bereich_manuell": True}):
+                c.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                          (aid, "feststellung", db.j(daten), 1, db.now(), db.now()))
+        f = dqs_feststellungen.felder(aid)["feststellungen"]
+        thema = [next(x["wert"] for x in e["felder"] if x["key"] == "thema") for e in f]
+        self.assertEqual(sorted(thema), ["Bedrohungs- und Schwachstellenmanagement", "Recht und Einhaltung (Compliance)"])
+        self.assertIn("Patchmanagement", " ".join(e["thema_bisher"] for e in f))

@@ -367,7 +367,11 @@ def aufbauen(audit_id: str) -> dict:
     alt = _alte_angaben(eigen, prozesse, st, kat)
     n = 0
     for p in prozesse:
-        e = eigen.get(_schluessel(p["prozess"])) or {}
+        # Ben (18.12.2026): Bezeichnung genau wie im DQS Audit-Manager (K01–P14), sonst scheitert der Import
+        dqs = dqs_prozessmodell.dqs_name(p["prozess"], p.get("nr"))
+        if dqs and p.get("nr") and dqs_prozessmodell.nr_norm(p["nr"]) in dqs_prozessmodell.NR and p["prozess"] != dqs:
+            p["bezeichnung_alt"], p["prozess"] = p["prozess"], dqs
+        e = {**(eigen.get(_schluessel(p.get("bezeichnung_alt"))) or {}), **(eigen.get(_schluessel(p["prozess"])) or {})}
         for f in ("eigner", "refdok", "anforderungen", "neu", "referenz_eigen"):
             if f in e:
                 p[f] = e[f]
@@ -416,7 +420,9 @@ def aufbauen(audit_id: str) -> dict:
 def _alte_angaben(eigen: dict, prozesse: list[dict], st: dict, kat: list[dict]) -> dict:
     """Angaben (Eigner, Referenzdokumente), die Ben zu Prozessen der früheren Themen-Liste gemacht hat
     („Zugangssteuerung“, Kennung E.xx), gehören jetzt zum passenden Prozess des DQS-Modells (Nr. → Angaben)."""
-    da = {_schluessel(p["prozess"]) for p in prozesse} | {_schluessel(e.get("prozess")) for e in st.get("neue") or []}
+    da = {_schluessel(p["prozess"]) for p in prozesse} | {_schluessel(e.get("prozess")) for e in st.get("neue") or []} | \
+         {_schluessel(dqs_prozessmodell.NR[dqs_prozessmodell.nr_norm(p.get("nr"))][0])
+          for p in prozesse if dqs_prozessmodell.nr_norm(p.get("nr")) in dqs_prozessmodell.NR}
     out: dict = {}
     for k, e in eigen.items():
         if k in da:

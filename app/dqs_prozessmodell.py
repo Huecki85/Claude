@@ -56,3 +56,48 @@ def bester(controls) -> str | None:
     from collections import Counter
     z = Counter(n for n in (prozess_fuer(c) for c in controls or []) if n)
     return z.most_common(1)[0][0] if z else None
+
+
+# Ben (18.12.2026): Die Bezeichnungen müssen genau den Prozessnamen im DQS Audit-Manager entsprechen (Auswahlliste
+# „Thema/Prozess“, Screenshots), sonst klappt der Import. Sie sind identisch mit den Namen oben.
+NAMEN = [name for _, name, _ in MODELL]
+_SYNONYME = [(r"personal", "P04"), (r"ereignis|vorfall|vorfäll|incident", "P14"),
+             (r"kontinuit|continuity|notfall|aufrechterhaltung|verfügbar", "P11"),
+             (r"leistungsbewertung|verbesserung|internes audit", "K04"), (r"risiko", "K03"), (r"lieferant", "P12"),
+             (r"schwachstell|bedrohung|patch", "P10"), (r"zugang|identit|berechtigung", "P09"),
+             (r"physisch", "P05"), (r"asset|verwaltung der werte", "P02"), (r"recht und einhaltung|compliance", "P13"),
+             (r"führungs|fuehrungs|steuerungsprozess|oberste[nr]? leitung", "K02"), (r"kontext", "K01"), (r"governance", "P01")]
+
+
+def _schl(s: str) -> str:
+    return re.sub(r"[^a-z0-9äöüß]+", " ", str(s or "").lower()).strip()
+
+
+def dqs_name(name: str, nr: str = "") -> str | None:
+    """DQS-Prozessname für eine Bezeichnung: über die Kennung (K01–P14), den Namen (auch ohne Zusatz wie „(Compliance)“
+    oder mit anderer Schreibweise) oder eindeutige Stichworte. None, wenn nichts passt."""
+    from difflib import SequenceMatcher
+    n = nr_norm(nr)
+    if n in NR:
+        return NR[n][0]
+    k = _schl(name)
+    if not k:
+        return None
+    for d in NAMEN:
+        if _schl(d) == k:
+            return d
+    for d in NAMEN:   # „Recht und Einhaltung“ → „Recht und Einhaltung (Compliance)“
+        g = _schl(re.sub(r"\s*\([^()]*\)\s*$", "", d))
+        if g == k or (len(k) >= 10 and (k in _schl(d) or g in k)):
+            return d
+    beste = max(NAMEN, key=lambda d: SequenceMatcher(None, _schl(d), k).ratio())
+    if SequenceMatcher(None, _schl(beste), k).ratio() >= 0.8:
+        return beste
+    treffer = {nr for muster, nr in _SYNONYME if re.search(muster, str(name), re.I)}
+    return NR[treffer.pop()][0] if len(treffer) == 1 else None
+
+
+def mit_bisher(dqs: str, bisher: str) -> str:
+    """„DQS-Prozess – bisheriger Text“ (Ben), wenn sich die bisherige Bezeichnung unterscheidet."""
+    b = str(bisher or "").strip()
+    return f"{dqs} – {b}" if b and _schl(b) != _schl(dqs) else dqs
