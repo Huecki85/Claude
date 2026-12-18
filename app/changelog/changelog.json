@@ -1,6 +1,64 @@
 {
- "stand": "2026-12-18T07:07",
+ "stand": "2026-12-18T07:16",
  "eintraege": [
+  {
+   "hash": "c4ef415",
+   "datum": "2026-12-18T07:16",
+   "titel": "Chat führt Befehle aus: Auditplanung befüllen, Dokumente den DQS-Prozessen zuordnen, Stammdaten – mit Vorschau und Ausführen per Klick",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/chat.py",
+     "plus": 54,
+     "minus": 12
+    },
+    {
+     "pfad": "app/chat_befehle.py",
+     "plus": 411,
+     "minus": 0
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 23,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/chat.css",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/chat.js",
+     "plus": 93,
+     "minus": 3
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_chat.py",
+     "plus": 89,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "1ed578b",
    "datum": "2026-12-18T07:07",
