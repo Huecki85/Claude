@@ -20,24 +20,47 @@ import re
 from . import audits, db, ki, wissen
 
 ZWECK = "audit_chat"
-SCHEMA = {"type": "object", "additionalProperties": False, "required": ["antwort", "aenderungen"],
+_FELDWERT = {"type": "object", "additionalProperties": False, "required": ["feld", "wert"],
+             "properties": {"feld": {"type": "string"}, "wert": {"type": "string"}}}
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["antwort", "aenderungen", "befehle"],
           "properties": {"antwort": {"type": "string"},
                          "aenderungen": {"type": "array", "items": {
                              "type": "object", "additionalProperties": False, "required": ["feld", "wert", "begruendung"],
                              "properties": {"feld": {"type": "string"}, "wert": {"type": "string"},
-                                            "begruendung": {"type": "string"}}}}}}
+                                            "begruendung": {"type": "string"}}}},
+                         # Ben (18.12.2026): der Chat soll Befehle ausführen – die KI liefert nur die Parameter
+                         "befehle": {"type": "array", "items": {
+                             "type": "object", "additionalProperties": False,
+                             "required": ["befehl", "felder", "ausser", "nur", "modus"],
+                             "properties": {"befehl": {"type": "string"},
+                                            "felder": {"type": "array", "items": _FELDWERT},
+                                            "ausser": {"type": "array", "items": {"type": "string"}},
+                                            "nur": {"type": "array", "items": {"type": "string"}},
+                                            "modus": {"type": "string"}}}}}}
 
 STANDARD_PROMPT = ("Du beantwortest Fragen des Auditors zum geöffneten Audit und prüfst die Auditdaten auf Inkonsistenzen "
                    "(z. B. Termine, Auditzeiten, Standorte, Mitarbeiterzahlen, Geltungsbereich, Planung gegen Kalkulation, "
                    "Feststellungen gegen Normbezug). Stütze dich nur auf die mitgegebenen Auditdaten und benenne, wo eine "
                    "Angabe steht (Bereich und Feld). Fehlt etwas in den Daten, sage das. Antworte knapp, sachlich und auf Deutsch.")
 
-REGEL = ("AUSGABE: JSON mit „antwort“ (Text für den Auditor, einfache Absätze oder Spiegelstriche mit „- “, kein weiteres "
-         "Markdown) und „aenderungen“. In „aenderungen“ nur dann Einträge, wenn ein Stammdatenfeld nach den Daten "
-         "eindeutig falsch oder leer ist und der richtige Wert aus den Daten hervorgeht: „feld“ ist der technische "
-         "Feldschlüssel aus den Stammdaten (in eckigen Klammern), „wert“ der neue Wert (Datum als JJJJ-MM-TT), "
-         "„begruendung“ ein kurzer Satz mit der Fundstelle. Sonst eine leere Liste. Du änderst selbst nichts; der Auditor "
-         "entscheidet über jeden Vorschlag.")
+REGEL = ("AUSGABE: JSON mit „antwort“, „aenderungen“ und „befehle“. „antwort“ ist der Text für den Auditor (einfache "
+         "Absätze oder Spiegelstriche mit „- “, kein weiteres Markdown). "
+         "BEFEHLE: Verlangt der Auditor, dass etwas eingetragen, übernommen, befüllt oder geändert wird, führst du das "
+         "über „befehle“ aus (die App zeigt eine Vorschau, der Auditor bestätigt mit einem Klick). Sage dann in „antwort“ "
+         "kurz, was der Befehl tut, und behaupte nicht, die Daten gäben das nicht her. Mögliche Befehle:\n"
+         "1. „sessions_setzen“: Felder der Sessions in der Auditplanung setzen. „felder“: Liste aus {feld, wert} mit feld "
+         "„ort“ (Bereich/Abteilung), „partner“ (Teilnehmer bzw. Gesprächspartner) oder „standort“; wert genau wie vom "
+         "Auditor genannt (mehrere Namen mit Komma). „ausser“: Stichworte der Sessions (Thema/Prozess), die nicht befüllt "
+         "werden (z. B. „Mittagspause“, „Auditorenzeit“). „nur“: Stichworte, wenn nur bestimmte Sessions gemeint sind, sonst "
+         "leer. „modus“: „ersetzen“ (Standard) oder „ergaenzen“ (an vorhandene Einträge anhängen).\n"
+         "2. „prozesse_dokumente“ (nur DQS): Dokumente aus den bereitgestellten Dokumenten, Screenshots und Notizen in den "
+         "Reiter „Managementsystem und seine Prozesse“ übernehmen und den Prozessen zuordnen, mit Version/Freigabedatum und "
+         "Eigner. Keine weiteren Parameter (leere Listen, modus leer). Die App liest das Material dafür selbst.\n"
+         "3. „stammdaten_setzen“: Stammdatenfelder setzen; „felder“ mit dem Feldschlüssel aus den Stammdaten (in eckigen "
+         "Klammern) und dem Wert (Datum als JJJJ-MM-TT).\n"
+         "Ohne Auftrag des Auditors keine Befehle (leere Liste). "
+         "„aenderungen“: nur wenn du bei einer Prüfung ein Stammdatenfeld findest, das nach den Daten eindeutig falsch oder "
+         "leer ist: {feld (Feldschlüssel), wert, begruendung mit Fundstelle}; sonst leere Liste. Du änderst selbst nichts.")
 
 _MAX_TEXT = 600
 
@@ -121,10 +144,18 @@ def _abschnitte(aid: str) -> list[tuple[str, str]]:
         k = tnc_kalkulation.ansicht(aid)
         if not k.get("kalkulation"):
             return None
-        return _flach({"jahr": k.get("jahr"), "vergleich_mit_stammdaten": k.get("vergleich"),
+        return _j(_flach({"jahr": k.get("jahr"), "vergleich_mit_stammdaten": k.get("vergleich"),
                        "standorte_abgleich": k.get("standorte_abgleich"), "hauptstandort": k.get("hauptstandort"),
-                       "daten": (k["kalkulation"] or {}).get("daten")}, 300)
-    teil("KALKULATION (TNC)", kalkulation)
+                       "daten": (k["kalkulation"] or {}).get("daten")}, 300))
+    teil("KALKULATION (TNC)", lambda: (kalkulation() or "")[:8000] or None)
+
+    def prozesse():
+        if audits.stelle_von(a) != "DQS":
+            return None
+        from . import dqs_prozesse
+        return _flach([{"nr": p.get("nr"), "prozess": p.get("prozess"), "eigner": p.get("eigner"), "referenzdokumente": p.get("refdok")}
+                       for p in dqs_prozesse.aufbauen(aid)["prozesse"]], 400)
+    teil("DQS: MANAGEMENTSYSTEM UND SEINE PROZESSE", prozesse)
 
     def planung_():
         from . import planung
@@ -215,7 +246,18 @@ def antworten(aid: str, frage: str, verlauf=None) -> dict:
         raise audits.Fehler(str(e))
     antwort = str(r.get("antwort") or "").strip() if isinstance(r, dict) else str(r)
     return {"antwort": antwort or "(keine Antwort)", "aenderungen": aenderungen_pruefen(aid, (r or {}).get("aenderungen")),
-            "gekuerzt": gekuerzt, "ki": ki.wahl(ZWECK)}
+            "befehle": befehle_pruefen((r or {}).get("befehle")), "gekuerzt": gekuerzt, "ki": ki.wahl(ZWECK)}
+
+
+def befehle_pruefen(liste) -> list[dict]:
+    from . import chat_befehle
+    out = []
+    for b in liste if isinstance(liste, list) else []:
+        if isinstance(b, dict) and str(b.get("befehl") or "").strip() in chat_befehle.BEFEHLE:
+            out.append({"befehl": b["befehl"].strip(), "felder": [f for f in b.get("felder") or [] if isinstance(f, dict)],
+                        "ausser": [str(x) for x in b.get("ausser") or []], "nur": [str(x) for x in b.get("nur") or []],
+                        "modus": str(b.get("modus") or "")})
+    return out[:4]
 
 
 def aenderungen_pruefen(aid: str, liste) -> list[dict]:

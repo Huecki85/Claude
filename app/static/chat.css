@@ -22,3 +22,8 @@
 .chat-eingabe { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--rand); }
 .chat-eingabe textarea { flex: 1; resize: vertical; min-height: 42px; }
 #btn-chat.aktiv { background: rgba(255,255,255,.2); }
+.chat-befehl { margin-top: 8px; padding: 6px 8px; border: 1px solid var(--blau); border-left-width: 4px; border-radius: 6px; background: #fbfdff; }
+.chat-befehl.fehler { border-color: #d9534f; }
+.chat-befehl button { margin: 4px 4px 0 0; }
+.chat-liste { margin: 4px 0 0; padding-left: 18px; max-height: 260px; overflow-y: auto; }
+.chat-liste li { margin: 2px 0; }

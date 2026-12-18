@@ -445,6 +445,29 @@ def post_chat(h, body, q, aid):
     return chat.antworten(aid, body.get("frage"), body.get("verlauf"))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/chat/vorschau")
+def post_chat_vorschau(h, body, q, aid):
+    """Befehl aus dem Chat (Ben, 18.12.2026): Vorschau berechnen, schreibt nichts (bei Dokumenten als Hintergrundauftrag)."""
+    from . import chat_befehle
+    return chat_befehle.vorschau(aid, body.get("befehl") or {})
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/chat/ausfuehren")
+def post_chat_ausfuehren(h, body, q, aid):
+    """Befehl aus dem Chat ausführen – nur auf Knopfdruck, mit „↶ Rückgängig“."""
+    from . import chat_befehle
+    r = chat_befehle.ausfuehren(aid, body.get("vorschau") or {})
+    if r.get("kind") == "stammdaten":
+        d = put_stammdaten(h, {"werte": r.pop("werte", {})}, q, aid) if r.get("werte") else {}
+        r["auswirkung"] = d.get("auswirkung")
+    elif r.get("kind") == "audittag" and r.get("ids"):
+        audits.write_snapshot(aid)
+        r.update(_live(aid, "audittag", r["ids"][0]))
+    else:
+        audits.write_snapshot(aid)
+    return r
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/kalkulation")
 def get_kalkulation(h, body, q, aid):
     return tnc_kalkulation.ansicht(aid)

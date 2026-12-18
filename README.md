@@ -402,3 +402,17 @@ Claude oder keine) bekommt Stammdaten, Prüfergebnis, Kalkulation, Auditplanung,
 Klärungen aus dem Dokumentenimport und gekürzte Notizen dieses Audits (`app/chat.py`). Private Kommunikation bleibt wie
 überall außen vor. Der Chat ändert nichts: Korrekturen an Stammdatenfeldern erscheinen nur als Vorschlag und werden erst
 mit „Übernehmen“ gespeichert (mit „↶ Rückgängig“). Der Verlauf bleibt lokal im Browser, je Audit; „Leeren“ löscht ihn.
+
+### Befehle im Chat (Ben, 18.12.2026)
+
+Der Chat führt auch Befehle aus. Die KI erkennt den Befehl, die App zeigt eine Vorschau („⚡ …“), geändert wird erst mit
+„Ausführen“ (mit „↶ Rückgängig“; was sich seit der Vorschau geändert hat, bleibt unberührt). `app/chat_befehle.py`:
+- **Auditplanung befüllen**, z. B. „Trage in jede Session Bereich/Abteilung … und Teilnehmer … ein, außer Mittagspause
+  und Auditorenzeit“ (Felder Bereich/Abteilung, Teilnehmer/Gesprächspartner, Standort; ersetzen oder ergänzen).
+- **Dokumente den DQS-Prozessen zuordnen**, z. B. „Übernimm die Dokumente in Managementsystem und Prozesse“: Jedes
+  Audittrail-Dokument, jeder Screenshot (Texterkennung) und die Notizen gehen einzeln an die KI (Einsatzfall
+  „chat_prozessdokumente“). Eingetragen werden nur Dokumente mit Version und/oder Freigabedatum, als
+  „Name (Version …, Freigabe TT.MM.JJJJ)“ in „Referenzdokumente“; bei mehreren Fassungen gilt die neueste. Der Eigner der
+  Dokumente wird Eigner des Prozesses, wenn dort noch nichts steht.
+- **Stammdaten setzen**.
+

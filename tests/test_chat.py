@@ -66,3 +66,92 @@ class ChatTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatBefehleTest(unittest.TestCase):
+    """Befehle aus dem Chat (Ben, 18.12.2026): Vorschau, Ausführen per Klick, Rückgängig-fähig."""
+
+    def _item(self, aid, kind, data):
+        with db.tx() as c:
+            cur = c.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                            (aid, kind, db.j(data), 1, db.now(), db.now()))
+            return cur.lastrowid
+
+    def test_befehl_wird_erkannt(self):
+        aid = audits.create_draft()["id"]
+        antwort = {"antwort": "Ich trage das ein.", "aenderungen": [], "befehle": [
+            {"befehl": "sessions_setzen", "felder": [{"feld": "ort", "wert": "CEO, CTO, ISB"}], "ausser": ["Mittagspause"],
+             "nur": [], "modus": "ersetzen"}, {"befehl": "loeschen_alles", "felder": [], "ausser": [], "nur": [], "modus": ""}]}
+        with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "frage", return_value=antwort) as f:
+            r = chat.antworten(aid, "Trage in jede Session … ein")
+        self.assertEqual([b["befehl"] for b in r["befehle"]], ["sessions_setzen"])   # unbekannte Befehle fallen weg
+        self.assertIn("sessions_setzen", f.call_args[0][1])                          # Befehlskatalog steht im Prompt
+
+    def test_sessions_setzen(self):
+        from app import chat_befehle
+        aid = audits.create_draft("DQS")["id"]
+        tid = self._item(aid, "audittag", {"datum": "2027-03-10", "zeilen": [
+            {"prozess": "Eröffnungsbesprechung"}, {"prozess": "Mittagspause"}, {"prozess": "Risikomanagement", "partner": "Alt"},
+            {"prozess": "Auditorenzeit"}]})
+        b = {"befehl": "sessions_setzen", "felder": [{"feld": "Bereich/Abteilung", "wert": "CEO, CTO, ISB"},
+                                                      {"feld": "Teilnehmer", "wert": "A. Beispiel, B. Muster"}],
+             "ausser": ["Mittagspause", "auditorenzeit"], "nur": [], "modus": "ersetzen"}
+        v = chat_befehle.vorschau(aid, b)
+        self.assertEqual({(a["thema"], a["feld"]) for a in v["aenderungen"]},
+                         {("Eröffnungsbesprechung", "ort"), ("Eröffnungsbesprechung", "partner"),
+                          ("Risikomanagement", "ort"), ("Risikomanagement", "partner")})
+        self.assertEqual(len(v["ausgelassen"]), 2)
+        # Vorschau schreibt nichts
+        z = db.pj(db.conn().execute("SELECT data FROM items WHERE id=?", (tid,)).fetchone()["data"], {})["zeilen"]
+        self.assertNotIn("ort", z[0])
+        # inzwischen geändert -> bleibt
+        d = db.pj(db.conn().execute("SELECT data FROM items WHERE id=?", (tid,)).fetchone()["data"], {})
+        d["zeilen"][2]["partner"] = "Von Ben geändert"
+        with db.tx() as c:
+            c.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), tid))
+        r = chat_befehle.ausfuehren(aid, v)
+        self.assertEqual(r["kind"], "audittag")
+        self.assertTrue(any("nicht überschrieben" in h for h in r["hinweise"]))
+        z = db.pj(db.conn().execute("SELECT data FROM items WHERE id=?", (tid,)).fetchone()["data"], {})["zeilen"]
+        self.assertEqual(z[0]["ort"], "CEO, CTO, ISB")
+        self.assertEqual(z[0]["partner"], "A. Beispiel, B. Muster")
+        self.assertEqual(z[2]["partner"], "Von Ben geändert")
+        self.assertNotIn("ort", z[1])
+        self.assertNotIn("ort", z[3])
+
+    def test_prozesse_auswerten(self):
+        from app import chat_befehle
+        prozesse = [{"nr": "P01", "prozess": "Risikomanagement", "eigner": "", "refdok": "Risikoleitlinie (Version 1.0)"},
+                    {"nr": "P02", "prozess": "Zugangssteuerung", "eigner": "CTO", "refdok": ""}]
+        gefunden = [
+            {"name": "Risikoleitlinie", "version": "V 2.0", "freigabe": "2026-05-04", "eigner": "ISB", "prozesse": ["P01"]},
+            {"name": "Risikoleitlinie", "version": "1.5", "freigabe": "", "eigner": "", "prozesse": ["P1"]},
+            {"name": "Berechtigungskonzept", "version": "", "freigabe": "12.01.2026", "eigner": "IT-Leiter", "prozesse": ["P2"]},
+            {"name": "Passwortrichtlinie", "version": "", "freigabe": "", "eigner": "CTO", "prozesse": ["P02"]},
+            {"name": "Notfallhandbuch", "version": "3", "freigabe": "", "eigner": "", "prozesse": ["X99"]}]
+        v = chat_befehle._prozesse_auswerten(prozesse, gefunden, [], 3)
+        a = {x["nr"]: x for x in v["aenderungen"]}
+        self.assertEqual(a["P01"]["refdok_neu"], "Risikoleitlinie (Version 2.0, Freigabe 04.05.2026)")   # ersetzt, neueste
+        self.assertEqual(a["P01"]["eigner_neu"], "ISB")
+        self.assertEqual(a["P02"]["refdok_neu"], "Berechtigungskonzept (Freigabe 12.01.2026)")
+        self.assertEqual(a["P02"]["eigner_neu"], "CTO")                                        # vorhandener Eigner bleibt
+        self.assertIn("IT-Leiter", a["P02"]["hinweis"])
+        self.assertEqual(v["ohne_version"], ["Passwortrichtlinie"])
+        self.assertEqual(v["ohne_prozess"], ["Notfallhandbuch (Version 3)"])
+
+    def test_prozesse_dokumente_mit_ki(self):
+        from app import chat_befehle, dqs_prozesse
+        aid = audits.create_draft("DQS")["id"]
+        self._item(aid, "eigennotiz", {"session": "s1", "notiz": "Eingesehen: Informationssicherheitsleitlinie V3.1 vom "
+                                                                  "01.02.2026, Eigner ISB.", "dokumente": ""})
+        p = dqs_prozesse.aufbauen(aid)["prozesse"][0]
+        antwort = {"dokumente": [{"name": "Informationssicherheitsleitlinie", "version": "3.1", "freigabe": "01.02.2026",
+                                  "eigner": "ISB", "prozesse": [p["nr"]]}]}
+        with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "frage", return_value=antwort):
+            v = chat_befehle.vorschau(aid, {"befehl": "prozesse_dokumente"})
+        self.assertEqual(len(v["aenderungen"]), 1)
+        r = chat_befehle.ausfuehren(aid, v)
+        self.assertEqual(r["hinweise"], [])
+        neu = next(x for x in dqs_prozesse.aufbauen(aid)["prozesse"] if x["prozess"] == p["prozess"])
+        self.assertIn("Informationssicherheitsleitlinie (Version 3.1, Freigabe 01.02.2026)", neu["refdok"])
+        self.assertEqual(neu["eigner"], p["eigner"] or "ISB")
