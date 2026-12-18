@@ -19,9 +19,9 @@ async function tabMsThemen(t) {
     <div class="row"><h2 style="margin:0">Auditierte Themen</h2><span class="spacer"></span>
       <span class="badge" title="KI für diesen Einsatzfall – auf der Seite „Prompts“ änderbar">${esc(kiText(D.ki))}</span>
       <a href="#/prompts" class="klein">Prompt/KI ändern</a></div>
-    <p class="muted klein">Jedes Thema aus dem Audit genau einmal (mehrfach auditierte Themen zusammengefasst), mit allen Feldern des
-      DQS-Formulars „Eintrag bearbeiten“ – jedes Feld mit 📋 zum Kopieren. Referenzdokumente nur mit Versionsstand und Datum.
-      Gruppe, Eigentümer und Anforderungen kommen aus „Managementsystem und seine Prozesse“. Ändern sich die Notizen, werden die
+    <p class="muted klein">Je Prozess aus „Managementsystem und seine Prozesse“ (K01–K04, P01–P14 und Sonderprozesse) ein Kasten mit
+      eigenem Text – nur aus den Sessions der Stufe 2, zugeordnet über den Normbezug. Alle Felder des DQS-Formulars „Eintrag bearbeiten“ – jedes Feld mit 📋 zum Kopieren. Referenzdokumente nur mit Versionsstand und Datum.
+      Eigentümer, Referenzdokumente und Anforderungen ergänzen sich aus „Managementsystem und seine Prozesse“. Ändern sich die Notizen, werden die
       Felder automatisch aktualisiert; was du selbst änderst, bleibt – eine neue Fassung erscheint dann als Vorschlag.</p>
     <div class="row" style="margin-bottom:8px"><span id="dt-stand" class="muted klein"></span><span class="spacer"></span>
       <label class="klein"><input type="checkbox" id="dt-offen" ${nurOffen() ? "checked" : ""}> nur unvollständige</label>
@@ -30,7 +30,7 @@ async function tabMsThemen(t) {
     <div id="dt-themen"></div>`;
   const stand = () => {
     const n = D.themen.length, voll = D.themen.filter(x => x.vollstaendig).length;
-    $("#dt-stand", t).textContent = `${n} Themen, ${voll} vollständig · ` + (D.laeuft ? "wird gerade aktualisiert …" : !D.aktuell ? "Aktualisierung steht an …"
+    $("#dt-stand", t).textContent = `${n} Prozesse, ${voll} vollständig · ` + (D.laeuft ? "wird gerade aktualisiert …" : !D.aktuell ? "Aktualisierung steht an …"
       : D.zeit ? `automatisch aktualisiert ${deZeit(D.zeit)}` : "aktuell");
   };
   const tm = {}, gespeichert = {};
@@ -69,13 +69,13 @@ async function tabMsThemen(t) {
     const liste = D.themen.filter(th => !nurOffen() || !th.vollstaendig);
     $("#dt-themen", t).innerHTML = liste.map(th => `
       <details class="card" style="margin:0 0 10px" ${th.vollstaendig && D.themen.length > 6 ? "" : "open"} data-thema="${esc(th.key)}">
-        <summary class="row" style="cursor:pointer"><b>${esc(th.titel)}</b>
+        <summary class="row" style="cursor:pointer"><b>${th.nr ? esc(th.nr) + " " : ""}${esc(th.titel)}</b>
           ${th.vollstaendig ? `<span class="badge ok">vollständig</span>` : `<span class="badge err" title="${esc("fehlt: " + th.fehlen.join(", "))}">${th.fehlen.length} offen</span>`}
-          ${th.auditiert ? "" : `<span class="badge warn" title="Zu den Sessions dieses Themas gibt es noch keine Notizen">noch keine Notizen</span>`}
-          <span class="muted klein">Sessions ${esc(th.sessions.map(s => s.nr).join(", "))}</span><span class="spacer"></span>
+          ${th.auditiert ? "" : `<span class="badge warn" title="Zu diesem Prozess steht noch nichts in den Notizen der Stufe 2">noch keine Notizen</span>`}
+          <span class="muted klein">${th.sessions.length ? "Sessions " + esc([...new Set(th.sessions.map(s => s.nr))].join(", ")) : "keine Stufe-2-Session"}</span><span class="spacer"></span>
           <button type="button" class="klein sekundaer" data-alle="${esc(th.key)}" title="Alle Felder dieses Themas kopieren">📋 Alle Felder</button></summary>
         ${th.felder.map(f => feldHtml(th, f)).join("")}
-      </details>`).join("") || `<div class="card muted">${D.themen.length ? "Alle Themen sind vollständig." : "Noch keine fachlichen Themen in der Auditplanung."}</div>`;
+      </details>`).join("") || `<div class="card muted">${D.themen.length ? "Alle Prozesse sind vollständig." : "Keine Prozesse – bitte „Managementsystem und seine Prozesse“ prüfen."}</div>`;
     $$("[data-feld]", t).forEach(ta => {
       const i = id(ta.dataset.key, ta.dataset.feld), info = $(`[data-info="${CSS.escape(i)}"]`, t);
       const los = () => { info.textContent = "wird gespeichert …"; clearTimeout(tm[i]); tm[i] = setTimeout(() => speichern(ta, info), 800); };

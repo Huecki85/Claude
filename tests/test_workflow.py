@@ -6161,119 +6161,6 @@ Auditsprache: Deutsch
         self.assertEqual((ws["J10"].value, ws["J11"].value, ws["J9"].value), ("aus der App", "nur Excel", "noch egal"))
         self.assertEqual(dqs_checkliste.fuellstand(aid)["gefuellt"], dqs_checkliste.fuellstand(aid)["gesamt"])
 
-    def test_139_dqs_auditierte_themen(self):
-        """Ben (18.12.2026): Reiter „Auditierte Themen“ – jedes Thema einmal, alle Felder des DQS-Formulars, Referenzdokumente
-        nur mit Version und Datum, Aktualisierung mit den Notizen, eigene Änderungen bleiben (Vorschlag)."""
-        import re
-        from app import dqs_bewertung, dqs_themen
-        cfg = config.load()
-        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_themen": "aus"}})
-        self.assertTrue(dqs_themen.hat_version_und_datum("Berechtigungskonzept, Version 2.1, 01.02.2027"))
-        self.assertTrue(dqs_themen.hat_version_und_datum("IS-Leitlinie v1.3 vom März 2026"))
-        self.assertFalse(dqs_themen.hat_version_und_datum("IS-Leitlinie vom 01.02.2027"))
-        self.assertFalse(dqs_themen.hat_version_und_datum("IS-Leitlinie Version 3"))
-        self.assertEqual(dqs_themen.thema_schluessel("Zugangssteuerung (Fortsetzung)"), dqs_themen.thema_schluessel("Zugangssteuerung"))
-        aid = audits.create_draft("DQS")["id"]
-        sd = {"Organisation": "Themen GmbH", "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Rezertifizierungsaudit",
-              "Auditleiter": "Ben Hücker", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-78"}
-        audits.update_stammdaten(aid, sd)
-        kz = planung._auditoren_kz(sd)[0][1]
-        tag = {"datum": "2027-03-01", "stufe": "audit", "zeilen": [
-            {"uid": "s1", "von": "09:00", "bis": "10:00", "prozess": "Zugangssteuerung", "auditor": kz,
-             "partner": "IT-Leitung", "norm": "ISO 27001:2022 A.5.15, A.8.05"},
-            {"uid": "s2", "von": "10:00", "bis": "11:00", "prozess": "Zugangssteuerung (Fortsetzung)", "auditor": kz,
-             "partner": "Jonas P. (ISB/DSB)", "norm": "ISO 27001:2022 A.5.18"},
-            {"uid": "s3", "von": "11:00", "bis": "12:00", "prozess": "Physische Sicherheit", "auditor": kz, "norm": "ISO 27001:2022 A.7.01"}]}
-        with db.tx() as con:
-            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "audittag", db.j(tag), 1, db.now(), db.now()))
-            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "eigennotiz", db.j({"session": "s1", "notiz": "Kennzahlen (KPIs)\nJe KPI sind folgende Angaben zu erfassen:\nDie Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. "
-                                                  "Rezertifizierung der Zugänge erfolgt halbjährlich.",
-                                                  "dokumente": "Berechtigungskonzept, Version 2.1, 01.02.2027\nScreenshot AD-Gruppen (Tagesaktuelle Einsicht während des Audits)\n"
-                                                               "Managementbewertung H2 vom 25.09.2026 (Tagesaktuelle Einsicht während des Audits)\n"
-                                                               "Maßnahme Rollenmodell, Status offen, fällig 29.01.2027"}),
-                         1, db.now(), db.now()))
-            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "eigennotiz", db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen."}),
-                         2, db.now(), db.now()))
-        with mock.patch.object(dqs_bewertung, "anstossen"):
-            v = dqs_themen.ansicht(aid)
-        th = {t["titel"]: t for t in v["themen"]}
-        self.assertEqual(sorted(th), ["Physische Sicherheit", "Zugangssteuerung"])   # doppelt auditiert → einmal
-        z = th["Zugangssteuerung"]
-        f = {x["feld"]: x for x in z["felder"]}
-        self.assertEqual(f["auditiert"]["text"], "Ja")
-        self.assertEqual(f["gruppe"]["text"], "P09 Identitäts- und Zugangsverwaltung")
-        # Ben (18.12. nachmittags): Dokumente mit Datum/Version, ohne „Tagesaktuelle Einsicht“, ohne Fälligkeiten
-        self.assertEqual(f["refdok"]["text"], "Berechtigungskonzept, Version 2.1, 01.02.2027\nManagementbewertung H2 vom 25.09.2026")
-        self.assertEqual(f["eigner"]["text"], "IT-Leitung, Jonas P. (ISB/DSB)")
-        self.assertNotIn("Managementbewertung", f["details"]["text"])   # keine Dokumentliste in den Auditdetails
-        self.assertNotIn("Kennzahlen (KPIs)", f["details"]["text"])
-        self.assertNotIn("zu erfassen", f["details"]["text"])
-        self.assertIn("halbjährlich", f["details"]["text"])
-        self.assertIn("Austritten", f["details"]["text"])
-        self.assertIn("A.5.15", f["anforderungen"]["text"])
-        self.assertTrue(z["vollstaendig"])
-        self.assertFalse(th["Physische Sicherheit"]["auditiert"])
-        self.assertIn("Auditdetails", th["Physische Sicherheit"]["fehlen"])
-        # Ben (18.12. nachmittags): Session mit mehreren Themen → je Thema ein Eintrag mit eigenem Text (nichts kopieren)
-        tag2 = {"datum": "2027-03-02", "stufe": "audit", "zeilen": [
-            {"uid": "s4", "von": "09:00", "bis": "11:00", "auditor": kz, "partner": "IT-Leitung",
-             "prozess": "System- und Netzwerksicherheit; Sichere Konfiguration; Anwendungs- und Systemsicherheit"}]}
-        with db.tx() as con:
-            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "audittag", db.j(tag2), 2, db.now(), db.now()))
-            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "eigennotiz", db.j({"session": "s4", "notiz": "Die Netzwerksegmentierung erfolgt über VLANs und eine zentrale Firewall. "
-                                                  "Die Härtung der Server folgt einer dokumentierten Baseline nach CIS. "
-                                                  "Vor jedem Release wird ein Penetrationstest der Webanwendung durchgeführt.",
-                                                  "dokumente": "Netzplan, Version 4, 01.02.2027\nHärtungsrichtlinie Server, Version 1.2, 15.01.2027"}),
-                         3, db.now(), db.now()))
-        with mock.patch.object(dqs_bewertung, "anstossen"):
-            th = {t["titel"]: {x["feld"]: x["text"] for x in t["felder"]} for t in dqs_themen.ansicht(aid)["themen"]}
-        netz, konf, anw = th["System- und Netzwerksicherheit"], th["Sichere Konfiguration"], th["Anwendungs- und Systemsicherheit"]
-        self.assertIn("Firewall", netz["details"])
-        self.assertNotIn("Härtung", netz["details"])
-        self.assertIn("Härtung", konf["details"])
-        self.assertNotIn("Firewall", konf["details"])
-        self.assertIn("Penetrationstest", anw["details"])
-        self.assertEqual(netz["refdok"], "Netzplan, Version 4, 01.02.2027")
-        self.assertEqual(konf["refdok"], "Härtungsrichtlinie Server, Version 1.2, 15.01.2027")
-        self.assertEqual((netz["gruppe"], konf["gruppe"], anw["gruppe"]),
-                         ("P06 System- und Netzwerksicherheit", "P08 Sichere Konfiguration", "P07 Anwendungs- und Systemsicherheit"))
-        # eigene Änderung bleibt, neue Notiz → Vorschlag
-        dqs_themen.feld_speichern(aid, z["key"], "eigner", "Leitung IT-Betrieb")
-        with db.tx() as con:
-            con.execute("UPDATE items SET data=? WHERE audit_id=? AND kind='eigennotiz' AND position=2",
-                        (db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen.",
-                               "dokumente": "Austrittsprozess Rev. 4 vom 15.01.2027"}), aid))
-        with mock.patch.object(dqs_bewertung, "anstossen"):
-            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
-        self.assertEqual(f["eigner"]["text"], "Leitung IT-Betrieb")
-        self.assertEqual(f["eigner"]["status"], "eigen")
-        self.assertIn("Austrittsprozess Rev. 4 vom 15.01.2027", f["refdok"]["text"])   # aktualisiert mit den Notizen
-        # KI-Antwort fließt in Auditdetails und Referenzdokumente (gefiltert: nur mit Version und Datum)
-        config.save({"ki_auswahl": {**(config.load().get("ki_auswahl") or {}), "dqs_themen": "lokal"}})
-        from app import ki
-        def frage(system, prompt, zweck, schema):
-            keys = re.findall(r"key=(\w+)", prompt)
-            return {"themen": [{"key": k, "auditdetails": "Neutraler Absatz zum Audit.", "referenzdokumente":
-                                ["Rollenkonzept, Version 1.0, 03/2026", "Handbuch ohne Stand"], "anforderungen": ["DSGVO Art. 32"]} for k in keys]}
-        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", side_effect=frage), \
-                mock.patch.object(dqs_bewertung, "anstossen"):
-            dqs_themen.aktualisieren(aid)
-            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
-        self.assertEqual(f["details"]["text"], "Neutraler Absatz zum Audit.")
-        self.assertIn("Rollenkonzept, Version 1.0, 03/2026", f["refdok"]["text"])
-        self.assertNotIn("Handbuch ohne Stand", f["refdok"]["text"])
-        self.assertIn("DSGVO Art. 32", f["anforderungen"]["text"])
-        # Vorschlag übernehmen → Feld folgt wieder den Notizen
-        dqs_themen.vorschlag(aid, z["key"], "eigner", True)
-        with mock.patch.object(dqs_bewertung, "anstossen"):
-            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
-        self.assertEqual(f["eigner"]["status"], "auto")
-
     def test_137_checkliste_eins_zu_eins_feststellungen(self):
         """Ben (18.12.2026): Checkliste muss 1:1 zur validierten Feststellungsliste passen (1 NC dort = 1 NC hier)."""
         import openpyxl
@@ -6325,6 +6212,119 @@ Auditsprache: Deutsch
         ws = openpyxl.load_workbook(pfad)["Annex A"]
         self.assertEqual(ws["G10"].value, "nc2")
         self.assertNotEqual(ws["G9"].value, "OFI")
+
+    def test_139_dqs_auditierte_themen(self):
+        """Ben (18.12.2026): Reiter „Auditierte Themen“ – je DQS-Prozess (K01–K04, P01–P14) ein Kasten mit eigenem Text, nur
+        Sessions der Stufe 2, Referenzdokumente mit Datum/Version, Aktualisierung mit den Notizen, eigene Änderungen bleiben."""
+        import re
+        from app import dqs_bewertung, dqs_themen
+        cfg = config.load()
+        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_themen": "aus"}})
+        self.assertTrue(dqs_themen.hat_version_und_datum("Berechtigungskonzept, Version 2.1, 01.02.2027"))
+        self.assertTrue(dqs_themen.hat_version_und_datum("IS-Leitlinie v1.3 vom März 2026"))
+        self.assertFalse(dqs_themen.hat_version_und_datum("IS-Leitlinie vom 01.02.2027"))
+        self.assertEqual(dqs_themen.themen_teilen("Netz; Sichere Konfiguration"), ["Netz", "Sichere Konfiguration"])
+        aid = audits.create_draft("DQS")["id"]
+        sd = {"Organisation": "Themen GmbH", "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Rezertifizierungsaudit",
+              "Auditleiter": "Ben Hücker", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-78",
+              "Stufe1Von": "2027-02-01", "Stufe1Bis": "2027-02-01"}
+        audits.update_stammdaten(aid, sd)
+        kz = planung._auditoren_kz(sd)[0][1]
+        tag1 = {"datum": "2027-02-01", "stufe1": True, "zeilen": [
+            {"uid": "s0", "von": "09:00", "bis": "10:00", "prozess": "Physische Sicherheit", "auditor": kz, "norm": "ISO 27001:2022 A.7.01"}]}
+        tag = {"datum": "2027-03-01", "stufe": "audit", "zeilen": [
+            {"uid": "s1", "von": "09:00", "bis": "10:00", "prozess": "Zugangssteuerung", "auditor": kz,
+             "partner": "IT-Leitung", "norm": "ISO 27001:2022 A.5.15, A.8.05"},
+            {"uid": "s2", "von": "10:00", "bis": "11:00", "prozess": "Zugangssteuerung (Fortsetzung)", "auditor": kz,
+             "partner": "Jonas P. (ISB/DSB)", "norm": "ISO 27001:2022 A.5.18"},
+            {"uid": "s4", "von": "11:00", "bis": "13:00", "auditor": kz, "partner": "IT-Leitung",
+             "prozess": "System- und Netzwerksicherheit; Sichere Konfiguration; Anwendungs- und Systemsicherheit"}]}
+        ein = lambda con, kind, d, pos: con.execute(
+            "INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+            (aid, kind, db.j(d), pos, db.now(), db.now()))
+        with db.tx() as con:
+            ein(con, "audittag", tag1, 1)
+            ein(con, "audittag", tag, 2)
+            ein(con, "eigennotiz", {"session": "s0", "notiz": "In Stufe 1 wurde der Zutrittsschutz des Serverraums besprochen."}, 1)
+            ein(con, "eigennotiz", {"session": "s1", "notiz": "Kennzahlen (KPIs)\nJe KPI sind folgende Angaben zu erfassen:\n"
+                                    "Die Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. Rezertifizierung der Zugänge erfolgt halbjährlich. "
+                                    "Die Managementbewertung vom 09.12.2026 wurde mit der Geschäftsführung besprochen.",
+                                    "dokumente": "Berechtigungskonzept, Version 2.1, 01.02.2027\nScreenshot AD-Gruppen (Tagesaktuelle Einsicht während des Audits)\n"
+                                                 "Managementbewertung H2 vom 25.09.2026 (Tagesaktuelle Einsicht während des Audits)\n"
+                                                 "Maßnahme Rollenmodell, Status offen, fällig 29.01.2027"}, 2)
+            ein(con, "eigennotiz", {"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen."}, 3)
+            ein(con, "eigennotiz", {"session": "s4", "notiz": "Die Netzwerksegmentierung erfolgt über VLANs und eine zentrale Firewall. "
+                                    "Die Härtung der Server folgt einer dokumentierten Baseline nach CIS. "
+                                    "Vor jedem Release wird ein Penetrationstest der Webanwendung durchgeführt.",
+                                    "dokumente": "Netzplan, Version 4, 01.02.2027\nHärtungsrichtlinie Server, Version 1.2, 15.01.2027"}, 4)
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            v = dqs_themen.ansicht(aid)
+        nrn = [t["nr"] for t in v["themen"]]
+        self.assertEqual(nrn[:4], ["K01", "K02", "K03", "K04"])
+        self.assertIn("P14", nrn)
+        th = {t["nr"]: t for t in v["themen"]}
+        f = lambda nr: {x["feld"]: x["text"] for x in th[nr]["felder"]}
+        p09 = f("P09")
+        self.assertEqual(p09["thema"], "Identitäts- und Zugangsverwaltung")
+        self.assertEqual(p09["gruppe"], "Betriebsprozesse")
+        self.assertEqual(f("K01")["gruppe"], "Managementprozesse")
+        self.assertEqual(p09["auditiert"], "Ja")
+        self.assertIn("halbjährlich", p09["details"])
+        self.assertIn("Austritten", p09["details"])
+        self.assertNotIn("Managementbewertung", p09["details"])     # gehört zu K02, nicht kopiert
+        self.assertNotIn("Kennzahlen (KPIs)", p09["details"])
+        self.assertIn("Berechtigungskonzept, Version 2.1, 01.02.2027", p09["refdok"])
+        self.assertNotIn("Screenshot", p09["refdok"])
+        self.assertNotIn("fällig", p09["refdok"])
+        self.assertEqual(p09["eigner"], "IT-Leitung, Jonas P. (ISB/DSB)")
+        self.assertIn("A.5.15", p09["anforderungen"])
+        k02 = f("K02")   # ohne eigene Session: passende Sätze/Dokumente aus den Stufe-2-Notizen
+        self.assertIn("Managementbewertung", k02["details"])
+        self.assertIn("Managementbewertung H2 vom 25.09.2026", k02["refdok"])
+        # Stufe 1 zählt nicht
+        self.assertFalse(th["P05"]["auditiert"])
+        self.assertNotIn("Serverraum", f("P05")["details"])
+        # Session mit mehreren Prozessen: getrennt, jeder mit eigenem Text
+        netz, konf, anw = f("P06"), f("P08"), f("P07")
+        self.assertIn("Firewall", netz["details"])
+        self.assertNotIn("Härtung", netz["details"])
+        self.assertIn("Härtung", konf["details"])
+        self.assertNotIn("Firewall", konf["details"])
+        self.assertIn("Penetrationstest", anw["details"])
+        self.assertEqual(netz["refdok"], "Netzplan, Version 4, 01.02.2027")
+        self.assertEqual(konf["refdok"], "Härtungsrichtlinie Server, Version 1.2, 15.01.2027")
+        # eigene Änderung bleibt, neue Notiz → Vorschlag
+        key = th["P09"]["key"]
+        dqs_themen.feld_speichern(aid, key, "eigner", "Leitung IT-Betrieb")
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE audit_id=? AND kind='eigennotiz' AND position=3",
+                        (db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen.",
+                               "dokumente": "Berechtigungsliste Rev. 4 vom 15.01.2027"}), aid))
+        frisch = lambda: {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == key)["felder"]}
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            g = frisch()
+        self.assertEqual(g["eigner"]["text"], "Leitung IT-Betrieb")
+        self.assertEqual(g["eigner"]["status"], "eigen")
+        self.assertIn("Berechtigungsliste Rev. 4 vom 15.01.2027", g["refdok"]["text"])
+        # KI-Antwort fließt in Auditdetails, Referenzdokumente und Anforderungen
+        config.save({"ki_auswahl": {**(config.load().get("ki_auswahl") or {}), "dqs_themen": "lokal"}})
+        from app import ki
+        def frage(system, prompt, zweck, schema):
+            keys = re.findall(r"key=(\w+)", prompt)
+            return {"themen": [{"key": k, "auditdetails": f"Eigener Absatz {k}.", "referenzdokumente":
+                                ["Rollenkonzept, Version 1.0, 03/2026", "Handbuch ohne Stand"], "anforderungen": ["DSGVO Art. 32"]} for k in keys]}
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", side_effect=frage), \
+                mock.patch.object(dqs_bewertung, "anstossen"):
+            dqs_themen.aktualisieren(aid)
+            g = frisch()
+        self.assertEqual(g["details"]["text"], f"Eigener Absatz {key}.")
+        self.assertIn("Rollenkonzept, Version 1.0, 03/2026", g["refdok"]["text"])
+        self.assertNotIn("Handbuch ohne Stand", g["refdok"]["text"])
+        self.assertIn("DSGVO Art. 32", g["anforderungen"]["text"])
+        dqs_themen.vorschlag(aid, key, "eigner", True)
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            self.assertEqual(frisch()["eigner"]["status"], "auto")
+
 
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt

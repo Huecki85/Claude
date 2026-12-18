@@ -31,7 +31,7 @@ from . import audits, db
 
 KIND = "dqs_themen"
 ZWECK = "dqs_themen"
-MODUS = "v3"   # v2: kurzer Absatz ohne Dokumentliste; v3: je Thema ein Eintrag, eigener Text (Ben, 18.12.2026 nachmittags)
+MODUS = "v4"   # v2: kurzer Absatz ohne Dokumentliste; v3: je Thema ein Eintrag, eigener Text (Ben, 18.12.2026 nachmittags)
 FELDER = [
     ("thema", "Thema/Prozess"),
     ("gruppe", "Thema/Prozess Gruppe"),
@@ -217,12 +217,29 @@ def _controls_thema(titel: str, kat: dict, session_controls: set, mehrere: bool)
     return set() if mehrere else session_controls
 
 
+def _p_controls(p: dict) -> set:
+    from . import dqs_prozesse
+    return {dqs_prozesse.norm_id(c) for c in (p.get("iso27001") or [])}
+
+
+def _p_trifft(p: dict, controls: set) -> bool:
+    pc = _p_controls(p)
+    for c in controls:
+        if c in pc or (re.fullmatch(r"\d+\.\d+\.\d+", c) and c.rsplit(".", 1)[0] in pc):
+            return True
+    return False
+
+
 def material(audit_id: str) -> list[dict]:
-    """Je Thema (gleicher Name = ein Eintrag): Sessions mit Notizen/Dokumenten, Controls, Gesprächspartner. Sessions mit
-    mehreren Themen werden aufgeteilt; Sätze und Dokumente gehen an das jeweils passende Thema (nicht an alle)."""
+    """Ben (18.12.2026, 14:22): je DQS-Prozess aus „Managementsystem und seine Prozesse“ (K01–K04, P01–P14 und die
+    Sonderzeilen des Audits) ein Eintrag; Inhalte nur aus Sessions der Stufe 2. Eine Session gehört zu den Prozessen,
+    deren Controls ihr Normbezug (bzw. die Controls ihres Themas) nennt oder deren Name das Thema ist. Bei mehreren
+    Prozessen gehen Sätze/Dokumente an den passenden Prozess. Prozesse ohne eigene Session bekommen die Sätze aus den
+    Stufe-2-Notizen, die eindeutig zu ihnen passen."""
     from . import audittrail, bericht, eigennotizen, planung
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
+    prozesse, _ = _prozesse(audit_id)
     plan = {}
     for t in planung.tage(audit_id):
         for zl in t.get("zeilen") or []:
@@ -234,14 +251,19 @@ def material(audit_id: str) -> list[dict]:
         sessions = eigennotizen.sessions(audit_id, sd)
     except Exception:
         sessions = []
-    themen: dict = {}
+    themen = []
+    for p in prozesse:
+        nr = _nr(p)
+        cs = sorted(_p_controls(p), key=_ctl_sort)
+        themen.append({"key": _key("p:" + (nr or thema_schluessel(p.get("prozess")))), "nr": nr,
+                       "titel": _norm(p.get("prozess")), "prozess": p, "sessions": [], "controls": cs, "partner": [],
+                       "dokumente": [], "itsikat": sorted(p.get("itsikat") or []),
+                       "sw": stichworte(p.get("prozess") or "", cs)})
+    s2 = []
     for s in sessions:
-        if s["id"] == eigennotizen.ALLGEMEIN or s.get("ablauf") or s.get("vorlage") or not _norm(s.get("thema")):
-            continue
-        teile = themen_teilen(s["thema"])
-        if not teile:
-            continue
-        mehrere = len(teile) > 1
+        if s["id"] == eigennotizen.ALLGEMEIN or s.get("ablauf") or s.get("vorlage") or s.get("stufe1") \
+                or not _norm(s.get("thema")):
+            continue   # nur Stufe 2 (Ben)
         n = notizen.get(s["id"]) or {}
         txt = [str(n.get("notiz") or "").strip()] + [str(t.get("text") or "").strip() for t in n.get("aus_transkripten") or []
                                                      if isinstance(t, dict) and not t.get("in_notiz")]
@@ -249,39 +271,88 @@ def material(audit_id: str) -> list[dict]:
         doks = [x.strip() for x in str(n.get("dokumente") or "").splitlines() if x.strip()]
         zl = plan.get(s["id"]) or {}
         s_controls = set(audittrail.norm_tokens(str(zl.get("norm") or "")))
-        cs_teile = [_controls_thema(t, kat, s_controls, mehrere) for t in teile]
-        sws = [stichworte(t, cs) for t, cs in zip(teile, cs_teile)]
-        if mehrere:
-            saetze_je = _zuteilen(_saetze(txt), sws)
-            doks_je = _zuteilen(doks, sws)
-        else:
-            saetze_je, doks_je = [_saetze(txt)], [doks]
-        for i, teil in enumerate(teile):
-            sk = thema_schluessel(teil)
-            th = themen.setdefault(sk, {"key": _key(sk), "titel": _titel(teil), "sessions": [], "controls": set(),
-                                        "partner": [], "dokumente": [], "itsikat": set()})
-            k = kat.get(sk)
+        teile = themen_teilen(s["thema"])
+        for t in teile:
+            k = kat.get(thema_schluessel(t))
             if k:
-                th["itsikat"] |= {str(x).strip() for x in ((k.get("norm") or {}).get("ITSiKat") or []) if str(x).strip()}
-            th["controls"] |= cs_teile[i]
-            for p in re.split(r"\s*[,;\n]\s*(?![^()]*\))", str(s.get("partner") or "")):
-                if p.strip() and p.strip() not in th["partner"]:
-                    th["partner"].append(p.strip())
-            for d in doks_je[i]:
-                if d not in th["dokumente"]:
-                    th["dokumente"].append(d)
-            th["sessions"].append({"id": s["id"], "nr": s.get("nr") or "", "thema": teil,
-                                   "datum": s.get("datum") or "", "partner": s.get("partner") or "", "ort": s.get("ort") or "",
-                                   "stufe1": bool(s.get("stufe1")), "text": "\n".join(saetze_je[i]), "text_voll": txt,
-                                   "dokumente": doks_je[i], "dokumente_voll": doks,
-                                   "weitere": [t for t in teile if t != teil], "notiert": bool(txt or doks)})
-    out = []
-    for th in themen.values():
-        th["controls"] = sorted(th["controls"], key=_ctl_sort)
-        th["itsikat"] = sorted(th["itsikat"])
+                roh = [str(c) for c in ((k.get("norm") or {}).get("ISO 27001") or [])]
+                s_controls |= set(audittrail.norm_tokens("; ".join(roh)))
+        ziele = [th for th in themen
+                 if any(thema_schluessel(t) == thema_schluessel(th["titel"]) for t in teile) or _p_trifft(th["prozess"], s_controls)]
+        s2.append({"s": s, "txt": txt, "doks": doks, "ziele": ziele})
+        if not ziele:
+            continue
+        saetze_je, s_extra = _verteilen(_saetze(txt), ziele, themen)
+        doks_je, d_extra = _verteilen(doks, ziele, themen)
+        for i, th in enumerate(ziele):
+            _eintragen(th, s, txt, doks, saetze_je[i], doks_je[i], [x["titel"] for x in ziele if x is not th])
+        for th in themen:   # Sätze, die eindeutig zu einem anderen Prozess gehören (z. B. Managementbewertung)
+            if s_extra.get(id(th)) or d_extra.get(id(th)):
+                _eintragen(th, s, txt, doks, s_extra.get(id(th), []), d_extra.get(id(th), []), [], nur_auszug=True)
+    # Prozesse ohne eigene Session: eindeutig passende Sätze/Dokumente aus allen Stufe-2-Notizen
+    for th in themen:
+        if any(x["notiert"] for x in th["sessions"]):
+            continue
+        for e in s2:
+            if not (e["txt"] or e["doks"]):
+                continue
+            def passt(x):
+                w = relevanz(x, th["sw"])
+                return w >= 2 and w >= max(relevanz(x, o["sw"]) for o in themen)
+            saetze = [x for x in _saetze(e["txt"]) if passt(x)]
+            doks = [d for d in e["doks"] if passt(d)]
+            if saetze or doks:
+                _eintragen(th, e["s"], e["txt"], e["doks"], saetze, doks, [x["titel"] for x in e["ziele"]], nur_auszug=True)
+    for th in themen:
         th["auditiert"] = any(x["notiert"] for x in th["sessions"])
-        out.append(th)
-    return out
+    return themen
+
+
+def _verteilen(stuecke: list[str], ziele: list[dict], alle: list[dict]) -> tuple[list[list[str]], dict]:
+    """Sätze/Dokumente einer Session auf ihre Prozesse verteilen – nichts kopieren (Ben): ein Stück geht an den Prozess
+    mit der höchsten Relevanz; gehört es eindeutig zu einem Prozess außerhalb der Session (Relevanz ≥ 2 und
+    um mindestens 2 höher), dorthin; ohne jeden Treffer bei nur einem Prozess an diesen, sonst an keinen."""
+    je = [[] for _ in ziele]
+    extra: dict = {}
+    andere = [o for o in alle if all(o is not z for z in ziele)]
+    for x in stuecke:
+        wz = [relevanz(x, z["sw"]) for z in ziele]
+        mz = max(wz) if wz else 0
+        wo = [relevanz(x, o["sw"]) for o in andere]
+        mo = max(wo) if wo else 0
+        if mo >= 2 and mo >= mz + 2:
+            for o, w in zip(andere, wo):
+                if w == mo:
+                    extra.setdefault(id(o), []).append(x)
+        elif mz > 0:
+            for i, w in enumerate(wz):
+                if w == mz:
+                    je[i].append(x)
+        elif len(ziele) == 1:
+            je[0].append(x)
+    return je, extra
+
+
+def _nr(p: dict) -> str:
+    from . import dqs_prozessmodell
+    return dqs_prozessmodell.nr_norm(p.get("nr"))
+
+
+def _eintragen(th: dict, s: dict, txt: str, doks: list, saetze: list, doks_th: list, weitere: list, nur_auszug=False):
+    for pa in re.split(r"\s*[,;\n]\s*(?![^()]*\))", str(s.get("partner") or "")):
+        if pa.strip() and pa.strip() not in th["partner"]:
+            th["partner"].append(pa.strip())
+    for d in doks_th:
+        if d not in th["dokumente"]:
+            th["dokumente"].append(d)
+    th["sessions"].append({"id": s["id"], "nr": s.get("nr") or "", "thema": s.get("thema") or "",
+                           "datum": s.get("datum") or "", "partner": s.get("partner") or "", "ort": s.get("ort") or "",
+                           "stufe1": False, "text": "\n".join(saetze), "dokumente": doks_th,
+                           # KI: bei einem Auszug nur die passenden Sätze, sonst die ganze Session mit Hinweis
+                           "text_voll": "\n".join(saetze) if nur_auszug else txt,
+                           "dokumente_voll": doks_th if nur_auszug else doks,
+                           "weitere": [] if nur_auszug else weitere,
+                           "notiert": bool(saetze or doks_th) if nur_auszug else bool(txt or doks)})
 
 
 def _ctl_sort(c: str):
@@ -327,6 +398,17 @@ def prozess_fuer(th: dict, prozesse: list[dict]) -> dict | None:
     return None
 
 
+def gruppe_von(p: dict | None) -> str:
+    """Gruppe nach dem DQS-Prozessmodell: K = Managementprozesse, P = Betriebsprozesse (Whitepaper „Prozessorientierung
+    in ISO/IEC 27001:2022“); Sonderzeilen (EA, IT-SiKat …) und eigene Prozesse = weitere Prozesse."""
+    nr = _nr(p or {})
+    if re.fullmatch(r"K\d\d", nr):
+        return "Managementprozesse"
+    if re.fullmatch(r"P\d\d", nr):
+        return "Betriebsprozesse"
+    return "Weitere Prozesse" if p else ""
+
+
 def _gruppe(p: dict | None) -> str:
     if not p:
         return ""
@@ -369,7 +451,7 @@ def details_lokal(th: dict) -> str:
     if not th["auditiert"]:
         return ""
     daten = sorted({_de(s["datum"]) for s in th["sessions"] if s["datum"] and s.get("notiert")} - {""})
-    kopf = f"Das Thema „{th['titel']}“ wurde{(' am ' + ' und '.join(daten)) if daten else ''} auditiert."
+    kopf = f"Der Prozess „{th['titel']}“ wurde{(' am ' + ' und '.join(daten)) if daten else ''} auditiert."
     saetze, laenge = [], 0
     for s in th["sessions"]:
         for x in re.split(r"(?<=[.!?])\s+|\n+", s["text"]):
@@ -402,7 +484,7 @@ def _material_text(th: dict) -> str:
             continue
         kopf = f"Session {s['nr']} am {_de(s['datum'])}" + (f" (Gesprächspartner: {s['partner']})" if s["partner"] else "")
         if s.get("weitere"):
-            kopf += (f" – in dieser Session wurden außerdem die Themen {', '.join('„' + w + '“' for w in s['weitere'])} "
+            kopf += (f" – in dieser Session wurden außerdem die Prozesse {', '.join('„' + w + '“' for w in s['weitere'])} "
                      "auditiert; daraus NICHTS übernehmen, nur was zu diesem Thema gehört")
         out.append(kopf + ":\n" + s["text_voll"][:4000])
         if s.get("dokumente_voll"):
@@ -426,7 +508,7 @@ def ki_erzeugen(audit_id: str, themen: list[dict], cache: dict) -> dict:
     for i in range(0, len(offen), BLOCK):
         teil = offen[i:i + BLOCK]
         fortschritt.melden(f"Auditierte Themen: {i + 1}–{i + len(teil)} von {len(offen)} …", i, max(1, len(offen)))
-        liste = "\n\n".join(f"THEMA key={th['key']}: {th['titel']}\nMATERIAL:\n{_material_text(th)}" for th in teil)
+        liste = "\n\n".join(f"THEMA key={th['key']}: {(th.get('nr') or '') + ' ' if th.get('nr') else ''}{th['titel']}\nMATERIAL:\n{_material_text(th)}" for th in teil)
         prompt = (f"{ki.prompt(ZWECK) or 'Schreibe je Thema die Auditdetails als einen neutralen Absatz.'}\n\n"
                   f"Organisation: {org or '–'}\n\n{liste}\n\n"
                   "Je Thema genau ein Eintrag mit demselben key. „auditdetails“: genau ein kurzer Absatz (höchstens 5 Sätze), keine Aufzählung der eingesehenen Dokumente (die gehören in „referenzdokumente“). Jeder Absatz ist eigenständig für sein Thema formuliert – keine gleichen oder kopierten Sätze bei verschiedenen Themen, auch wenn sie in derselben Session auditiert wurden; nur Inhalte, die zu diesem Thema gehören. Referenzdokumente nur, wenn sie zu diesem Thema gehören. „referenzdokumente“: nur "
@@ -483,7 +565,7 @@ def auto_felder(audit_id: str, z: dict | None = None, themen: list[dict] | None 
     cache = z.get("ki") or {}
     out = []
     for th in themen:
-        p = prozess_fuer(th, prozesse)
+        p = th.get("prozess") or prozess_fuer(th, prozesse)
         k = cache.get(th["key"]) or {}
         aktuell = k.get("h") == _ki_hash(th)
         ki_anf = k.get("anforderungen") or [] if aktuell else []
@@ -493,11 +575,11 @@ def auto_felder(audit_id: str, z: dict | None = None, themen: list[dict] | None 
         refdok += [d for d in refdoks_filtern([z2 for s in th["sessions"] for z2 in re.split(r"\n", s["text"]) if len(z2) < 250],
                                               nur_mit_version=True)
                    if _dok_schluessel(d) not in {_dok_schluessel(x) for x in refdok}]
-        werte = {"thema": th["titel"], "gruppe": _gruppe(p), "auditiert": "Ja" if th["auditiert"] else "",
+        werte = {"thema": th["titel"], "gruppe": gruppe_von(p), "auditiert": "Ja" if th["auditiert"] else "",
                  "details": ((k.get("details") if aktuell else "") or details_lokal(th)),
                  "eigner": eigner if th["auditiert"] else "", "refdok": "\n".join(refdok),
                  "anforderungen": _anforderungen_lokal(th, p, haken, ki_anf) if th["auditiert"] else ""}
-        out.append({"key": th["key"], "titel": th["titel"], "werte": werte, "auditiert": th["auditiert"],
+        out.append({"key": th["key"], "nr": th.get("nr") or "", "titel": th["titel"], "werte": werte, "auditiert": th["auditiert"],
                     "sessions": [{"nr": s["nr"], "datum": s["datum"], "mit_notiz": bool(s.get("notiert"))}
                                  for s in th["sessions"]],
                     "ki_aktuell": aktuell or not th["auditiert"]})
@@ -570,9 +652,8 @@ def ansicht(audit_id: str) -> dict:
             felder.append({"feld": f, "label": label, "text": text, "status": status, "vorschlag": vorschlag,
                            "auto": a, "leer": not _norm(text)})
         fehlen = [f["label"].split(" (")[0] for f in felder if f["leer"]]
-        liste.append({"key": t["key"], "titel": t["titel"], "auditiert": t["auditiert"], "sessions": t["sessions"],
+        liste.append({"key": t["key"], "nr": t.get("nr") or "", "titel": t["titel"], "auditiert": t["auditiert"], "sessions": t["sessions"],
                       "felder": felder, "fehlen": fehlen, "vollstaendig": not fehlen})
-    liste.sort(key=lambda x: (not x["auditiert"],))
     s = ki.status(ZWECK)
     return {"themen": liste, "aktuell": aktuell, "laeuft": dqs_bewertung.laeuft(audit_id), "zeit": z.get("zeit") or "",
             "fehler": z.get("fehler") or "",
