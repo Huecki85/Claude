@@ -1524,12 +1524,12 @@ async function tabPlanung(t) {
   const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
   const zeitraumTage = st => { const [von, bis] = info.zeitraum[st] || ["", ""]; const out = [];
     if (!von) return out; let d = von; while (d <= (bis || von) && out.length < 62) { out.push(d); d = naechsterTag(d); } return out; };
-  const wochentag = iso => new Date(iso + "T12:00:00").getDay();
+  const wtNr = iso => new Date(iso + "T12:00:00").getDay();
   const gewaehlteTage = st => { const gem = ((pi && pi.vorschlag_tage) || {})[st];
     const liste = zeitraumTage(st);
     if (Array.isArray(gem)) return gem.filter(d => liste.includes(d));
     const geplant = alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig)).map(x => x.datum).filter(d => liste.includes(d));
-    return geplant.length ? geplant : liste.filter(d => ![0, 6].includes(wochentag(d))); };
+    return geplant.length ? geplant : liste.filter(d => ![0, 6].includes(wtNr(d))); };
   function vorschlagKarte(stufen) {
     const z = info.dqs_zyklus;
     return `<div class="card planvorschlag"><div class="row"><b>Audittage auswählen und Auditplanung erstellen</b>
@@ -1537,8 +1537,8 @@ async function tabPlanung(t) {
       ${stufen.map(st => { const l = zeitraumTage(st), gew = gewaehlteTage(st);
         return `<div class="vorschlag-stufe"><div class="klein"><b>${noetig ? STUFEN_NAME[st] : "Auditzeitraum"}</b>
           ${l.length ? `<span class="muted">${esc(deDatum(l[0]))} – ${esc(deDatum(l[l.length - 1]))}, ${gew.length} von ${l.length} Tag(en) gewählt</span>` : ""}</div>
-          ${l.length ? `<div class="vorschlag-tage">${l.map(d => `<label class="vorschlag-tag ${[0, 6].includes(wochentag(d)) ? "we" : ""}">
-            <input type="checkbox" data-vtag="${st}" value="${d}" ${gew.includes(d) ? "checked" : ""}> ${WT[wochentag(d)]} ${esc(deDatum(d).slice(0, 6))}</label>`).join("")}</div>`
+          ${l.length ? `<div class="vorschlag-tage">${l.map(d => `<label class="vorschlag-tag ${[0, 6].includes(wtNr(d)) ? "we" : ""}">
+            <input type="checkbox" data-vtag="${st}" value="${d}" ${gew.includes(d) ? "checked" : ""}> ${WT[wtNr(d)]} ${esc(deDatum(d).slice(0, 6))}</label>`).join("")}</div>`
           : `<p class="hinweis warn klein">Im Stammdatenblatt fehlt der Zeitraum${noetig && st === "stufe1" ? " für Stufe 1" : ""}.</p>`}</div>`; }).join("")}
       ${istDqs ? `<div class="vorschlag-zyklus">
         <div class="dropzone klein" id="zyklus-zone" tabindex="0"><input type="file" accept=".xlsx,.xlsm,.docx,.pdf,.csv" hidden>
