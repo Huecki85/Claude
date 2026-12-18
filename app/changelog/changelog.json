@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T08:35",
+ "stand": "2026-12-18T09:13",
  "eintraege": [
+  {
+   "hash": "1f7bd95",
+   "datum": "2026-12-18T09:13",
+   "titel": "Feststellungen nach Schwere gruppieren (Hauptabweichung, Nebenabweichung, VP, Anmerkung, positiver Aspekt)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 36,
+     "minus": 2
+    }
+   ]
+  },
   {
    "hash": "b401b58",
    "datum": "2026-12-18T08:35",
