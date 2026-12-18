@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-18T14:07",
+ "stand": "2026-12-18T14:10",
  "eintraege": [
+  {
+   "hash": "30a4caf",
+   "datum": "2026-12-18T14:10",
+   "titel": "Auditierte Themen: Sessions mit mehreren Themen aufteilen – je Thema/Prozess ein Eintrag mit eigenem Text, Sätze und Dokumente gehen an das passende Thema (Ben: nichts zusammenfassen, nicht kopieren)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_themen.py",
+     "plus": 126,
+     "minus": 32
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 25,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "3ddae27",
    "datum": "2026-12-18T14:07",
