@@ -5005,6 +5005,38 @@ function fsValidierungBinden(t) {
   });
 }
 
+// Ben (18.12.2026): Feststellungen nach Schwere gruppieren – Hauptabweichung, Nebenabweichung, VP, Anmerkung, positiver Aspekt
+// (IS des Stufe-1-Verfahrens nach VP; innerhalb einer Gruppe nach Nr.)
+const FS_GRUPPEN = [
+  [/^\s*(nc\s*a|major|haupt)/i, "Hauptabweichungen (NC A)", "#c0392b"],
+  [/^\s*(nc\s*b|minor|neben|nc\b)/i, "Nebenabweichungen (NC B)", "#e67e22"],
+  [/^\s*(verbesserung|vp\b)/i, "Verbesserungspotenziale (VP)", "#d4ac0d"],
+  [/^\s*identifizierte/i, "Identifizierte Schwachstellen (IS)", "#8e7cc3"],
+  [/^\s*(anmerkung|hinweis|anm\b)/i, "Anmerkungen", "#2e86c1"],
+  [/^\s*(positiv|pa\b|stärke)/i, "Positive Aspekte", "#27ae60"],
+];
+function fsRang(einst) {
+  const i = FS_GRUPPEN.findIndex(g => g[0].test(String(einst || "")));
+  return i < 0 ? FS_GRUPPEN.length : i;
+}
+function fsGruppiert(liste, spalten) {
+  const nr = x => parseInt(String(x.nr || "").replace(/\D/g, ""), 10) || 9999;
+  const sortiert = liste.slice().sort((a, b) => fsRang(a.einstufung) - fsRang(b.einstufung) || nr(a) - nr(b));
+  const out = [];
+  let vorher = -1;
+  sortiert.forEach(x => {
+    const r = fsRang(x.einstufung);
+    if (r !== vorher) {
+      const [, titel, farbe] = FS_GRUPPEN[r] || [null, "Ohne Einstufung", "#888"];
+      const n = sortiert.filter(y => fsRang(y.einstufung) === r).length;
+      out.push({ kopf: `<tr class="fs-gruppe"><td colspan="${spalten}" style="background:${farbe}1a;border-left:4px solid ${farbe};font-weight:600;padding:6px 8px">${esc(titel)} <span class="muted" style="font-weight:normal">(${n})</span></td></tr>` });
+      vorher = r;
+    }
+    out.push({ x });
+  });
+  return out;
+}
+
 async function tabEintraege(kind, t = $("#tab")) {
   const a = S.audit, sc = schema(kind);
   let liste = await api("GET", `/api/audits/${a.id}/eintraege?art=${kind}`);
@@ -5040,7 +5072,7 @@ async function tabEintraege(kind, t = $("#tab")) {
     <button id="neu">Neuer Eintrag</button></div>
     ${kind === "feststellung" ? `<div id="fs-val-box">${fsValidierungHtml()}</div>` : ""}
     <div class="card" style="margin-top:12px">${liste.length ? `<table><thead><tr>${sc.liste.map(k => `<th>${esc(sc.felder.find(f => f[0] === k)[1])}</th>`).join("")}<th></th></tr></thead><tbody>
-    ${liste.map(x => `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}${k === "kriterium" && nbOffen(x) ? ` <span title="Normbezug wird im Hintergrund bestimmt">⏳</span>` : ""}</td>`).join("")}
+    ${(kind === "feststellung" ? fsGruppiert(liste, sc.liste.length + 1) : liste.map(x => ({ x }))).map(({ x, kopf }) => kopf ? kopf : `<tr class="klickbar" data-id="${x._id}">${sc.liste.map(k => `<td>${esc(anzeige(k, x[k], typen[k]))}${k === "kriterium" && nbOffen(x) ? ` <span title="Normbezug wird im Hintergrund bestimmt">⏳</span>` : ""}</td>`).join("")}
       <td><button class="klein ghost" data-del="${x._id}" title="Eintrag löschen">Löschen</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="leer">${alleListe.length ? "Alle Einträge sind in den DQS Audit-Manager übertragen und ausgeblendet." : "Noch keine Einträge."}</div>`}</div>
     ${kind === "feststellung" && zertstelle() === "DQS" ? `<div id="dqs-fs-box"></div>` : ""}
@@ -5129,7 +5161,9 @@ async function dqsFeststellungen(box) {
   const a = S.audit;
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/dqs/feststellungen`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
-  const fs = D.feststellungen;
+  // Ben (18.12.2026): auch hier von schwer nach leicht, innerhalb der Gruppe nach Nr.
+  const fsNr = f => parseInt(String(f.nr || "").replace(/\D/g, ""), 10) || 9999;
+  const fs = (D.feststellungen || []).slice().sort((x, y) => fsRang(x.einstufung) - fsRang(y.einstufung) || fsNr(x) - fsNr(y));
   // Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“ je Feststellung + Auswahl, Übertragene auszublenden
   const ohneUe = localStorage.getItem("dqsOhneUebertragene") !== "0";   // Ben (17.12.): standardmäßig an
   const nUe = fs.filter(f => f.uebertragen).length;
