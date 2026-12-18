@@ -291,7 +291,8 @@ def offen(d: dict, ki_da: bool) -> bool:
     st = d.get("normbezug_v") or {}
     if st.get("v") != NORM_V or st.get("quelle") != stempel(d):
         return True
-    return st.get("modus") == "lokal" and ki_da
+    # schon in den DQS Audit-Manager übertragen: kein automatisches Nachbessern lokal → KI (Ben, 18.12.2026)
+    return st.get("modus") == "lokal" and ki_da and not d.get("dqs_uebertragen")
 
 
 def anwenden(d: dict, stds: list, erg: dict) -> bool:

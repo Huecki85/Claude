@@ -704,15 +704,50 @@ def _feldname(m) -> str:
     return re.sub(r"\s*/\s*", "/", m.group(1).lower()).split("/")[0].strip() if m else ""
 
 
+_JSON_TEXTFELDER = ("sachverhalt", "feststellung", "text", "beschreibung", "feststellungstext")
+
+
+def json_auspacken(text) -> str:
+    """Ben (18.12.2026): Die KI lieferte den Sachverhalt als JSON-Objekt ({"Einstufung": "NCB", "Kurzbezeichnung": …,
+    "Sachverhalt": "…"}). Dann zählt nur das Textfeld daraus."""
+    t = str(text or "").strip()
+    t2 = re.sub(r"^```\w*\s*|\s*```$", "", t).strip()
+    if not (t2.startswith("{") and t2.endswith("}")):
+        return str(text or "")
+    try:
+        obj = json.loads(t2)
+    except ValueError:
+        m = re.search(r'"(?:sachverhalt|feststellung|text|beschreibung)"\s*:\s*"((?:[^"\\]|\\.)*)"', t2, re.I)
+        if not m:
+            return str(text or "")
+        try:
+            return json.loads('"' + m.group(1) + '"').strip()
+        except ValueError:
+            return m.group(1).strip()
+    if isinstance(obj, dict):
+        klein = {str(k).strip().lower(): v for k, v in obj.items()}
+        for k in _JSON_TEXTFELDER:
+            v = klein.get(k)
+            if isinstance(v, str) and v.strip():
+                return json_auspacken(v.strip())
+    return str(text or "")
+
+
+def ist_json_text(text) -> bool:
+    return json_auspacken(text) != str(text or "")
+
+
 def gerust(text: str) -> bool:
     """Sieht der Text wie ein Formulargerüst aus (mind. zwei Zeilen „Einstufung:“, „Norm:“ …)?"""
+    if ist_json_text(text):
+        return True
     n = sum(1 for z in str(text or "").splitlines() if _feldname(_FELD.match(z)) in _META)
     return n >= 2
 
 
 def sachverhalt_bereinigen(text: str) -> str:
     """KI-Ausgabe auf den Sachverhalt zurückführen: Metadatenzeilen weg, Feldbezeichnungen weg, Markdown weg."""
-    t = str(text or "").replace("\r", "").strip()
+    t = json_auspacken(str(text or "")).replace("\r", "").strip()
     war_gerust = gerust(t)
     t = re.sub(r"^```\w*\s*|\s*```$", "", t)
     zeilen, inhalt = t.split("\n"), []
