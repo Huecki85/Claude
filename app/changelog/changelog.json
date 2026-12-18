@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-18T13:36",
+ "stand": "2026-12-18T13:48",
  "eintraege": [
+  {
+   "hash": "7c0a667",
+   "datum": "2026-12-18T13:48",
+   "titel": "ISO-27001-Checkliste: Excel-Änderungen automatisch in den Reiter übernehmen (Rücksync)",
+   "text": "In Excel geänderte Zellen gelten als eigene Werte, solange die App dasselbe Feld nicht\nauch geändert hat; nur echte Konflikte bleiben zur Entscheidung. Eingelesen wird beim\nÖffnen des Reiters, beim Füllstand der Dokumentenübersicht und vor jedem Schreiben.",
+   "dateien": [
+    {
+     "pfad": "AGENTS.md",
+     "plus": 4,
+     "minus": 2
+    },
+    {
+     "pfad": "app/dqs_checkliste.py",
+     "plus": 67,
+     "minus": 10
+    },
+    {
+     "pfad": "app/static/dqs_bewertung.js",
+     "plus": 5,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 27,
+     "minus": 7
+    }
+   ]
+  },
   {
    "hash": "79e99eb",
    "datum": "2026-12-18T13:36",
