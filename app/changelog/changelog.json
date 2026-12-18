@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-18T11:16",
+ "stand": "2026-12-18T11:42",
  "eintraege": [
+  {
+   "hash": "1042c70",
+   "datum": "2026-12-18T11:42",
+   "titel": "DQS: übertragene Findings nicht automatisch ändern (Normverweise, Normbezug, Validieren), automatische Änderungen zurücknehmen; KI-Antwort als JSON auspacken",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 42,
+     "minus": 0
+    },
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 15,
+     "minus": 0
+    },
+    {
+     "pfad": "app/fs_normbezug.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/fs_normfrei.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 36,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 63,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c720403",
    "datum": "2026-12-18T11:16",
