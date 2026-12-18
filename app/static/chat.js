@@ -216,6 +216,18 @@
     if (!fenster.hidden) zeichnen();
   }
 
+  // Befehl direkt aus einem Reiter starten (z. B. Knopf im Reiter „Managementsystem und seine Prozesse“)
+  window.chatBefehl = (befehl, text) => {
+    const aid = chatAudit();
+    if (!aid) return;
+    CHAT.offen = true; localStorage.setItem("chatOffen", "1"); sichtbar();
+    const v = laden(aid);
+    v.push({ rolle: "ki", text: text || "Befehl gestartet.", am: new Date().toISOString(),
+      befehle: [{ befehl, felder: [], ausser: [], nur: [], modus: "", status: "laeuft" }] });
+    sichern(aid, v); zeichnen();
+    befehlVorschau(aid, v.length - 1, 0);
+  };
+
   knopf.onclick = () => {
     CHAT.offen = fenster.hidden; localStorage.setItem("chatOffen", CHAT.offen ? "1" : "0"); sichtbar();
     if (CHAT.offen) eingabe.focus();

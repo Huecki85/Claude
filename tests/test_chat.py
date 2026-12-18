@@ -155,3 +155,15 @@ class ChatBefehleTest(unittest.TestCase):
         neu = next(x for x in dqs_prozesse.aufbauen(aid)["prozesse"] if x["prozess"] == p["prozess"])
         self.assertIn("Informationssicherheitsleitlinie (Version 3.1, Freigabe 01.02.2026)", neu["refdok"])
         self.assertEqual(neu["eigner"], p["eigner"] or "ISB")
+
+
+class ChatFallbackTest(unittest.TestCase):
+    def test_befehl_ohne_ki_erkennung(self):
+        """Ben (18.12.2026): erkennt die KI den Auftrag nicht, erkennt ihn die App (nur DQS)."""
+        aid = audits.create_draft("DQS")["id"]
+        antwort = {"antwort": "In den Daten stehen keine Dokumente.", "aenderungen": [], "befehle": []}
+        with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "frage", return_value=antwort):
+            r = chat.antworten(aid, "Übernimm aus Dokumenten, Screenshots und Notizen die Dokumente und ordne sie den Prozessen zu")
+            self.assertEqual([b["befehl"] for b in r["befehle"]], ["prozesse_dokumente"])
+            r = chat.antworten(aid, "Welche Dokumente hat der Prozess Risikomanagement?")
+            self.assertEqual(r["befehle"], [])

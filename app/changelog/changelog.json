@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-18T07:16",
+ "stand": "2026-12-18T07:34",
  "eintraege": [
+  {
+   "hash": "03136e4",
+   "datum": "2026-12-18T07:34",
+   "titel": "Chat: Befehl „Dokumente den Prozessen zuordnen“ auch ohne KI-Erkennung; Knopf im Reiter Managementsystem und Prozesse",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/chat.py",
+     "plus": 17,
+     "minus": 1
+    },
+    {
+     "pfad": "app/chat_befehle.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/chat.js",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_chat.py",
+     "plus": 12,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c4ef415",
    "datum": "2026-12-18T07:16",

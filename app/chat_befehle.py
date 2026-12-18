@@ -328,6 +328,8 @@ def _prozesse_auswerten(prozesse: list[dict], gefunden: list[dict], fehler: list
             aenderungen.append({"prozess": p["prozess"], "nr": p["nr"], "refdok_alt": str(p.get("refdok") or ""),
                                 "refdok_neu": refdok_neu, "eigner_alt": eigner_alt, "eigner_neu": eigner_neu, "hinweis": hinweis,
                                 "neu": [z for z in neu_zeilen if z not in alt_zeilen]})
+    if not aenderungen and not ohne_prozess and doks:
+        raise audits.Fehler(f"Alle {len(doks)} gefundenen Dokumente mit Version/Freigabedatum stehen bereits in der Tabelle.")
     if not aenderungen and not ohne_prozess:
         raise audits.Fehler("Im Material wurden keine Dokumente mit Version oder Freigabedatum gefunden"
                             + (f" (gelesen: {gelesen} Quellen; Fehler: {'; '.join(fehler)[:300]})" if fehler else f" (gelesen: {gelesen} Quellen).")

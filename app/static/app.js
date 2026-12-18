@@ -6572,7 +6572,8 @@ async function tabMsProzesse(t) {
     <div class="dropzone" tabindex="0" id="mp-zone"><input type="file" multiple hidden accept=".xlsx">
       <span class="dz-text">Prozess-Tabellen (Export/Import aus dem DQS Audit-Manager, z. B. „Prozesse_…xlsx“, auch je Standard eine) hierher ziehen oder klicken – die Prozesse werden konsolidiert, die Datei im Auditordner abgelegt.</span></div>
     ${D.dateien.length ? `<p class="klein">Abgelegt: ${D.dateien.map(d => `${esc(d.datei)} (${d.prozesse} Prozesse)`).join(", ")}</p>` : `<p class="muted klein">Noch keine Prozess-Tabelle abgelegt – die Prozesse kommen aus den fachlichen Themen der Auditplanung.</p>`}
-    <div class="row" style="gap:8px"><button type="button" id="mp-export">⬇ Excel für den DQS Audit-Manager im Auditordner speichern</button><span class="spacer"></span>
+    <div class="row" style="gap:8px"><button type="button" id="mp-export">⬇ Excel für den DQS Audit-Manager im Auditordner speichern</button>
+      <button type="button" class="sekundaer" id="mp-doks" title="Liest Dokumente im Audittrail, Screenshots und Notizen; Vorschau im Chat, eingetragen wird erst mit „Ausführen“">✨ Dokumente aus Dokumenten, Screenshots und Notizen übernehmen</button><span class="spacer"></span>
       <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div></div>
   <div class="card" style="overflow:auto"><table class="tabelle klein mp-tab"><thead><tr><th>Nr.</th><th>Prozess</th><th>Neu</th><th>Referenz</th><th>Eigner/Verantwortlicher</th><th>Referenzdokumente</th><th>Relevante Anforderungen</th><th></th></tr></thead>
     <tbody>${D.prozesse.map((p, i) => `<tr data-mp="${i}"><td>${esc(p.nr)}</td><td><b>${esc(p.prozess)}</b>${herkunft[p.quelle] ? `<br><span class="badge grau">${herkunft[p.quelle]}</span>` : ""}</td>
@@ -6592,6 +6593,8 @@ async function tabMsProzesse(t) {
     if (el.dataset.mpf === "referenz_eigen") neu();
   });
   $$("[data-mpweg]", t).forEach(b => b.onclick = async () => { if (await put({ entfernen: D.prozesse[+b.dataset.mpweg].prozess })) neu(); });
+  $("#mp-doks", t).onclick = () => window.chatBefehl && window.chatBefehl("prozesse_dokumente",
+    "Ich lese die Dokumente im Audittrail, die Screenshots und die Notizen und ordne die Dokumente den Prozessen zu.");
   $("#mp-wieder", t).onclick = async () => { if (await put({ wiederherstellen: true })) neu(); };
   $("#mp-neu", t).onkeydown = async e => { if (e.key === "Enter" && e.target.value.trim() && await put({ neu: e.target.value.trim() })) neu(); };
   $("#mp-export", t).onclick = async e => {

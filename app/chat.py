@@ -246,7 +246,23 @@ def antworten(aid: str, frage: str, verlauf=None) -> dict:
         raise audits.Fehler(str(e))
     antwort = str(r.get("antwort") or "").strip() if isinstance(r, dict) else str(r)
     return {"antwort": antwort or "(keine Antwort)", "aenderungen": aenderungen_pruefen(aid, (r or {}).get("aenderungen")),
-            "befehle": befehle_pruefen((r or {}).get("befehle")), "gekuerzt": gekuerzt, "ki": ki.wahl(ZWECK)}
+            "befehle": befehle_ergaenzen(aid, frage, befehle_pruefen((r or {}).get("befehle"))), "gekuerzt": gekuerzt,
+            "ki": ki.wahl(ZWECK)}
+
+
+_AUFTRAG = re.compile(r"übernimm|uebernimm|übernehm|trag|füll|fuell|ordne|zuordn|ergänz|ergaenz|setz", re.I)
+
+
+def befehle_ergaenzen(aid: str, frage: str, befehle: list[dict]) -> list[dict]:
+    """Ben (18.12.2026): Die lokale KI erkennt den Befehl nicht immer. Eindeutige Aufträge, die keine weiteren
+    Parameter brauchen, erkennt die App deshalb zusätzlich selbst."""
+    if any(b["befehl"] == "prozesse_dokumente" for b in befehle):
+        return befehle
+    f = frage.lower()
+    if (_AUFTRAG.search(f) and "dokument" in f and re.search(r"prozess|managementsystem", f)
+            and audits.stelle_von(audits.get_audit(aid)) == "DQS"):
+        befehle = befehle + [{"befehl": "prozesse_dokumente", "felder": [], "ausser": [], "nur": [], "modus": ""}]
+    return befehle
 
 
 def befehle_pruefen(liste) -> list[dict]:
