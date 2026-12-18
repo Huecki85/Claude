@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T06:42",
+ "stand": "2026-12-18T06:50",
  "eintraege": [
+  {
+   "hash": "e90d69c",
+   "datum": "2026-12-18T06:50",
+   "titel": "CF33: bestehende Dokumente beim nächsten Abgleich ausfüllen (Synchronisierungsstand erhöht)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 2,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "3d520d9",
    "datum": "2026-12-18T06:42",
