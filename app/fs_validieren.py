@@ -193,8 +193,8 @@ def pruefen(audit_id: str) -> dict:
         einst = str(x.get("einstufung") or "").strip()
         zweck = f"feststellung_{einst}"
         text = str(x.get("sachverhalt") or "").strip()
-        if not text or ki.wahl(zweck) == "aus":
-            continue
+        if not text or ki.wahl(zweck) == "aus" or x.get("dqs_uebertragen"):
+            continue   # übertragene DQS-Feststellungen nicht automatisch umschreiben (Ben, 18.12.2026)
         fortschritt.melden(f"Text prüfen: Feststellung {x.get('nr') or n}", n, len(fs))
         anweisung = (ki.prompt(zweck) or ki.prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest.") \
             + "\n\n" + ki.SACHVERHALT_REGEL + ("\n\n" + fs_normfrei.NORMFREI_REGEL if fs_normfrei.betroffen(einst) else "")

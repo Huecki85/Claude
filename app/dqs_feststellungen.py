@@ -101,6 +101,8 @@ def felder(audit_id: str) -> dict:
             "nachweise": str(x.get("nachweis") or "").strip(),
         }
         ue = x.get("dqs_uebertragen") or {}
+        if ue.get("am") and ue.get("stand") != _stand(werte):
+            werte = _auto_aenderung_zuruecknehmen(audit_id, x, werte, ue)
         out.append({"id": x["_id"], "nr": x.get("nr") or "", "einstufung": x.get("einstufung") or "",
                     "prozess_nr": p.get("nr") if p else "",
                     # Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt
@@ -109,6 +111,46 @@ def felder(audit_id: str) -> dict:
                     "felder": [{"key": k, "label": l, "pflicht": pf, "wert": werte[k]} for k, l, pf in ABSCHNITT1],
                     "fehlt": [l for k, l, pf in ABSCHNITT1 if pf and not werte[k]]})
     return {"feststellungen": out, "zertstelle": a.get("zertstelle") or "TNC", "anmerkungen": anmerkungen(audit_id)}
+
+
+def _auto_aenderung_zuruecknehmen(audit_id: str, x: dict, werte: dict, ue: dict) -> dict:
+    """Ben (18.12.2026): Übertragene Findings erschienen wieder („seit Übertragung geändert“), weil die App den Text
+    automatisch geändert hatte (Normverweise entfernt, KI-Antwort als JSON, weitere Referenzen ergänzt) – nicht Ben.
+    Passt ein früherer Stand zum Fingerabdruck der Übertragung, wird der übertragene Text wiederhergestellt und
+    automatisch ergänzte weitere Referenzen gelten als übernommen. Echte Änderungen bleiben sichtbar."""
+    from itertools import combinations
+    from . import db, fs_normfrei, ki
+    sv_jetzt = str(x.get("sachverhalt") or "")
+    ist_json = ki.ist_json_text(sv_jetzt)
+    # den vorigen Text nur, wenn der jetzige automatisch entstand (Normverweise entfernt bzw. JSON) – nie nach Bens Änderung
+    auto = ist_json or fs_normfrei.stempel(sv_jetzt) in (x.get("normfrei_aus"), x.get("json_ausgepackt"))
+    texte = []
+    for t in (sv_jetzt, ki.sachverhalt_bereinigen(sv_jetzt) if ist_json else None, x.get("sachverhalt_vorher") if auto else None):
+        t = str(t or "").strip()
+        if t and t not in texte:
+            texte.append(t)
+    teile = [t for t in str(werte.get("weitere") or "").split("; ") if t]
+    varianten = [werte.get("weitere") or ""]
+    if len(teile) <= 10:
+        for n in range(len(teile) - 1, -1, -1):
+            varianten += ["; ".join(c) for c in combinations(teile, n)]
+    for t in texte:
+        for w in varianten:
+            if ue.get("stand") == _stand({**werte, "feststellung": t, "weitere": w}):
+                neu = dict(werte, feststellung=t)
+                d = {k: v for k, v in x.items() if not k.startswith("_")}
+                if t != sv_jetzt.strip():
+                    d["sachverhalt_auto"] = sv_jetzt          # automatische Fassung (nicht übertragen) zum Nachsehen
+                    d["sachverhalt"] = t
+                    x["sachverhalt"] = t
+                d["dqs_uebertragen"] = dict(ue, stand=_stand(neu), auto_zurueck=datetime.now().isoformat(timespec="seconds"))
+                x["dqs_uebertragen"] = d["dqs_uebertragen"]
+                with db.tx() as con:
+                    con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='feststellung'",
+                                (db.j(d), db.now(), x["_id"], audit_id))
+                ue.update(d["dqs_uebertragen"])
+                return neu
+    return werte
 
 
 def _bereich_speichern(audit_id: str, x: dict) -> None:

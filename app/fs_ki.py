@@ -68,6 +68,17 @@ def _vorbereiten(d: dict) -> bool:
     return False
 
 
+def _json_reparieren(d: dict) -> bool:
+    if not ki.ist_json_text(d.get("sachverhalt")):
+        return False
+    neu = ki.sachverhalt_bereinigen(d.get("sachverhalt"))
+    if not neu.strip():
+        return False
+    d["sachverhalt"] = neu
+    d["json_ausgepackt"] = fs_normfrei.stempel(neu)   # automatisch entstanden (für übertragene DQS-Findings)
+    return True
+
+
 def offen(d: dict) -> bool:
     """Braucht dieser Eintrag (noch) eine KI-Fassung?"""
     if not _n(d.get("rohtext")):
@@ -91,6 +102,10 @@ def nachziehen(audit_id: str) -> dict:
     stds = _standards(audit_id)
     eintraege = _laden(audit_id)
     for iid, d in eintraege:
+        # Ben (18.12.2026): KI-Antwort als JSON-Objekt im Sachverhalt → nur das Textfeld daraus (Bestand reparieren)
+        if ki.ist_json_text(d.get("sachverhalt")) and _aendern(audit_id, iid, _json_reparieren):
+            geaendert = doku = True
+            _json_reparieren(d)
         if _vorbereiten(dict(d)) and _aendern(audit_id, iid, _vorbereiten):
             geaendert = True
         _vorbereiten(d)

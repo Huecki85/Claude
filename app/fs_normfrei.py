@@ -196,6 +196,8 @@ def anwenden(d: dict, stds: list, mit_ki: bool = True) -> bool:
     sv = str(d.get("sachverhalt") or "")
     if not sv.strip() or not betroffen(d.get("einstufung")) or d.get("normfrei_aus") == stempel(sv):
         return False
+    if d.get("dqs_uebertragen"):
+        return False   # Ben (18.12.2026): schon im DQS Audit-Manager – nicht automatisch umschreiben (sonst wieder eingeblendet)
     if not hat_verweis(sv):
         d["normfrei_aus"] = stempel(sv)
         return True

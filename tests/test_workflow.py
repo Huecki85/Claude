@@ -5653,6 +5653,69 @@ Auditsprache: Deutsch
             dqs_feststellungen.uebertragen(aid, iid, False)
             self.assertFalse(dqs_feststellungen.felder(aid)["feststellungen"][0]["uebertragen"])
 
+    def test_131b_dqs_uebertragene_nicht_automatisch_aendern(self):
+        """Ben (18.12.2026): Übertragene Findings erschienen wieder, weil die App den Text automatisch geändert hatte
+        (Normverweise entfernt, KI-JSON). Automatisches bleibt weg bzw. wird zurückgenommen, Bens Änderungen bleiben sichtbar."""
+        from app import server, dqs_feststellungen, fs_ki, fs_normfrei, ki, report
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {"Organisation": "DQS Auto GmbH", "Standard1": "ISO 27001"})
+        alt = "Die Leitlinie wurde gemäß ISO 27001 Kapitel 5.2 nicht überprüft."
+        iid = server.post_item(None, {"art": "feststellung", "daten": {"nr": "1", "einstufung": "NC B (minor)", "rohtext": "roh",
+                                                                         "kriterium": "ISO 27001 5.2", "sachverhalt": alt}}, {}, aid)["id"]
+        lesen = lambda: next(x for x in report.items(aid, "feststellung") if x["_id"] == iid)
+        liste = mock.patch.object(dqs_feststellungen, "_liste", return_value={"prozesse": [], "standard": "ISO/IEC 27001:2022"})
+        with liste:
+            dqs_feststellungen.uebertragen(aid, iid, True)
+            with mock.patch.object(ki, "status", return_value={"bereit": False}):
+                fs_ki.anstossen(aid, warten=True)
+            self.assertEqual(lesen()["sachverhalt"], alt)              # übertragen → nicht normfrei umgeschrieben
+            # Bestand: früher automatisch geändert (normfrei + weitere ergänzt, bzw. JSON) → zurückgenommen
+            d = {k: v for k, v in lesen().items() if k != "_id"}
+            neu = fs_normfrei.entfernen(alt)
+            d.update(sachverhalt=neu, sachverhalt_vorher=alt, normfrei_aus=fs_normfrei.stempel(neu), kriterium_weitere="ISO 27001 9.1")
+            from app import db
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), iid))
+            f = dqs_feststellungen.felder(aid)["feststellungen"][0]
+            self.assertFalse(f["geaendert_seit"])
+            self.assertEqual(lesen()["sachverhalt"], alt)
+            self.assertEqual(lesen()["sachverhalt_auto"], neu)
+            # JSON-Antwort der KI wird ausgepackt
+            j = '{"Einstufung": "NCB", "Kurzbezeichnung": "x", "Sachverhalt": "' + alt + '", "Objektive Nachweise": "y"}'
+            d = {k: v for k, v in lesen().items() if k != "_id"}
+            d["sachverhalt"] = j
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), iid))
+            self.assertFalse(dqs_feststellungen.felder(aid)["feststellungen"][0]["geaendert_seit"])
+            self.assertEqual(lesen()["sachverhalt"], alt)
+            # JSON aus anderem Text, erst von fs_ki ausgepackt, dann zurückgenommen
+            d = {k: v for k, v in lesen().items() if k != "_id"}
+            d.update(sachverhalt='{"Einstufung": "NCB", "Sachverhalt": "Ganz anderer KI-Text."}', sachverhalt_vorher=alt)
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), iid))
+            with mock.patch.object(ki, "status", return_value={"bereit": False}):
+                fs_ki.anstossen(aid, warten=True)
+            self.assertEqual(lesen()["sachverhalt"], "Ganz anderer KI-Text.")
+            self.assertFalse(dqs_feststellungen.felder(aid)["feststellungen"][0]["geaendert_seit"])
+            self.assertEqual(lesen()["sachverhalt"], alt)
+            # Bens eigene Änderung bleibt sichtbar
+            d = {k: v for k, v in lesen().items() if k not in ("_id", "dqs_uebertragen")}
+            server.put_item(None, {"daten": {**d, "sachverhalt": "Bens neuer Text"}}, {}, aid, str(iid))
+            self.assertTrue(dqs_feststellungen.felder(aid)["feststellungen"][0]["geaendert_seit"])
+            self.assertEqual(lesen()["sachverhalt"], "Bens neuer Text")
+        # nicht übertragene Feststellung mit JSON-Sachverhalt: fs_ki packt aus
+        i2 = server.post_item(None, {"art": "feststellung", "daten": {"nr": "2", "einstufung": "NC B (minor)", "rohtext": "roh2",
+                                                                       "sachverhalt": "x"}}, {}, aid)["id"]
+        d = {k: v for k, v in next(x for x in report.items(aid, "feststellung") if x["_id"] == i2).items() if k != "_id"}
+        d["sachverhalt"] = '{"Einstufung": "NCB", "Sachverhalt": "Patches fehlen."}'
+        d["ki_quelle"] = fs_ki.quelle(d)
+        from app import db
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE id=?", (db.j(d), i2))
+        with mock.patch.object(ki, "status", return_value={"bereit": False}):
+            fs_ki.anstossen(aid, warten=True)
+        self.assertEqual(next(x for x in report.items(aid, "feststellung") if x["_id"] == i2)["sachverhalt"], "Patches fehlen.")
+
     def test_132_geltungsbereich_sprachen_und_standorte(self):
         """Ben (17.12.2026): Geltungsbereich in weiteren Sprachen (Hauptstandort Zeilen 2–5) und je Standort
         (Karteikarten); mehr Standorte als Karten -> Karten werden angehängt."""
