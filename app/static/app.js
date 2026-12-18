@@ -6663,7 +6663,7 @@ async function tabMsProzesse(t) {
   const sikat = D.haken["1a"] || D.haken["1b"];
   const fehl = D.fehlend || {};
   const abd = (k, l) => D.abdeckung[k] ? `<span class="badge ${(fehl[k] || []).length ? "err" : "ok"}" title="${esc((fehl[k] || []).join(", "))}">${l}: ${D.abdeckung[k] - (fehl[k] || []).length}/${D.abdeckung[k]}</span>` : "";
-  const herkunft = { datei: "", themen: "aus Themenliste", ergaenzt: "ergänzt (Themenliste)", weitere: "ergänzt", eigen: "eigener" };
+  const herkunft = { datei: "", themen: "aus Themenliste", modell: "DQS-Prozessmodell", ergaenzt: "ergänzt (Themenliste)", weitere: "ergänzt", eigen: "eigener" };
   t.innerHTML = `
   <div class="card"><h2 style="margin-top:0">Managementsystem und seine Prozesse</h2>
     <div class="row" style="gap:18px;flex-wrap:wrap">${HK.map(([k, l]) => `<label class="row" style="gap:5px;margin:0"><input type="checkbox" data-mph="${k}" ${D.haken[k] ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
@@ -6671,7 +6671,7 @@ async function tabMsProzesse(t) {
     <p class="muted klein">Jeder Prozess steht nur einmal in der Tabelle. Referenz wie in der Auditplanung: 1. Zeile Controls ISO 27001:2022${sikat ? ", 2. Zeile zugehörige ISO 27019-Controls, 3. Zeile Punkte des IT-Sicherheitskatalogs" : ""} (je Zeile mit „;“ getrennt). Eine eigene Referenz überschreibt die automatische; leeren schaltet zurück.</p>
     <div class="dropzone" tabindex="0" id="mp-zone"><input type="file" multiple hidden accept=".xlsx">
       <span class="dz-text">Prozess-Tabellen (Export/Import aus dem DQS Audit-Manager, z. B. „Prozesse_…xlsx“, auch je Standard eine) hierher ziehen oder klicken – die Prozesse werden konsolidiert, die Datei im Auditordner abgelegt.</span></div>
-    ${D.dateien.length ? `<p class="klein">Abgelegt: ${D.dateien.map(d => `${esc(d.datei)} (${d.prozesse} Prozesse)`).join(", ")}</p>` : `<p class="muted klein">Noch keine Prozess-Tabelle abgelegt – die Prozesse kommen aus den fachlichen Themen der Auditplanung.</p>`}
+    ${D.dateien.length ? `<p class="klein">Abgelegt: ${D.dateien.map(d => `${esc(d.datei)} (${d.prozesse} Prozesse)`).join(", ")}</p>` : `<p class="muted klein">Noch keine Prozess-Tabelle abgelegt – die Prozesse folgen dem DQS-Prozessmodell (Whitepaper „Prozessorientierung in ISO/IEC 27001:2022“: K01–K04 Managementprozesse, P01–P14 Betriebsprozesse).</p>`}
     <div class="row" style="gap:8px"><button type="button" id="mp-export">⬇ Excel für den DQS Audit-Manager im Auditordner speichern</button>
       <button type="button" class="sekundaer" id="mp-doks" title="Liest Dokumente im Audittrail, Screenshots und Notizen; Vorschau im Chat, eingetragen wird erst mit „Ausführen“">✨ Dokumente aus Dokumenten, Screenshots und Notizen übernehmen</button><span class="spacer"></span>
       <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div>

@@ -4764,8 +4764,12 @@ Auditsprache: Deutsch
         self.assertTrue({"4.1", "8.2", "10.2", "A.8.34"} <= alle)
         self.assertEqual(len(D["prozesse"]), len(set(namen)))
         nrn = [p["nr"] for p in D["prozesse"]]
-        self.assertEqual(nrn[:2], ["P.01", "P.02"])   # Kennungen der DQS bleiben, ergänzte bekommen „E.“
-        self.assertTrue(all(n.startswith("E.") for n in nrn[2:]), nrn)
+        # Kennungen der DQS bleiben; Ergänztes kommt in den Prozess des DQS-Prozessmodells (Ben, 18.12.2026: K01…, P01…)
+        self.assertIn("P.01", nrn)
+        self.assertIn("P.02", nrn)
+        self.assertEqual(nrn[:4], ["K01", "K02", "K03", "K04"])
+        self.assertFalse([n for n in nrn if n.startswith("E.")], nrn)
+        self.assertNotIn("P01", nrn)   # „P.01“ ist schon P01
         self.assertEqual(sorted([{"nr": "E.01"}, {"nr": "P10"}, {"nr": "K2"}, {"nr": "P2"}], key=dqs_prozesse._nr_schluessel),
                          [{"nr": "K2"}, {"nr": "P2"}, {"nr": "P10"}, {"nr": "E.01"}])
         zeilen = f["referenz"].split("\n")
@@ -4859,7 +4863,9 @@ Auditsprache: Deutsch
         D = dqs_prozesse.aendern(aid, {"haken": {"iso27001": True}})
         nrn = [p["nr"] for p in D["prozesse"]]
         self.assertFalse({"S1", "EA"} & set(nrn))
-        self.assertEqual(nrn[:2], ["K01", "P01"])
+        self.assertEqual(nrn[:2], ["K01", "K02"])   # ergänzt nach DQS-Prozessmodell
+        self.assertEqual(nrn.count("P01"), 1)
+        self.assertFalse([n for n in nrn if n.startswith("E.")], nrn)
 
     def test_109_dqs_teilnehmerliste_cf151(self):
         """Ben (16.12.2026): DQS-Teilnehmerliste CF151 (PDF ohne Formularfelder) aus Stammdaten und Teilnehmern ausfüllen."""

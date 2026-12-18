@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import audits, config, db, dqs_bestellung, dqs_zeitplan, normkatalog, planung, wordsync
+from . import audits, config, db, dqs_bestellung, dqs_prozessmodell, dqs_zeitplan, normkatalog, planung, wordsync
 
 KIND = "dqsprozesse"        # abgelegte Prozess-Tabellen (je Datei)
 KIND_STAND = "msprozesse"   # Stand im Reiter (Haken, Prozessliste)
@@ -275,9 +275,9 @@ def aufbauen(audit_id: str) -> dict:
     sikat = haken.get("1a") or haken.get("1b")
 
     basis = konsolidieren(dateien, haken)
-    if not basis:   # ohne abgelegte Tabelle: fachliche Themen der Auditplanung
-        basis = [{"prozess": t["thema"], "nr": "", "neu": "Ja", "eigner": "", "refdok": "", "anforderungen": "",
-                  "controls": t["iso27001"] + t["iso27019"], "quelle": "themen"} for t in kat]
+    if not basis:   # ohne abgelegte Tabelle: DQS-Prozessmodell K01–K04, P01–P14 (Ben, 18.12.2026; vorher Themenliste)
+        basis = [{"prozess": name, "nr": nr, "neu": "Ja", "eigner": "", "refdok": "", "anforderungen": "",
+                  "controls": list(cs), "quelle": "modell"} for nr, name, cs in dqs_prozessmodell.MODELL]
     prozesse = []
     for p in basis:
         if _schluessel(p["prozess"]) in weg:
@@ -313,7 +313,19 @@ def aufbauen(audit_id: str) -> dict:
             if t is None and feld == "iso27001":   # z. B. 8.2/8.3 oder 10.1: Thema mit Controls desselben Kapitels
                 t = next((t for t in kat if any(_kapitel(x) == _kapitel(c) or x.startswith(_kapitel(c)) for x in t[feld])), None)
             ziel = None
-            if t:
+            # Ben (18.12.2026): Prozesse nach dem DQS-Prozessmodell (K01–K04, P01–P14) statt nach Themen der Auditplanung
+            m = dqs_prozessmodell.prozess_fuer(c) if feld == "iso27001" else \
+                (dqs_prozessmodell.bester(t["iso27001"]) if t else None)
+            if m:
+                ziel = next((p for p in prozesse if dqs_prozessmodell.nr_norm(p.get("nr")) == m), None)
+                name = dqs_prozessmodell.NR[m][0]
+                if ziel is None and _schluessel(name) not in weg:
+                    ziel = next((p for p in prozesse if _schluessel(p["prozess"]) == _schluessel(name)), None)
+                    if ziel is None:
+                        ziel = {"prozess": name, "nr": m, "neu": "Ja", "eigner": "", "refdok": "", "anforderungen": "",
+                                "iso27001": [], "iso27019": [], "itsikat": [], "thema": "", "quelle": "modell"}
+                        prozesse.append(ziel)
+            if ziel is None and t:
                 ziel = next((p for p in prozesse if p.get("thema") == t["thema"]), None)
                 if ziel is None and _schluessel(t["thema"]) not in weg:
                     ziel = {"prozess": t["thema"], "nr": "", "neu": "Ja", "eigner": "", "refdok": "", "anforderungen": "",
@@ -330,12 +342,23 @@ def aufbauen(audit_id: str) -> dict:
             ergaenzt.append((feld, c, ziel["prozess"]))
     # Nummern, eigene Angaben, Referenztext
     belegt = {p["nr"] for p in prozesse if p.get("nr")}
+    alt = _alte_angaben(eigen, prozesse, st, kat)
     n = 0
     for p in prozesse:
         e = eigen.get(_schluessel(p["prozess"])) or {}
         for f in ("eigner", "refdok", "anforderungen", "neu", "referenz_eigen"):
             if f in e:
                 p[f] = e[f]
+        for a in alt.get(dqs_prozessmodell.nr_norm(p.get("nr")), []):   # Angaben zu früheren Themen-Prozessen
+            for f in ("eigner", "refdok", "anforderungen"):
+                if f in e or not str(a.get(f) or "").strip():
+                    continue
+                if f == "eigner":
+                    if not str(p.get(f) or "").strip():
+                        p[f] = a[f]
+                    continue
+                zeilen = [z for z in str(p.get(f) or "").splitlines() if z.strip()]
+                p[f] = "\n".join(zeilen + [z for z in str(a[f]).splitlines() if z.strip() and z not in zeilen])
         if not p.get("nr"):
             while True:
                 n += 1
@@ -366,6 +389,23 @@ def aufbauen(audit_id: str) -> dict:
             "standard": standard_name(haken, dateien), "ergaenzt": len(ergaenzt), "fehlend": fehlend,
             "abdeckung": {"iso27001": len(alle27001), "iso27019": len(kat27019) if sikat else 0,
                           "itsikat": len(katsikat) if sikat else 0}}
+
+
+def _alte_angaben(eigen: dict, prozesse: list[dict], st: dict, kat: list[dict]) -> dict:
+    """Angaben (Eigner, Referenzdokumente), die Ben zu Prozessen der früheren Themen-Liste gemacht hat
+    („Zugangssteuerung“, Kennung E.xx), gehören jetzt zum passenden Prozess des DQS-Modells (Nr. → Angaben)."""
+    da = {_schluessel(p["prozess"]) for p in prozesse} | {_schluessel(e.get("prozess")) for e in st.get("neue") or []}
+    out: dict = {}
+    for k, e in eigen.items():
+        if k in da:
+            continue
+        t = next((t for t in kat if _schluessel(t["thema"]) == k), None)
+        m = dqs_prozessmodell.bester(t["iso27001"]) if t else None
+        if m is None:
+            m = next((nr for nr, name, _ in dqs_prozessmodell.MODELL if _schluessel(name) == k), None)
+        if m:
+            out.setdefault(m, []).append(e)
+    return out
 
 
 def _nr_schluessel(p: dict):
