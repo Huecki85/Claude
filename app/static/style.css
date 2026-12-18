@@ -924,3 +924,4 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .mn-atpanel .at-layout { grid-template-columns: 1fr; }
 .mn-atpanel .at-dash { position: static; max-height: none; }
 .mn-atpanel .at-layout.at-dash-max .at-dash { position: fixed; inset: 56px 16px 16px 16px; z-index: 45; }
+.mn-at-liste li[hidden] { display: none; }   /* sonst gewinnt display:flex und „erledigte ausblenden“ wirkt nicht */
