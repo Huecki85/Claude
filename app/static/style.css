@@ -925,3 +925,19 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .mn-atpanel .at-dash { position: static; max-height: none; }
 .mn-atpanel .at-layout.at-dash-max .at-dash { position: fixed; inset: 56px 16px 16px 16px; z-index: 45; }
 .mn-at-liste li[hidden] { display: none; }   /* sonst gewinnt display:flex und „erledigte ausblenden“ wirkt nicht */
+
+/* DQS: ISO-27001-Checkliste (Ben, 18.12.2026) */
+.ck-kopf { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
+.ck-kopf label > span { display: block; color: #666; }
+.ck-tab td { vertical-align: top; }
+.ck-tab td:first-child { min-width: 220px; max-width: 280px; }
+.ck-tab textarea { width: 100%; min-width: 200px; font-size: 12px; }
+.ck-feld { position: relative; border-left: 3px solid transparent; padding-left: 4px; display: flex; gap: 4px; align-items: flex-start; }
+.ck-feld.ck-offen { border-left-color: #c62828; background: #fff5f5; }
+.ck-feld.ck-blink { outline: 3px solid #f9a825; transition: outline .3s; }
+.ck-optional td:first-child { opacity: .75; }
+.ck-lampe { display: inline-block; width: 18px; height: 18px; border-radius: 50%; margin-right: 8px; box-shadow: 0 0 0 2px #fff, 0 0 6px rgba(0,0,0,.3); }
+.ck-lampe.gruen { background: #2e7d32; }
+.ck-lampe.rot { background: #c62828; }
+.ck-offen-eintrag { padding: 4px 0; border-top: 1px solid #eee; }
+.ck-sprung { cursor: pointer; }

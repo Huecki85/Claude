@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, audits, dqs_bewertung, dqs_checkliste, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -769,6 +769,72 @@ def get_zf_offen(h, body, q, aid):
 def put_zusammenfassung(h, body, q, aid, did, nr):
     return zusammenfassung.speichern(aid, int(did), int(nr), str(body.get("text") or ""), str(body.get("stand") or ""),
                                      body.get("sicherung", True) is not False)
+
+
+# ------------------------------------------------------------------ DQS: Bewertung des Managementsystems, ISO-27001-Checkliste (Ben, 18.12.2026)
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-bewertung")
+def get_dqs_bewertung(h, body, q, aid):
+    return dqs_bewertung.ansicht(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-bewertung")
+def put_dqs_bewertung(h, body, q, aid):
+    return dqs_bewertung.text_speichern(aid, str(body.get("text") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/aktualisieren")
+def post_dqs_bewertung_aktualisieren(h, body, q, aid):
+    audits.get_audit(aid)
+    if body.get("standard"):
+        dqs_bewertung.standardtexte(aid)
+    dqs_bewertung.anstossen(aid, sofort=True)
+    return {"gestartet": True}
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/thema")
+def put_dqs_bewertung_thema(h, body, q, aid):
+    return dqs_bewertung.thema_setzen(aid, str(body.get("id") or ""),
+                                      None if body.get("na") is None else bool(body.get("na")),
+                                      None if body.get("erzwingen") is None else bool(body.get("erzwingen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/vorschlag")
+def post_dqs_bewertung_vorschlag(h, body, q, aid):
+    return dqs_bewertung.vorschlag(aid, int(body.get("nr") or 0), bool(body.get("uebernehmen")))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/iso-checkliste")
+def get_iso_checkliste(h, body, q, aid):
+    return dqs_checkliste.ansicht(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/iso-checkliste")
+def put_iso_checkliste(h, body, q, aid):
+    return dqs_checkliste.feld_setzen(aid, str(body.get("ref") or ""), body.get("wert"))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/iso-checkliste/stand")
+def get_iso_checkliste_stand(h, body, q, aid):
+    return dqs_checkliste.fuellstand(aid) or {}
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/iso-checkliste/spalte")
+def put_iso_checkliste_spalte(h, body, q, aid):
+    return dqs_checkliste.spalte_setzen(aid, str(body.get("spalte") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/iso-checkliste/excel")
+def post_iso_checkliste_excel(h, body, q, aid):
+    return dqs_checkliste.excel_entscheiden(aid, bool(body.get("uebernehmen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/iso-checkliste/aktualisieren")
+def post_iso_checkliste_aktualisieren(h, body, q, aid):
+    audits.get_audit(aid)
+    dqs_checkliste.abgleich(aid)
+    dqs_bewertung.anstossen(aid, sofort=True)
+    return {"gestartet": True}
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/zusammenfassung/dashboard")

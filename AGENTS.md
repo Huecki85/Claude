@@ -35,6 +35,10 @@
   Formularfelder; nur auf Knopfdruck wird die unveränderte Vorlage mit Text überlagert (Kopf und Teilnehmerzeilen, erkannt
   an den Beschriftungen) und in den Auditordner geschrieben – vorhandene Fassung vorher gesichert, außerhalb der App
   geänderte Fassung nur nach Rückfrage ersetzt.
+  Außerdem die DQS-Checkliste ISO 27001 „ISMS_F003 …xlsx“ (`app/dqs_checkliste.py`, Wunsch Ben 18.12.2026): Excel ohne
+  Formularfelder; geschrieben werden nur die Zellen D/E/F–I/J der Control-Zeilen (erkannt an der Sortierung „P01-01“ in
+  Spalte K) und der Kopf (C1–C5, F1, D7), direkt im XML (Auswahllisten bleiben), mit Sicherung; wurde die Datei außerhalb
+  der App geändert, wird nichts geschrieben, bis Ben entscheidet (Excel-Werte übernehmen oder App-Stand schreiben).
   Die übrigen Ausnahmen nur schreiben, wenn
   die Tabelle in Word seit dem letzten Schreiben unverändert ist; sonst über `pending` anbieten.
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der

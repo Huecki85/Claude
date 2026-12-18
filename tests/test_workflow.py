@@ -6017,6 +6017,115 @@ Auditsprache: Deutsch
         self.assertTrue(kb("CF33_K1_2"))
         self.assertFalse(kb("CF33_K1_1"))
 
+    def test_135_dqs_bewertung_managementsystem(self):
+        """Ben (18.12.2026): DQS-Reiter „Bewertung des Managementsystems“ – je Thema ein Absatz (Standardtext), wächst mit
+        den Notizen; eigene Änderungen bleiben, neue Fassung als Vorschlag."""
+        from app import dqs_bewertung, zf_wachsen
+        cfg = config.load()
+        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_bewertung": "aus"}})
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Bewertung GmbH", "Standard1": "ISO 27001", "Stand1": "2022",
+                                       "Auditart1": "Zertifizierungsaudit", "Auditleiter": "Ben", "Von": "2027-03-01",
+                                       "Bis": "2027-03-02", "DQSAZ": "AZ-1"})
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            dqs_bewertung.aktualisieren(aid)
+            d = dqs_bewertung.ansicht(aid)
+        bs = zf_wachsen.bausteine()
+        k41 = next(b["text"] for b in bs if b["id"] == "k4.1")
+        self.assertIn(k41, d["text"])
+        self.assertNotIn("Schichtwechsel exemplarisch", d["text"])          # Bedingung Schicht nicht erfüllt
+        self.assertTrue(all(x["status"] in ("standard", "entfaellt") for x in d["themen"]))
+        # Ben ändert den ersten Absatz; danach kommen neue Fassungen aus den Notizen
+        abs_ = dqs_bewertung.absaetze(d["text"])
+        abs_[0] = "Mein eigener Absatz."
+        dqs_bewertung.text_speichern(aid, "\n\n".join(abs_))
+        pkt = [p for p in dqs_bewertung.punkte(aid) if p["gilt"]]
+        with mock.patch.object(dqs_bewertung, "_schreiben", return_value={p["nr"]: p["vorgabe"] + " Neu aus dem Audit." for p in pkt}):
+            dqs_bewertung.aktualisieren(aid, erzwingen=True)
+        z = dqs_bewertung.zustand(aid)
+        neu = dqs_bewertung.absaetze(z["text"])
+        self.assertEqual(neu[0], "Mein eigener Absatz.")
+        self.assertTrue(neu[1].endswith("Neu aus dem Audit."))
+        self.assertIn(str(pkt[0]["nr"]), z["vorschlaege"])
+        dqs_bewertung.vorschlag(aid, pkt[0]["nr"], True)
+        self.assertTrue(dqs_bewertung.absaetze(dqs_bewertung.zustand(aid)["text"])[0].endswith("Neu aus dem Audit."))
+        # TNC: nichts
+        self.assertEqual(dqs_bewertung.aktualisieren(audits.create_draft("TNC")["id"]), {})
+
+    def test_136_dqs_iso27001_checkliste(self):
+        """Ben (18.12.2026): ISO-27001-Checkliste für jedes DQS-Audit, gefüllt aus Notizen/Feststellungen, Grün/Rot-Status,
+        eigene Werte gehen vor, Excel-Änderungen werden nicht überschrieben."""
+        import openpyxl
+        from app import dqs_checkliste
+        cfg = config.load()
+        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_checkliste": "aus"}})
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        rel = "ISMS_F003_Checkliste AM_ISO 27001.xlsx"
+        fixtures.dqs_iso_checkliste(tpl / "DQS" / rel)
+        self.addCleanup(lambda: (tpl / "DQS" / rel).unlink())
+        aid = audits.create_draft("DQS")["id"]
+        self.assertTrue(next(t for t in audits.templates_for_audit(aid)["vorlagen"] if t["rel_path"] == rel)["ausgewaehlt"])
+        sd = {"Organisation": "Check GmbH", "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Rezertifizierungsaudit",
+              "Auditleiter": "Ben Hücker", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-77"}
+        audits.update_stammdaten(aid, sd)
+        kz = planung._auditoren_kz(sd)[0][1]
+        tag = {"datum": "2027-03-01", "stufe": "audit", "zeilen": [
+            {"uid": "s1", "von": "09:00", "bis": "11:00", "prozess": "Zugangssteuerung", "auditor": kz,
+             "partner": "IT-Leitung", "norm": "ISO 27001:2022 A.5.15, A.8.05"},
+            {"uid": "s2", "von": "11:00", "bis": "12:00", "prozess": "Leitlinie", "auditor": kz, "norm": "ISO 27001:2022 A.5.01"}]}
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j(tag), 1, db.now(), db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "eigennotiz", db.j({"session": "s1", "notiz": "Die Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. "
+                                                  "Rezertifizierung der Zugänge erfolgt halbjährlich.",
+                                                  "dokumente": "Berechtigungskonzept in der Version 2.1 vom 01.02.2027"}), 1, db.now(), db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "feststellung", db.j({"einstufung": "Verbesserungspotenzial (VP)", "kriterium": "ISO 27001 A.5.15",
+                                                    "sachverhalt": "Die halbjährliche Rezertifizierung wird nicht dokumentiert.", "nr": 1}),
+                         1, db.now(), db.now()))
+        audits.confirm(aid)
+        r = audits.create_audit_folder(aid)
+        pfad = Path(r["ordner"]) / rel
+        self.assertTrue(pfad.exists())
+        e = dqs_checkliste.ausgeben(aid)
+        self.assertTrue(e["geschrieben"])
+        wb = openpyxl.load_workbook(pfad)
+        ws = wb["Annex A"]
+        self.assertEqual((ws["C1"].value, ws["C2"].value, ws["F1"].value, ws["C4"].value, ws["C5"].value),
+                         ("AZ-77", "Check GmbH", "Ben Hücker", 3, 2027))
+        self.assertIn("halbjährlich", ws["E10"].value)              # A.5.15: Nachweis aus der Notiz
+        self.assertIn("Berechtigungskonzept", ws["D10"].value)
+        self.assertEqual(ws["G10"].value, "OFI")                     # VP → OFI (Rezertifizierung = Spalte Stufe 2/Re)
+        self.assertIn("nicht dokumentiert", ws["J10"].value)
+        self.assertEqual(ws["G11"].value, "checked")                  # A.8.05 auditiert, ohne Befund
+        self.assertIsNone(ws["G9"].value)                             # A.5.01: Session ohne Notiz zählt nicht
+        self.assertEqual(ws["G106"].value, '=COUNTIF(G9:G101,"nc2")')  # andere Formeln bleiben
+        v = dqs_checkliste.ansicht(aid)
+        offen = {o["ref"] for o in v["offen"]}
+        self.assertIn("E9", offen)
+        self.assertNotIn("E10", offen)
+        self.assertNotIn("E11", offen)                                # Zeile 11 laut Prüfplan optional (O)
+        # eigener Wert geht vor
+        dqs_checkliste.feld_setzen(aid, "E9", "Leitlinie vom 01.01.2027 eingesehen.")
+        dqs_checkliste.feld_setzen(aid, "D9", "IS-Leitlinie")
+        dqs_checkliste.feld_setzen(aid, "G9", "checked")
+        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["E9"].value, "Leitlinie vom 01.01.2027 eingesehen.")
+        v = dqs_checkliste.ansicht(aid)
+        self.assertEqual(v["offen"], [])
+        # in Excel geändert → nichts überschreiben, bis entschieden
+        wb = openpyxl.load_workbook(pfad)
+        wb["Annex A"]["E10"] = "In Excel geschrieben"
+        wb.save(pfad)
+        e = dqs_checkliste.feld_setzen(aid, "J9", "egal")
+        self.assertEqual(dqs_checkliste.zustand(aid)["abweichungen"], {"E10": "In Excel geschrieben"})
+        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["E10"].value, "In Excel geschrieben")
+        dqs_checkliste.excel_entscheiden(aid, True)
+        self.assertEqual(dqs_checkliste.ansicht(aid)["zeilen"][1]["felder"]["E"]["wert"], "In Excel geschrieben")
+        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["J9"].value, "egal")
+        self.assertEqual(dqs_checkliste.fuellstand(aid)["gefuellt"], dqs_checkliste.fuellstand(aid)["gesamt"])
+
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt
     geht in das passende Dokument der Auditdoku, Konflikte entscheidet Ben."""

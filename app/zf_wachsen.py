@@ -555,6 +555,11 @@ def ki_ergebnis_merken(audit_id: str, dok: int, nr: int, text: str, abschnitte: 
 
 def anstossen(audit_id: str, sofort: bool = False) -> None:
     """Nach einer Änderung an Notizen/Feststellungen: nach der Ruhezeit im Hintergrund aktualisieren."""
+    try:   # DQS: Bewertung des Managementsystems und ISO-27001-Checkliste wachsen mit (Ben, 18.12.2026)
+        from . import dqs_bewertung
+        dqs_bewertung.anstossen(audit_id, sofort)
+    except Exception as e:
+        print(f"DQS-Bewertung nicht angestoßen: {e}")
     def lauf():
         with _lock:
             if audit_id in _laeuft:

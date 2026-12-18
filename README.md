@@ -368,6 +368,21 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
   im Auditordner. Liegen dort schon PDFs gleichen Namens, fragt die App: überschreiben (alte gesichert) oder beide behalten.
 
 
+## DQS: Bewertung des Managementsystems und ISO-27001-Checkliste (Ben, 18.12.2026)
+
+- Reiter **„Bewertung des Managementsystems“** (nur DQS): ein Textfeld, je Thema ein Absatz. Themen = deine Standardtexte
+  (Textbausteine unter Einstellungen, dieselben wie in der TNC-Auditzusammenfassung; Bedingungen über 8 h, IT-SiKat,
+  Remote, Multisite, Schicht). Ändern sich Notizen/Transkripte/Feststellungen, wird der Text nach 90 s neu erzeugt:
+  ohne Spezifisches bleibt der Standardtext, sonst individualisiert die KI ihn (Einsatzfall `dqs_bewertung`). Selbst
+  geänderte Absätze bleiben, eine neue Fassung erscheint rechts als Vorschlag. Rechts je Thema Status und n.A./einbeziehen.
+- Reiter **„ISO 27001-Checkliste“** in der Dokumentenreihe (nur DQS): Die Excel-Vorlage „ISMS_F003 … ISO 27001.xlsx“ im
+  DQS-Vorlagenordner wird für jedes DQS-Audit angelegt. Gefüllt werden Kopf (AZ, Unternehmen, Auditor, Monat, Jahr,
+  Sprache) und je Control Referenz Dokumente (eingesehene Dokumente), Audit Nachweise (Notizen der Sessions mit dem Control
+  im Normbezug; mit KI `dqs_checkliste` als kurze Aussage), Bewertung in der Spalte der Auditart (checked; Feststellungen
+  NC A → NC1, NC B → nc2, VP/IS → OFI, positiv → str; Stufe-1-Sessions in „Stufe 1“) und Verbesserungen/Maßnahmen.
+  Rechts Grün/Rot-Lampe mit allen offenen Pflichtfeldern (Pflicht laut Prüfplan der Vorlage), Klick springt zum Feld.
+  Eigene Eingaben gehen vor; in Excel geänderte Werte werden nie still überschrieben.
+
 ## Wissensablage (Startseite → „Wissensablage“)
 
 Ablage für Normen, Gesetze, Leitfäden, Whitepaper und andere wichtige Dokumente (PDF, Word, Excel, Text, HTML).

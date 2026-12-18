@@ -617,3 +617,34 @@ def dqs_auditplan_docx(path: Path, stufe1: bool):
     for r, (datum, zeilen) in zip(s.rows[1:], tage):
         r.cells[0].text, r.cells[1].text = datum, {"10.02.2027": "2.5 Stunden", "15.03.2027": "4 Stunden"}.get(datum, "2 Stunden")
     doc.save(path)
+
+
+def dqs_iso_checkliste(path):
+    """Nachbau der DQS-Checkliste ISMS_F003 (Aufbau wie das Original, nur drei Controls)."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Annex A"
+    ws["B1"], ws["C1"], ws["E1"], ws["F1"] = "AZ/ Ref:", "123456", "Auditor", "Name Lead Auditor, ggf. Co-Auditor"
+    ws["B2"], ws["C2"] = "Unternehmen/company:", "DQS GmbH"
+    ws["B4"], ws["C4"], ws["B5"], ws["C5"] = "Monat/Month:", 1, "Jahr/Year:", 2026
+    ws["D7"] = "Deutsch"
+    zeilen = [("P01-01", "5.1", "A.5.01\nInformationssicherheitsrichtlinien", "Maßnahme: Informationssicherheitspolitik und Richtlinien",
+               "P01 Steuerung der IS (Governance)", "P"),
+              ("P09-01", "5.15", "A.5.15\nZugangssteuerung", "Maßnahme: Regeln zur Steuerung des Zugangs festlegen und umsetzen",
+               "P09 Identitäts- und Zugangsverwaltung", "P"),
+              ("P09-08", "8.5", "A.8.05\nSichere Authentifizierung", "Maßnahme: Sichere Authentifizierungstechnologien einsetzen",
+               "P09 Identitäts- und Zugangsverwaltung", "O")]
+    for i, (k, m, n, o, sp, _) in enumerate(zeilen, 9):
+        ws[f"A{i}"] = f'=IF($D$7="Deutsch",S{i},T{i})'
+        ws[f"K{i}"], ws[f"M{i}"], ws[f"N{i}"], ws[f"O{i}"], ws[f"S{i}"] = k, m, n, o, sp
+        for c in "FGHI":
+            ws[f"{c}{i}"] = f'=IF({c}$7="x","checked"," ")'
+    ws["E106"], ws["G106"] = "Anzahl der Neben-Abweichungen:", '=COUNTIF(G9:G101,"nc2")'
+    pp = wb.create_sheet("Prüfplan- Audit Cycle Plan ")
+    for i, z in enumerate(zeilen, 9):
+        pp[f"A{i}"] = f"='Annex A'!$A{i}"
+        for c in "FHJL":
+            pp[f"{c}{i}"] = z[5]
+    wb.create_sheet("Parameter")["A1"] = "checked"
+    wb.save(path)

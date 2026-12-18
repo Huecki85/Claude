@@ -982,6 +982,11 @@ def templates_for_audit(audit_id: str) -> dict:
             dqs.remote_abgleich(audit_id)
         except Exception as e:
             print(f"CF33-Abgleich: {e}")
+        try:   # ISO-27001-Checkliste gehört zu jedem DQS-Audit (Ben, 18.12.2026)
+            from . import dqs_checkliste
+            dqs_checkliste.abgleich(audit_id)
+        except Exception as e:
+            print(f"ISO-27001-Checkliste: {e}")
     root, tpls, err = scan_templates(stelle_von(a))
     tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]  # NK-Formular erscheint erst je NC-Feststellung
     sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
@@ -1338,6 +1343,11 @@ def create_audit_folder(audit_id: str) -> dict:
             dqs.remote_abgleich(audit_id)
         except Exception as e:
             print(f"CF33-Abgleich: {e}")
+        try:   # ISO-27001-Checkliste gehört zu jedem DQS-Audit (Ben, 18.12.2026)
+            from . import dqs_checkliste
+            dqs_checkliste.abgleich(audit_id)
+        except Exception as e:
+            print(f"ISO-27001-Checkliste: {e}")
     with audit_lock(audit_id):
         a = get_audit(audit_id)
         if a["phase"] == "angelegt":
@@ -1683,6 +1693,13 @@ def sync_all(audit_id: str) -> dict:
         remote = dqs.remote_abgleich(audit_id)
     except Fehler as e:
         remote = {"hinweis": f"CF33: {e}"}
+    try:   # ISO-27001-Checkliste gehört zu jedem DQS-Audit (Ben, 18.12.2026)
+        from . import dqs_checkliste
+        ck = dqs_checkliste.abgleich(audit_id)
+        if ck.get("neu"):
+            remote = {**remote, "neu": list(remote.get("neu") or []) + ck["neu"]}
+    except Exception as e:
+        print(f"ISO-27001-Checkliste: {e}")
     verwaist = verwaist + list(remote.get("entfernt") or [])
     scan_audit_folder(audit_id)
     results = []
