@@ -1781,7 +1781,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         for k in extra_fdefs:
             app_vals[k] = extra_vals.get(k, "")
         # DQS-Formulare: aus den Stammdaten berechnete Felder (Regelwerke, Auditart-Kästchen)
-        for k, (fdef_, wert_) in {**dqs.abgeleitete_werte(wd, a["stammdaten"]), **dqs.notizen_werte(wd, a["stammdaten"])}.items():
+        for k, (fdef_, wert_) in {**dqs.abgeleitete_werte(wd, a["stammdaten"], audit_id), **dqs.notizen_werte(wd, a["stammdaten"])}.items():
             if k not in fmap:
                 fmap[k] = fdef_
                 derived[k] = k
@@ -1803,6 +1803,12 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
                 derived.pop(k, None)
                 extra_fdefs.pop(k, None)
                 app_vals[k] = v
+            # CF33: Einzelwahl (Bewertung 0–3, Ja/Nein) – eigene Wahl im Dokument-Reiter hebt die berechnete auf
+            for gruppe in dqs.EINZELWAHL:
+                if any(werte.get(g) is True for g in gruppe):
+                    for g in gruppe:
+                        if g not in werte and g in derived:
+                            app_vals[g] = False
         # Vorbelegung einzelner Ergebnisfelder (z. B. „1“ im Auditbericht); Änderungen in Word/Dokument-Reiter bleiben
         for k, v in (c.get("dokument_standardwerte") or {}).items():
             if k not in werte and k not in fmap and k in wd.formfields:

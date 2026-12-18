@@ -3587,6 +3587,24 @@
       "text": "Beim Auftreten von Nichtkonformitäten werden deren Ursachen systematisch analysiert. Auf dieser Grundlage werden geeignete Korrekturmaßnahmen geplant, umgesetzt und dokumentiert. Die Wirksamkeit der umgesetzten Maßnahmen wird anschließend überprüft und bewertet, um eine Wiederholung der festgestellten Abweichung möglichst zu vermeiden."
     }
   ],
+  "dqs_cf33_vorgaben": {
+    "_hinweis": "CF33 bei Remote-Zeit in der DQS-Auditplanung automatisch ausfüllen (Ben, 18.12.2026). Bewertung 0–3 und Kommentar je Kriterium; Gründe = Namen der Kästchen. In der App (Dokument-Reiter) oder in Word geänderte Werte bleiben erhalten.",
+    "gruende": ["CF33_GrundReise"],
+    "grund_text": "",
+    "kriterien": [
+      [1, "Gesprächspartner nehmen mit Kamera teil; Nachweise werden live im Original per Bildschirmfreigabe gezeigt, die Stichproben wählt der Auditor."],
+      [1, "Remote-Sessions sind im Auditplan festgelegt; die Auditziele sind remote erreichbar.{vorort}"],
+      [1, "Nachweise werden direkt in den Systemen des Kunden gezeigt; Interviews mit den Prozessverantwortlichen per Video."],
+      [0, "Vom Kunden freigegebenes, verschlüsseltes Videokonferenzsystem; keine Aufzeichnung; Screenshots nur in Abstimmung mit dem Kunden."],
+      [0, "Stabile Internetverbindung und zeitgemäße Hard- und Software bei Kunde und Auditor; Technik vorab abgestimmt."],
+      [0, "Die Beteiligten nutzen Videokonferenzen im Arbeitsalltag routiniert."]
+    ],
+    "kriterien_27001": [
+      [0, "Virtuelle Begehung mit mobilem Endgerät (Kamera) möglich."],
+      [0, "Live-Demonstration der IT-Systeme und Anwendungen per Bildschirmfreigabe möglich."],
+      [0, "Screenshots als Nachweis in Abstimmung mit den Auditierten möglich."]
+    ]
+  },
   "dqs_notizen_vorlagen": ["Geschaeftspapier", "Geschäftspapier", "Auditnotizen"],
   "pflichtfelder_dqs": [
     "Organisation",

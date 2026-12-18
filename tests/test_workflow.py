@@ -5835,6 +5835,54 @@ Auditsprache: Deutsch
         # TNC-Audits bleiben unberührt
         self.assertEqual(dqs.remote_abgleich(audits.create_draft("TNC")["id"]), {})
 
+    def test_134_dqs_cf33_automatisch_ausgefuellt(self):
+        """Ben (18.12.2026): Erkennt die App Remote-Zeit in der DQS-Auditplanung, wird CF33 direkt ausgefüllt,
+        auch die Kästchen (Gründe, Bewertung 0–3, Freigabe Schritt 1, ISO-27001-Zusatzkriterien)."""
+        from app import dokfelder, dqs
+        tpl = Path(audits.cfg()["vorlagen_ordner"])
+        (tpl / "DQS").mkdir(exist_ok=True)
+        fixtures.dqs_remote_bewertung(tpl / "DQS" / "CF33_Risk assessment for remote audits.docx")
+        rel = "CF33_Risk assessment for remote audits.docx"
+        aid = audits.create_draft("DQS")["id"]
+        daten = {"datum": "2027-02-10", "stufe": "audit", "zeilen": [
+            {"von": "09:00", "bis": "15:00", "prozess": "Informationssicherheitsrisiken", "standort": "Berlin", "remote": True},
+            {"von": "15:00", "bis": "15:30", "prozess": "Pause", "anrechenbar": False, "remote": True},
+            {"von": "15:30", "bis": "17:30", "prozess": "Physische Sicherheit", "standort": "Berlin"}]}
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j(daten), 1, db.now(), db.now()))
+        audits.set_selection(aid, rel, True)
+        audits.update_stammdaten(aid, {"Organisation": "Remote GmbH", "Standard1": "ISO 27001", "Stand1": "2022",
+                                       "Auditart1": "1. Überwachungsaudit", "Auditleiter": "Ben", "Von": "2027-02-10",
+                                       "Bis": "2027-02-11", "DQSAZ": "AZ-9"})
+        ra = dqs.remote_anteil(aid)
+        self.assertEqual((ra["remote"], ra["gesamt"], ra["prozent"]), (360, 480, 75))
+        audits.confirm(aid)
+        r = audits.create_audit_folder(aid)
+        path = Path(r["ordner"]) / rel
+        wd = wordsync.WordDoc(path)
+        kb = lambda n: wordsync._sdt_checkbox(wd.sdts[n][0])
+        txt = lambda n: wd.formfields[n][0].result_text()
+        self.assertTrue(kb("CF33_GrundReise"))
+        self.assertFalse(kb("CF33_GrundIATF"))
+        self.assertTrue(kb("CF33_K1_1"))
+        self.assertFalse(kb("CF33_K1_0"))
+        self.assertTrue(kb("CF33_K4_0"))
+        self.assertIn("Vor-Ort-Anteil 25 %", txt("CF33_K2_Kommentar"))
+        # ISO 27001 über 50 % remote: Zusatzkriterien und Freigabe Schritt 1
+        self.assertTrue(kb("CF33_Z1_0"))
+        self.assertTrue(kb("CF33_Mehr30Ja"))
+        self.assertIn("75 % (6 h von 8 h)", txt("CF33_Mehr30Text"))
+        self.assertEqual(txt("CF33_RemoteBereiche"), "Berlin: Informationssicherheitsrisiken")
+        self.assertEqual(txt("CF33_Datum"), "10.02.2027")
+        self.assertFalse(kb("CF33_S2_GruendeJa"))   # Schritt 2 gehört dem Büro
+        # eigene Wahl im Dokument-Reiter: berechneter Haken derselben Zeile geht weg
+        doc = next(d for d in audits.list_documents(aid) if d["rel_path"] == rel)
+        dokfelder.speichern(aid, doc["id"], {"CF33_K1_2": True}, {})
+        wd = wordsync.WordDoc(path)
+        self.assertTrue(kb("CF33_K1_2"))
+        self.assertFalse(kb("CF33_K1_1"))
+
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt
     geht in das passende Dokument der Auditdoku, Konflikte entscheidet Ben."""

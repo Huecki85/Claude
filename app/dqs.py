@@ -223,8 +223,9 @@ def _auditart(sd: dict) -> dict:
     return k
 
 
-def abgeleitete_werte(wd, sd: dict) -> dict:
-    """Aus den Stammdaten berechnete CF33-Felder: {Name: (Felddefinition, Wert)}. Änderungen in Word bleiben erhalten."""
+def abgeleitete_werte(wd, sd: dict, audit_id: str | None = None) -> dict:
+    """Aus den Stammdaten (und bei Remote-Zeit aus der Auditplanung) berechnete CF33-Felder:
+    {Name: (Felddefinition, Wert)}. Änderungen in Word oder im Dokument-Reiter bleiben erhalten."""
     if "CF33_Regelwerke" not in wd.formfields:
         return {}
     out = {}
@@ -235,10 +236,140 @@ def abgeleitete_werte(wd, sd: dict) -> dict:
             stand = str(sd.get(f"Stand{i}") or "").strip()
             stds.append(f"{v}:{stand}" if stand and stand not in v else v)
     out["CF33_Regelwerke"] = ({"key": "CF33_Regelwerke", "typ": "text", "label": "Regelwerk(e)"}, ", ".join(stds))
-    for k, v in _auditart(sd).items():
+    werte = dict(_auditart(sd))
+    if audit_id:
+        werte.update(remote_bewertung(audit_id, sd))
+    for k, v in werte.items():
         if k in wd.formfields or k in wd.sdts:
-            typ = "text" if k == "CF33_ArtText" else "checkbox"
+            typ = "checkbox" if isinstance(v, bool) else "datum" if k == "CF33_Datum" else "text"
             out[k] = ({"key": k, "typ": typ, "label": BESCHRIFTUNG.get(k, (k,))[0]}, v)
+    return out
+
+
+# ------------------------------------------------------------------ CF33 automatisch ausfüllen (Ben, 18.12.2026)
+# „Wenn du bei den DQS-Audits erkennst, dass remote auditiert wurde, soll direkt das CF33 ausgefüllt werden, auch die
+# Haken.“ Grundlage ist die DQS-Auditplanung (Zeilen mit Remote). Bewertungen und Kommentare kommen aus
+# config dqs_cf33_vorgaben; Remote-Anteil, Bereiche, Freigabe Schritt 1 und die ISO-27001-Zusatzkriterien aus dem Plan.
+# Schritt 2 (zuständiges Büro) bleibt leer.
+
+def _zeilen_minuten(tag: dict) -> list[tuple[dict, int]]:
+    from . import planung
+    out = []
+    for z, (b, e) in zip(tag.get("zeilen") or [], planung.zeiten(tag)):
+        m = planung.dauer(z)
+        if m is None:
+            vb = re.findall(r"\d{1,2}[:.]\d{2}", str(z.get("zeit") or ""))
+            if len(vb) == 2:
+                v_, b_ = planung._minuten(vb[0]), planung._minuten(vb[1])
+                m = b_ - v_ if b_ >= v_ else None
+        if m is None and b and e:
+            m = planung._minuten(e) - planung._minuten(b)
+        out.append((z, max(0, m or 0)))
+    return out
+
+
+def remote_anteil(audit_id: str) -> dict:
+    """Remote-Anteil der Auditzeit laut Auditplanung, gesamt und je Stufe (nur anrechenbare Zeilen)."""
+    from . import planung
+    stufen: dict = {}
+    bereiche: list = []
+    for t in planung.tage(audit_id):
+        st = "Stufe 1" if str(t.get("stufe") or "").lower() in ("stufe1", "stufe 1", "s1") else "Stufe 2"
+        s = stufen.setdefault(st, {"gesamt": 0, "remote": 0})
+        for z, m in _zeilen_minuten(t):
+            if z.get("anrechenbar") is False:
+                continue
+            s["gesamt"] += m
+            if z.get("remote"):
+                s["remote"] += m
+                thema = str(z.get("prozess") or z.get("thema") or "").strip()
+                ort = str(z.get("standort") or z.get("ort") or "").replace("(remote)", "").strip()
+                if thema:
+                    bereiche.append((ort, thema))
+    for s in stufen.values():
+        s["prozent"] = round(100 * s["remote"] / s["gesamt"]) if s["gesamt"] else (0 if not s["remote"] else 100)
+    ges = sum(s["gesamt"] for s in stufen.values())
+    rem = sum(s["remote"] for s in stufen.values())
+    return {"gesamt": ges, "remote": rem, "prozent": round(100 * rem / ges) if ges else 0,
+            "max_prozent": max((s["prozent"] for s in stufen.values() if s["remote"]), default=0),
+            "stufen": stufen, "bereiche": bereiche}
+
+
+def _h(minuten: int) -> str:
+    return f"{minuten / 60:.1f}".replace(".", ",").replace(",0", "") + " h"
+
+
+def _bereiche_text(bereiche: list) -> str:
+    je_ort: dict = {}
+    for ort, thema in bereiche:
+        liste = je_ort.setdefault(ort, [])
+        if thema not in liste:
+            liste.append(thema)
+    if len(je_ort) == 1:
+        ort, themen = next(iter(je_ort.items()))
+        return (f"{ort}: " if ort else "") + ", ".join(themen)
+    return "; ".join((f"{o}: " if o else "") + ", ".join(t) for o, t in je_ort.items())
+
+
+def ist_27001(sd: dict) -> bool:
+    return any(re.search(r"27001", str(sd.get(f"Standard{i}") or "")) for i in range(1, 5))
+
+
+def remote_bewertung(audit_id: str, sd: dict) -> dict:
+    """CF33-Werte aus der Auditplanung; leer, wenn die Planung keine Remote-Zeit enthält."""
+    from . import config, wordsync as ws
+    if not hat_remote(audit_id):
+        return {}
+    ra = remote_anteil(audit_id)
+    vg = config.load().get("dqs_cf33_vorgaben") or {}
+    out: dict = {}
+    gruende = set(vg.get("gruende") or ["CF33_GrundReise"])
+    for n, _, a in CF33_KAESTCHEN:
+        if a == A_GRUND:
+            out[n] = n in gruende
+    if vg.get("grund_text"):
+        out["CF33_GrundSonst"] = True
+        out["CF33_GrundText"] = str(vg["grund_text"])
+    stufen_txt = ", ".join(f"{k}: {v['prozent']} %" for k, v in sorted(ra["stufen"].items()) if v["gesamt"])
+    vorort = 100 - ra["prozent"]
+    platz = {"vorort": f" Vor-Ort-Anteil {vorort} % für die physischen Bereiche." if vorort > 0 else "",
+             "prozent": str(ra["prozent"])}
+
+    def bewerten(prefix: str, liste: list, anzahl: int):
+        for i in range(1, anzahl + 1):
+            eintrag = liste[i - 1] if i - 1 < len(liste) else [None, ""]
+            stufe = eintrag[0] if isinstance(eintrag, (list, tuple)) and eintrag else None
+            text = eintrag[1] if isinstance(eintrag, (list, tuple)) and len(eintrag) > 1 else ""
+            for w in range(4):
+                out[f"{prefix}{i}_{w}"] = stufe is not None and int(stufe) == w
+            try:
+                out[f"{prefix}{i}_Kommentar"] = str(text or "").format(**platz)
+            except (KeyError, ValueError, IndexError):
+                out[f"{prefix}{i}_Kommentar"] = str(text or "")
+
+    bewerten("CF33_K", vg.get("kriterien") or [], len(KRITERIEN))
+    iso27001 = ist_27001(sd)
+    schwelle = 50 if iso27001 else 30
+    if iso27001 and ra["max_prozent"] > 50:
+        bewerten("CF33_Z", vg.get("kriterien_27001") or [], len(KRITERIEN_27001))
+    else:
+        bewerten("CF33_Z", [], len(KRITERIEN_27001))
+        for i in range(1, len(KRITERIEN_27001) + 1):
+            out[f"CF33_Z{i}_Kommentar"] = ""
+    # Freigabe Schritt 1 (Auditleiter): nur nötig über 30 % (ISO 27001: über 50 %)
+    freigabe = ra["max_prozent"] > schwelle
+    out["CF33_Mehr30Ja"] = freigabe
+    anteil = f"Remote-Anteil laut Auditplanung {ra['prozent']} % ({_h(ra['remote'])} von {_h(ra['gesamt'])})"
+    if len(ra["stufen"]) > 1 and stufen_txt:
+        anteil += f"; {stufen_txt}"
+    out["CF33_Mehr30Text"] = anteil if freigabe else ""
+    out["CF33_RemoteBereiche"] = _bereiche_text(ra["bereiche"]) if freigabe else ""
+    # Datum der Bewertung: vor dem Audit, also der erste Audittag (Stufe 1, sonst Audit)
+    d = None
+    for k in ("Stufe1Von", "Von"):
+        d = d or ws.parse_date(str(sd.get(k) or ""))
+    if d:
+        out["CF33_Datum"] = d.isoformat()
     return out
 
 
