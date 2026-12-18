@@ -1,6 +1,64 @@
 {
- "stand": "2026-12-18T14:38",
+ "stand": "2026-12-18T16:03",
  "eintraege": [
+  {
+   "hash": "f855268",
+   "datum": "2026-12-18T16:03",
+   "titel": "Startmaske: Dashboard, Unternehmen je Zertifizierungsstelle, Jahresreiter im Audit",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/audits.py",
+     "plus": 12,
+     "minus": 4
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 20,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 60,
+     "minus": 51
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/startmaske.js",
+     "plus": 120,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/unternehmen.py",
+     "plus": 173,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_unternehmen.py",
+     "plus": 58,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c00e903",
    "datum": "2026-12-18T14:38",
