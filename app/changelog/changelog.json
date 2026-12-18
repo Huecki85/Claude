@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T09:45",
+ "stand": "2026-12-18T09:51",
  "eintraege": [
+  {
+   "hash": "2eaa9e8",
+   "datum": "2026-12-18T09:51",
+   "titel": "Auditplanung: leerer Reiter behoben (lokales wochentag im Auditplanvorschlag überdeckte die globale Funktion → Fehler beim Zeichnen der Audittag-Reiter)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 4,
+     "minus": 4
+    }
+   ]
+  },
   {
    "hash": "2111b23",
    "datum": "2026-12-18T09:45",
