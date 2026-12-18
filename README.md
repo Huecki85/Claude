@@ -103,6 +103,23 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
 - Im Audit steht dieselbe Jahresleiste über der ersten Reiterreihe. Ein Jahr mit genau einem Audit öffnet dieses
   (gleicher Reiter), sonst die Unternehmensseite dieses Jahres.
 
+## KRITIS-Audit (Ben, 18.12.2026)
+
+Dritte TNC-Auditart neben Audit und Transferaudit (Prüfung nach § 8a BSIG). „+ Neues Unternehmen / Audit“ → TNC →
+**KRITIS-Audit** → Prüfumfang **KRITIS**, **SzA** oder **KRITIS + SzA** (im Stammdatenblatt änderbar).
+
+- Vorlagen kommen aus dem Unterordner **KRITIS** des TNC-Vorlagenordners (normale TNC-Audits sehen ihn nicht).
+  S5_F050 und die Stundenaufteilung stehen nicht zur Auswahl.
+- Die Vorauswahl richtet sich nach dem Prüfumfang; die Spalte „Ziel“ zeigt den Ordner.
+- Beim Anlegen entstehen im Auditordner „<Jahr>_<Organisation>_KRITIS“ die Ordner **Dokumente BSI** (Paket für den
+  Betreiber/das BSI) und **Dokumente TNC** (Workflow), wie in den Makros der A501-F-202. Jede Vorlage landet im passenden
+  Ordner (Regeln: `app/kritis.py`, überschreibbar über config „kritis“). Die Auditabrechnung liegt unter
+  „Dokumente TNC/Abrechnung“.
+- Pflichtfelder ohne Standard/Auditart/ZA (config `pflichtfelder_kritis`).
+- Reiter **KRITIS-Freigabe**: Checkliste aus dem Freigabeprotokoll der F202 je Ordner mit Lampen (🟢 vorhanden,
+  🟡 nur leere Vorlage, 🔴 fehlt, ⚪ optional/entfällt) und je Ordner ein Ablagefeld (nie überschreiben).
+- Folgen: Stammdaten → F202 und PDF-Formulare (Stufe 2); Planung/Feststellungen → PD.B/PE.A, BSI-Paket als doppeltes ZIP (Stufe 3).
+
 ## Quelldokumente einlesen und abgleichen (auch bei bestehenden Audits)
 
 Im Stammdatenblatt „Aus Quelldokumenten vorbefüllen“ bzw. nach dem Anlegen „Mit Quelldokumenten

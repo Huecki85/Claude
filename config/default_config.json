@@ -3615,6 +3615,7 @@
     ]
   },
   "dqs_notizen_vorlagen": ["Geschaeftspapier", "Geschäftspapier", "Auditnotizen"],
+  "pflichtfelder_kritis": ["Auditname", "Organisation", "Strasse", "PLZ", "Ort", "Auditbeauftragter", "Auditleiter", "Von", "Bis"],
   "pflichtfelder_dqs": [
     "Organisation",
     "Standard1",

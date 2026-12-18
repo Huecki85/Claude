@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen, unternehmen
+from . import abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen, unternehmen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -233,7 +233,32 @@ def list_audits(h, body, q):
 def new_audit(h, body, q):
     b = body or {}
     return audits.create_draft(str(b.get("zertstelle") or "TNC"), str(b.get("organisation") or ""),
-                               str(b.get("jahr") or ""), str(b.get("vorlage") or ""))
+                               str(b.get("jahr") or ""), str(b.get("vorlage") or ""),
+                               str(b.get("art") or "audit"), str(b.get("variante") or ""))
+
+
+# KRITIS-Audit (Ben, 18.12.2026): Prüfumfang, Freigabe-Dashboard, Ablage in „Dokumente BSI“/„Dokumente TNC“
+@route("POST", r"/api/audits/(?P<aid>\w+)/kritis/umfang")
+def post_kritis_umfang(h, body, q, aid):
+    kritis.umfang_setzen(aid, str((body or {}).get("umfang") or ""))
+    audits.write_snapshot(aid)
+    return _detail(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/kritis/freigabe")
+def get_kritis_freigabe(h, body, q, aid):
+    return kritis.freigabe(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/kritis/ablegen")
+def post_kritis_ablegen(h, body, q, aid):
+    b = body or {}
+    return kritis.ablegen(aid, str(b.get("gruppe") or ""), b.get("datei") or {})
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/kritis/ordner-oeffnen")
+def post_kritis_ordner(h, body, q, aid):
+    return {"ok": True, "pfad": kritis.ordner_oeffnen(aid, str((body or {}).get("gruppe") or ""))}
 
 
 # Startmaske: Dashboard und Unternehmen je Zertifizierungsstelle, Jahresreiter im Audit (Ben, 18.12.2026)

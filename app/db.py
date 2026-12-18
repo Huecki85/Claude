@@ -224,6 +224,8 @@ def init() -> None:
         c.execute("ALTER TABLE audits ADD COLUMN art TEXT NOT NULL DEFAULT 'audit'")
     if "zertstelle" not in acols:  # Zertifizierungsstelle (Ben, 15.12.2026): TNC (alles Bisherige) | DQS
         c.execute("ALTER TABLE audits ADD COLUMN zertstelle TEXT NOT NULL DEFAULT 'TNC'")
+    if "variante" not in acols:  # KRITIS-Audit: Prüfumfang kritis | sza | kritis_sza (Ben, 18.12.2026)
+        c.execute("ALTER TABLE audits ADD COLUMN variante TEXT NOT NULL DEFAULT ''")
     if "jahr" not in acols:  # beim Anlegen gewähltes Auditjahr (Startmaske/Jahresreiter, Ben 18.12.2026)
         c.execute("ALTER TABLE audits ADD COLUMN jahr TEXT NOT NULL DEFAULT ''")
     c.commit()

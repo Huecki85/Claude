@@ -240,7 +240,9 @@ const felder = () => {
   return alle.filter(f => !(f.stellen || []).length || f.stellen.includes(z));
 };
 const feldMap = () => Object.fromEntries(felder().map(f => [f.key, f]));
-const istPflicht = k => S.cfg.pflichtfelder.includes(k);
+const istKritis = () => !!(S.audit && S.audit.art === "kritis");
+const istPflicht = k => (istKritis() && S.cfg.pflichtfelder_kritis ? S.cfg.pflichtfelder_kritis : S.cfg.pflichtfelder).includes(k);
+const KRITIS_UMFAENGE = { kritis: "KRITIS", sza: "SzA", kritis_sza: "KRITIS + SzA" };
 
 /* ================================================================ Routing */
 window.addEventListener("hashchange", () => { if (!/\/planung$/.test(location.hash)) document.body.classList.toggle("planvoll", false); });
@@ -426,8 +428,9 @@ async function renderUebersicht(filter = {}) {
         <td><b>${esc(a.organisation || "(noch ohne Organisation)")}</b></td><td>${esc(a.auditname)}</td>
         <td>${a.von ? deDatum(a.von) + " – " + deDatum(a.bis) : ""}</td><td>${esc(a.standard === "---" ? "" : a.standard)}</td>
         <td>${esc(a.za)}</td>
-        <td><select class="badge" data-zs-id="${a.id}" title="Zertifizierungsstelle umstellen">${["TNC", "DQS"].map(x =>
-          `<option ${x === (a.zertstelle || "TNC") ? "selected" : ""}>${x}</option>`).join("")}</select></td>
+        <td>${a.art === "kritis" ? `<span class="badge" title="KRITIS-Audits gehören zu TNC">TNC · KRITIS${a.variante && a.variante !== "kritis" ? " (" + esc(KRITIS_UMFAENGE[a.variante] || "") + ")" : ""}</span>`
+          : `<select class="badge" data-zs-id="${a.id}" title="Zertifizierungsstelle umstellen">${["TNC", "DQS"].map(x =>
+          `<option ${x === (a.zertstelle || "TNC") ? "selected" : ""}>${x}</option>`).join("")}</select>`}</td>
         <td>${statusAuswahl(a)}
           ${a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App">${a.offene_pruefungen} prüfen</span>` : ""}</td>
         <td class="muted">${deZeit(a.updated_at)}</td>
@@ -475,7 +478,8 @@ function neuesAuditWaehlen(stelle) {
     form.innerHTML = `<h2 style="margin-top:0">TNC – was möchtest du anlegen?</h2>
       <div class="row" style="gap:12px;margin:16px 0">
         <button type="button" id="art-audit" style="flex:1;padding:18px;font-size:1.1em">Audit</button>
-        <button type="button" id="art-transfer" style="flex:1;padding:18px;font-size:1.1em">Transferaudit</button></div>
+        <button type="button" id="art-transfer" style="flex:1;padding:18px;font-size:1.1em">Transferaudit</button>
+        <button type="button" id="art-kritis" style="flex:1;padding:18px;font-size:1.1em">KRITIS-Audit</button></div>
       <div class="row"><button type="button" class="sekundaer" id="art-zurueck">← Zurück</button><span class="spacer"></span>
         <button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
     $("#art-audit", form).onclick = async () => {
@@ -489,6 +493,22 @@ function neuesAuditWaehlen(stelle) {
       if (a) location.hash = `#/transfer/${a.id}`;
     };
     $("#art-zurueck", form).onclick = () => { dlg.close(); neuesAuditWaehlen(); };
+    // Ben (18.12.2026): KRITIS-Audit (§ 8a BSIG) als dritte TNC-Auditart; SzA kann separat oder zusammen geprüft werden
+    $("#art-kritis", form).onclick = () => {
+      form.innerHTML = `<h2 style="margin-top:0">KRITIS-Audit – welcher Prüfumfang?</h2>
+        <div class="row" style="gap:12px;margin:16px 0">${Object.entries(KRITIS_UMFAENGE).map(([k, l]) =>
+          `<button type="button" data-umfang="${k}" style="flex:1;padding:18px;font-size:1.1em">${l}</button>`).join("")}</div>
+        <p class="muted klein">Beim Anlegen entstehen im Auditordner „Dokumente BSI“ und „Dokumente TNC“; die Vorlagen aus
+          „TNC/KRITIS“ werden passend vorausgewählt und zugeordnet. Der Umfang lässt sich im Stammdatenblatt noch ändern.</p>
+        <div class="row"><button type="button" class="sekundaer" id="kr-zurueck">← Zurück</button><span class="spacer"></span>
+          <button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
+      $$("[data-umfang]", form).forEach(b => b.onclick = async () => {
+        dlg.close();
+        const a = await tryApi("POST", "/api/audits", { zertstelle: "TNC", art: "kritis", variante: b.dataset.umfang });
+        if (a) location.hash = `#/audit/${a.id}/stammdaten`;
+      });
+      $("#kr-zurueck", form).onclick = () => { dlg.close(); neuesAuditWaehlen("TNC"); };
+    };
   };
   // Ben (15.12.2026): DQS-Audit – Stammdatenblatt, Dokumentenübersicht und Dokumente (zuerst CF33 Remote-Audit)
   $("#stelle-dqs", form).onclick = async () => {
@@ -1189,7 +1209,7 @@ async function renderPrompts() {
 // Reiter mehr (Daten bleiben erhalten; das Änderungsprotokoll ist über „Dokumente verwalten“ erreichbar).
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
-  ["stammdaten", "Stammdatenblatt"], ["kalkulation", "Kalkulation"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
+  ["stammdaten", "Stammdatenblatt"], ["kritis", "KRITIS-Freigabe"], ["kalkulation", "Kalkulation"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
   ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["msbewertung", "Bewertung des Managementsystems"], ["msthemen", "Auditierte Themen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
@@ -1199,6 +1219,8 @@ function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
   else liste = liste.filter(([k]) => k !== "msprozesse" && k !== "msbewertung" && k !== "msthemen");   // nur DQS
+  // KRITIS-Audit (Ben, 18.12.2026): Reiter „KRITIS-Freigabe“; BNetzA, Auditzusammenfassung und Vorjahr gehören zum Zertifizierungsaudit
+  liste = istKritis() ? liste.filter(([k]) => !["bnetza", "zusammenfassung", "vorjahr"].includes(k)) : liste.filter(([k]) => k !== "kritis");
   return liste.map(([k, l]) => {
     const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App prüfen">${a.offene_pruefungen}</span>` : "";
     return `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}${k === "dokumente" ? " verwaltung" : ""}">${l}${badge}</a>`;
@@ -1219,6 +1241,9 @@ function renderAudit() {
   app().innerHTML = `
     <nav class="tabs jahre" id="jahresleiste" hidden></nav>
     ${zertstelle() === "DQS" ? `<div class="stelle-kopf"><span class="badge">DQS</span></div>` : ""}
+    ${istKritis() ? `<div class="stelle-kopf" style="display:flex;align-items:center;gap:8px"><span class="badge">TNC · KRITIS-Audit</span>
+      <label class="klein" style="display:inline-flex;align-items:center;gap:6px;margin:0">Prüfumfang <select id="kritis-umfang" style="width:auto">${Object.entries(KRITIS_UMFAENGE).map(([k, l]) =>
+        `<option value="${k}" ${k === (a.variante || "kritis") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>` : ""}
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
     <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
@@ -1227,8 +1252,13 @@ function renderAudit() {
   const t = $("#tab");
   ladeJahresleiste($("#jahresleiste"));   // Ben (18.12.2026): Jahresreiter über der ersten Reiterreihe (startmaske.js)
   if (angelegt) ladeDokReiter();
+  if ($("#kritis-umfang")) $("#kritis-umfang").onchange = async ev => {
+    const r = await tryApi("POST", `/api/audits/${a.id}/kritis/umfang`, { umfang: ev.target.value },
+      angelegt ? "Prüfumfang geändert – die Dokumente im Auditordner bleiben unverändert." : "Prüfumfang geändert – Vorauswahl der Dokumente angepasst.");
+    if (r) { S.audit = r; renderAudit(); }
+  };
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, kritis: tabKritis, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -4559,13 +4589,15 @@ async function ladeVorlagen(el, nachtrag) {
         die Datei wird nicht endgültig gelöscht, sondern nach „.auditmanager/entfernt“ im Auditordner verschoben.
         ${(S.cfg.je_standard_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_standard_vorlagen.join("“, „"))}“ im Namen werden je Standard einmal angelegt (z. B. „A00F251 - Freigabeprotokoll_ISO 9001.docx“).` : ""}
         ${(S.cfg.je_auditor_vorlagen || []).length ? `Dokumente mit „${esc(S.cfg.je_auditor_vorlagen.join("“, „"))}“ im Namen werden je Auditor einmal angelegt, mit den Initialen am Ende (z. B. „A00F212 - Notizen_el_BH.docx“).` : ""}</p>`}
-    ${v.vorlagen.length ? `<table><thead><tr><th style="width:34px"></th><th>Dateiname</th><th>Speicherort</th><th>Typ</th><th>Befüllung</th><th>Übernahmestatus</th></tr></thead><tbody>
+    ${istKritis() ? `<p class="muted klein">KRITIS-Audit (${esc(KRITIS_UMFAENGE[a.variante] || "KRITIS")}): vorausgewählt nach dem Prüfumfang. Spalte „Ziel“ zeigt, ob das Dokument in „Dokumente BSI“ (Paket für den Betreiber/das BSI) oder „Dokumente TNC“ (Workflow) kommt.</p>` : ""}
+    ${v.vorlagen.length ? `<table><thead><tr><th style="width:34px"></th><th>Dateiname</th><th>${istKritis() ? "Ziel" : "Speicherort"}</th><th>Typ</th><th>Befüllung</th><th>Übernahmestatus</th></tr></thead><tbody>
       ${v.vorlagen.map(x => {
         const fix = x.status === "übernommen";
         const checked = nachtrag ? (fix || x.status === "konflikt") : x.ausgewaehlt;
         return `<tr>
         <td><input type="checkbox" data-rel="${esc(x.rel_path)}" data-name="${esc(x.name)}" data-fix="${fix ? 1 : ""}" ${checked ? "checked" : ""}></td>
-        <td>${esc(x.name)}</td><td class="muted">${esc(x.ordner || "–")}</td><td>${esc(x.typ)}</td>
+        <td>${esc(x.name)}${x.kritis_titel ? `<div class="muted klein">${esc(x.kritis_titel)}</div>` : ""}</td>
+        <td class="muted">${x.kritis_ordner ? `<span class="badge ${x.kritis_gruppe === "BSI" ? "info" : ""}">${esc(x.kritis_ordner)}</span>` : esc(x.ordner || "–")}</td><td>${esc(x.typ)}</td>
         <td class="klein">${esc(x.unterstuetzung)}${x.felder ? ` <span class="muted">(${x.felder} ${zertstelle() === "DQS" ? "Felder" : "Stammdatenfelder"} erkannt)</span>` : x.felder === 0 ? ` <span class="muted">(nur Kopfzeile)</span>` : ""}</td>
         <td>${statusBadge(x)}${x.status === "konflikt" && nachtrag ? `<div class="klein" style="margin-top:4px">
           <button type="button" class="klein sekundaer" data-konf="${esc(x.rel_path)}" data-akt="ueberspringen">Vorhandene behalten</button>
@@ -4610,6 +4642,38 @@ function zeigeKopierErgebnis(r) {
   if (r.uebersprungen.length) m += `\nÜbersprungen: ` + r.uebersprungen.map(u => `${u.rel_path} (${u.grund})`).join("; ");
   if (r.konflikte.length) m += `\nKonflikte: ` + r.konflikte.map(k => k.text).join("; ") + "\nNichts wurde überschrieben – bitte in der Liste entscheiden.";
   toast(m, r.konflikte.length > 0, 9000);
+}
+
+/* ---------------------------------------------------------------- KRITIS-Freigabe (Ben, 18.12.2026) */
+// Pflichtdokumente aus dem Freigabeprotokoll der A501-F-202, getrennt nach „Dokumente BSI“ und „Dokumente TNC“
+async function tabKritis(t) {
+  const a = S.audit;
+  let F;
+  try { F = await api("GET", `/api/audits/${a.id}/kritis/freigabe`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
+  const lampe = { ok: ["🟢", "ok"], vorlage: ["🟡", "warn"], fehlt: ["🔴", "err"], optional: ["⚪", ""], entfaellt: ["⚪", ""] };
+  const gruppe = g => `<div class="card kritis-gruppe">
+    <div class="row"><h2 style="margin:0">${esc(F.ordner[g])}</h2><span class="muted klein" style="margin-left:8px">${g === "BSI" ? "Paket für den Betreiber (doppeltes ZIP, reicht er beim BSI ein)" : "für den TNC-Workflow"}</span>
+      <span class="spacer"></span>${F.angelegt ? `<button type="button" class="sekundaer klein" data-kr-oeffnen="${g}">Im Finder öffnen</button>` : ""}</div>
+    <table style="table-layout:fixed;width:100%"><tbody>${F.gruppen[g].map(e => `<tr class="${e.gilt ? "" : "muted"}"><td style="width:28px">${lampe[e.status][0]}</td>
+      <td style="overflow-wrap:anywhere">${esc(e.titel)}${e.dateien.length ? `<div class="muted klein">${e.dateien.map(x => esc(x.split("/").pop())).join("<br>")}</div>` : ""}</td>
+      <td style="width:150px"><span class="badge ${lampe[e.status][1]}" style="white-space:normal">${esc(e.text)}</span></td></tr>`).join("")}</tbody></table>
+    ${F.angelegt ? `<div class="dropzone" tabindex="0" data-kr-zone="${g}" style="margin-top:10px"><input type="file" multiple hidden>
+      <div class="dz-text">Dateien für „${esc(F.ordner[g])}“ hierher ziehen oder klicken (z. B. ${g === "BSI" ? "PD.A vom Kunden, unterschriebenes Nachweisdokument KI" : "Beauftragung, Kalkulation, Eigenbewertung des Betreibers"}). Vorhandenes wird nie überschrieben.</div></div>` : ""}
+  </div>`;
+  t.innerHTML = `<div class="card"><div class="row"><b>KRITIS-Freigabe – ${esc(F.umfang_text)}</b><span class="spacer"></span>
+      ${F.angelegt ? `<span class="badge ${F.vollstaendig === F.pflicht ? "ok" : "warn"}">${F.vollstaendig} von ${F.pflicht} Pflichtdokumenten vorhanden</span>` : ""}</div>
+    <p class="muted klein">Checkliste aus dem Freigabeprotokoll der A501-F-202. 🟢 vorhanden · 🟡 nur die leere Vorlage liegt da · 🔴 fehlt · ⚪ optional bzw. entfällt beim gewählten Prüfumfang.
+      Prüfbericht, PD.C, PD.B und PE.A erzeugen bisher die Makros der F202 bzw. du selbst; das übernimmt die App in einer späteren Stufe.</p>
+    ${F.angelegt ? "" : `<div class="hinweis">Die Ordner „${esc(F.ordner.BSI)}“ und „${esc(F.ordner.TNC)}“ entstehen beim Anlegen des Audits.</div>`}</div>
+    <div class="kritis-spalten" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px">${gruppe("BSI")}${gruppe("TNC")}</div>`;
+  $$("[data-kr-oeffnen]", t).forEach(b => b.onclick = () => tryApi("POST", `/api/audits/${a.id}/kritis/ordner-oeffnen`, { gruppe: b.dataset.krOeffnen }));
+  $$("[data-kr-zone]", t).forEach(z => ablageEinrichten(z, async files => {
+    for (const d of await dateienAlsBase64(files)) {
+      const r = await tryApi("POST", `/api/audits/${a.id}/kritis/ablegen`, { gruppe: z.dataset.krZone, datei: d }, `Abgelegt: ${d.name}`);
+      if (!r) break;
+    }
+    tabKritis(t);
+  }));
 }
 
 /* ---------------------------------------------------------------- Dokumente & Sync */
@@ -4717,7 +4781,7 @@ function zeigeSyncLeiste() {
   const docs = S.syncDocs || [];
   const ok = docs.filter(d => d.sync_status === "aktuell").length;
   el.innerHTML = `Synchronisierung: ${S.letzteSync ? "zuletzt " + deZeit(S.letzteSync) : "läuft …"}
-    ${docs.length ? ` · ${ok} von ${docs.filter(d => d.managed).length} verwalteten Dokumenten aktuell` : ""}
+    ${docs.length ? ` · ${ok} von ${docs.filter(d => d.managed && !["nicht unterstützt", "abgelegt"].includes(d.sync_status)).length} verwalteten Dokumenten aktuell` : ""}
     ${S.audit.offene_pruefungen ? ` · <a href="#/audit/${S.audit.id}/dokumente"><b>${S.audit.offene_pruefungen} Abweichung(en) prüfen</b></a>` : ""}
     ${docs.some(d => d.sync_status.startsWith("wartet")) ? " · Dokument in Word geöffnet – Aktualisierung folgt nach dem Schließen" : ""}`;
 }

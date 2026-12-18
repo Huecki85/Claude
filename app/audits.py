@@ -279,6 +279,7 @@ def list_audits(suche: str = "", status: str = "", archiv: bool = False) -> list
             "von": sd.get("Von") or "", "bis": sd.get("Bis") or "", "standard": sd.get("Standard1") or "",
             "za": sd.get("ZA1") or "", "status": a["status"], "phase": a["phase"],
             "updated_at": a["updated_at"], "folder": a["folder"], "zertstelle": a.get("zertstelle") or "TNC",
+            "art": a.get("art") or "audit", "variante": a.get("variante") or "",
         }
         hay = " ".join(str(v) for v in entry.values()).lower()
         if s and s not in hay:
@@ -299,14 +300,16 @@ def set_zertstelle(audit_id: str, stelle: str) -> dict:
     """Zertifizierungsstelle des Audits (Ben, 15.12.2026). Ändert nur die Zuordnung, keine Dokumente."""
     if stelle not in ZERTSTELLEN:
         raise Fehler("Unbekannte Zertifizierungsstelle.")
-    get_audit(audit_id)
+    if (get_audit(audit_id).get("art") or "audit") == "kritis" and stelle != "TNC":
+        raise Fehler("KRITIS-Audits gehören zu TNC.")
     with db.tx() as con:
         con.execute("UPDATE audits SET zertstelle=?, updated_at=? WHERE id=?", (stelle, db.now(), audit_id))
         db.log(con, audit_id, "Zertifizierungsstelle geändert", stelle)
     return get_audit(audit_id)
 
 
-def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = "", vorlage_id: str = "") -> dict:
+def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = "", vorlage_id: str = "",
+                 art: str = "audit", variante: str = "") -> dict:
     """Neuer Entwurf. Aus der Startmaske (Ben, 18.12.2026) auch für ein bestehendes Unternehmen: Organisation und
     Auditjahr vorgegeben, Stammdaten der Organisation aus dessen letztem Audit (unternehmen.vorbelegung)."""
     c = cfg()
@@ -320,12 +323,22 @@ def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = ""
     jahr = str(jahr or "").strip()
     if not re.fullmatch(r"\d{4}", jahr):
         jahr = ""
+    from . import kritis
+    if art == kritis.ART:   # KRITIS-Audit (Ben, 18.12.2026): gehört zu TNC, Prüfumfang KRITIS/SzA/KRITIS + SzA
+        zertstelle = "TNC"
+        variante = variante if variante in kritis.UMFAENGE else kritis.STANDARD_UMFANG
+    else:
+        art, variante = "audit", ""
     aid = db.new_id()
     with db.tx() as con:
-        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten, zertstelle, jahr) VALUES (?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten, zertstelle, jahr, art, variante) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (aid, db.now(), db.now(), "entwurf", "Entwurf", db.j(sd),
-                     zertstelle if zertstelle in ZERTSTELLEN else "TNC", jahr))
-        db.log(con, aid, "Audit-Entwurf angelegt", f"{sd.get('Organisation', '')} {jahr}".strip())
+                     zertstelle if zertstelle in ZERTSTELLEN else "TNC", jahr, art, variante))
+        db.log(con, aid, "Audit-Entwurf angelegt" if art != kritis.ART else f"KRITIS-Audit-Entwurf angelegt ({kritis.UMFAENGE[variante]})",
+               f"{sd.get('Organisation', '')} {jahr}".strip())
+    if art == kritis.ART:
+        kritis.vorauswahl(aid)
     return get_audit(aid)
 
 
@@ -632,7 +645,7 @@ def validate(audit_id: str) -> dict:
     fmap = fields()
     fehlend, fehler, warnungen = [], [], []
     na_set = set(a.get("na") or [])
-    pflicht = c.get("pflichtfelder_dqs", []) if stelle_von(a) == "DQS" else c["pflichtfelder"]
+    pflicht = pflichtfelder_fuer(a)
     for k in pflicht:
         f = fmap.get(k)
         if f and is_empty(f, sd.get(k)) and k not in na_set:
@@ -675,6 +688,15 @@ def validate(audit_id: str) -> dict:
             "warnungen": warnungen, "phase": a["phase"],
             "bestaetigt": a["phase"] in ("bestaetigt", "angelegt"),
             "pflichtfelder_begruendung": c.get("_pflichtfelder_begruendung", "")}
+
+
+def pflichtfelder_fuer(a: dict) -> list:
+    c = cfg()
+    if stelle_von(a) == "DQS":
+        return c.get("pflichtfelder_dqs", [])
+    if (a.get("art") or "audit") == "kritis":   # KRITIS: kein Standard/Auditart/ZA nötig (Ben, 18.12.2026)
+        return c.get("pflichtfelder_kritis") or c["pflichtfelder"]
+    return c["pflichtfelder"]
 
 
 def confirm(audit_id: str) -> dict:
@@ -917,15 +939,39 @@ def template_root(stelle: str = "TNC") -> Path:
     return basis
 
 
+def vorlagen_root(a: dict) -> Path:
+    """Vorlagenordner dieses Audits: KRITIS-Audits nutzen den Unterordner „KRITIS“ des TNC-Ordners (Ben, 18.12.2026)."""
+    if (a.get("art") or "audit") == "kritis":
+        from . import kritis
+        return kritis.vorlagen_root()
+    return template_root(stelle_von(a))
+
+
+def scan_templates_audit(a: dict) -> tuple[Path, list[dict], str | None]:
+    if (a.get("art") or "audit") == "kritis":
+        from . import kritis
+        root, tpls, err = scan_templates("TNC", root=kritis.vorlagen_root())
+        return root, [t for t in tpls if not kritis.ignoriert(t["rel_path"])], err
+    return scan_templates(stelle_von(a))
+
+
 def stelle_von(audit_id_oder_audit) -> str:
     a = audit_id_oder_audit if isinstance(audit_id_oder_audit, dict) else get_audit(audit_id_oder_audit)
     return a.get("zertstelle") or "TNC"
 
 
-def scan_templates(stelle: str = "TNC") -> tuple[Path, list[dict], str | None]:
-    root = template_root(stelle)
+def scan_templates(stelle: str = "TNC", root: Path | None = None) -> tuple[Path, list[dict], str | None]:
+    eigener_root = root is not None
+    root = root or template_root(stelle)
     if not root.exists():
+        if eigener_root:
+            return root, [], (f"Der KRITIS-Vorlagenordner „{root}“ existiert nicht. Bitte im TNC-Vorlagenordner "
+                              f"einen Unterordner „{root.name}“ mit den KRITIS-Vorlagen anlegen.")
         return root, [], f"Der Vorlagenordner „{root}“ existiert nicht. Bitte unter Einstellungen festlegen."
+    kritis_ordner = ""
+    if not eigener_root and stelle == "TNC":
+        from . import kritis
+        kritis_ordner = str(kritis.einstellungen().get("vorlagen_unterordner") or "").upper()
     recursive = cfg().get("vorlagen_unterordner_durchsuchen", True)
     it = root.rglob("*") if recursive else root.glob("*")
     out = []
@@ -939,6 +985,8 @@ def scan_templates(stelle: str = "TNC") -> tuple[Path, list[dict], str | None]:
             continue
         if len(rel.parts) > 1 and rel.parts[0].upper() in ZERTSTELLEN:
             continue  # Vorlagen einer anderen Zertifizierungsstelle (alte Ablage ohne Unterordner „TNC“)
+        if kritis_ordner and len(rel.parts) > 1 and rel.parts[0].upper() == kritis_ordner:
+            continue  # KRITIS-Vorlagen nur im KRITIS-Audit (Ben, 18.12.2026)
         if p.suffix.lower() not in TEMPLATE_SUFFIXES:
             continue
         st = p.stat()
@@ -998,8 +1046,16 @@ def templates_for_audit(audit_id: str) -> dict:
             dqs_checkliste.abgleich(audit_id)
         except Exception as e:
             print(f"ISO-27001-Checkliste: {e}")
-    root, tpls, err = scan_templates(stelle_von(a))
-    tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]  # NK-Formular erscheint erst je NC-Feststellung
+    kritis_u = None
+    if (a.get("art") or "audit") == "kritis":
+        from . import kritis
+        kritis.vorauswahl(audit_id)   # nur solange noch nichts gewählt ist
+        kritis_u = kritis.umfang(a)
+    root, tpls, err = scan_templates_audit(a)
+    tpls = [t for t in tpls if not ist_nk_vorlage(t["rel_path"])]
+    if kritis_u:
+        for t in tpls:
+            t.update(kritis.vorlage_info(t["rel_path"], kritis_u))  # NK-Formular erscheint erst je NC-Feststellung
     sel = {r["rel_path"]: dict(r) for r in db.conn().execute("SELECT * FROM selections WHERE audit_id=?", (audit_id,))}
     known = set()
     for t in tpls:
@@ -1034,7 +1090,7 @@ def set_selection(audit_id: str, rel_path: str, selected: bool) -> dict | None:
             return vorlage_abwaehlen(audit_id, rel_path)
     elif row and row["status"] == "übernommen" and a["phase"] != "angelegt":
         raise Fehler("Dieses Dokument wurde bereits in das Audit übernommen.", 409)
-    root = template_root(stelle_von(a))
+    root = vorlagen_root(a)
     if selected and (not (root / rel_path).is_file() or not inside(root, root / rel_path)):
         raise Fehler("Vorlage nicht gefunden – bitte Liste aktualisieren.", 404)
     if a["phase"] == "angelegt" and selected:
@@ -1313,7 +1369,7 @@ def je_standard_ergaenzen(audit_id: str) -> list[dict]:
     folder = audit_folder(a)
     if a["phase"] != "angelegt" or not folder or not folder.exists():
         return []
-    root = template_root(stelle_von(a))
+    root = vorlagen_root(a)
     out = []
     for s_ in db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1 AND status='übernommen'",
                                 (audit_id,)).fetchall():
@@ -1336,6 +1392,8 @@ def _target_folder(a: dict) -> Path:
     name = safe_name(f"{audit_year(sd)}_{sd.get('Auditname') or suggested_name(sd) or 'Audit'}")
     if stelle_von(a) == "DQS":  # dieselbe Organisation kann auch für die TNC auditiert werden
         name = safe_name(f"{name}_DQS")
+    elif (a.get("art") or "audit") == "kritis" and "KRITIS" not in name.upper():
+        name = safe_name(f"{name}_KRITIS")
     base = root / org / name
     cand = base
     i = 2
@@ -1377,6 +1435,9 @@ def create_audit_folder(audit_id: str) -> dict:
         nachweis = cfg().get("nachweis_unterordner")
         if nachweis:
             (folder / nachweis).mkdir(exist_ok=True)
+        if (a.get("art") or "audit") == "kritis":   # „Dokumente BSI“ und „Dokumente TNC“ wie in den Makros der F202
+            from . import kritis
+            kritis.ordner_anlegen(folder)
         with db.tx() as con:
             # Status bleibt „Stammdaten bestätigt“; „Angelegt“ setzt der Knopf „Auditplanung abgeschlossen“ (Ben, 15.12.2026)
             con.execute("UPDATE audits SET folder=?, phase='angelegt', updated_at=? WHERE id=?",
@@ -1402,7 +1463,7 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
         raise Fehler("Dokumente können erst nach dem Anlegen des Audits kopiert werden.", 409)
     if not folder.exists():
         raise Fehler(f"Der Auditordner „{folder}“ wurde nicht gefunden.", 409)
-    root = template_root(stelle_von(a))
+    root = vorlagen_root(a)
     conflict_action = conflict_action or {}
     kopiert, konflikte, uebersprungen = [], [], []
     for rel in rel_paths:
@@ -1427,9 +1488,14 @@ def copy_templates(audit_id: str, rel_paths: list[str], conflict_action: dict | 
         notizen = stelle_von(a) == "DQS" and dqs.ist_notizvorlage(rel)
         if notizen:   # DQS: Auditnotizen im Geschäftspapier (Ben, 15.12.2026)
             name = dqs.notizen_dateiname(a["stammdaten"])
-        dst = folder / name
+        ziel_dir = folder
+        if (a.get("art") or "audit") == "kritis":   # in „Dokumente BSI“ bzw. „Dokumente TNC“ (Ben, 18.12.2026)
+            from . import kritis
+            ziel_dir = folder / kritis.zielordner(rel)
+            ziel_dir.mkdir(parents=True, exist_ok=True)
+        dst = ziel_dir / name
         if action == "neue_fassung":
-            dst = _unique(folder / f"{Path(name).stem} (Vorlage {date.today().strftime('%d.%m.%Y')}){Path(name).suffix}")
+            dst = _unique(ziel_dir / f"{Path(name).stem} (Vorlage {date.today().strftime('%d.%m.%Y')}){Path(name).suffix}")
         elif dst.exists():
             if action == "ueberspringen":
                 _set_sel(audit_id, rel, "übersprungen", None, None, "Vom Benutzer übersprungen – vorhandene Datei bleibt")
@@ -2356,7 +2422,7 @@ def betroffene_dokumente(audit_id: str, keys: list[str], sync: dict | None = Non
         docs = [(r["rel_path"], folder / r["rel_path"], r) for r in rows]
         modus = "angelegt"
     else:
-        root = template_root(stelle_von(a))
+        root = vorlagen_root(a)
         rows = db.conn().execute("SELECT rel_path FROM selections WHERE audit_id=? AND selected=1", (audit_id,)).fetchall()
         docs = [(r["rel_path"], root / r["rel_path"], None) for r in rows]
         modus = "entwurf"
