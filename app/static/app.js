@@ -1526,11 +1526,11 @@ async function tabPlanung(t) {
         <th>Auditzeit</th><th>Anteil</th><th>davon remote</th><th>V/N (h)</th><th title="Auditzeit laut Plan + V/N">Stundenaufteilung (gesamt)</th></tr></thead><tbody>
         ${team.map(p => { const k = p.kuerzel, ges = g.ist[k] + vnMin(k); return `<tr><td>${esc(p.name)}</td><td>${esc(k)}</td>
           ${noetig ? `<td>${hDe(A.stufe1.ist[k])} h</td><td>${hDe(A.audit.ist[k])} h</td>` : ""}
-          <td>${hDe(g.ist[k])} h</td><td>${proz(g.ist[k], g.summe)}</td><td>${hDe(g.remote[k])} h</td>
+          <td>${hDe(g.ist[k])} h</td><td>${proz(g.ist[k], g.summe)}</td><td>${hDe(g.remote[k])} h${g.remote[k] ? ` <span class="muted">(${proz(g.remote[k], g.ist[k])})</span>` : ""}</td>
           <td><input data-vn="${esc(k)}" inputmode="decimal" value="${esc(vn[k] ?? "")}" style="width:70px"></td><td>${hDe(ges)} h</td>
 </tr>`; }).join("")}
         <tr class="summe"><td colspan="2">Summe</td>${noetig ? `<td>${hDe(A.stufe1.summe)} h</td><td>${hDe(A.audit.summe)} h</td>` : ""}<td>${hDe(g.summe)} h</td><td></td>
-          <td>${hDe(g.remoteSumme)} h</td><td>${hDe(vnSumme)} h</td><td>${hDe(g.summe + vnSumme)} h</td></tr>
+          <td>${hDe(g.remoteSumme)} h${g.remoteSumme ? ` <span class="muted">(${proz(g.remoteSumme, g.summe)})</span>` : ""}</td><td>${hDe(vnSumme)} h</td><td>${hDe(g.summe + vnSumme)} h</td></tr>
         </tbody></table></div>
         <div class="row klein" style="margin-top:6px">V/N verteilen:
           <button type="button" class="klein sekundaer" data-verteilen="anteil" ${s.vn == null ? "disabled" : ""}>nach Anteil an der Auditzeit</button>
@@ -1746,7 +1746,7 @@ async function tabPlanung(t) {
           <tr class="summe"><td colspan="2">Summe (Ist)</td><td>${esc(dauerText(istSumme))} h</td><td>${(istSumme / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })}</td></tr></tbody></table>`
           : `<p class="muted klein">Im Stammdatenblatt ist noch kein Auditteam eingetragen.</p>`}
         <div class="row klein" style="margin-top:6px">Beauftragt${noetig ? " für " + STUFEN_NAME[stufe] : ""}: ${sollH != null ? hDe(sollH * 60) + " h" : "–"}
-          ${diffBadge(istSumme, sollH)} ${remoteSumme ? `<span class="muted">davon remote ${hDe(remoteSumme)} h</span>` : ""}
+          ${diffBadge(istSumme, sollH)} ${remoteSumme ? `<span class="muted">davon remote ${hDe(remoteSumme)} h (${proz(remoteSumme, istSumme)})</span>` : ""}
           <a href="#" data-stufe="uebersicht">Vorgaben und V/N-Verteilung in der Übersicht</a></div>
         ${unbekannt.length ? `<p class="klein" style="color:var(--rot)">Unbekannte Kürzel in der Spalte Auditor: ${esc(unbekannt.join(", "))} – sie zählen nicht mit.</p>` : ""}
       </div>
