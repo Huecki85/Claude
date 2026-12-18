@@ -894,3 +894,10 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .ik-feld { margin-top: 4px; }
 .ik-banner { border-left: 4px solid #c92a2a; }
 .ik-wahl button.lang { white-space: normal; max-width: none; text-align: left; }
+/* Ben (18.12.2026): Prüfung Auditplan – grüne/rote Lampe */
+.lampe { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 6px; flex: none;
+  background: #b9bec5; box-shadow: inset 0 -1px 2px rgba(0,0,0,.25); }
+.lampe.gruen { background: #2fb45a; box-shadow: 0 0 6px rgba(47,180,90,.7), inset 0 -1px 2px rgba(0,0,0,.25); }
+.lampe.rot { background: #e0352b; box-shadow: 0 0 6px rgba(224,53,43,.7), inset 0 -1px 2px rgba(0,0,0,.25); }
+.planpruefung td.mitte .lampe { margin: 0; width: 16px; height: 16px; }
+.rot-text { color: var(--rot); }

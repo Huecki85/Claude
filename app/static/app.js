@@ -1400,6 +1400,63 @@ async function tabPlanung(t) {
   const sollStufe = st => { const s = soll(); if (!noetig) return s.audit; if (st === "stufe1") return s.s1; return s.audit != null ? s.audit - (s.s1 || 0) : null; };
   const diffBadge = (istMin, sollH, text) => sollH == null ? "" : (() => { const d = Math.round(istMin - sollH * 60);
     return `<span class="badge ${Math.abs(d) < 1 ? "ok" : d > 0 ? "warn" : "err"}">${esc(text || "Ist – Soll")}: ${d < 0 ? "−" : "+"}${esc(hDe(Math.abs(d)))} h</span>`; })();
+  // Ben (18.12.2026): jeden Auditplan gegen die Kriterien des DQS-Prüfprotokolls „Auditplan“ prüfen;
+  // Ergebnis als grüne/rote Lampe in der Gesamtübersicht. ok: true = grün, false = rot, null = nicht prüfbar (grau)
+  const RX_ABSTIMMUNG = /auditorenabstimmung|auditorenzeit|auditorenbesprechung|teambesprechung|interne\s+abstimmung|abstimmung\s+(im|des)\s+auditteam/i;
+  const RX_ABSCHLUSS_VORB = /vorbereitung\s+(der|des|zur|zum)?\s*abschluss/i;
+  const RX_PAUSE_REISE = /pause|mittag|reise|fahrt|transfer/i;
+  const planPruefung = st => {
+    const tage = alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig)), ks = team.map(p => p.kuerzel);
+    const da = z => { const toks = String(z.auditor || "").split(/[,;/+&]|\s+und\s+/).map(x => x.trim()).filter(Boolean);
+      const s = new Set(); if (toks.some(istTeam)) ks.forEach(x => s.add(x)); else toks.forEach(tok => { const x = kuerzelVon(tok); if (x) s.add(x); }); return s; };
+    const zaehlt = z => (zeilenDauer(z) || 0) > 0 && z.anrechenbar !== false && da(z).size > 0;
+    const ausw = auswertung(tage), summe = ausw.summe, sollH = sollStufe(st), out = [];
+    const tagName = tag => tag.datum ? deDatum(tag.datum) : "Tag ohne Datum";
+    // 1. Gesamtzeit im Plan = beauftragte Zeit (PT × 8 h)
+    out.push({ text: "Die im Auditplan dokumentierte Gesamtzeit muss der Anzahl der PT in der Auditplanung entsprechen",
+      ok: sollH == null || !tage.length ? null : Math.abs(summe - sollH * 60) < 1,
+      info: sollH == null ? "Keine beauftragte Auditzeit hinterlegt." : `Plan ${hDe(summe)} h (${(summe / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })} PT), beauftragt ${hDe(sollH * 60)} h (${(sollH / 8).toLocaleString("de-DE", { maximumFractionDigits: 2 })} PT).` });
+    // 2. höchstens 10 h Auditzeit je Auditor und Tag
+    const zuviel = [];
+    tage.forEach(tag => { const m = {}; (tag.zeilen || []).forEach(z => { if (zaehlt(z)) da(z).forEach(k => m[k] = (m[k] || 0) + zeilenDauer(z)); });
+      Object.entries(m).forEach(([k, v]) => { if (v > 600) zuviel.push(`${k} am ${tagName(tag)}: ${hDe(v)} h`); }); });
+    out.push({ text: "Die Auditzeit pro Auditor darf nicht größer als 10 h pro Tag sein.", ok: tage.length ? !zuviel.length : null,
+      info: zuviel.length ? zuviel.join("; ") : "" });
+    // 3. mehrere Auditoren: höchstens 50 % der Auditzeit gemeinsam
+    let gemeinsam = 0;
+    tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (zaehlt(z)) { const n = da(z).size; if (n > 1) gemeinsam += zeilenDauer(z) * n; } }));
+    const mehrere = new Set(tage.flatMap(tag => (tag.zeilen || []).filter(zaehlt).flatMap(z => [...da(z)]))).size > 1 || team.length > 1;
+    out.push({ text: "Wenn es mehr als einen Auditor gibt, darf das Auditteam in Summe nur max. 50 % der gesamten Auditzeit gemeinsam auditieren.",
+      ok: !mehrere ? true : summe ? gemeinsam <= summe / 2 + 0.5 : null,
+      info: !mehrere ? "Nur ein Auditor." : summe ? `Gemeinsam auditiert: ${hDe(gemeinsam)} h von ${hDe(summe)} h = ${proz(gemeinsam, summe)}.` : "" });
+    // 4. erster bis letzter Audittag = Zeitraum in der Auditplanung (Stammdatenblatt)
+    const [von, bis] = info.zeitraum[st] || ["", ""], daten = tage.map(x => x.datum).filter(Boolean).sort();
+    const ohne = tage.length - daten.length, erst = daten[0], letzt = daten[daten.length - 1];
+    out.push({ text: "Die Zeitspanne über alle im Auditplan aufgeführten Audittage muss deckungsgleich mit der in der Auditplanung erfassten Zeitspanne (erster bis letzter Audittag) sein.",
+      ok: !von || !tage.length ? null : !ohne && erst === von && letzt === (bis || von),
+      info: !von ? "Im Stammdatenblatt fehlt der Auditzeitraum." : `Plan: ${erst ? deDatum(erst) + " – " + deDatum(letzt) : "–"}${ohne ? ` (${ohne} Tag(e) ohne Datum)` : ""}, Auditplanung: ${deDatum(von)} – ${deDatum(bis || von)}.` });
+    // 5. „Auditorenabstimmung“ höchstens 10 % der Zeit des Tages
+    const abst = [];
+    tage.forEach(tag => { let ges = 0, ab = 0;
+      (tag.zeilen || []).forEach(z => { const n = da(z).size || 1, d = zeilenDauer(z) || 0;
+        if (zaehlt(z)) ges += d * n; if (RX_ABSTIMMUNG.test(z.prozess || "")) ab += d * n; });
+      if (ab && ab > ges * 0.1 + 0.5) abst.push(`${tagName(tag)}: ${hDe(ab)} h von ${hDe(ges)} h = ${proz(ab, ges)}`); });
+    out.push({ text: "Die Aktivität „Auditorenabstimmung“ darf max. 10 % der für den Tag geplanten Zeit ausmachen.", ok: tage.length ? !abst.length : null,
+      info: abst.join("; ") });
+    // 6. „Vorbereitung der Abschlussbesprechung“ höchstens 10 % der gesamten Auditzeit
+    let vorb = 0;
+    tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (RX_ABSCHLUSS_VORB.test(z.prozess || "")) vorb += (zeilenDauer(z) || 0) * (da(z).size || 1); }));
+    out.push({ text: "Die Aktivität „Vorbereitung der Abschlussbesprechung“ darf max. 10 % der gesamten Auditzeit ausmachen.",
+      ok: !vorb ? (tage.length ? true : null) : summe ? vorb <= summe * 0.1 + 0.5 : false,
+      info: vorb ? `${hDe(vorb)} h von ${hDe(summe)} h = ${proz(vorb, summe)}.` : "" });
+    // 7. Mittagspause und Reisen nicht anrechenbar
+    const anr = [];
+    tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (RX_PAUSE_REISE.test(z.prozess || "") && zaehlt(z)) anr.push(`${tagName(tag)}: ${z.prozess}`); }));
+    out.push({ text: "Die Aktivitäten „Mittagspause“ und „Reisen“ dürfen nicht als anrechenbar für die Auditzeit gekennzeichnet sein.",
+      ok: tage.length ? !anr.length : null, info: anr.length ? anr.join("; ") + (istDqs ? " – Haken „Anrechenbar“ entfernen." : " – Auditor entfernen, sonst zählt die Zeile zur Auditzeit.") : "" });
+    return { st, tage: tage.length, kriterien: out, ok: !tage.length ? null : out.some(x => x.ok === false) ? false : out.every(x => x.ok === true) ? true : null };
+  };
+  const lampe = ok => `<span class="lampe ${ok === true ? "gruen" : ok === false ? "rot" : "grau"}" title="${ok === true ? "erfüllt" : ok === false ? "nicht erfüllt" : "nicht prüfbar"}"></span>`;
   const piSpeichern = async d => {
     d = { ...(pi || {}), ...d }; delete d._id;
     if (pi) { await api("PUT", `/api/audits/${a.id}/eintraege/${pi._id}`, { daten: d }); pi = { ...d, _id: pi._id }; }
@@ -1432,6 +1489,8 @@ async function tabPlanung(t) {
       planSync(); tabPlanung(t);
     });
     if ($("#plan-abschluss", t)) $("#plan-abschluss", t).onclick = async () => {
+      const rot = (noetig ? ["stufe1", "audit"] : ["audit"]).map(planPruefung).flatMap(x => x.kriterien.filter(k => k.ok === false).map(k => (noetig ? STUFEN_NAME[x.st] + ": " : "") + k.text));
+      if (rot.length && !confirm(`Die Prüfung des Auditplans ist nicht bestanden:\n\n• ${rot.join("\n• ")}\n\nTrotzdem abschließen?`)) return;
       const r = await tryApi("POST", `/api/audits/${a.id}/planung-abgeschlossen`, {}, "Auditplanung abgeschlossen – Status: Angelegt");
       if (r) { S.audit = { ...S.audit, ...r }; zeigeAktiv(); render(); }
     };
@@ -1486,6 +1545,16 @@ async function tabPlanung(t) {
     ${navHtml}
     ${ueZone()}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
+    ${(() => { const P = stufen.map(planPruefung), gesamt = P.some(x => x.ok === false) ? false : P.every(x => x.ok === true) ? true : null;
+      return `<div class="card planpruefung"><div class="row">${lampe(gesamt)}<b>Prüfung Auditplan</b>
+        <span class="muted klein">Kriterien des Prüfprotokolls „Auditplan“; wird bei jeder Änderung neu geprüft</span><span class="spacer"></span>
+        <span class="badge ${gesamt === true ? "ok" : gesamt === false ? "err" : ""}">Gesamtbewertung: ${gesamt === true ? "bestanden" : gesamt === false ? "nicht bestanden" : "noch nicht vollständig prüfbar"}</span></div>
+        <div class="tabelle-scroll"><table class="zeiten"><thead><tr><th>Prüfung</th>${P.map(x => `<th class="mitte">${noetig ? STUFEN_NAME[x.st] : "Ergebnis"}</th>`).join("")}</tr></thead><tbody>
+        ${P[0].kriterien.map((k, i) => `<tr><td>${esc(k.text)}${P.map(x => x.kriterien[i].ok === false && x.kriterien[i].info || x.kriterien[i].ok === null && x.kriterien[i].info
+            ? `<div class="klein ${x.kriterien[i].ok === false ? "rot-text" : "muted"}">${noetig ? esc(STUFEN_NAME[x.st]) + ": " : ""}${esc(x.kriterien[i].info)}</div>` : "").join("")}</td>
+          ${P.map(x => `<td class="mitte" title="${esc(x.kriterien[i].info || "")}">${lampe(x.kriterien[i].ok)}</td>`).join("")}</tr>`).join("")}
+        </tbody></table></div>
+        ${P.some(x => !x.tage) ? `<p class="muted klein">${P.filter(x => !x.tage).map(x => noetig ? STUFEN_NAME[x.st] : "Auditplan").join(", ")}: noch keine Audittage geplant.</p>` : ""}</div>`; })()}
     <div class="kacheln">
       ${kachel("Auditzeit (geplant / beauftragt)", `${hDe(g.summe)} h <span class="muted">/ ${s.audit != null ? hDe(s.audit * 60) + " h" : "–"}</span>`,
         noetig ? `Stufe 1: ${hDe(A.stufe1.summe)} h · Stufe 2: ${hDe(A.audit.summe)} h` : `${(g.summe / 480).toLocaleString("de-DE", { maximumFractionDigits: 2 })} Tage à 8 h`, diffBadge(g.summe, s.audit))}
@@ -1592,7 +1661,8 @@ async function tabPlanung(t) {
     tage.forEach(tag => (tag.zeilen || []).forEach(z => { if (z.prozess) genutzt[z.prozess] = (genutzt[z.prozess] || 0) + 1; }));
     // Ben (17.12.2026): Gesamtübersicht zuerst, alle Reiter direkt nebeneinander
     const navHtml = `<nav class="tabs unterreiter stufenreiter">
-      <a href="#" data-stufe="uebersicht" class="gesamt ${stufe === "uebersicht" ? "aktiv" : ""}">Gesamtübersicht${noetig ? " (Stufe 1 + 2)" : ""}</a>
+      <a href="#" data-stufe="uebersicht" class="gesamt ${stufe === "uebersicht" ? "aktiv" : ""}">${(() => { const P = (noetig ? ["stufe1", "audit"] : ["audit"]).map(planPruefung);
+        return lampe(P.some(x => x.ok === false) ? false : P.every(x => x.ok === true) ? true : null); })()} Gesamtübersicht${noetig ? " (Stufe 1 + 2)" : ""}</a>
       ${(noetig ? ["stufe1", "audit"] : ["audit"]).map(k => `<a href="#" data-stufe="${k}" class="${k === stufe ? "aktiv" : ""}">${noetig ? STUFEN_NAME[k] : "Auditplan"}
       <span class="muted klein">${esc(zr(k))}</span>${nProb(k) ? ` <span class="badge err">⚠ ${nProb(k)}</span>` : ""}</a>`).join("")}</nav>`;
     if (stufe === "uebersicht") return renderUebersicht(navHtml, probleme);
