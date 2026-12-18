@@ -943,8 +943,3 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .ck-sprung { cursor: pointer; }
 .msb-aus { opacity: .6; }
 
-.ck-fsabgleich { margin: 6px 0 10px; padding: 6px 8px; border-radius: 6px; background: #eef7ee; }
-.ck-fsabgleich.warn { background: #fdecea; }
-.ck-fsabgleich table { border-collapse: collapse; margin-top: 4px; }
-.ck-fsabgleich td, .ck-fsabgleich th { padding: 1px 8px 1px 0; text-align: left; }
-.ck-fs-diff td { color: #b3261e; font-weight: 600; }

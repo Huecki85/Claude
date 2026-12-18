@@ -3426,8 +3426,8 @@ async function ladeDokReiter() {
     if (ck && ck.datei && $("#doktabs") && S.audit && S.audit.id === a.id) {
       const pz = prozent(ck.gefuellt, ck.gesamt);
       const leer = $(".muted.klein", nav); if (leer && !liste.length) leer.remove();
-      nav.insertAdjacentHTML("beforeend", `<a href="#/audit/${a.id}/iso27001" class="${S.tab === "iso27001" ? "aktiv" : ""}" title="${esc(ck.datei)}: ${ck.gefuellt} von ${ck.gesamt} Pflichtfeldern ausgefüllt${ck.fs_ok === false ? " – passt nicht zur Feststellungsliste" : ""}">
-        ISO 27001-Checkliste<span class="badge ${ck.fs_ok === false ? "err" : pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${ck.fs_ok === false ? "≠ Feststellungen" : pz + " %"}</span></a>`);
+      nav.insertAdjacentHTML("beforeend", `<a href="#/audit/${a.id}/iso27001" class="${S.tab === "iso27001" ? "aktiv" : ""}" title="${esc(ck.datei)}: ${ck.gefuellt} von ${ck.gesamt} Pflichtfeldern ausgefüllt">
+        ISO 27001-Checkliste<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`);
     }
   }
 }

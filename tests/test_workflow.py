@@ -6283,22 +6283,23 @@ Auditsprache: Deutsch
         self.assertEqual(ws["G11"].value, "OFI")                      # Hauptbezug belegt → nächstes freies Control
         self.assertNotIn(ws["G9"].value, ("nc2", "OFI", "NC1"))
         v = dqs_checkliste.ansicht(aid)
-        je = {x["wert"]: (x["feststellungen"], x["checkliste"]) for x in v["fs_abgleich"]["je"]}
-        self.assertEqual(je["nc2"], (1, 1))
-        self.assertEqual(je["OFI"], (1, 1))
-        self.assertEqual(je["str"], (1, 0))                           # 6.1 hat kein Annex-A-Control
-        self.assertFalse(v["fs_abgleich"]["ok"])
-        self.assertEqual([f["nr"] for f in v["fs_abgleich"]["ohne"]], [3])
-        # eigene NC-Bewertung ohne Feststellung wird von der Liste überstimmt
+        self.assertEqual(v["fs_zellen"], ["G10", "G11"])
+        self.assertTrue(v["zeilen"][1]["felder"]["G"]["fs"])
+        # eigene NC-Bewertung ohne Feststellung: still verworfen (Ben 18.12.: „alles andere überbügeln“)
         dqs_checkliste.feld_setzen(aid, "G9", "NC1")
+        self.assertNotIn("G9", dqs_checkliste.zustand(aid).get("eigen") or {})
+        self.assertNotEqual(openpyxl.load_workbook(pfad)["Annex A"]["G9"].value, "NC1")
+        # in Excel gesetzte Bewertungen: ohne Rückfrage durch die Feststellungen ersetzt
+        wb = openpyxl.load_workbook(pfad)
+        wb["Annex A"]["G9"] = "OFI"
+        wb["Annex A"]["G10"] = "checked"
+        wb.save(pfad)
         v = dqs_checkliste.ansicht(aid)
-        self.assertIn("G9", v["ueberstimmt"])
-        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["G9"].value, "checked")
-        self.assertEqual(dqs_checkliste.fuellstand(aid)["fs_ok"], False)
-        # Feststellung korrigiert → passt
-        with db.tx() as con:
-            con.execute("DELETE FROM items WHERE audit_id=? AND kind='feststellung' AND json_extract(data,'$.nr')=3", (aid,))
-        self.assertTrue(dqs_checkliste.ansicht(aid)["fs_abgleich"]["ok"])
+        self.assertEqual(v["abweichungen"], {})
+        dqs_checkliste.ausgeben(aid)
+        ws = openpyxl.load_workbook(pfad)["Annex A"]
+        self.assertEqual(ws["G10"].value, "nc2")
+        self.assertNotEqual(ws["G9"].value, "OFI")
 
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt

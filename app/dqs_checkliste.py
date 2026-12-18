@@ -453,30 +453,6 @@ def fs_zuordnung(audit_id: str, controls) -> tuple[dict, list]:
     return zuord, ohne
 
 
-def fs_abgleich(audit_id: str, ab: dict, werte: dict, haupt: str) -> dict:
-    """Zählt je Bewertung (NC1, nc2, OFI, str) Feststellungen und Zellen der Hauptspalte – muss gleich sein."""
-    zuord, ohne = fs_zuordnung(audit_id, [zl["control"] for zl in ab["zeilen"]])
-    soll: dict = {}
-    for fs in list(zuord.values()) + [ohne]:
-        for f in fs:
-            if f["wert"] != "checked":
-                soll[f["wert"]] = soll.get(f["wert"], 0) + 1
-    ist: dict = {}
-    for zl in ab["zeilen"]:
-        w = werte.get(f"{haupt}{zl['zeile']}")
-        if w in ("NC1", "nc2", "OFI", "str"):
-            ist[w] = ist.get(w, 0) + 1
-    je = [{"wert": w, "label": BEW_LABEL[w], "feststellungen": soll.get(w, 0), "checkliste": ist.get(w, 0)}
-          for w in ("NC1", "nc2", "OFI", "str")]
-    geteilt = [f"{_kurz(f['einstufung'])} {f['nr']}".strip() for fs in zuord.values() for f in fs if f.get("geteilt")]
-    return {"ok": all(x["feststellungen"] == x["checkliste"] for x in je), "je": je,
-            "ohne": [{"nr": f["nr"], "einstufung": _kurz(f["einstufung"]), "kriterium": f["kriterium"]} for f in ohne],
-            "geteilt": geteilt}
-
-
-BEW_LABEL = {"NC1": "NC1 (NC A)", "nc2": "nc2 (NC B)", "OFI": "OFI (VP/IS)", "str": "str (positiv)"}
-
-
 def fs_zellen(audit_id: str, ab: dict, haupt: str) -> dict:
     """{Zelle der Hauptspalte: Bewertung aus der Feststellungsliste} – geht jeder anderen Eingabe vor."""
     zuord, _ = fs_zuordnung(audit_id, [zl["control"] for zl in ab["zeilen"]])
@@ -776,7 +752,18 @@ def excel_einlesen(audit_id: str, p: Path | None = None, z: dict | None = None) 
     soll = _gesamt(audit_id, ab, z.get("auto") or {}, z)
     eigen = dict(z.get("eigen") or {})
     uebernommen, konflikte = [], {}
+    haupt = hauptspalte(audits.get_audit(audit_id)["stammdaten"], z)
     for ref, wert in abw.items():
+        if re.fullmatch(haupt + r"\d+", ref):
+            # Bewertung der Auditart: kommt aus den Feststellungen (Ben, 18.12.2026: „alles andere überbügeln“) –
+            # keine Rückfrage; NC/OFI/str aus Excel werden nicht übernommen, checked/n.a./open schon
+            if _leer(wert) or wert in FS_WERTE:
+                eigen.pop(ref, None)
+            else:
+                eigen[ref] = wert
+            geschrieben[ref] = "" if _leer(wert) else wert
+            uebernommen.append(ref)
+            continue
         app_unveraendert = _norm(soll.get(ref, "")) == _norm(geschrieben.get(ref, "")) or \
             (_leer(soll.get(ref)) and _leer(geschrieben.get(ref)))
         if app_unveraendert or _norm(soll.get(ref, "")) == _norm(wert):
@@ -888,8 +875,7 @@ def ansicht(audit_id: str) -> dict:
     eigen = z.get("eigen") or {}
     werte = _gesamt(audit_id, ab, auto, z, haupt)
     st = status(ab, werte, haupt, stufe1)
-    abgl = fs_abgleich(audit_id, ab, werte, haupt)
-    ueberstimmt = [r for r, v in eigen.items() if re.fullmatch(haupt + r"\d+", r) and v != werte.get(r)]
+    fs = fs_zellen(audit_id, ab, haupt)
     from . import dqs_bewertung
     if (z.get("material") != _material_hash(audit_id, z)) and not dqs_bewertung.laeuft(audit_id):
         dqs_bewertung.anstossen(audit_id, sofort=True)
@@ -897,14 +883,15 @@ def ansicht(audit_id: str) -> dict:
     for zl in ab["zeilen"]:
         r = zl["zeile"]
         zeilen.append({**zl, "felder": {s: {"ref": f"{s}{r}", "wert": werte.get(f"{s}{r}", ""), "auto": auto.get(f"{s}{r}", ""),
-                                            "eigen": f"{s}{r}" in eigen} for s in "DEFGHIJ"}})
+                                            "eigen": f"{s}{r}" in eigen and f"{s}{r}" not in fs,
+                                            "fs": f"{s}{r}" in fs} for s in "DEFGHIJ"}})
     from . import ki
     return {"datei": p.name, "kopf": [{"ref": k, "label": l, "pflicht": pf, "wert": werte.get(k, ""), "auto": auto.get(k, ""),
                                        "eigen": k in eigen} for k, l, pf in KOPF],
             "spalte": haupt, "spalte_manuell": z.get("spalte") or "", "spalten": SPALTEN, "stufe1": stufe1,
             "werte_liste": WERTE, "zeilen": zeilen, **st, "abweichungen": z.get("abweichungen") or {},
             "gesperrt": bool(wordsync.lock_file(p)), "zeit": z.get("zeit") or "", "aus_excel": z.get("aus_excel") or {},
-            "fs_abgleich": abgl, "ueberstimmt": ueberstimmt,
+            "fs_zellen": sorted(fs),
             "laeuft": dqs_bewertung.laeuft(audit_id),
             "ki": {"wahl": ki.wahl(ZWECK), "bereit": bool(ki.status(ZWECK).get("bereit"))}}
 
@@ -934,8 +921,7 @@ def fuellstand(audit_id: str) -> dict | None:
         haupt = hauptspalte(a["stammdaten"], z)
         werte = _gesamt(audit_id, ab, auto, z, haupt)
         st = status(ab, werte, haupt, _mit_stufe1(audit_id, a["stammdaten"]))
-        return {"datei": p.name, "gefuellt": st["gefuellt"], "gesamt": st["gesamt"],
-                "fs_ok": fs_abgleich(audit_id, ab, werte, haupt)["ok"]}
+        return {"datei": p.name, "gefuellt": st["gefuellt"], "gesamt": st["gesamt"]}
     except Exception as e:
         print(f"ISO-27001-Checkliste: {e}")
         return None
@@ -955,6 +941,8 @@ def feld_setzen(audit_id: str, ref: str, wert) -> dict:
         raise Fehler("Bewertung: nur " + ", ".join(WERTE) + ".")
     z = zustand(audit_id)
     eigen = dict(z.get("eigen") or {})
+    if wert in FS_WERTE and re.fullmatch(hauptspalte(audits.get_audit(audit_id)["stammdaten"], z) + r"\d+", ref):
+        wert = None   # NC1/nc2/OFI/str kommen nur aus der Feststellungsliste
     if wert is None:
         eigen.pop(ref, None)
     else:
