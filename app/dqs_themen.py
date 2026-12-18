@@ -31,7 +31,7 @@ from . import audits, db
 
 KIND = "dqs_themen"
 ZWECK = "dqs_themen"
-MODUS = "v2"   # v2: kurzer Absatz ohne Dokumentliste, Dokumente mit Stand (Ben, 18.12.2026 nachmittags)
+MODUS = "v3"   # v2: kurzer Absatz ohne Dokumentliste; v3: je Thema ein Eintrag, eigener Text (Ben, 18.12.2026 nachmittags)
 FELDER = [
     ("thema", "Thema/Prozess"),
     ("gruppe", "Thema/Prozess Gruppe"),
@@ -136,8 +136,90 @@ def _titel(thema: str) -> str:
     return t2 or t
 
 
+def themen_teilen(thema: str) -> list[str]:
+    """Ben (18.12.2026 nachmittags): „nichts zusammenfassen – je Prozess ein Kästchen“. Eine Session mit mehreren Themen
+    („System- und Netzwerksicherheit; Sichere Konfiguration; Applikationssicherheit“) ergibt je Thema einen Eintrag."""
+    teile = [_norm(t).strip("-–•· ") for t in re.split(r"\s*(?:;|\n|\s\+\s|\s\|\s)\s*", str(thema or ""))]
+    return [t for t in teile if t and thema_schluessel(t)]
+
+
+def _ascii(t: str) -> str:
+    t = str(t or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    return t
+
+
+_STOP = {"und", "der", "die", "das", "des", "von", "fuer", "mit", "sicherheit", "informationssicherheit", "management",
+         "prozess", "prozesse", "verwaltung", "system", "systeme", "informationen", "information"}
+
+
+def _stamm(w: str) -> str:
+    return w if len(w) <= 6 else w[:max(6, len(w) - 2)]
+
+
+def stichworte(titel: str, controls) -> tuple[set, list[str]]:
+    """Wortstämme des Themennamens und Schlagworte der zugehörigen Controls (normkatalog) für die Zuordnung von Sätzen
+    und Dokumenten innerhalb einer Session mit mehreren Themen."""
+    from . import normkatalog
+    staemme = {_stamm(w) for w in re.findall(r"[a-z]{4,}", _ascii(titel)) if w not in _STOP}
+    for w in re.findall(r"[a-z]{4,}", _ascii(titel)):   # Wortanfang ohne Endung „-sicherheit“ („Netzwerksicherheit“ ~ „Netzplan“)
+        w = re.sub(r"(sicherheit|management|verwaltung|prozess|steuerung)$", "", w)
+        if len(w) >= 4 and w not in _STOP:
+            staemme.add("p:" + w[:4])
+    worte = []
+    for c in controls or []:
+        e = normkatalog.ANHANG_A.get(c) or normkatalog.HS.get(c)
+        if e:
+            staemme |= {_stamm(w) for w in re.findall(r"[a-z]{5,}", _ascii(e[0])) if w not in _STOP}
+            worte += [w for w in e[1] if len(w) >= 4]
+    return staemme, worte
+
+
+def relevanz(text: str, sw: tuple[set, list[str]]) -> int:
+    t = _ascii(text)
+    ws = re.findall(r"[a-z]{4,}", t)
+    staemme = {_stamm(w) for w in ws} | {"p:" + w[:4] for w in ws}
+    return len(staemme & sw[0]) + sum(2 for w in sw[1] if w in t)
+
+
+def _saetze(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", str(text or "")) if x.strip()]
+
+
+def _zuteilen(stuecke: list[str], sws: list[tuple]) -> list[list[str]]:
+    """Jedes Stück (Satz/Dokument) zum Thema bzw. den Themen mit der höchsten Relevanz; ohne Treffer zu keinem."""
+    out = [[] for _ in sws]
+    for x in stuecke:
+        werte = [relevanz(x, sw) for sw in sws]
+        m = max(werte) if werte else 0
+        if m <= 0:
+            continue
+        for i, w in enumerate(werte):
+            if w == m:
+                out[i].append(x)
+    return out
+
+
+def _controls_thema(titel: str, kat: dict, session_controls: set, mehrere: bool) -> set:
+    from . import audittrail, dqs_prozessmodell
+    sk = thema_schluessel(titel)
+    for nr, name, cs in dqs_prozessmodell.MODELL:
+        if thema_schluessel(name) == sk:
+            return set(cs)
+    k = kat.get(sk)
+    if k:
+        roh = [str(c) for c in ((k.get("norm") or {}).get("ISO 27001") or [])]
+        cs = set(audittrail.norm_tokens("; ".join(roh))) or set(roh)
+        if mehrere and session_controls:   # Normbezug der Session, soweit er zu diesem Thema gehört
+            return (cs & session_controls) or cs
+        return session_controls or cs
+    return set() if mehrere else session_controls
+
+
 def material(audit_id: str) -> list[dict]:
-    """Je Thema (einmal): Sessions mit Notizen/Dokumenten, Controls aus dem Normbezug, Gesprächspartner."""
+    """Je Thema (gleicher Name = ein Eintrag): Sessions mit Notizen/Dokumenten, Controls, Gesprächspartner. Sessions mit
+    mehreren Themen werden aufgeteilt; Sätze und Dokumente gehen an das jeweils passende Thema (nicht an alle)."""
     from . import audittrail, bericht, eigennotizen, planung
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
@@ -156,39 +238,48 @@ def material(audit_id: str) -> list[dict]:
     for s in sessions:
         if s["id"] == eigennotizen.ALLGEMEIN or s.get("ablauf") or s.get("vorlage") or not _norm(s.get("thema")):
             continue
-        sk = thema_schluessel(s["thema"])
-        if not sk:
+        teile = themen_teilen(s["thema"])
+        if not teile:
             continue
+        mehrere = len(teile) > 1
         n = notizen.get(s["id"]) or {}
         txt = [str(n.get("notiz") or "").strip()] + [str(t.get("text") or "").strip() for t in n.get("aus_transkripten") or []
                                                      if isinstance(t, dict) and not t.get("in_notiz")]
         txt = "\n".join(t for t in txt if t)
         doks = [x.strip() for x in str(n.get("dokumente") or "").splitlines() if x.strip()]
         zl = plan.get(s["id"]) or {}
-        controls = set(audittrail.norm_tokens(str(zl.get("norm") or "")))
-        k = kat.get(sk)
-        if not controls and k:
-            controls = {str(c) for c in ((k.get("norm") or {}).get("ISO 27001") or [])}
-            controls = set(audittrail.norm_tokens("; ".join(controls))) or controls
-        th = themen.setdefault(sk, {"key": _key(sk), "titel": _titel(s["thema"]), "sessions": [], "controls": set(),
-                                    "partner": [], "dokumente": [], "itsikat": set()})
-        if k:
-            th["itsikat"] |= {str(x).strip() for x in ((k.get("norm") or {}).get("ITSiKat") or []) if str(x).strip()}
-        th["controls"] |= controls
-        for p in re.split(r"\s*[,;\n]\s*(?![^()]*\))", str(s.get("partner") or "")):
-            if p.strip() and p.strip() not in th["partner"]:
-                th["partner"].append(p.strip())
-        for d in doks:
-            if d not in th["dokumente"]:
-                th["dokumente"].append(d)
-        th["sessions"].append({"id": s["id"], "nr": s.get("nr") or "", "thema": s.get("thema") or "",
-                               "datum": s.get("datum") or "", "partner": s.get("partner") or "", "ort": s.get("ort") or "",
-                               "stufe1": bool(s.get("stufe1")), "text": txt, "dokumente": doks})
+        s_controls = set(audittrail.norm_tokens(str(zl.get("norm") or "")))
+        cs_teile = [_controls_thema(t, kat, s_controls, mehrere) for t in teile]
+        sws = [stichworte(t, cs) for t, cs in zip(teile, cs_teile)]
+        if mehrere:
+            saetze_je = _zuteilen(_saetze(txt), sws)
+            doks_je = _zuteilen(doks, sws)
+        else:
+            saetze_je, doks_je = [_saetze(txt)], [doks]
+        for i, teil in enumerate(teile):
+            sk = thema_schluessel(teil)
+            th = themen.setdefault(sk, {"key": _key(sk), "titel": _titel(teil), "sessions": [], "controls": set(),
+                                        "partner": [], "dokumente": [], "itsikat": set()})
+            k = kat.get(sk)
+            if k:
+                th["itsikat"] |= {str(x).strip() for x in ((k.get("norm") or {}).get("ITSiKat") or []) if str(x).strip()}
+            th["controls"] |= cs_teile[i]
+            for p in re.split(r"\s*[,;\n]\s*(?![^()]*\))", str(s.get("partner") or "")):
+                if p.strip() and p.strip() not in th["partner"]:
+                    th["partner"].append(p.strip())
+            for d in doks_je[i]:
+                if d not in th["dokumente"]:
+                    th["dokumente"].append(d)
+            th["sessions"].append({"id": s["id"], "nr": s.get("nr") or "", "thema": teil,
+                                   "datum": s.get("datum") or "", "partner": s.get("partner") or "", "ort": s.get("ort") or "",
+                                   "stufe1": bool(s.get("stufe1")), "text": "\n".join(saetze_je[i]), "text_voll": txt,
+                                   "dokumente": doks_je[i], "dokumente_voll": doks,
+                                   "weitere": [t for t in teile if t != teil], "notiert": bool(txt or doks)})
     out = []
     for th in themen.values():
         th["controls"] = sorted(th["controls"], key=_ctl_sort)
         th["itsikat"] = sorted(th["itsikat"])
-        th["auditiert"] = any(x["text"] or x["dokumente"] for x in th["sessions"])
+        th["auditiert"] = any(x["notiert"] for x in th["sessions"])
         out.append(th)
     return out
 
@@ -277,7 +368,7 @@ def details_lokal(th: dict) -> str:
     (die gehört in „Referenzdokumente“; Ben 18.12.2026: „knallt alles in ein Feld“)."""
     if not th["auditiert"]:
         return ""
-    daten = sorted({_de(s["datum"]) for s in th["sessions"] if s["datum"] and (s["text"] or s["dokumente"])} - {""})
+    daten = sorted({_de(s["datum"]) for s in th["sessions"] if s["datum"] and s.get("notiert")} - {""})
     kopf = f"Das Thema „{th['titel']}“ wurde{(' am ' + ' und '.join(daten)) if daten else ''} auditiert."
     saetze, laenge = [], 0
     for s in th["sessions"]:
@@ -307,12 +398,15 @@ SCHEMA = {"type": "object", "additionalProperties": False, "required": ["themen"
 def _material_text(th: dict) -> str:
     out = []
     for s in th["sessions"]:
-        if not (s["text"] or s["dokumente"]):
+        if not s.get("notiert"):
             continue
-        kopf = f"Session {s['nr']} „{s['thema']}“ am {_de(s['datum'])}" + (f" (Gesprächspartner: {s['partner']})" if s["partner"] else "")
-        out.append(kopf + ":\n" + s["text"][:4000])
-        if s["dokumente"]:
-            out.append("Eingesehene Dokumente: " + "; ".join(s["dokumente"]))
+        kopf = f"Session {s['nr']} am {_de(s['datum'])}" + (f" (Gesprächspartner: {s['partner']})" if s["partner"] else "")
+        if s.get("weitere"):
+            kopf += (f" – in dieser Session wurden außerdem die Themen {', '.join('„' + w + '“' for w in s['weitere'])} "
+                     "auditiert; daraus NICHTS übernehmen, nur was zu diesem Thema gehört")
+        out.append(kopf + ":\n" + s["text_voll"][:4000])
+        if s.get("dokumente_voll"):
+            out.append("Eingesehene Dokumente der Session: " + "; ".join(s["dokumente_voll"]))
     return "\n".join(out)
 
 
@@ -335,7 +429,7 @@ def ki_erzeugen(audit_id: str, themen: list[dict], cache: dict) -> dict:
         liste = "\n\n".join(f"THEMA key={th['key']}: {th['titel']}\nMATERIAL:\n{_material_text(th)}" for th in teil)
         prompt = (f"{ki.prompt(ZWECK) or 'Schreibe je Thema die Auditdetails als einen neutralen Absatz.'}\n\n"
                   f"Organisation: {org or '–'}\n\n{liste}\n\n"
-                  "Je Thema genau ein Eintrag mit demselben key. „auditdetails“: genau ein kurzer Absatz (höchstens 5 Sätze), keine Aufzählung der eingesehenen Dokumente (die gehören in „referenzdokumente“). „referenzdokumente“: nur "
+                  "Je Thema genau ein Eintrag mit demselben key. „auditdetails“: genau ein kurzer Absatz (höchstens 5 Sätze), keine Aufzählung der eingesehenen Dokumente (die gehören in „referenzdokumente“). Jeder Absatz ist eigenständig für sein Thema formuliert – keine gleichen oder kopierten Sätze bei verschiedenen Themen, auch wenn sie in derselben Session auditiert wurden; nur Inhalte, die zu diesem Thema gehören. Referenzdokumente nur, wenn sie zu diesem Thema gehören. „referenzdokumente“: nur "
                   "Dokumente (Richtlinien, Verfahren, Berichte, Listen), zu denen im Material ein Versionsstand und/oder Datum genannt "
                   "ist, je Eintrag „Titel, Version x, TT.MM.JJJJ“ bzw. „Titel, Stand TT.MM.JJJJ“; ohne Zusätze wie „Tagesaktuelle "
                   "Einsicht“; keine Fälligkeiten; sonst leere Liste. „anforderungen“: nur ausdrücklich im Material genannte gesetzliche, vertragliche oder "
@@ -404,7 +498,7 @@ def auto_felder(audit_id: str, z: dict | None = None, themen: list[dict] | None 
                  "eigner": eigner if th["auditiert"] else "", "refdok": "\n".join(refdok),
                  "anforderungen": _anforderungen_lokal(th, p, haken, ki_anf) if th["auditiert"] else ""}
         out.append({"key": th["key"], "titel": th["titel"], "werte": werte, "auditiert": th["auditiert"],
-                    "sessions": [{"nr": s["nr"], "datum": s["datum"], "mit_notiz": bool(s["text"] or s["dokumente"])}
+                    "sessions": [{"nr": s["nr"], "datum": s["datum"], "mit_notiz": bool(s.get("notiert"))}
                                  for s in th["sessions"]],
                     "ki_aktuell": aktuell or not th["auditiert"]})
     return out

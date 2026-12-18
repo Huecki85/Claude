@@ -6217,6 +6217,31 @@ Auditsprache: Deutsch
         self.assertTrue(z["vollstaendig"])
         self.assertFalse(th["Physische Sicherheit"]["auditiert"])
         self.assertIn("Auditdetails", th["Physische Sicherheit"]["fehlen"])
+        # Ben (18.12. nachmittags): Session mit mehreren Themen → je Thema ein Eintrag mit eigenem Text (nichts kopieren)
+        tag2 = {"datum": "2027-03-02", "stufe": "audit", "zeilen": [
+            {"uid": "s4", "von": "09:00", "bis": "11:00", "auditor": kz, "partner": "IT-Leitung",
+             "prozess": "System- und Netzwerksicherheit; Sichere Konfiguration; Anwendungs- und Systemsicherheit"}]}
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j(tag2), 2, db.now(), db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "eigennotiz", db.j({"session": "s4", "notiz": "Die Netzwerksegmentierung erfolgt über VLANs und eine zentrale Firewall. "
+                                                  "Die Härtung der Server folgt einer dokumentierten Baseline nach CIS. "
+                                                  "Vor jedem Release wird ein Penetrationstest der Webanwendung durchgeführt.",
+                                                  "dokumente": "Netzplan, Version 4, 01.02.2027\nHärtungsrichtlinie Server, Version 1.2, 15.01.2027"}),
+                         3, db.now(), db.now()))
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            th = {t["titel"]: {x["feld"]: x["text"] for x in t["felder"]} for t in dqs_themen.ansicht(aid)["themen"]}
+        netz, konf, anw = th["System- und Netzwerksicherheit"], th["Sichere Konfiguration"], th["Anwendungs- und Systemsicherheit"]
+        self.assertIn("Firewall", netz["details"])
+        self.assertNotIn("Härtung", netz["details"])
+        self.assertIn("Härtung", konf["details"])
+        self.assertNotIn("Firewall", konf["details"])
+        self.assertIn("Penetrationstest", anw["details"])
+        self.assertEqual(netz["refdok"], "Netzplan, Version 4, 01.02.2027")
+        self.assertEqual(konf["refdok"], "Härtungsrichtlinie Server, Version 1.2, 15.01.2027")
+        self.assertEqual((netz["gruppe"], konf["gruppe"], anw["gruppe"]),
+                         ("P06 System- und Netzwerksicherheit", "P08 Sichere Konfiguration", "P07 Anwendungs- und Systemsicherheit"))
         # eigene Änderung bleibt, neue Notiz → Vorschlag
         dqs_themen.feld_speichern(aid, z["key"], "eigner", "Leitung IT-Betrieb")
         with db.tx() as con:
