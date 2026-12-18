@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-18T14:25",
+ "stand": "2026-12-18T14:38",
  "eintraege": [
+  {
+   "hash": "c00e903",
+   "datum": "2026-12-18T14:38",
+   "titel": "DQS: Prozessbezeichnungen genau wie im DQS Audit-Manager (K01–P14) in Prozessliste, Export und Feststellungen; bisherige Bezeichnung als „DQS-Prozess – bisheriger Text“",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_feststellungen.py",
+     "plus": 12,
+     "minus": 3
+    },
+    {
+     "pfad": "app/dqs_prozesse.py",
+     "plus": 8,
+     "minus": 2
+    },
+    {
+     "pfad": "app/dqs_prozessmodell.py",
+     "plus": 45,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_dqs_prozessmodell.py",
+     "plus": 50,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 13,
+     "minus": 11
+    }
+   ]
+  },
   {
    "hash": "4558100",
    "datum": "2026-12-18T14:25",
