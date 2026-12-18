@@ -6129,16 +6129,36 @@ Auditsprache: Deutsch
         self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["E9"].value, "Leitlinie vom 01.01.2027 eingesehen.")
         v = dqs_checkliste.ansicht(aid)
         self.assertEqual(v["offen"], [])
-        # in Excel geändert → nichts überschreiben, bis entschieden
+        # Rücksync (Ben, 18.12.): in Excel geändert, App unverändert → Excel-Wert gilt in der App
         wb = openpyxl.load_workbook(pfad)
         wb["Annex A"]["E10"] = "In Excel geschrieben"
+        wb["Annex A"]["G10"] = "str"
         wb.save(pfad)
-        e = dqs_checkliste.feld_setzen(aid, "J9", "egal")
-        self.assertEqual(dqs_checkliste.zustand(aid)["abweichungen"], {"E10": "In Excel geschrieben"})
-        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["E10"].value, "In Excel geschrieben")
-        dqs_checkliste.excel_entscheiden(aid, True)
-        self.assertEqual(dqs_checkliste.ansicht(aid)["zeilen"][1]["felder"]["E"]["wert"], "In Excel geschrieben")
-        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["J9"].value, "egal")
+        v = dqs_checkliste.ansicht(aid)
+        self.assertEqual(v["abweichungen"], {})
+        self.assertEqual(v["zeilen"][1]["felder"]["E"]["wert"], "In Excel geschrieben")
+        self.assertEqual(v["zeilen"][1]["felder"]["G"]["wert"], "str")
+        self.assertEqual(sorted(v["aus_excel"]["felder"]), ["E10", "G10"])
+        dqs_checkliste.feld_setzen(aid, "J9", "egal")      # schreibt, ohne die Excel-Werte zu überschreiben
+        ws = openpyxl.load_workbook(pfad)["Annex A"]
+        self.assertEqual((ws["E10"].value, ws["G10"].value, ws["J9"].value), ("In Excel geschrieben", "str", "egal"))
+        # Konflikt: App-Änderung konnte nicht geschrieben werden (Datei offen), dasselbe Feld in Excel geändert
+        sperre = pfad.parent / ("~$" + pfad.name)
+        sperre.write_text("x")
+        dqs_checkliste.feld_setzen(aid, "J10", "aus der App")
+        sperre.unlink()
+        wb = openpyxl.load_workbook(pfad)
+        wb["Annex A"]["J10"] = "aus Excel"
+        wb["Annex A"]["J11"] = "nur Excel"
+        wb.save(pfad)
+        v = dqs_checkliste.ansicht(aid)
+        self.assertEqual(v["abweichungen"], {"J10": "aus Excel"})
+        self.assertEqual(v["zeilen"][2]["felder"]["J"]["wert"], "nur Excel")
+        dqs_checkliste.feld_setzen(aid, "J9", "noch egal")   # solange offen: nichts schreiben
+        self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["J10"].value, "aus Excel")
+        dqs_checkliste.excel_entscheiden(aid, False)          # App-Stand gilt
+        ws = openpyxl.load_workbook(pfad)["Annex A"]
+        self.assertEqual((ws["J10"].value, ws["J11"].value, ws["J9"].value), ("aus der App", "nur Excel", "noch egal"))
         self.assertEqual(dqs_checkliste.fuellstand(aid)["gefuellt"], dqs_checkliste.fuellstand(aid)["gesamt"])
 
     def test_139_dqs_auditierte_themen(self):

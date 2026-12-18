@@ -151,12 +151,13 @@ async function tabIsoCheckliste(t) {
       <label class="klein"><input type="checkbox" id="ck-nuroffen" ${nurOffen ? "checked" : ""}> nur offene Controls</label>
       <button type="button" id="ck-neu">↻ Aus dem Audit aktualisieren</button></div>
     <p class="muted klein">Gefüllt aus den Notizen der Sessions (Normbezug der Auditplanung), den eingesehenen Dokumenten und den Feststellungen;
-      aktualisiert sich, sobald sich Notizen oder Feststellungen ändern. Eigene Eingaben (✎) gehen vor und werden nie automatisch überschrieben.
+      aktualisiert sich, sobald sich Notizen oder Feststellungen ändern. Eigene Eingaben (✎) gehen vor und werden nie automatisch überschrieben. Was Sie direkt in der Excel-Datei ändern, übernimmt der Reiter beim Öffnen automatisch.
       Bewertung: checked = auditiert ohne Befund, str = Stärke, OFI = Verbesserungspotenzial, nc2/NC1 = Neben-/Hauptabweichung.</p>
-    ${Object.keys(C.abweichungen || {}).length ? `<div class="hinweis warn"><b>Die Datei wurde außerhalb der App geändert</b> (${Object.keys(C.abweichungen).length} Felder, z. B. ${esc(Object.keys(C.abweichungen).slice(0, 6).join(", "))}).
-      Bis zur Entscheidung schreibt die App nichts in die Datei.
+    ${Object.keys(C.abweichungen || {}).length ? `<div class="hinweis warn"><b>In Excel und in der App unterschiedlich geändert</b> (${Object.keys(C.abweichungen).length} Felder: ${esc(Object.keys(C.abweichungen).slice(0, 8).join(", "))}).
+      Alle anderen Excel-Änderungen sind schon übernommen. Bis zur Entscheidung schreibt die App nichts in die Datei.
       <div class="row" style="margin-top:6px"><span class="spacer"></span><button type="button" class="sekundaer" id="ck-app">App-Stand schreiben (Excel-Fassung wird gesichert)</button>
       <button type="button" id="ck-excel">Excel-Werte übernehmen</button></div></div>` : ""}
+    ${(C.aus_excel && (C.aus_excel.felder || []).length) ? `<div class="hinweis klein">Zuletzt aus Excel übernommen (${esc(C.aus_excel.zeit || "")}): ${esc(C.aus_excel.felder.slice(0, 12).join(", "))}${C.aus_excel.felder.length > 12 ? " …" : ""}. Diese Werte gelten als eigene Eingaben (✎).</div>` : ""}
     ${C.gesperrt ? `<div class="hinweis warn klein">Die Checkliste ist in Excel geöffnet – Änderungen werden geschrieben, sobald sie geschlossen ist.</div>` : ""}
     ${C.laeuft ? `<div class="hinweis klein">Wird gerade aus dem Audit aktualisiert …</div>` : ""}
     <div class="zf-layout">
@@ -215,7 +216,7 @@ async function tabIsoCheckliste(t) {
   const setzen = async (ref, wert) => {
     try {
       const r = await api("PUT", `/api/audits/${a.id}/iso-checkliste`, { ref, wert });
-      if (r.abweichungen) toast("Die Datei wurde außerhalb der App geändert – bitte oben entscheiden.", true, 8000);
+      if (r.abweichungen) toast("Dieses Feld wurde auch in Excel geändert – bitte oben entscheiden.", true, 8000);
       else if (r.gesperrt) toast("In Excel geöffnet – wird nach dem Schließen geschrieben.", false, 6000);
       else zeigeGespeichert && zeigeGespeichert();
     } catch (e) { toast(e.message, true, 8000); }

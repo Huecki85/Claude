@@ -670,6 +670,49 @@ def _in_excel_geaendert(p: Path, z: dict, refs: list[str]) -> dict:
     return out
 
 
+def excel_einlesen(audit_id: str, p: Path | None = None, z: dict | None = None) -> dict:
+    """Rücksync (Ben, 18.12.2026): In Excel geänderte Felder in die App übernehmen.
+    Hat die App ein Feld seit dem letzten Schreiben nicht geändert, gilt der Excel-Wert (als eigener Wert, wird also nie
+    automatisch überschrieben). Hat sich das Feld in App und Excel geändert, bleibt es zur Entscheidung im Reiter.
+    -> {uebernommen: [refs], konflikte: {ref: excelwert}}"""
+    p = p or datei(audit_id)
+    z = z if z is not None else zustand(audit_id)
+    if not p or not z.get("sha"):
+        return {"uebernommen": [], "konflikte": {}}
+    sha = _sha(p)
+    if sha == z["sha"] or sha == z.get("sha_gelesen"):
+        return {"uebernommen": [], "konflikte": z.get("abweichungen") or {}}
+    ab = aufbau(p)
+    refs = _ziel_refs(ab)
+    abw = _in_excel_geaendert(p, z, refs)
+    geschrieben = dict(z.get("geschrieben") or {})
+    soll = werte_gesamt(z.get("auto") or {}, z)
+    eigen = dict(z.get("eigen") or {})
+    uebernommen, konflikte = [], {}
+    for ref, wert in abw.items():
+        app_unveraendert = _norm(soll.get(ref, "")) == _norm(geschrieben.get(ref, "")) or \
+            (_leer(soll.get(ref)) and _leer(geschrieben.get(ref)))
+        if app_unveraendert or _norm(soll.get(ref, "")) == _norm(wert):
+            eigen[ref] = "" if _leer(wert) else wert
+            geschrieben[ref] = "" if _leer(wert) else wert
+            uebernommen.append(ref)
+        else:
+            konflikte[ref] = wert
+    z["eigen"] = eigen
+    z["geschrieben"] = geschrieben
+    if konflikte:
+        z["abweichungen"] = konflikte
+        z["sha_gelesen"] = sha
+    else:
+        z["abweichungen"] = {}
+        z["sha"] = sha            # Datei ist jetzt wieder der bekannte Stand
+        z.pop("sha_gelesen", None)
+    if uebernommen:
+        z["aus_excel"] = {"zeit": db.now(), "felder": uebernommen}
+    _speichern(audit_id, z)
+    return {"uebernommen": uebernommen, "konflikte": konflikte}
+
+
 def ausgeben(audit_id: str, mit_ki: bool = False) -> dict:
     """Werte berechnen und – wenn sich etwas geändert hat – in die Excel-Datei schreiben."""
     p = datei(audit_id)
@@ -679,17 +722,23 @@ def ausgeben(audit_id: str, mit_ki: bool = False) -> dict:
     ab = aufbau(p)
     refs = _ziel_refs(ab)
     auto = auto_werte(audit_id, ab, z, mit_ki=mit_ki)
-    werte = werte_gesamt(auto, z)
-    werte = {r: ("" if werte.get(r) is None else werte.get(r)) for r in refs}
     erg = {"datei": p.name, "geschrieben": False}
-    abw = _in_excel_geaendert(p, z, refs)
-    if abw:
-        z["abweichungen"] = abw
-        z["sha_abw"] = _sha(p)
-        _speichern(audit_id, z)
-        erg["abweichungen"] = len(abw)
+    try:
+        ein = excel_einlesen(audit_id, p, z)
+    except Exception as e:   # Datei gerade von Excel gesperrt/halb gespeichert → später erneut
+        print(f"ISO-27001-Checkliste: Excel-Stand nicht gelesen: {e}")
+        erg["gesperrt"] = True
         return erg
-    z.pop("abweichungen", None)
+    z = zustand(audit_id)
+    werte = {r: ("" if v is None else v) for r, v in werte_gesamt(auto, z).items() if r in refs}
+    werte = {r: werte.get(r, "") for r in refs}
+    if ein["uebernommen"]:
+        erg["aus_excel"] = len(ein["uebernommen"])
+    if ein["konflikte"]:
+        erg["abweichungen"] = len(ein["konflikte"])
+        z["auto"] = auto
+        _speichern(audit_id, z)
+        return erg
     if wordsync.lock_file(p):
         erg["gesperrt"] = True
         z["auto"] = auto
@@ -739,6 +788,10 @@ def ansicht(audit_id: str) -> dict:
         return {"datei": None, "vorlage": rel or "",
                 "hinweis": ("Die Checkliste wird beim Anlegen des Audits aus der Vorlage kopiert." if rel else
                             "Im DQS-Vorlagenordner wurde keine ISO-27001-Checkliste (ISMS_F003 …xlsx) gefunden.")}
+    try:
+        excel_einlesen(audit_id, p)
+    except Exception as e:   # z. B. Datei gerade von Excel gesperrt/halb geschrieben
+        print(f"ISO-27001-Checkliste: Excel-Stand nicht gelesen: {e}")
     z = zustand(audit_id)
     ab = aufbau(p)
     sd = a["stammdaten"]
@@ -761,7 +814,7 @@ def ansicht(audit_id: str) -> dict:
                                        "eigen": k in eigen} for k, l, pf in KOPF],
             "spalte": haupt, "spalte_manuell": z.get("spalte") or "", "spalten": SPALTEN, "stufe1": stufe1,
             "werte_liste": WERTE, "zeilen": zeilen, **st, "abweichungen": z.get("abweichungen") or {},
-            "gesperrt": bool(wordsync.lock_file(p)), "zeit": z.get("zeit") or "",
+            "gesperrt": bool(wordsync.lock_file(p)), "zeit": z.get("zeit") or "", "aus_excel": z.get("aus_excel") or {},
             "laeuft": dqs_bewertung.laeuft(audit_id),
             "ki": {"wahl": ki.wahl(ZWECK), "bereit": bool(ki.status(ZWECK).get("bereit"))}}
 
@@ -778,9 +831,12 @@ def fuellstand(audit_id: str) -> dict | None:
         p = datei(audit_id)
         if not p:
             return None
+        try:
+            excel_einlesen(audit_id, p)
+        except Exception as e:
+            print(f"ISO-27001-Checkliste: Excel-Stand nicht gelesen: {e}")
         z = zustand(audit_id)
         a = audits.get_audit(audit_id)
-        from . import planung
         ab = aufbau(p)
         auto = z.get("auto")
         if auto is None:
@@ -838,6 +894,7 @@ def excel_entscheiden(audit_id: str, uebernehmen: bool) -> dict:
         z["eigen"] = eigen
     z["abweichungen"] = {}
     z["sha"] = _sha(p)                       # aktuellen Excel-Stand als Grundlage nehmen
+    z.pop("sha_gelesen", None)
     z["geschrieben"] = {**(z.get("geschrieben") or {}), **abw}
     _speichern(audit_id, z)
     return {"ok": True, **ausgeben(audit_id)}
