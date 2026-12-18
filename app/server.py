@@ -1305,6 +1305,25 @@ def post_plan_uebernehmen(h, body, q, aid):
     return uebernahme.plan_uebernehmen(aid, body.get("dateien") or [], bool(body.get("ersetzen")))
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/vorschlag")
+def post_plan_vorschlag(h, body, q, aid):
+    from . import planvorschlag
+    return planvorschlag.erstellen(aid, body.get("stufen") or {}, str(body.get("beginn") or "09:00"),
+                                   body.get("soll") or {}, bool(body.get("ersetzen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/zyklusplan")
+def post_plan_zyklusplan(h, body, q, aid):
+    from . import planvorschlag
+    return planvorschlag.zyklus_ablegen(aid, body.get("dateien") or [])
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/planung/zyklusplan")
+def put_plan_zyklusplan(h, body, q, aid):
+    from . import planvorschlag
+    return planvorschlag.zyklus_spalte(aid, str(body.get("spalte") or ""))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/planung/dqs-export")
 def post_plan_dqs_export(h, body, q, aid):
     from . import dqs_zeitplan

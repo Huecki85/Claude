@@ -901,3 +901,12 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .lampe.rot { background: #e0352b; box-shadow: 0 0 6px rgba(224,53,43,.7), inset 0 -1px 2px rgba(0,0,0,.25); }
 .planpruefung td.mitte .lampe { margin: 0; width: 16px; height: 16px; }
 .rot-text { color: var(--rot); }
+
+/* Auditplanvorschlag: Audittage anhaken (Ben, 18.12.2026) */
+.planvorschlag .vorschlag-stufe { margin-top: 8px; }
+.planvorschlag .vorschlag-tage { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.planvorschlag .vorschlag-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--rand, #ccc);
+  border-radius: 6px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.planvorschlag .vorschlag-tag.we { opacity: .6; }
+.planvorschlag .vorschlag-tag:has(input:checked) { background: var(--akzent-hell, #e6f0ff); border-color: var(--akzent, #2a6edb); }
+.planvorschlag .vorschlag-zyklus { margin-top: 10px; }
