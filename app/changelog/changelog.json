@@ -2,6 +2,13 @@
  "stand": "2026-12-18T16:05",
  "eintraege": [
   {
+   "hash": "3d6ed0a",
+   "datum": "2026-12-18T16:05",
+   "titel": "Merge Startmaske (claude/project-thread-ovs8ji)",
+   "text": "",
+   "dateien": []
+  },
+  {
    "hash": "2de69ea",
    "datum": "2026-12-18T16:05",
    "titel": "Audittrail: Ablage „Vorherige Audits“ – ganzer Ordner je Auditjahr, Kopie im Auditordner unter „Vorherige Audits/<Jahr>“, Analyse aller Unterlagen zu offenen Prüfpunkten mit Fundstelle und Fragen zu gesetzlichen/normativen Änderungen seitdem",
@@ -65,6 +72,64 @@
     {
      "pfad": "tests/test_vorheriges_audit.py",
      "plus": 156,
+     "minus": 0
+    }
+   ]
+  },
+  {
+   "hash": "f855268",
+   "datum": "2026-12-18T16:03",
+   "titel": "Startmaske: Dashboard, Unternehmen je Zertifizierungsstelle, Jahresreiter im Audit",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/audits.py",
+     "plus": 12,
+     "minus": 4
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 20,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 60,
+     "minus": 51
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/startmaske.js",
+     "plus": 120,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 14,
+     "minus": 0
+    },
+    {
+     "pfad": "app/unternehmen.py",
+     "plus": 173,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_unternehmen.py",
+     "plus": 58,
      "minus": 0
     }
    ]
