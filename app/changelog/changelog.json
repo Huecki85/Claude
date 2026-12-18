@@ -1,6 +1,74 @@
 {
- "stand": "2026-12-18T14:38",
+ "stand": "2026-12-18T16:05",
  "eintraege": [
+  {
+   "hash": "2de69ea",
+   "datum": "2026-12-18T16:05",
+   "titel": "Audittrail: Ablage „Vorherige Audits“ – ganzer Ordner je Auditjahr, Kopie im Auditordner unter „Vorherige Audits/<Jahr>“, Analyse aller Unterlagen zu offenen Prüfpunkten mit Fundstelle und Fragen zu gesetzlichen/normativen Änderungen seitdem",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 20,
+     "minus": 0
+    },
+    {
+     "pfad": "app/abrechnung.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/audits.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 27,
+     "minus": 12
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 17,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 13,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/vorheriges_audit.js",
+     "plus": 139,
+     "minus": 0
+    },
+    {
+     "pfad": "app/vorheriges_audit.py",
+     "plus": 431,
+     "minus": 0
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 5,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_vorheriges_audit.py",
+     "plus": 156,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c00e903",
    "datum": "2026-12-18T14:38",
