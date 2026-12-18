@@ -1,6 +1,54 @@
 {
- "stand": "2026-12-18T09:26",
+ "stand": "2026-12-18T09:45",
  "eintraege": [
+  {
+   "hash": "2111b23",
+   "datum": "2026-12-18T09:45",
+   "titel": "Feststellungen: keine Normverweise im Text von NC/VP/IS (Prompt-Regel, Bereinigung, bestehende Texte angepasst)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/config.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 30,
+     "minus": 4
+    },
+    {
+     "pfad": "app/fs_normfrei.py",
+     "plus": 209,
+     "minus": 0
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 12,
+     "minus": 4
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 4,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 66,
+     "minus": 6
+    }
+   ]
+  },
   {
    "hash": "435e26a",
    "datum": "2026-12-18T09:26",
