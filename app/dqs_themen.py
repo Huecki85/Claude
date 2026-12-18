@@ -31,6 +31,7 @@ from . import audits, db
 
 KIND = "dqs_themen"
 ZWECK = "dqs_themen"
+MODUS = "v2"   # v2: kurzer Absatz ohne Dokumentliste, Dokumente mit Stand (Ben, 18.12.2026 nachmittags)
 FELDER = [
     ("thema", "Thema/Prozess"),
     ("gruppe", "Thema/Prozess Gruppe"),
@@ -82,12 +83,28 @@ def _dok_schluessel(t: str) -> str:
     return re.sub(r"[^a-zäöüß0-9]+", "", t)[:60]
 
 
-def refdoks_filtern(kandidaten) -> list[str]:
+_NICHT_DOK = re.compile(r"(?i)\b(?:fällig|faellig|erledigt\s+am|bis\s+zum|termin)\b")
+_EINSICHT = re.compile(r"\s*\((?:[^()]*\b(?:tagesaktuell|einsicht|eingesehen|live)\b[^()]*)\)", re.I)
+
+
+def hat_stand(text: str) -> bool:
+    """Ben (18.12.2026 nachmittags): eingesehene Dokumente mit Datum („Managementbewertung H2 vom 25.09.2026“) gelten als
+    Dokument mit Stand; ohne Datum („Tagesaktuelle Einsicht“) nicht. Fälligkeiten/Erledigungsdaten zählen nicht."""
+    t = str(text or "")
+    return bool(DATUM.search(t)) and not _NICHT_DOK.search(t)
+
+
+def dok_bereinigen(text: str) -> str:
+    return _norm(_EINSICHT.sub("", str(text or ""))).strip("-•·;, ")
+
+
+def refdoks_filtern(kandidaten, nur_mit_version: bool = False) -> list[str]:
+    """nur_mit_version: aus Fließtext (Notizen, KI) nur Einträge mit Version UND Datum; eingesehene Dokumente: Datum genügt."""
     out, seen = [], set()
     for k in kandidaten:
         for zeile in re.split(r"\n|;\s(?=\S)", str(k or "")):
-            z = _norm(zeile).strip("-•· ")
-            if not z or not hat_version_und_datum(z):
+            z = dok_bereinigen(zeile)
+            if not z or not (hat_version_und_datum(z) if nur_mit_version else hat_stand(z)):
                 continue
             s = _dok_schluessel(z) or z.lower()
             if s in seen:
@@ -158,7 +175,7 @@ def material(audit_id: str) -> list[dict]:
         if k:
             th["itsikat"] |= {str(x).strip() for x in ((k.get("norm") or {}).get("ITSiKat") or []) if str(x).strip()}
         th["controls"] |= controls
-        for p in re.split(r"\s*[,;/]\s*|\s+und\s+", str(s.get("partner") or "")):
+        for p in re.split(r"\s*[,;\n]\s*(?![^()]*\))", str(s.get("partner") or "")):
             if p.strip() and p.strip() not in th["partner"]:
                 th["partner"].append(p.strip())
         for d in doks:
@@ -256,22 +273,24 @@ def _de(iso: str) -> str:
 
 
 def details_lokal(th: dict) -> str:
-    """Ohne KI: ein Absatz aus Datum, Gesprächspartnern und den ersten Sätzen der Notizen."""
+    """Ohne KI: ein kurzer Absatz aus Datum und den ersten vollständigen Sätzen der Notizen – keine Dokumentliste
+    (die gehört in „Referenzdokumente“; Ben 18.12.2026: „knallt alles in ein Feld“)."""
     if not th["auditiert"]:
         return ""
     daten = sorted({_de(s["datum"]) for s in th["sessions"] if s["datum"] and (s["text"] or s["dokumente"])} - {""})
     kopf = f"Das Thema „{th['titel']}“ wurde{(' am ' + ' und '.join(daten)) if daten else ''} auditiert."
-    saetze = []
+    saetze, laenge = [], 0
     for s in th["sessions"]:
         for x in re.split(r"(?<=[.!?])\s+|\n+", s["text"]):
-            x = _norm(x).lstrip("-•· ")
-            if len(x) > 15 and x not in saetze:
-                saetze.append(x if x.endswith((".", "!", "?")) else x + ".")
-    teile = [kopf] + saetze[:5]
-    doks = [d for s in th["sessions"] for d in s["dokumente"]]
-    if doks:
-        teile.append("Eingesehen wurden: " + "; ".join(dict.fromkeys(doks)) + ".")
-    return " ".join(teile)
+            x = _norm(x).lstrip("-•·* ")
+            # nur ganze Sätze: keine Stichpunkte/Überschriften („Kennzahlen (KPIs)“, „… zu erfassen:“)
+            if len(x) < 30 or x.endswith(":") or len(x.split()) < 5 or x in saetze:
+                continue
+            if laenge + len(x) > 450:
+                break
+            saetze.append(x if x.endswith((".", "!", "?")) else x + ".")
+            laenge += len(x)
+    return " ".join([kopf] + saetze)
 
 
 # ------------------------------------------------------------------ KI (Auditdetails, Referenzdokumente, Anforderungen)
@@ -299,7 +318,7 @@ def _material_text(th: dict) -> str:
 
 def _ki_hash(th: dict) -> str:
     from . import ki
-    return hashlib.sha1((th["titel"] + "\n" + _material_text(th) + "\n" + ki.prompt(ZWECK)).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha1((MODUS + th["titel"] + "\n" + _material_text(th) + "\n" + ki.prompt(ZWECK)).encode("utf-8")).hexdigest()[:16]
 
 
 def ki_erzeugen(audit_id: str, themen: list[dict], cache: dict) -> dict:
@@ -316,9 +335,10 @@ def ki_erzeugen(audit_id: str, themen: list[dict], cache: dict) -> dict:
         liste = "\n\n".join(f"THEMA key={th['key']}: {th['titel']}\nMATERIAL:\n{_material_text(th)}" for th in teil)
         prompt = (f"{ki.prompt(ZWECK) or 'Schreibe je Thema die Auditdetails als einen neutralen Absatz.'}\n\n"
                   f"Organisation: {org or '–'}\n\n{liste}\n\n"
-                  "Je Thema genau ein Eintrag mit demselben key. „auditdetails“: genau ein Absatz. „referenzdokumente“: nur "
-                  "Dokumente, zu denen im Material Versionsstand UND Datum genannt sind, je Eintrag „Titel, Version x, Datum“; "
-                  "sonst leere Liste. „anforderungen“: nur ausdrücklich im Material genannte gesetzliche, vertragliche oder "
+                  "Je Thema genau ein Eintrag mit demselben key. „auditdetails“: genau ein kurzer Absatz (höchstens 5 Sätze), keine Aufzählung der eingesehenen Dokumente (die gehören in „referenzdokumente“). „referenzdokumente“: nur "
+                  "Dokumente (Richtlinien, Verfahren, Berichte, Listen), zu denen im Material ein Versionsstand und/oder Datum genannt "
+                  "ist, je Eintrag „Titel, Version x, TT.MM.JJJJ“ bzw. „Titel, Stand TT.MM.JJJJ“; ohne Zusätze wie „Tagesaktuelle "
+                  "Einsicht“; keine Fälligkeiten; sonst leere Liste. „anforderungen“: nur ausdrücklich im Material genannte gesetzliche, vertragliche oder "
                   "behördliche Anforderungen/Genehmigungen (z. B. DSGVO, EnWG, Kundenverträge), sonst leere Liste. Nichts erfinden. "
                   'JSON-Format: {"themen": [{"key": "...", "auditdetails": "...", "referenzdokumente": [], "anforderungen": []}]}')
         try:
@@ -375,8 +395,10 @@ def auto_felder(audit_id: str, z: dict | None = None, themen: list[dict] | None 
         ki_anf = k.get("anforderungen") or [] if aktuell else []
         eigner = _norm((p or {}).get("eigner")) or ", ".join(th["partner"])
         refdok = refdoks_filtern(th["dokumente"] + str((p or {}).get("refdok") or "").splitlines()
-                                 + ((k.get("refdok") or []) if aktuell else [])
-                                 + [z2 for s in th["sessions"] for z2 in re.split(r"\n", s["text"]) if len(z2) < 250])
+                                 + ((k.get("refdok") or []) if aktuell else []))
+        refdok += [d for d in refdoks_filtern([z2 for s in th["sessions"] for z2 in re.split(r"\n", s["text"]) if len(z2) < 250],
+                                              nur_mit_version=True)
+                   if _dok_schluessel(d) not in {_dok_schluessel(x) for x in refdok}]
         werte = {"thema": th["titel"], "gruppe": _gruppe(p), "auditiert": "Ja" if th["auditiert"] else "",
                  "details": ((k.get("details") if aktuell else "") or details_lokal(th)),
                  "eigner": eigner if th["auditiert"] else "", "refdok": "\n".join(refdok),

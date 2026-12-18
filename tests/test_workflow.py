@@ -6182,15 +6182,17 @@ Auditsprache: Deutsch
             {"uid": "s1", "von": "09:00", "bis": "10:00", "prozess": "Zugangssteuerung", "auditor": kz,
              "partner": "IT-Leitung", "norm": "ISO 27001:2022 A.5.15, A.8.05"},
             {"uid": "s2", "von": "10:00", "bis": "11:00", "prozess": "Zugangssteuerung (Fortsetzung)", "auditor": kz,
-             "partner": "Administrator", "norm": "ISO 27001:2022 A.5.18"},
+             "partner": "Jonas P. (ISB/DSB)", "norm": "ISO 27001:2022 A.5.18"},
             {"uid": "s3", "von": "11:00", "bis": "12:00", "prozess": "Physische Sicherheit", "auditor": kz, "norm": "ISO 27001:2022 A.7.01"}]}
         with db.tx() as con:
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                         (aid, "audittag", db.j(tag), 1, db.now(), db.now()))
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                        (aid, "eigennotiz", db.j({"session": "s1", "notiz": "Die Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. "
+                        (aid, "eigennotiz", db.j({"session": "s1", "notiz": "Kennzahlen (KPIs)\nJe KPI sind folgende Angaben zu erfassen:\nDie Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. "
                                                   "Rezertifizierung der Zugänge erfolgt halbjährlich.",
-                                                  "dokumente": "Berechtigungskonzept, Version 2.1, 01.02.2027\nScreenshot AD-Gruppen"}),
+                                                  "dokumente": "Berechtigungskonzept, Version 2.1, 01.02.2027\nScreenshot AD-Gruppen (Tagesaktuelle Einsicht während des Audits)\n"
+                                                               "Managementbewertung H2 vom 25.09.2026 (Tagesaktuelle Einsicht während des Audits)\n"
+                                                               "Maßnahme Rollenmodell, Status offen, fällig 29.01.2027"}),
                          1, db.now(), db.now()))
             con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                         (aid, "eigennotiz", db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen."}),
@@ -6203,9 +6205,12 @@ Auditsprache: Deutsch
         f = {x["feld"]: x for x in z["felder"]}
         self.assertEqual(f["auditiert"]["text"], "Ja")
         self.assertEqual(f["gruppe"]["text"], "P09 Identitäts- und Zugangsverwaltung")
-        self.assertEqual(f["refdok"]["text"], "Berechtigungskonzept, Version 2.1, 01.02.2027")   # Screenshot ohne Version/Datum fehlt
-        self.assertIn("IT-Leitung", f["eigner"]["text"])
-        self.assertIn("Administrator", f["eigner"]["text"])
+        # Ben (18.12. nachmittags): Dokumente mit Datum/Version, ohne „Tagesaktuelle Einsicht“, ohne Fälligkeiten
+        self.assertEqual(f["refdok"]["text"], "Berechtigungskonzept, Version 2.1, 01.02.2027\nManagementbewertung H2 vom 25.09.2026")
+        self.assertEqual(f["eigner"]["text"], "IT-Leitung, Jonas P. (ISB/DSB)")
+        self.assertNotIn("Managementbewertung", f["details"]["text"])   # keine Dokumentliste in den Auditdetails
+        self.assertNotIn("Kennzahlen (KPIs)", f["details"]["text"])
+        self.assertNotIn("zu erfassen", f["details"]["text"])
         self.assertIn("halbjährlich", f["details"]["text"])
         self.assertIn("Austritten", f["details"]["text"])
         self.assertIn("A.5.15", f["anforderungen"]["text"])
