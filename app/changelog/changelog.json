@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T09:22",
+ "stand": "2026-12-18T09:26",
  "eintraege": [
+  {
+   "hash": "435e26a",
+   "datum": "2026-12-18T09:26",
+   "titel": "DQS-Karten „1. Finding“: Gruppenüberschriften nach Schwere",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 10,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "f120840",
    "datum": "2026-12-18T09:22",
