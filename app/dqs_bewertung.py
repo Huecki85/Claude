@@ -1,6 +1,6 @@
 """DQS-Audit: Reiter „Bewertung des Managementsystems und seiner Prozesse“ (Ben, 18.12.2026).
 
-Ein Textfeld mit Fließtext, je Thema ein Absatz. Die Themen sind Bens Vorlagetexte („Auditergebnisse – Bewertung und
+Ben (18.12.2026 mittags): ein eigenes Feld je Normenpunkt/Thema mit Kopierknopf (vorher ein Fließtext). Die Themen sind Bens Vorlagetexte („Auditergebnisse – Bewertung und
 Information über normunspezifische Anforderungen ISO 27001:2022“): Allgemeine Begründungen, Allgemeine Bemerkungen,
 Klimawandel, Schichtwechsel und die Kapitel 4.1–10.2. Es sind dieselben Texte wie die Textbausteine der
 TNC-Auditzusammenfassung (config zf_bausteine, unter Einstellungen bearbeitbar); Bedingungen (über 8 h, IT-SiKat,
@@ -24,7 +24,7 @@ from . import audits, db, fortschritt
 
 ZWECK = "dqs_bewertung"
 KIND = "dqs_bewertung"
-MODUS = "v1"
+MODUS = "v2"   # v2: ein Feld je Normenpunkt (Ben, 18.12.2026 mittags)
 RUHEZEIT = 90
 
 _timer: dict = {}
@@ -82,6 +82,17 @@ def absaetze(text: str) -> list[str]:
     return [a.strip() for a in re.split(r"\n\s*\n", str(text or "").strip()) if a.strip()]
 
 
+def felder_def(pkt: list[dict]) -> list[dict]:
+    """Ben (18.12.2026, mittags): ein Feld je Normenpunkt/Thema. Bausteine ohne eigene Überschrift gehören zum Feld davor
+    (z. B. die vier Absätze „Allgemeine Bemerkungen“, die vier Absätze „Klimawandel“)."""
+    out = []
+    for p in pkt:
+        if p["ueberschrift"] or not out:
+            out.append({"key": p["id"], "titel": p["ueberschrift"] or p["punkt"], "gruppe": p["gruppe"], "bausteine": []})
+        out[-1]["bausteine"].append(p)
+    return out
+
+
 def material_hash(audit_id: str, z: dict | None = None) -> str:
     from . import ki, zf_wachsen, zusammenfassung as zf
     z = z if z is not None else zustand(audit_id)
@@ -104,72 +115,57 @@ def _schreiben(audit_id: str, pkt: list[dict]) -> dict:
     return {int(x["nr"]): str(x["text"]).strip() for x in r.get("abschnitte") or []}
 
 
-def zusammenfuehren(z: dict, pkt: list[dict], neu: dict) -> dict:
-    """Neue automatische Absätze in den Text bringen, ohne Bens eigene Änderungen zu überschreiben.
-    Ein Absatz gilt als „selbst geändert“, wenn er nicht mehr der zuletzt automatisch geschriebenen Fassung entspricht.
-    -> {text, auto (nr->text), vorschlaege (nr->text), eigen (nr->text)}"""
-    alt_auto = {int(k): v for k, v in (z.get("auto") or {}).items()}
-    reihenfolge = [int(n) for n in z.get("reihenfolge") or []]
-    jetzt = absaetze(z.get("text") or "")
+def _umstellen(z: dict, alle: list[dict]) -> None:
+    """Stand v1 (ein Fließtext) → ein Feld je Normenpunkt; selbst geänderte Absätze kommen in ihr Feld."""
+    if z.get("modus") == MODUS:
+        return
     eigen = {int(k): v for k, v in (z.get("eigen") or {}).items()}
-    vorschl = {int(k): v for k, v in (z.get("vorschlaege") or {}).items()}
-    if reihenfolge and len(jetzt) == len(reihenfolge):
-        for nr, t in zip(reihenfolge, jetzt):
-            if _norm(t) != _norm(alt_auto.get(nr, "")):
-                eigen[nr] = t
-            else:
-                eigen.pop(nr, None)
-        frei = None
-    elif not jetzt or _norm(z.get("text")) == _norm("\n\n".join(alt_auto.get(n, "") for n in reihenfolge)):
-        frei = None
-    else:
-        frei = z.get("text") or ""   # Aufbau selbst geändert (Absätze zusammengelegt/ergänzt): Text bleibt ganz stehen
-    texte = []
-    for p in pkt:
-        nr = p["nr"]
-        if nr in eigen:
-            if _norm(neu.get(nr, "")) and _norm(neu.get(nr, "")) != _norm(eigen[nr]) \
-                    and _norm(neu.get(nr, "")) != _norm(alt_auto.get(nr, "")):
-                vorschl[nr] = neu[nr]
-            texte.append(eigen[nr])
-        else:
-            vorschl.pop(nr, None)
-            texte.append(neu.get(nr) or p["vorgabe"])
-    aktiv = {p["nr"] for p in pkt}
-    vorschl = {k: v for k, v in vorschl.items() if k in aktiv}
-    if frei is not None:
-        # Ben hat den Aufbau geändert: nichts ersetzen, alle geänderten Themen als Vorschlag
-        for p in pkt:
-            nr = p["nr"]
-            if _norm(neu.get(nr, "")) and _norm(neu.get(nr, "")) != _norm(alt_auto.get(nr, "")):
-                vorschl[nr] = neu[nr]
-        return {"text": frei, "auto": {**alt_auto, **{p["nr"]: neu.get(p["nr"]) or p["vorgabe"] for p in pkt}},
-                "vorschlaege": vorschl, "eigen": eigen, "reihenfolge": [], "frei": True}
-    return {"text": "\n\n".join(texte), "auto": {p["nr"]: neu.get(p["nr"]) or p["vorgabe"] for p in pkt},
-            "vorschlaege": vorschl, "eigen": {k: v for k, v in eigen.items() if k in aktiv},
-            "reihenfolge": [p["nr"] for p in pkt], "frei": False}
+    felder = {}
+    for f in felder_def(alle):
+        t = [eigen[p["nr"]] for p in f["bausteine"] if p["nr"] in eigen]
+        if t:
+            felder[f["key"]] = "\n\n".join(t)
+    for k in ("text", "eigen", "reihenfolge", "frei"):
+        z.pop(k, None)
+    z.update({"felder": felder, "auto": {}, "vorschlaege": {}, "modus": MODUS, "material": ""})
+
+
+def zusammenfuehren(z: dict, alle: list[dict], neu: dict) -> None:
+    """Je Feld: unverändertes (oder leeres) Feld bekommt die neue Fassung; selbst geändertes Feld bleibt, die neue
+    Fassung wird als Vorschlag angeboten (nichts still überschreiben)."""
+    felder, auto, vorschl = dict(z.get("felder") or {}), dict(z.get("auto") or {}), dict(z.get("vorschlaege") or {})
+    for f in felder_def(alle):
+        k = f["key"]
+        n = "\n\n".join(neu[p["nr"]] for p in f["bausteine"] if p["nr"] in neu)
+        cur, alt = felder.get(k), auto.get(k, "")
+        if cur is None or not _norm(cur) or _norm(cur) == _norm(alt):
+            felder[k] = n
+            vorschl.pop(k, None)
+        elif _norm(n) != _norm(alt) and _norm(n) != _norm(cur):
+            vorschl[k] = n
+        auto[k] = n
+    z.update({"felder": felder, "auto": auto, "vorschlaege": vorschl})
 
 
 def aktualisieren(audit_id: str, erzwingen: bool = False) -> dict:
     if not ist_dqs(audit_id):
         return {}
     z = zustand(audit_id)
+    alle = punkte(audit_id, z)
+    _umstellen(z, alle)
     h = material_hash(audit_id, z)
     if not erzwingen and z.get("material") == h:
         return {"unveraendert": True}
-    pkt = _aktiv(punkte(audit_id, z))
+    pkt = _aktiv(alle)
     try:
         neu = _schreiben(audit_id, pkt) if pkt else {}
     except Exception as e:
         z.update({"fehler": str(e), "zeit_fehler": db.now(), "fehler_material": h})
         _speichern(audit_id, z)
         raise
-    if pkt:
-        # Standardtext für Themen ohne Antwort, Text nach Änderungen zusammenführen
-        neu = {p["nr"]: neu.get(p["nr"]) or p["vorgabe"] for p in pkt}
-    erg = zusammenfuehren(z, pkt, neu)
-    z.update({k: {str(n): t for n, t in v.items()} if isinstance(v, dict) else v for k, v in erg.items()})
-    z.update({"material": h, "zeit": db.now(), "fehler": "", "modus": MODUS})
+    neu = {p["nr"]: neu.get(p["nr"]) or p["vorgabe"] for p in pkt}   # Standardtext für Themen ohne Antwort
+    zusammenfuehren(z, alle, neu)
+    z.update({"material": h, "zeit": db.now(), "fehler": ""})
     _speichern(audit_id, z)
     return {"geschrieben": True}
 
@@ -219,7 +215,8 @@ def anstossen(audit_id: str, sofort: bool = False) -> None:
 
 def _noetig(audit_id: str) -> bool:
     try:
-        if zustand(audit_id).get("material") != material_hash(audit_id):
+        z = zustand(audit_id)
+        if z.get("modus") != MODUS or z.get("material") != material_hash(audit_id, z):
             return True
         from . import dqs_checkliste
         return dqs_checkliste.noetig(audit_id)
@@ -239,90 +236,87 @@ def ansicht(audit_id: str) -> dict:
     if not ist_dqs(audit_id):
         raise Fehler("Nur bei DQS-Audits.", 409)
     z = zustand(audit_id)
-    pkt = punkte(audit_id, z)
+    alle = punkte(audit_id, z)
     h = material_hash(audit_id, z)
-    aktuell = z.get("material") == h
-    if (not aktuell and z.get("fehler_material") != h and not laeuft(audit_id)) or not z.get("modus"):
+    aktuell = z.get("material") == h and z.get("modus") == MODUS
+    if not aktuell and (z.get("fehler_material") != h or z.get("modus") != MODUS) and not laeuft(audit_id):
         anstossen(audit_id, sofort=True)
-    auto = {int(k): v for k, v in (z.get("auto") or {}).items()}
-    eigen = {int(k) for k in (z.get("eigen") or {})}
-    vorschl = {int(k): v for k, v in (z.get("vorschlaege") or {}).items()}
-    themen = []
-    for p in pkt:
-        nr = p["nr"]
-        if not p["gilt"]:
+    felder, auto, vorschl = z.get("felder") or {}, z.get("auto") or {}, z.get("vorschlaege") or {}
+    out = []
+    for f in felder_def(alle):
+        k, bs = f["key"], f["bausteine"]
+        gilt = [p for p in bs if p["gilt"]]
+        text = felder.get(k, "") if z.get("modus") == MODUS else ""
+        if not gilt:
             status = "entfaellt"
-        elif p.get("na_id"):
+        elif all(p.get("na_id") for p in gilt):
             status = "na"
-        elif nr in eigen:
-            status = "eigen"
-        elif nr not in auto:
+        elif k not in auto:
             status = "offen"
-        elif zf_wachsen.nur_vorgabe(auto[nr], p["vorgabe"]):
+        elif _norm(text) != _norm(auto.get(k)):
+            status = "eigen"
+        elif zf_wachsen.nur_vorgabe(auto[k], " ".join(p["vorgabe"] for p in gilt if not p.get("na_id"))):
             status = "standard"
         else:
             status = "individuell"
-        themen.append({"nr": nr, "id": p["id"], "gruppe": p["gruppe"], "titel": p["ueberschrift"] or "",
-                       "kurz": p["punkt"], "vorgabe": p["vorgabe"], "status": status, "grund": p["grund"],
-                       "erzwungen": p.get("erzwungen", False), "vorschlag": vorschl.get(nr, "")})
+        out.append({"key": k, "titel": f["titel"], "gruppe": f["gruppe"], "text": text, "status": status,
+                    "grund": next((p["grund"] for p in bs if p["grund"]), ""), "vorschlag": vorschl.get(k, ""),
+                    "erzwungen": any(p.get("erzwungen") for p in bs),
+                    "vorgabe": "\n\n".join(p["vorgabe"] for p in bs)})
     s = ki.status(ZWECK)
-    return {"text": z.get("text") or "", "themen": themen, "aktuell": aktuell, "laeuft": laeuft(audit_id),
-            "zeit": z.get("zeit") or "", "fehler": z.get("fehler") or "", "frei": bool(z.get("frei")),
+    return {"felder": out, "aktuell": aktuell, "laeuft": laeuft(audit_id), "zeit": z.get("zeit") or "",
+            "fehler": z.get("fehler") or "",
             "ki": {"wahl": ki.wahl(ZWECK), "bereit": bool(s.get("bereit")), "modell": s.get("modell") or ""}}
 
 
-def text_speichern(audit_id: str, text: str) -> dict:
+def _feld(audit_id: str, z: dict, key: str) -> dict:
+    f = next((f for f in felder_def(punkte(audit_id, z)) if f["key"] == key), None)
+    if not f:
+        raise Fehler("Thema nicht gefunden.", 404)
+    return f
+
+
+def feld_speichern(audit_id: str, key: str, text: str) -> dict:
     if not ist_dqs(audit_id):
         raise Fehler("Nur bei DQS-Audits.", 409)
     z = zustand(audit_id)
-    z["text"] = str(text or "")
-    reihenfolge = [int(n) for n in z.get("reihenfolge") or []]
-    jetzt = absaetze(z["text"])
-    auto = {int(k): v for k, v in (z.get("auto") or {}).items()}
-    if reihenfolge and len(jetzt) == len(reihenfolge):
-        z["eigen"] = {str(nr): t for nr, t in zip(reihenfolge, jetzt) if _norm(t) != _norm(auto.get(nr, ""))}
-        z["frei"] = False
-    elif _norm(z["text"]):
-        z["frei"] = True
+    _umstellen(z, punkte(audit_id, z))
+    _feld(audit_id, z, key)
+    felder = dict(z.get("felder") or {})
+    felder[key] = str(text or "")
+    z["felder"] = felder
     _speichern(audit_id, z)
     return {"ok": True, "zeit": db.now()}
 
 
-def vorschlag(audit_id: str, nr: int, uebernehmen: bool) -> dict:
+def vorschlag(audit_id: str, key: str, uebernehmen: bool) -> dict:
     z = zustand(audit_id)
-    vorschl = {int(k): v for k, v in (z.get("vorschlaege") or {}).items()}
-    if nr not in vorschl:
+    vorschl = dict(z.get("vorschlaege") or {})
+    if key not in vorschl:
         raise Fehler("Kein Vorschlag zu diesem Thema.", 404)
-    neu = vorschl.pop(nr)
+    neu = vorschl.pop(key)
     if uebernehmen:
-        reihenfolge = [int(n) for n in z.get("reihenfolge") or []]
-        jetzt = absaetze(z.get("text") or "")
-        if reihenfolge and len(jetzt) == len(reihenfolge) and nr in reihenfolge:
-            jetzt[reihenfolge.index(nr)] = neu
-            z["text"] = "\n\n".join(jetzt)
-        else:
-            z["text"] = (str(z.get("text") or "").rstrip() + "\n\n" + neu).strip()
-            z["frei"] = True
-        eigen = dict(z.get("eigen") or {})
-        eigen.pop(str(nr), None)
-        z["eigen"] = eigen
-        auto = dict(z.get("auto") or {})
-        auto[str(nr)] = neu
-        z["auto"] = auto
-    z["vorschlaege"] = {str(k): v for k, v in vorschl.items()}
+        felder = dict(z.get("felder") or {})
+        felder[key] = neu
+        z["felder"] = felder
+    z["vorschlaege"] = vorschl
     _speichern(audit_id, z)
     return {"ok": True}
 
 
-def thema_setzen(audit_id: str, bid: str, na: bool | None = None, erzwingen: bool | None = None) -> dict:
+def thema_setzen(audit_id: str, key: str, na: bool | None = None, erzwingen: bool | None = None) -> dict:
+    """n.A. bzw. „einbeziehen“ gilt für alle Bausteine des Felds."""
     z = zustand(audit_id)
+    ids = [p["id"] for p in _feld(audit_id, z, key)["bausteine"]]
     if erzwingen is not None:
         s = set(z.get("erzwingen_ids") or [])
-        (s.add if erzwingen else s.discard)(bid)
+        for i in ids:
+            (s.add if erzwingen else s.discard)(i)
         z["erzwingen_ids"] = sorted(s)
     if na is not None:
         s = set(z.get("na_ids") or [])
-        (s.add if na else s.discard)(bid)
+        for i in ids:
+            (s.add if na else s.discard)(i)
         z["na_ids"] = sorted(s)
     _speichern(audit_id, z)
     anstossen(audit_id, sofort=True)
@@ -330,14 +324,11 @@ def thema_setzen(audit_id: str, bid: str, na: bool | None = None, erzwingen: boo
 
 
 def standardtexte(audit_id: str) -> dict:
-    """Alles auf die (individualisierten) automatischen Absätze zurücksetzen – Bens Fassung bleibt als Vorschlag nicht
-    erhalten, deshalb nur auf ausdrücklichen Knopfdruck (mit Rückfrage in der Oberfläche)."""
+    """Alle Felder auf die automatische Fassung zurücksetzen (nur per Knopf, mit Rückfrage in der Oberfläche);
+    die bisherigen Texte bleiben in alt_felder gespeichert."""
     z = zustand(audit_id)
-    pkt = _aktiv(punkte(audit_id, z))
-    auto = {int(k): v for k, v in (z.get("auto") or {}).items()}
-    z["alt_text"] = z.get("text") or ""
-    z["text"] = "\n\n".join(auto.get(p["nr"]) or p["vorgabe"] for p in pkt)
-    z.update({"eigen": {}, "vorschlaege": {}, "reihenfolge": [p["nr"] for p in pkt], "frei": False,
-              "auto": {str(p["nr"]): auto.get(p["nr"]) or p["vorgabe"] for p in pkt}})
+    z["alt_felder"] = z.get("felder") or {}
+    z["felder"] = dict(z.get("auto") or {})
+    z["vorschlaege"] = {}
     _speichern(audit_id, z)
     return {"ok": True}

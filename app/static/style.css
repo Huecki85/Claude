@@ -941,3 +941,4 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .ck-lampe.rot { background: #c62828; }
 .ck-offen-eintrag { padding: 4px 0; border-top: 1px solid #eee; }
 .ck-sprung { cursor: pointer; }
+.msb-aus { opacity: .6; }

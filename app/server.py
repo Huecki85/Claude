@@ -780,7 +780,7 @@ def get_dqs_bewertung(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-bewertung")
 def put_dqs_bewertung(h, body, q, aid):
-    return dqs_bewertung.text_speichern(aid, str(body.get("text") or ""))
+    return dqs_bewertung.feld_speichern(aid, str(body.get("key") or ""), str(body.get("text") or ""))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/aktualisieren")
@@ -794,14 +794,14 @@ def post_dqs_bewertung_aktualisieren(h, body, q, aid):
 
 @route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/thema")
 def put_dqs_bewertung_thema(h, body, q, aid):
-    return dqs_bewertung.thema_setzen(aid, str(body.get("id") or ""),
+    return dqs_bewertung.thema_setzen(aid, str(body.get("key") or ""),
                                       None if body.get("na") is None else bool(body.get("na")),
                                       None if body.get("erzwingen") is None else bool(body.get("erzwingen")))
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/vorschlag")
 def post_dqs_bewertung_vorschlag(h, body, q, aid):
-    return dqs_bewertung.vorschlag(aid, int(body.get("nr") or 0), bool(body.get("uebernehmen")))
+    return dqs_bewertung.vorschlag(aid, str(body.get("key") or ""), bool(body.get("uebernehmen")))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/iso-checkliste")

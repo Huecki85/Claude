@@ -6027,8 +6027,8 @@ Auditsprache: Deutsch
         self.assertFalse(kb("CF33_K1_1"))
 
     def test_135_dqs_bewertung_managementsystem(self):
-        """Ben (18.12.2026): DQS-Reiter „Bewertung des Managementsystems“ – je Thema ein Absatz (Standardtext), wächst mit
-        den Notizen; eigene Änderungen bleiben, neue Fassung als Vorschlag."""
+        """Ben (18.12.2026): DQS-Reiter „Bewertung des Managementsystems“ – ein Feld je Normenpunkt/Thema (Standardtext),
+        wächst mit den Notizen; selbst geänderte Felder bleiben, neue Fassung als Vorschlag."""
         from app import dqs_bewertung, zf_wachsen
         cfg = config.load()
         config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_bewertung": "aus"}})
@@ -6039,25 +6039,31 @@ Auditsprache: Deutsch
         with mock.patch.object(dqs_bewertung, "anstossen"):
             dqs_bewertung.aktualisieren(aid)
             d = dqs_bewertung.ansicht(aid)
-        bs = zf_wachsen.bausteine()
-        k41 = next(b["text"] for b in bs if b["id"] == "k4.1")
-        self.assertIn(k41, d["text"])
-        self.assertNotIn("Schichtwechsel exemplarisch", d["text"])          # Bedingung Schicht nicht erfüllt
-        self.assertTrue(all(x["status"] in ("standard", "entfaellt") for x in d["themen"]))
-        # Ben ändert den ersten Absatz; danach kommen neue Fassungen aus den Notizen
-        abs_ = dqs_bewertung.absaetze(d["text"])
-        abs_[0] = "Mein eigener Absatz."
-        dqs_bewertung.text_speichern(aid, "\n\n".join(abs_))
+        f = {x["titel"]: x for x in d["felder"]}
+        bs = {b["id"]: b["text"] for b in zf_wachsen.bausteine()}
+        self.assertEqual(f["4.1"]["text"], bs["k4.1"])
+        self.assertEqual(f["Klimawandel"]["text"].count("\n\n"), 3)          # vier Absätze in einem Feld
+        self.assertEqual(f["Schichtwechsel"]["status"], "entfaellt")
+        self.assertEqual(f["4.1"]["status"], "standard")
+        # Ben ändert 4.1; danach kommen neue Fassungen aus den Notizen
+        key41 = f["4.1"]["key"]
+        dqs_bewertung.feld_speichern(aid, key41, "Mein eigener Text zu 4.1.")
         pkt = [p for p in dqs_bewertung.punkte(aid) if p["gilt"]]
-        with mock.patch.object(dqs_bewertung, "_schreiben", return_value={p["nr"]: p["vorgabe"] + " Neu aus dem Audit." for p in pkt}):
+        with mock.patch.object(dqs_bewertung, "_schreiben", return_value={p["nr"]: p["vorgabe"] + " Neu aus dem Audit." for p in pkt}), \
+                mock.patch.object(dqs_bewertung, "anstossen"):
             dqs_bewertung.aktualisieren(aid, erzwingen=True)
-        z = dqs_bewertung.zustand(aid)
-        neu = dqs_bewertung.absaetze(z["text"])
-        self.assertEqual(neu[0], "Mein eigener Absatz.")
-        self.assertTrue(neu[1].endswith("Neu aus dem Audit."))
-        self.assertIn(str(pkt[0]["nr"]), z["vorschlaege"])
-        dqs_bewertung.vorschlag(aid, pkt[0]["nr"], True)
-        self.assertTrue(dqs_bewertung.absaetze(dqs_bewertung.zustand(aid)["text"])[0].endswith("Neu aus dem Audit."))
+            f = {x["titel"]: x for x in dqs_bewertung.ansicht(aid)["felder"]}
+        self.assertEqual(f["4.1"]["text"], "Mein eigener Text zu 4.1.")
+        self.assertEqual(f["4.1"]["status"], "eigen")
+        self.assertTrue(f["4.1"]["vorschlag"].endswith("Neu aus dem Audit."))
+        self.assertTrue(f["4.2"]["text"].endswith("Neu aus dem Audit."))
+        dqs_bewertung.vorschlag(aid, key41, True)
+        self.assertTrue(dqs_bewertung.zustand(aid)["felder"][key41].endswith("Neu aus dem Audit."))
+        # n.A. für ein ganzes Feld
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            dqs_bewertung.thema_setzen(aid, f["Klimawandel"]["key"], na=True)
+            f = {x["titel"]: x for x in dqs_bewertung.ansicht(aid)["felder"]}
+        self.assertEqual(f["Klimawandel"]["status"], "na")
         # TNC: nichts
         self.assertEqual(dqs_bewertung.aktualisieren(audits.create_draft("TNC")["id"]), {})
 

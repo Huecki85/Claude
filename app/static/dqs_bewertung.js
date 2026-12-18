@@ -19,96 +19,102 @@ async function tabMsBewertung(t) {
   try { D = await api("GET", `/api/audits/${a.id}/dqs-bewertung`); }
   catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const kiText = k => k.wahl === "aus" ? "keine KI – Standardtexte" : k.wahl === "claude" ? "Claude (Cloud)" : `lokale KI${k.modell ? " (" + k.modell + ")" : ""}${k.bereit ? "" : " – nicht bereit, Standardtexte"}`;
+  const kopieren = async text => {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { const h = document.createElement("textarea"); h.value = text; document.body.appendChild(h); h.select(); document.execCommand("copy"); h.remove(); }
+    toast("Kopiert.");
+  };
+  const aktiv = f => f.status !== "entfaellt" && f.status !== "na";
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Bewertung des Managementsystems und seiner Prozesse</h2><span class="spacer"></span>
       <span class="badge" title="KI für diesen Einsatzfall – auf der Seite „Prompts“ änderbar">${esc(kiText(D.ki))}</span>
       <a href="#/prompts" class="klein">Prompt/KI ändern</a></div>
-    <p class="muted klein">Je Thema ein Absatz. Ohne spezifische Angaben im Audit bleibt dein Standardtext stehen, sonst wird er mit
-      Angaben aus Notizen, Transkripten und Feststellungen individualisiert. Ändern sich die Notizen, wird der Text nach kurzer Zeit
-      automatisch aktualisiert. Was du hier selbst änderst, bleibt – eine neue automatische Fassung erscheint rechts als Vorschlag.
-      Die Standardtexte bearbeitest du unter Einstellungen (Textbausteine der Auditzusammenfassung).</p>
-    <div class="zf-layout">
-      <div class="card">
-        <div class="row"><span id="msb-stand" class="muted klein"></span><span class="spacer"></span>
-          <button type="button" class="sekundaer" id="msb-kopieren">📋 Kopieren</button>
-          <button type="button" class="sekundaer" id="msb-std" title="Alle Absätze auf die automatische Fassung zurücksetzen (eigene Änderungen gehen verloren)">Eigene Änderungen verwerfen</button>
-          <button type="button" id="msb-neu">↻ Jetzt aktualisieren</button></div>
-        ${D.fehler ? `<div class="hinweis err klein">Letzte Aktualisierung fehlgeschlagen: ${esc(D.fehler)}</div>` : ""}
-        ${D.frei ? `<div class="hinweis warn klein">Du hast die Absätze zusammengelegt oder ergänzt – der Text wird deshalb nicht mehr automatisch geändert; neue Fassungen erscheinen rechts als Vorschlag.</div>` : ""}
-        <textarea id="msb-text" rows="34" style="width:100%" placeholder="Wird erzeugt …">${esc(D.text)}</textarea>
-        <div class="row"><span class="spacer"></span><span id="msb-info" class="muted klein"></span></div>
-      </div>
-      <aside class="zf-seite"><div class="card"><h3 style="margin:0 0 6px">Themen</h3><div id="msb-themen"></div></div></aside>
-    </div>`;
-  const ta = $("#msb-text", t), info = $("#msb-info", t);
+    <p class="muted klein">Ein Feld je Normenpunkt bzw. Thema, jeweils mit 📋 zum Kopieren. Ohne spezifische Angaben im Audit bleibt dein
+      Standardtext stehen, sonst wird er mit Angaben aus Notizen, Transkripten und Feststellungen individualisiert. Ändern sich die
+      Notizen, werden die Felder nach kurzer Zeit automatisch aktualisiert. Was du in einem Feld selbst änderst, bleibt – eine neue
+      automatische Fassung erscheint dann darunter als Vorschlag. Standardtexte: Einstellungen → Textbausteine der Auditzusammenfassung.</p>
+    <div class="row" style="margin-bottom:8px"><span id="msb-stand" class="muted klein"></span><span class="spacer"></span>
+      <button type="button" class="sekundaer" id="msb-alle" title="Alle Felder mit Normenpunkt als Überschrift kopieren">📋 Alle kopieren</button>
+      <button type="button" class="sekundaer" id="msb-std" title="Alle Felder auf die automatische Fassung zurücksetzen">Eigene Änderungen verwerfen</button>
+      <button type="button" id="msb-neu">↻ Jetzt aktualisieren</button></div>
+    ${D.fehler ? `<div class="hinweis err klein">Letzte Aktualisierung fehlgeschlagen: ${esc(D.fehler)}</div>` : ""}
+    <div id="msb-felder"></div>`;
   const stand = () => {
     $("#msb-stand", t).textContent = D.laeuft ? "wird gerade aktualisiert …" : !D.aktuell ? "Aktualisierung steht an …"
       : D.zeit ? `automatisch aktualisiert ${deZeit(D.zeit)}` : "";
   };
-  stand();
-  let tm = null, gespeichert = D.text;
-  const speichern = async () => {
-    clearTimeout(tm); tm = null;
-    if (ta.value === gespeichert) return;
-    try { await api("PUT", `/api/audits/${a.id}/dqs-bewertung`, { text: ta.value }); gespeichert = ta.value;
-      info.textContent = `gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`; }
-    catch (e) { info.textContent = "nicht gespeichert"; toast(e.message, true, 8000); }
+  const tm = {}, gespeichert = {};
+  const speichern = async (key, ta, info) => {
+    clearTimeout(tm[key]); delete tm[key];
+    if (ta.value === gespeichert[key]) return;
+    try { await api("PUT", `/api/audits/${a.id}/dqs-bewertung`, { key, text: ta.value }); gespeichert[key] = ta.value;
+      if (info) info.textContent = `gespeichert ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`; }
+    catch (e) { if (info) info.textContent = "nicht gespeichert"; toast(e.message, true, 8000); }
   };
-  ta.oninput = () => { info.textContent = "wird gespeichert …"; clearTimeout(tm); tm = setTimeout(speichern, 800); };
-  ta.onblur = () => { if (tm) speichern(); };
-  $("#msb-kopieren", t).onclick = async () => {
-    try { await navigator.clipboard.writeText(ta.value); toast("Text kopiert."); }
-    catch (e) { ta.select(); document.execCommand("copy"); toast("Text kopiert."); }
+  const alleSpeichern = () => Promise.all($$("[data-feld]", t).map(ta => tm[ta.dataset.feld] ? speichern(ta.dataset.feld, ta) : null));
+  const felder = () => {
+    let gruppe = null;
+    $("#msb-felder", t).innerHTML = D.felder.map(f => {
+      const [k, l, tip] = MSB_STATUS[f.status] || ["", f.status, ""];
+      gespeichert[f.key] = f.text;
+      const kopf = f.gruppe && f.gruppe !== gruppe ? `<h3 style="margin:16px 0 6px">${esc(gruppe = f.gruppe)}</h3>` : "";
+      return `${kopf}<div class="card msb-feld${aktiv(f) ? "" : " msb-aus"}" id="msb-${esc(f.key)}" style="margin:0 0 10px">
+        <div class="row"><b>${esc(f.titel)}</b>
+          <span class="badge ${k}" title="${esc(f.status === "entfaellt" ? f.grund : tip)}">${esc(l)}</span><span class="spacer"></span>
+          <span class="muted klein" data-info="${esc(f.key)}"></span>
+          ${f.status === "entfaellt" ? `<span class="muted klein">${esc(f.grund)}</span><button type="button" class="klein sekundaer" data-mit="${esc(f.key)}">einbeziehen</button>`
+            : f.status === "na" ? `<button type="button" class="klein sekundaer" data-na="${esc(f.key)}" data-an="0">n.A. aufheben</button>`
+            : `<button type="button" class="klein ghost" data-na="${esc(f.key)}" data-an="1" title="Thema weglassen">n.A.</button>`}
+          ${f.erzwungen ? `<button type="button" class="klein ghost" data-mit-aus="${esc(f.key)}" title="wieder nach Bedingung">↺</button>` : ""}
+          ${aktiv(f) ? `<button type="button" class="klein" data-kopie="${esc(f.key)}" title="Text dieses Felds kopieren">📋 Kopieren</button>` : ""}</div>
+        ${aktiv(f) ? `<textarea data-feld="${esc(f.key)}" rows="${Math.min(14, Math.max(4, Math.ceil((f.text || "").length / 140) + 1))}" style="width:100%;margin-top:6px" placeholder="wird erzeugt …">${esc(f.text)}</textarea>` : ""}
+        ${f.vorschlag ? `<div class="hinweis warn klein" style="margin-top:4px"><b>Neue Fassung aus dem Audit:</b><div style="white-space:pre-line">${esc(f.vorschlag)}</div>
+          <div class="row" style="margin-top:4px"><span class="spacer"></span><button type="button" class="klein sekundaer" data-vs="${esc(f.key)}" data-ja="0">Verwerfen</button>
+          <button type="button" class="klein" data-vs="${esc(f.key)}" data-ja="1">Übernehmen</button></div></div>` : ""}</div>`;
+    }).join("") || `<div class="card muted">Keine Standardtexte hinterlegt (Einstellungen → Textbausteine).</div>`;
+    $$("[data-feld]", t).forEach(ta => {
+      const key = ta.dataset.feld, info = $(`[data-info="${CSS.escape(key)}"]`, t);
+      ta.oninput = () => { info.textContent = "wird gespeichert …"; clearTimeout(tm[key]); tm[key] = setTimeout(() => speichern(key, ta, info), 800); };
+      ta.onblur = () => { if (tm[key]) speichern(key, ta, info); };
+    });
+    $$("[data-kopie]", t).forEach(b => (b.onclick = () => kopieren($(`[data-feld="${CSS.escape(b.dataset.kopie)}"]`, t).value)));
+    $$("[data-na]", t).forEach(b => (b.onclick = async () => { await alleSpeichern(); await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { key: b.dataset.na, na: b.dataset.an === "1" }); tabMsBewertung(t); }));
+    $$("[data-mit]", t).forEach(b => (b.onclick = async () => { await alleSpeichern(); await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { key: b.dataset.mit, erzwingen: true }); tabMsBewertung(t); }));
+    $$("[data-mit-aus]", t).forEach(b => (b.onclick = async () => { await alleSpeichern(); await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { key: b.dataset.mitAus, erzwingen: false }); tabMsBewertung(t); }));
+    $$("[data-vs]", t).forEach(b => (b.onclick = async () => {
+      await alleSpeichern();
+      await tryApi("POST", `/api/audits/${a.id}/dqs-bewertung/vorschlag`, { key: b.dataset.vs, uebernehmen: b.dataset.ja === "1" });
+      tabMsBewertung(t);
+    }));
   };
+  stand(); felder();
+  $("#msb-alle", t).onclick = () => kopieren(D.felder.filter(aktiv).map(f => {
+    const ta = $(`[data-feld="${CSS.escape(f.key)}"]`, t);
+    return `${f.titel}\n${ta ? ta.value : f.text}`;
+  }).join("\n\n"));
   $("#msb-neu", t).onclick = async () => {
-    await speichern();
+    await alleSpeichern();
     await tryApi("POST", `/api/audits/${a.id}/dqs-bewertung/aktualisieren`, {});
     D.laeuft = true; stand(); warte();
   };
   $("#msb-std", t).onclick = async () => {
-    if (!confirm("Alle selbst geänderten Absätze durch die automatische Fassung ersetzen?")) return;
-    await speichern();
+    if (!confirm("Alle selbst geänderten Felder durch die automatische Fassung ersetzen?")) return;
+    await alleSpeichern();
     await tryApi("POST", `/api/audits/${a.id}/dqs-bewertung/aktualisieren`, { standard: true });
     tabMsBewertung(t);
   };
-  const themen = () => {
-    let gruppe = null;
-    $("#msb-themen", t).innerHTML = D.themen.map(x => {
-      const [k, l, tip] = MSB_STATUS[x.status] || ["", x.status, ""];
-      const kopf = x.gruppe && x.gruppe !== gruppe ? `<div class="klein" style="margin:10px 0 4px;font-weight:600">${esc(gruppe = x.gruppe)}</div>` : "";
-      return `${kopf}<div class="msb-thema" style="padding:5px 0;border-top:1px solid #e5e5e5">
-        <div class="row"><span class="klein" title="${esc(x.vorgabe)}">${esc(x.titel || x.kurz)}</span><span class="spacer"></span>
-          <span class="badge ${k}" title="${esc(x.status === "entfaellt" ? x.grund : tip)}">${esc(l)}</span>
-          ${x.status === "entfaellt" ? `<button type="button" class="klein sekundaer" data-mit="${esc(x.id)}" title="${esc(x.grund)}">einbeziehen</button>`
-            : x.status === "na" ? `<button type="button" class="klein sekundaer" data-na="${esc(x.id)}" data-an="0">n.A. aufheben</button>`
-            : `<button type="button" class="klein ghost" data-na="${esc(x.id)}" data-an="1" title="Thema weglassen">n.A.</button>`}
-          ${x.erzwungen ? `<button type="button" class="klein ghost" data-mit-aus="${esc(x.id)}" title="wieder nach Bedingung">↺</button>` : ""}</div>
-        ${x.vorschlag ? `<div class="hinweis warn klein" style="margin-top:4px"><b>Neue Fassung aus dem Audit:</b> ${esc(x.vorschlag)}
-          <div class="row" style="margin-top:4px"><span class="spacer"></span><button type="button" class="klein sekundaer" data-vs="${x.nr}" data-ja="0">Verwerfen</button>
-          <button type="button" class="klein" data-vs="${x.nr}" data-ja="1">Übernehmen</button></div></div>` : ""}</div>`;
-    }).join("") || `<div class="muted klein">Keine Standardtexte hinterlegt (Einstellungen → Textbausteine).</div>`;
-    $$("[data-na]", t).forEach(b => (b.onclick = async () => { await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { id: b.dataset.na, na: b.dataset.an === "1" }); tabMsBewertung(t); }));
-    $$("[data-mit]", t).forEach(b => (b.onclick = async () => { await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { id: b.dataset.mit, erzwingen: true }); tabMsBewertung(t); }));
-    $$("[data-mit-aus]", t).forEach(b => (b.onclick = async () => { await tryApi("PUT", `/api/audits/${a.id}/dqs-bewertung/thema`, { id: b.dataset.mitAus, erzwingen: false }); tabMsBewertung(t); }));
-    $$("[data-vs]", t).forEach(b => (b.onclick = async () => {
-      await speichern();
-      await tryApi("POST", `/api/audits/${a.id}/dqs-bewertung/vorschlag`, { nr: +b.dataset.vs, uebernehmen: b.dataset.ja === "1" });
-      tabMsBewertung(t);
-    }));
-  };
-  themen();
-  // Solange im Hintergrund aktualisiert wird: nachladen (nur wenn du gerade nicht tippst)
+  // Solange im Hintergrund aktualisiert wird: nachladen (Felder, in denen du gerade tippst, bleiben unberührt)
   let pollT = null;
   const warte = () => {
     clearTimeout(pollT);
     pollT = setTimeout(async () => {
-      if (S.tab !== "msbewertung" || !document.body.contains(ta)) return;
+      if (S.tab !== "msbewertung" || !document.body.contains($("#msb-felder", t) || document.createElement("i"))) return;
       let n;
       try { n = await api("GET", `/api/audits/${a.id}/dqs-bewertung`); } catch (e) { return warte(); }
-      const tippt = document.activeElement === ta || tm;
-      if (!tippt && n.text !== gespeichert) { ta.value = n.text; gespeichert = n.text; }
-      D = n; stand(); themen();
-      if (D.laeuft || !D.aktuell) warte();
+      const fokus = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.feld : null;
+      if (!fokus && !Object.keys(tm).length) { D = n; felder(); } else D.laeuft = n.laeuft;
+      D.aktuell = n.aktuell; D.zeit = n.zeit; stand();
+      if (n.laeuft || !n.aktuell) warte();
     }, 5000);
   };
   if (D.laeuft || !D.aktuell) warte();

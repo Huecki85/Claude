@@ -370,11 +370,11 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
 
 ## DQS: Bewertung des Managementsystems und ISO-27001-Checkliste (Ben, 18.12.2026)
 
-- Reiter **„Bewertung des Managementsystems“** (nur DQS): ein Textfeld, je Thema ein Absatz. Themen = deine Standardtexte
+- Reiter **„Bewertung des Managementsystems“** (nur DQS): ein Feld je Normenpunkt bzw. Thema (4.1 … 10.2, Allgemeine Bemerkungen, Klimawandel …) mit 📋 Kopieren; „Alle kopieren“ mit Normenpunkt als Überschrift. Themen = deine Standardtexte
   (Textbausteine unter Einstellungen, dieselben wie in der TNC-Auditzusammenfassung; Bedingungen über 8 h, IT-SiKat,
   Remote, Multisite, Schicht). Ändern sich Notizen/Transkripte/Feststellungen, wird der Text nach 90 s neu erzeugt:
   ohne Spezifisches bleibt der Standardtext, sonst individualisiert die KI ihn (Einsatzfall `dqs_bewertung`). Selbst
-  geänderte Absätze bleiben, eine neue Fassung erscheint rechts als Vorschlag. Rechts je Thema Status und n.A./einbeziehen.
+  geänderte Felder bleiben, eine neue Fassung erscheint darunter als Vorschlag. Je Feld Status und n.A./einbeziehen.
 - Reiter **„ISO 27001-Checkliste“** in der Dokumentenreihe (nur DQS): Die Excel-Vorlage „ISMS_F003 … ISO 27001.xlsx“ im
   DQS-Vorlagenordner wird für jedes DQS-Audit angelegt. Gefüllt werden Kopf (AZ, Unternehmen, Auditor, Monat, Jahr,
   Sprache) und je Control Referenz Dokumente (eingesehene Dokumente), Audit Nachweise (Notizen der Sessions mit dem Control
