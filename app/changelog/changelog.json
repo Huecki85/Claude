@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-18T12:17",
+ "stand": "2026-12-18T13:36",
  "eintraege": [
+  {
+   "hash": "79e99eb",
+   "datum": "2026-12-18T13:36",
+   "titel": "DQS-Bewertung: ein Feld je Normenpunkt mit Kopierknopf (statt Fließtext)",
+   "text": "- Felder: 8 h, IT-SiKat, Allgemeine Bemerkungen, Klimawandel, Schichtwechsel, 4.1 … 10.2\n- Aktualisierung je Feld; selbst geänderte Felder bleiben, neue Fassung als Vorschlag\n- „Alle kopieren“ mit Normenpunkt als Überschrift; alter Fließtext-Stand wird umgestellt",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/dqs_bewertung.py",
+     "plus": 104,
+     "minus": 113
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 3,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/dqs_bewertung.js",
+     "plus": 72,
+     "minus": 66
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 25,
+     "minus": 19
+    }
+   ]
+  },
   {
    "hash": "70d860b",
    "datum": "2026-12-18T12:17",
