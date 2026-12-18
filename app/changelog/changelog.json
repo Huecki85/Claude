@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-18T07:34",
+ "stand": "2026-12-18T08:12",
  "eintraege": [
+  {
+   "hash": "c989de1",
+   "datum": "2026-12-18T08:12",
+   "titel": "Dokumente den DQS-Prozessen zuordnen: schneller (Quellen ohne Versions-/Datumsangaben überspringen), Dubletten zusammenführen, Rechnungen/Schreiben/KI-Eigner/künftige Daten aussortieren, Vorschau bleibt gespeichert",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/chat_befehle.py",
+     "plus": 107,
+     "minus": 17
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 8,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/chat.js",
+     "plus": 49,
+     "minus": 5
+    },
+    {
+     "pfad": "tests/test_chat.py",
+     "plus": 36,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "03136e4",
    "datum": "2026-12-18T07:34",
