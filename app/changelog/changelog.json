@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-18T11:51",
+ "stand": "2026-12-18T12:10",
  "eintraege": [
+  {
+   "hash": "41f88d4",
+   "datum": "2026-12-18T12:10",
+   "titel": "Anmerkungen und positive Aspekte ohne Normverweise; Anmerkungen immer mit Zusatz (Aufgabe erfasst, Fristen, Stand im Audit geprüft); DQS-Textfeld-Anmerkungen nicht automatisch ändern",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/config.py",
+     "plus": 5,
+     "minus": 1
+    },
+    {
+     "pfad": "app/fs_ki.py",
+     "plus": 19,
+     "minus": 5
+    },
+    {
+     "pfad": "app/fs_normfrei.py",
+     "plus": 45,
+     "minus": 19
+    },
+    {
+     "pfad": "app/fs_validieren.py",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 4,
+     "minus": 4
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 19,
+     "minus": 10
+    }
+   ]
+  },
   {
    "hash": "4997bec",
    "datum": "2026-12-18T11:51",
