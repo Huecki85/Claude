@@ -70,7 +70,7 @@ def audit_year(sd: dict) -> str:
 
 # Bei neuen Rechenregeln erhöhen, damit bestehende Dokumente einmal neu durchgerechnet werden
 NA_TEXT = "n.A."
-SYNC_VERSION = "18"  # 17.12.2026 abends: n.A.-Felder stehen als „n.A.“ in Word; davor 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
+SYNC_VERSION = "19"  # 18.12.2026: CF33 bei Remote-Zeit automatisch ausfüllen; davor 17.12.2026 abends: n.A.-Felder stehen als „n.A.“ in Word; davor 17.12.2026: Geltungsbereich in weiteren Sprachen/je Standort (A00F261); davor 15.12.2026: zweisprachige Dokumente; davor: Anlage Zusatzaufwand (Felder, Kopfzeile Audits (ZA)/Stand); vorher: 14.12.2026: Remote-Anteil aus der Auditplanung in den Auditbericht
 
 
 def _standort_teile(v) -> list[str]:
@@ -1725,6 +1725,7 @@ def sync_document(audit_id: str, doc_id: int, initial: bool = False, activate: b
         mtime = path.stat().st_mtime
         stamp = (stammdaten_hash(a["stammdaten"]) + str(cfg().get("dokumentvariablen"))
                  + bericht.items_hash(audit_id) + str(cfg().get("ergebnis_kapitel")) + SYNC_VERSION
+                 + (str(cfg().get("dqs_cf33_vorgaben")) if stelle_von(a) == "DQS" else "")
                  + (zweisprachig.stand() if zweisprachig.aktiv(a["stammdaten"]) else ""))
         open_pending = db.conn().execute("SELECT COUNT(*) FROM pending WHERE document_id=? AND resolved_at IS NULL",
                                          (doc_id,)).fetchone()[0]
