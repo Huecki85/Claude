@@ -1,6 +1,56 @@
 {
- "stand": "2026-12-18T07:34",
+ "stand": "2026-12-18T07:38",
  "eintraege": [
+  {
+   "hash": "6d82650",
+   "datum": "2026-12-18T07:38",
+   "titel": "Merge claude/project-thread-kuyr1l (Chat-Befehle) in Auditplanvorschlag",
+   "text": "",
+   "dateien": []
+  },
+  {
+   "hash": "c58ef31",
+   "datum": "2026-12-18T07:38",
+   "titel": "Auditplanung: Audittage in der Gesamtübersicht anhaken und Auditplanvorschlag erstellen; DQS-Auditzyklusplan per Drag & Drop (fällige Prozesse)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_bestellung.py",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 3,
+     "minus": 2
+    },
+    {
+     "pfad": "app/planvorschlag.py",
+     "plus": 459,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 19,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 74,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 9,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_planvorschlag.py",
+     "plus": 144,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "03136e4",
    "datum": "2026-12-18T07:34",
