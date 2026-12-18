@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-18T10:16",
+ "stand": "2026-12-18T10:25",
  "eintraege": [
+  {
+   "hash": "29b392c",
+   "datum": "2026-12-18T10:25",
+   "titel": "Managementsystem und Prozesse: jeder Prozess bekommt einen Eigner, Dokumente gründlicher zugeordnet (Abgleich über alle Prozesse)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/chat_befehle.py",
+     "plus": 257,
+     "minus": 18
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/chat.js",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_chat.py",
+     "plus": 46,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "1c84188",
    "datum": "2026-12-18T10:16",
