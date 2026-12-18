@@ -5073,6 +5073,15 @@ function fsRang(einst) {
   const i = FS_GRUPPEN.findIndex(g => g[0].test(String(einst || "")));
   return i < 0 ? FS_GRUPPEN.length : i;
 }
+// Gruppenüberschrift vor der ersten sichtbaren Karte einer Gruppe (DQS-Karten „1. Finding“, Ben 18.12.2026)
+function fsGruppenKopf(liste, i, sichtbar) {
+  const r = fsRang(liste[i].einstufung);
+  const davor = liste.slice(0, i).some(y => sichtbar(y) && fsRang(y.einstufung) === r);
+  if (davor) return "";
+  const [, titel, farbe] = FS_GRUPPEN[r] || [null, "Ohne Einstufung", "#888"];
+  const n = liste.filter(y => sichtbar(y) && fsRang(y.einstufung) === r).length;
+  return `<div class="fs-gruppe" style="margin:16px 0 8px;background:${farbe}1a;border-left:4px solid ${farbe};font-weight:600;padding:6px 10px;border-radius:4px">${esc(titel)} <span class="muted" style="font-weight:normal">(${n})</span></div>`;
+}
 function fsGruppiert(liste, spalten) {
   const nr = x => parseInt(String(x.nr || "").replace(/\D/g, ""), 10) || 9999;
   const sortiert = liste.slice().sort((a, b) => fsRang(a.einstufung) - fsRang(b.einstufung) || nr(a) - nr(b));
@@ -5225,7 +5234,7 @@ async function dqsFeststellungen(box) {
       <span class="badge ${nUe === fs.length && fs.length ? "ok" : ""}">${nUe} von ${fs.length} übertragen</span><span class="spacer"></span>
       <label class="klein row" style="gap:4px;margin:0"><input type="checkbox" id="dqs-ohne-ue" ${ohneUe ? "checked" : ""}> Übertragene ausblenden</label></div>
     <p class="muted klein">Die blauen Felder aus „Neuen Eintrag erstellen“ je Feststellung. 📋 kopiert ein Feld, danach im DQS-Formular einfügen. Ist die Feststellung im DQS Audit-Manager angelegt, unten abhaken. Ändern geht über die Feststellung oben (Zeile anklicken).</p>
-    ${fs.length ? fs.map((f, i) => ohneUe && f.uebertragen && !f.geaendert_seit ? "" : `<div class="dqs-eintrag ${f.uebertragen ? "dqs-erledigt" : ""}">
+    ${fs.length ? fs.map((f, i) => ohneUe && f.uebertragen && !f.geaendert_seit ? "" : `${fsGruppenKopf(fs, i, g => !(ohneUe && g.uebertragen && !g.geaendert_seit))}<div class="dqs-eintrag ${f.uebertragen ? "dqs-erledigt" : ""}">
       <div class="row" style="gap:6px"><b>Feststellung ${esc(f.nr || i + 1)}</b>${f.einstufung ? `<span class="badge">${esc(f.einstufung)}</span>` : ""}
         ${f.uebertragen ? `<span class="badge ok">✓ übertragen ${esc(deDatum(f.uebertragen.slice(0, 10)))}</span>` : ""}
         ${f.geaendert_seit ? `<span class="badge warn" title="Die Felder haben sich seit der Übertragung geändert – bitte im DQS Audit-Manager nachziehen">seit Übertragung geändert</span>` : ""}
