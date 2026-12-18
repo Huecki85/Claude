@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-18T09:51",
+ "stand": "2026-12-18T09:59",
  "eintraege": [
+  {
+   "hash": "5eea590",
+   "datum": "2026-12-18T09:59",
+   "titel": "Meine Notizen: „erledigte ausblenden“ blendet abgehakte Punkte jetzt wirklich aus (display:flex überdeckte hidden)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "2eaa9e8",
    "datum": "2026-12-18T09:51",
