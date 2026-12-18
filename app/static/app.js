@@ -2887,7 +2887,8 @@ async function tabMeineNotizen(t) {
       <label class="klein muted">Ich bin <select id="mn-ich">${D.team.map(p => `<option value="${esc(p.name)}" ${ich && p.name === ich.name ? "selected" : ""}>${esc(p.name)} (${esc(p.kuerzel)})</option>`).join("") || "<option>–</option>"}</select></label>
       <span class="badge ${D.ki.claude ? "warn" : D.ki.bereit ? "ok" : "info"}" title="${esc(D.ki.text)}">KI (Transkripte): ${D.ki.claude ? (D.ki.bereit ? "Claude (Cloud)" : "Claude – nicht bereit") : D.ki.anbieter === "aus" ? "aus" : D.ki.bereit ? "lokal bereit" : "lokal nicht bereit"}</span>
       <a href="#/prompts" class="klein" title="KI je Einsatzfall auf der Seite „Prompts“ wählen">KI wählen</a>
-      <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button></div>
+      <button type="button" id="mn-konsolidieren" title="Feststellungen zusammenfassen und Notizen den passenden Sessions zuordnen">⇄ Konsolidieren</button>
+      <button type="button" class="sekundaer" id="mn-at-panel" title="Den ganzen Audittrail rechts neben den Notizen ein- oder ausblenden (bleibt beim Session-Wechsel offen)">🧭 Audittrail</button></div>
     <p class="muted klein">Deine eigenen Aufzeichnungen je Session des Auditplans. Sie bleiben in der App auf diesem Mac; in die Auditdokumente fließen
       nur Feststellungen, die du mit „✓ Validieren“ übernimmst.${D.ki.claude ? " <b>Für die Transkript-Auswertung ist Claude gewählt: Transkripte werden dabei an Anthropic übertragen.</b>" : ""}${D.ki.anbieter === "aus" ? " Ohne KI werden mögliche Feststellungen per Stichwortsuche vorgeschlagen; eine neutrale Notiz entsteht erst mit KI." : ""}</p>
     <div class="card mn-transkripte">
@@ -3056,7 +3057,10 @@ async function tabMeineNotizen(t) {
     if (n && document.body.contains(ta) && document.activeElement !== ta && cur.id === sid) ta.value = n.dokumente || "";
   };
   // Ben (16.12.2026): Punkte aus dem Audittrail dieser Session in den Auditnotizen zeigen und dort abhaken
-  (async () => {
+  // Ben (18.12.2026): Haken „erledigte ausblenden“ (standardmäßig an)
+  if (S.mnAtErlAus === undefined) S.mnAtErlAus = localStorage.getItem("mnAtErledigteAus") !== "0";
+  let mnAtLeisteNeu = () => {};
+  const mnAtZeichnen = async () => {
     const box = $("#mn-at");
     if (!box || cur.id === "allgemein") return;
     let A;
@@ -3064,28 +3068,77 @@ async function tabMeineNotizen(t) {
     if (S.mnSession !== cur.id || !document.body.contains(box)) return;
     const bef = (A.befunde || []).filter(b => b.session === cur.id && b.status !== "geloescht");
     const fr = (A.fragen || []).filter(f => f.session === cur.id && f.status !== "geloescht");
-    if (!bef.length && !fr.length) return;
+    if (!bef.length && !fr.length) { box.innerHTML = ""; return; }
     const artTxt = { offen: "Offener Prüfpunkt", inkonsistenz: "Inkonsistenz", feststellung: "Mögliche Feststellung" };
     const offenN = () => [...bef, ...fr].filter(x => x.status === "offen").length;
-    const zeile = (art, x, text, extra) => `<li class="${x.status !== "offen" ? "erledigt" : ""}">
+    const erlN = () => [...bef, ...fr].filter(x => x.status !== "offen").length;
+    const aus = x => S.mnAtErlAus && x.status !== "offen";
+    const zeile = (art, x, text, extra) => `<li class="${x.status !== "offen" ? "erledigt" : ""}" ${aus(x) ? "hidden" : ""}>
         <input type="checkbox" data-mnat="${art},${x._id}" ${x.status !== "offen" ? "checked" : ""} ${x.status === "feststellung" ? "disabled" : ""} title="Besprochen">
         <span>${text}${extra ? ` <span class="muted klein">${extra}</span>` : ""}</span></li>`;
     const offen = S.mnAtOffen !== false;
+    const hinweisAus = () => S.mnAtErlAus && erlN() ? `${erlN()} erledigte ausgeblendet${offenN() ? "" : " – alle Punkte dieser Session sind erledigt"}` : "";
     box.innerHTML = `<details class="mn-at" ${offen ? "open" : ""}><summary><b>Audittrail dieser Session</b> <span class="badge ${offenN() ? "warn" : "ok"}" id="mn-at-zahl">${offenN()} offen</span>
         <span class="muted klein">· abhaken, während du schreibst (wirkt auch im Reiter „Audittrail“)</span></summary>
+      <div class="row klein mn-at-kopf"><label class="row" style="gap:6px;margin:0" title="Abgehakte und in Feststellungen umgewandelte Punkte ausblenden"><input type="checkbox" id="mn-at-erl" ${S.mnAtErlAus ? "checked" : ""}> erledigte ausblenden</label>
+        <span class="muted" id="mn-at-aus">${hinweisAus()}</span></div>
       ${bef.length ? `<ul class="mn-at-liste">${bef.map(b => zeile("befund", b, `<span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${artTxt[b.art] || b.art}</span> <b>${esc(b.titel)}</b>${b.frage ? `<br><span class="klein">❓ ${esc(b.frage)}</span>` : ""}${b.notiz ? `<br><span class="klein">✎ ${esc(b.notiz)}</span>` : ""}`, esc(b.normbezug || ""))).join("")}</ul>` : ""}
       ${fr.length ? `<ol class="mn-at-liste">${fr.map(f => zeile("frage", f, esc(f.frage), esc(f.bezug || ""))).join("")}</ol>` : ""}</details>`;
     $("details", box).ontoggle = e => { S.mnAtOffen = e.target.open; };
+    $("#mn-at-erl", box).onchange = e => { S.mnAtErlAus = e.target.checked; localStorage.setItem("mnAtErledigteAus", e.target.checked ? "1" : "0"); mnAtZeichnen(); };
     $$("[data-mnat]", box).forEach(cb => cb.onchange = async () => {
       const [art, id] = cb.dataset.mnat.split(",");
       const status = cb.checked ? "besprochen" : "offen";
       try { await api("PUT", `/api/audits/${a.id}/audittrail/${art}/${id}`, { status }); } catch (e) { toast(e.message, true); cb.checked = !cb.checked; return; }
       const x = (art === "befund" ? bef : fr).find(y => String(y._id) === id);
       if (x) x.status = status;
-      cb.closest("li").classList.toggle("erledigt", cb.checked);
+      const li = cb.closest("li");
+      li.classList.toggle("erledigt", cb.checked);
+      if (cb.checked && S.mnAtErlAus) { li.classList.add("verschwindet"); setTimeout(() => { if (cb.checked) li.hidden = true; li.classList.remove("verschwindet"); }, 700); }
       const z = $("#mn-at-zahl", box); z.textContent = `${offenN()} offen`; z.className = `badge ${offenN() ? "warn" : "ok"}`;
+      $("#mn-at-aus", box).textContent = hinweisAus();
+      mnAtLeisteNeu();
     });
-  })();
+  };
+  // Ben (18.12.2026): der ganze Audittrail als Leiste rechts in „Meine Notizen“ – kein Hin- und Herspringen zwischen den Reitern
+  const mnAtLeiste = async () => {
+    let p = $("#mn-atpanel");
+    if (!S.mnAtPanel) { if (p) p.parentNode.removeChild(p); return; }
+    const knopf = $("#mn-at-panel"); if (knopf) knopf.classList.add("an");
+    if (!p) {
+      p = document.createElement("aside");
+      p.id = "mn-atpanel"; p.className = "mn-atpanel card";
+      p.innerHTML = `<div class="mn-atp-griff" title="Breite ziehen"></div>
+        <div class="row mn-atp-kopf"><h3 style="margin:0">Audittrail</h3><span class="muted klein">alle Sessions · wirkt sofort auch im Reiter „Audittrail“ und im gelben Kasten</span><span class="spacer"></span>
+          <button type="button" class="mini sekundaer" id="mn-atp-hier" title="Zur gewählten Session springen">↧ diese Session</button>
+          <button type="button" class="mini ghost" id="mn-atp-zu" title="Audittrail-Leiste schließen">✕</button></div>
+        <div class="mn-atp-inhalt" id="mn-atp-inhalt"><p class="muted klein">Audittrail wird geladen …</p></div>`;
+      $("#tab").parentNode.appendChild(p);
+      $("#mn-atp-zu", p).onclick = () => { S.mnAtPanel = false; localStorage.setItem("mnAtPanel", "0"); const k = $("#mn-at-panel"); if (k) k.classList.remove("an"); mnAtLeiste(); };
+      // Breite mit der Maus ziehen (wird gemerkt)
+      $(".mn-atp-griff", p).onmousedown = e => {
+        e.preventDefault();
+        const bewegen = ev => { const w = Math.min(Math.max(window.innerWidth - ev.clientX, 380), window.innerWidth - 300); p.style.width = w + "px"; localStorage.setItem("mnAtPanelBreite", w); };
+        const los = () => { document.removeEventListener("mousemove", bewegen); document.removeEventListener("mouseup", los); };
+        document.addEventListener("mousemove", bewegen); document.addEventListener("mouseup", los);
+      };
+      p.style.width = Math.min(Math.max(+localStorage.getItem("mnAtPanelBreite") || 640, 380), Math.max(window.innerWidth - 300, 380)) + "px";
+      p.dataset.zuerst = "1";
+    }
+    const inhalt = $("#mn-atp-inhalt", p);
+    const zurSession = () => { const ziel = $(`[data-atsess="${CSS.escape(S.mnSession || "")}"]`, inhalt);
+      if (ziel) inhalt.scrollTop = ziel.offsetTop - inhalt.offsetTop - 6; };
+    $("#mn-atp-hier", p).onclick = zurSession;
+    const pos = inhalt.scrollTop;
+    await tabAudittrail(inhalt, { danach: () => { if (S.tab === "meinenotizen") mnAtZeichnen(); } });
+    if (p.dataset.zuerst || p.dataset.sess !== S.mnSession) { zurSession(); delete p.dataset.zuerst; } else inhalt.scrollTop = pos;
+    p.dataset.sess = S.mnSession;
+  };
+  mnAtLeisteNeu = () => { if (S.mnAtPanel && $("#mn-atpanel")) mnAtLeiste(); };
+  if (S.mnAtPanel === undefined) S.mnAtPanel = localStorage.getItem("mnAtPanel") === "1";
+  $("#mn-at-panel").onclick = () => { S.mnAtPanel = !S.mnAtPanel; localStorage.setItem("mnAtPanel", S.mnAtPanel ? "1" : "0"); $("#mn-at-panel").classList.toggle("an", S.mnAtPanel); mnAtLeiste(); };
+  mnAtZeichnen();
+  mnAtLeiste();
   $("#mn-ki-notiz").onclick = async () => {
     const ta = $("#mn-notiz"), info = $("#mn-ki-info"), btn = $("#mn-ki-notiz");
     if (!ta.value.trim()) return toast("Bitte zuerst Stichpunkte notieren.", true);
@@ -3142,6 +3195,7 @@ async function tabMeineNotizen(t) {
   if (_mnPaste) document.removeEventListener("paste", _mnPaste);
   _mnPaste = e => {
     if (S.tab !== "meinenotizen" || !$("#mn-sc-zone")) return;
+    if (e.defaultPrevented || (e.target && e.target.closest && e.target.closest("#mn-atpanel"))) return;   // Einfügen in der Audittrail-Leiste gehört dem Prüfpunkt
     const bilder = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
     if (!bilder.length) return;
     e.preventDefault();
@@ -6227,11 +6281,12 @@ async function renderTransfer(aid) {
 // Links der Trail je Session (Fragen passend zur Dauer, offene Prüfpunkte hervorgehoben), rechts das Dashboard
 // (maximierbar) mit Dokumentprüfung, Recherche und Befunden. Jeder Eintrag: abhaken, löschen, in Feststellung umwandeln.
 const AT_ART = { feststellung: "Feststellung", inkonsistenz: "Inkonsistenz", offen: "Offener Prüfpunkt" };
-async function tabAudittrail(t) {
+// opt.danach: wird nach jeder Änderung aufgerufen (Audittrail-Leiste in „Meine Notizen“, Ben 18.12.2026)
+async function tabAudittrail(t, opt = {}) {
   const a = S.audit;
   let D;
   try { D = await api("GET", `/api/audits/${a.id}/audittrail`); } catch (e) { t.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
-  const neu = () => tabAudittrail(t);
+  const neu = async () => { await tabAudittrail(t, opt); if (opt.danach) opt.danach(); };
   const F = S.at || (S.at = { meine: false, stufe: "", erledigte: localStorage.getItem("atErledigteZeigen") === "1", max: false, kat: "" });   // Ben (17.12.): Ausblenden standardmäßig an
   const hatS1 = D.sessions.some(s => s.stufe1);
   if (hatS1 && (!F.stufe || F.stufeAudit !== a.id)) {   // Ben (17.12.2026): Stufe, die heute dran ist
@@ -6294,7 +6349,7 @@ async function tabAudittrail(t) {
       .sort((x, y) => (rang[x.art] ?? 3) - (rang[y.art] ?? 3));
     const alle = fragen.filter(f => f.session === sid);
     if ((sid === "allgemein" || istAbschluss(sid) || F.kat || worte.length) && !fr.length && !op.length) return "";
-    return `<div class="card at-session"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
+    return `<div class="card at-session" data-atsess="${esc(sid)}"><div class="row" style="align-items:baseline"><h3 style="margin:0">${kopf}</h3><span class="spacer"></span>
         <span class="muted klein">${alle.filter(f => f.status !== "offen").length}/${alle.length} besprochen</span>
         ${sid !== "allgemein" && !istAbschluss(sid) ? `<button type="button" class="mini sekundaer" data-atneu="${sid}" title="Fragen dieser Session neu erstellen (abgehakte, eigene und bearbeitete bleiben)">↻</button>` : ""}</div>
       ${meta || ""}

@@ -910,3 +910,17 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 .planvorschlag .vorschlag-tag.we { opacity: .6; }
 .planvorschlag .vorschlag-tag:has(input:checked) { background: var(--akzent-hell, #e6f0ff); border-color: var(--akzent, #2a6edb); }
 .planvorschlag .vorschlag-zyklus { margin-top: 10px; }
+
+/* Ben (18.12.2026): erledigte im gelben Kasten ausblenden; ganzer Audittrail als Leiste rechts in „Meine Notizen“ */
+.mn-at-kopf { gap: 10px; margin: 4px 0 2px; }
+.mn-at-liste li.verschwindet { opacity: .35; transition: opacity .6s; }
+#mn-at-panel.an { background: #1f3a5f; color: #fff; }
+.mn-atpanel { position: fixed; top: 74px; right: 8px; bottom: 8px; z-index: 40; width: 640px; max-width: calc(100vw - 300px);
+  display: flex; flex-direction: column; padding: 10px 12px 10px 16px; box-shadow: -6px 0 28px rgba(0,0,0,.22); background: #fff; }
+.mn-atp-griff { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; cursor: ew-resize; background: linear-gradient(90deg, #d7deea, transparent); }
+.mn-atp-griff:hover { background: #9fb3d1; }
+.mn-atp-kopf { gap: 8px; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--rand); }
+.mn-atp-inhalt { flex: 1; overflow: auto; padding-top: 8px; }
+.mn-atpanel .at-layout { grid-template-columns: 1fr; }
+.mn-atpanel .at-dash { position: static; max-height: none; }
+.mn-atpanel .at-layout.at-dash-max .at-dash { position: fixed; inset: 56px 16px 16px 16px; z-index: 45; }

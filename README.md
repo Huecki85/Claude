@@ -285,6 +285,8 @@ Eigene Aufzeichnungen je Session des Auditplans (links die Sessions, „nur mein
 - **Auswerten**: mit KI werden die Inhalte thematisch den Sessions zugeordnet; je Session entsteht eine neutrale Notiz (eigener Block unter den Auditnotizen, einzeln entfernbar; erneutes Auswerten ersetzt sie), eingesehene Dokumente werden ergänzt, mögliche Feststellungen bekommen ihre Session. Ohne KI nur mögliche Feststellungen per Stichwortsuche („nicht“, „fehlt“, „veraltet“ …).
 - **Ins Word-Dokument**: Auditnotizen, Transkript-Auswertungen und eingesehene Dokumente einer Session stehen in der Session-Tabelle des eigenen Notizen-Exemplars (Spalte Beschreibung, unter der Zeile aus dem Auditplan); nur im Exemplar von „Ich bin“.
 - **Mögliche Feststellungen** rechts: Einstufung ändern, Text/Normbezug bearbeiten, ✕ löschen, **✓ Validieren** = als echte Feststellung übernehmen (fließt sofort in Auditbericht/NC-Dokument).
+- **Audittrail dieser Session** (gelber Kasten über den Auditnotizen): offene Prüfpunkte und Fragen der Session zum Abhaken; der Haken „erledigte ausblenden“ (standardmäßig an) blendet Abgehaktes aus.
+- **🧭 Audittrail** (Knopf oben): zeigt den ganzen Audittrail mit allen Bearbeitungsmöglichkeiten als Leiste rechts neben den Notizen (Breite am linken Rand ziehbar, springt zur gewählten Session, bleibt offen bis ✕). Änderungen dort wirken sofort im Reiter „Audittrail“ und im gelben Kasten.
 - **Konsolidieren**: Vorschlag zum Zusammenfassen ähnlicher Feststellungen und (nur mit KI) zum Umsortieren der Notizen; übernommen wird erst nach Bestätigung, frühere Fassungen bleiben gespeichert.
 
 Alles bleibt lokal unter `<Datenordner>/eigene/<Audit-ID>/`; Löschen verschiebt Dateien nach `…/entfernt/`.
