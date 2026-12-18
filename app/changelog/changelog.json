@@ -1,86 +1,46 @@
 {
- "stand": "2026-12-18T12:17",
+ "stand": "2026-12-18T12:10",
  "eintraege": [
   {
-   "hash": "dfbad41",
-   "datum": "2026-12-18T12:17",
-   "titel": "DQS: Reiter Bewertung des Managementsystems und ISO-27001-Checkliste (Excel) mit Status",
-   "text": "- Bewertung: je Thema ein Absatz aus Bens Standardtexten, wächst mit Notizen/Feststellungen, eigene Absätze bleiben (Vorschlag)\n- Checkliste ISMS_F003: für jedes DQS-Audit angelegt, aus Notizen/Planung/Feststellungen gefüllt, XML-Schreiben mit Sicherung\n- Grün/Rot-Status mit offenen Pflichtfeldern (Prüfplan) und Sprung zum Feld; Excel-Änderungen nur nach Entscheidung\n- KI-Einsatzfälle dqs_bewertung und dqs_checkliste",
+   "hash": "41f88d4",
+   "datum": "2026-12-18T12:10",
+   "titel": "Anmerkungen und positive Aspekte ohne Normverweise; Anmerkungen immer mit Zusatz (Aufgabe erfasst, Fristen, Stand im Audit geprüft); DQS-Textfeld-Anmerkungen nicht automatisch ändern",
+   "text": "",
    "dateien": [
     {
-     "pfad": "AGENTS.md",
-     "plus": 4,
-     "minus": 0
+     "pfad": "app/config.py",
+     "plus": 5,
+     "minus": 1
     },
     {
-     "pfad": "README.md",
-     "plus": 15,
-     "minus": 0
+     "pfad": "app/fs_ki.py",
+     "plus": 19,
+     "minus": 5
     },
     {
-     "pfad": "app/audits.py",
-     "plus": 17,
-     "minus": 0
+     "pfad": "app/fs_normfrei.py",
+     "plus": 45,
+     "minus": 19
     },
     {
-     "pfad": "app/dqs_bewertung.py",
-     "plus": 343,
-     "minus": 0
-    },
-    {
-     "pfad": "app/dqs_checkliste.py",
-     "plus": 843,
-     "minus": 0
+     "pfad": "app/fs_validieren.py",
+     "plus": 3,
+     "minus": 2
     },
     {
      "pfad": "app/ki.py",
-     "plus": 1,
-     "minus": 1
-    },
-    {
-     "pfad": "app/server.py",
-     "plus": 67,
-     "minus": 1
-    },
-    {
-     "pfad": "app/static/app.js",
-     "plus": 19,
+     "plus": 4,
      "minus": 4
-    },
-    {
-     "pfad": "app/static/dqs_bewertung.js",
-     "plus": 232,
-     "minus": 0
-    },
-    {
-     "pfad": "app/static/index.html",
-     "plus": 1,
-     "minus": 0
-    },
-    {
-     "pfad": "app/static/style.css",
-     "plus": 16,
-     "minus": 0
-    },
-    {
-     "pfad": "app/zf_wachsen.py",
-     "plus": 5,
-     "minus": 0
     },
     {
      "pfad": "config/default_config.json",
      "plus": 2,
-     "minus": 0
-    },
-    {
-     "pfad": "tests/fixtures.py",
-     "plus": 31,
-     "minus": 0
+     "minus": 2
     },
     {
      "pfad": "tests/test_workflow.py",
-     "plus": 109,
-     "minus": 0
+     "plus": 19,
+     "minus": 10
     }
    ]
   },

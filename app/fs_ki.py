@@ -136,11 +136,13 @@ def nachziehen(audit_id: str) -> dict:
             doku = doku or d.get("kriterium") != vorher[2]
     # Ben (18.12.2026): keine Normverweise im Text von NC/VP/IS – auch bestehende Texte anpassen. Die genannten Punkte
     # kommen vorher in Hauptbezug/weitere (fs_normfrei.anwenden), der alte Text bleibt in sachverhalt_vorher.
-    nf_todo = [(iid, d) for iid, d in eintraege if not offen(d) and fs_normfrei.anwenden(dict(d), stds, mit_ki=False)]
+    schutz = _im_dqs_textfeld(audit_id)
+    nf_todo = [(iid, d) for iid, d in eintraege
+               if not offen(d) and fs_normfrei.anwenden(dict(d), stds, mit_ki=False, geschuetzt=iid in schutz)]
     for i, (iid, d) in enumerate(nf_todo):
-        fortschritt.melden(f"Normverweise aus Feststellung {d.get('nr') or iid} entfernen", i, len(nf_todo))
+        fortschritt.melden(f"Text von Feststellung {d.get('nr') or iid} anpassen (Normverweise, Anmerkungszusatz)", i, len(nf_todo))
         kopie = dict(d)
-        fs_normfrei.anwenden(kopie, stds)   # ggf. mit KI geglättet – außerhalb der Transaktion
+        fs_normfrei.anwenden(kopie, stds, geschuetzt=iid in schutz)   # ggf. mit KI geglättet – außerhalb der Transaktion
         sv_alt = d.get("sachverhalt")
 
         def nf_setzen(jetzt, kopie=kopie, sv_alt=sv_alt):
@@ -204,6 +206,17 @@ def nachziehen(audit_id: str) -> dict:
     return {"formuliert": formuliert, "fehler": fehler, "geaendert": geaendert}
 
 
+def _im_dqs_textfeld(audit_id: str) -> set:
+    """DQS: Anmerkungen, die schon im Textfeld des DQS Audit-Managers stehen – nicht automatisch umschreiben (Ben, 18.12.2026)."""
+    try:
+        from . import dqs_feststellungen
+        if not dqs_feststellungen.ist_dqs(audit_id):
+            return set()
+        return set(dqs_feststellungen.anmerkungen(audit_id).get("im_textfeld_ids") or [])
+    except Exception:
+        return set()
+
+
 def _standards(audit_id: str) -> list:
     try:
         return fs_norm.standards(audits.get_audit(audit_id).get("stammdaten") or {})
@@ -228,8 +241,9 @@ def _dokumente(audit_id: str) -> None:
 def braucht_arbeit(audit_id: str) -> int:
     """Zahl der Einträge, bei denen etwas nachzutragen oder zu formulieren ist."""
     stds = _standards(audit_id)
-    return sum(1 for _, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds)
-               or fs_normfrei.anwenden(dict(d), stds, mit_ki=False)
+    schutz = _im_dqs_textfeld(audit_id)
+    return sum(1 for iid, d in _laden(audit_id) if _vorbereiten(dict(d)) or offen(d) or fs_norm.anwenden(dict(d), stds)
+               or fs_normfrei.anwenden(dict(d), stds, mit_ki=False, geschuetzt=iid in schutz)
                or fs_normbezug.offen(d, False) or ((d.get("normbezug_v") or {}).get("modus") == "lokal" and fs_normbezug.ki_bereit()))
 
 

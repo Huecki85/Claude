@@ -64,9 +64,33 @@ _SATZANFANG = {"der", "die", "das", "dass", "da", "weil", "wobei", "wodurch", "w
 
 
 def betroffen(einstufung) -> bool:
-    """NC A/B, VP, IS – nicht Anmerkung und nicht positive Feststellung."""
-    e = str(einstufung or "").strip().lower()
-    return e.startswith(("nc", "verbesserung", "vp", "identifizierte", "haupt", "neben", "major", "minor"))
+    """Ben (18.12.2026): zuerst NC/VP/IS, am Mittag erweitert auf positive Aspekte und Anmerkungen – also alle Einstufungen."""
+    return True
+
+
+def ist_anmerkung(einstufung) -> bool:
+    return bool(re.match(r"\s*(anm|hinweis)", str(einstufung or ""), re.I))
+
+
+# Ben (18.12.2026): „Bei den Anmerkungen muss immer mit dabei stehen, dass Aufgabe dazu erfasst und alles innerhalb der von
+# der Organisation definierten Fristen, daher in Ordnung. Aktueller Stand im Audit geprüft.“
+ANMERKUNG_ZUSATZ = ("Eine Aufgabe dazu ist erfasst; die Umsetzung liegt innerhalb der von der Organisation definierten Fristen "
+                    "und ist daher in Ordnung. Der aktuelle Stand wurde im Audit geprüft.")
+_ZUSATZ_DA = re.compile(r"(?i)definierten\s+Fristen")
+
+
+def mit_zusatz(text, einstufung) -> str:
+    """Anmerkung: den festen Zusatz anhängen (einmal)."""
+    t = str(text or "").rstrip()
+    if not ist_anmerkung(einstufung) or not t or _ZUSATZ_DA.search(t):
+        return str(text or "")
+    if t[-1] not in ".!?":
+        t += "."
+    return t + " " + ANMERKUNG_ZUSATZ
+
+
+ANMERKUNG_REGEL = ("Den Satz, dass eine Aufgabe erfasst ist, die Umsetzung innerhalb der von der Organisation definierten Fristen "
+                   "liegt und der aktuelle Stand im Audit geprüft wurde, ergänzt die App selbst – schreibe ihn nicht.")
 
 
 NORMFREI_REGEL = ("KEINE NORMVERWEISE IM TEXT (gilt vor allen anderen Vorgaben): Nenne im Text weder Normen oder Standards "
@@ -173,35 +197,37 @@ def _ki_glaetten(original: str, entwurf: str, zweck: str) -> str | None:
 
 
 def bereinigen(text, einstufung, mit_ki: bool = True) -> str:
-    """Text ohne Normverweise; bei holprigem Ergebnis (und gewählter KI) von der KI glätten lassen."""
+    """Text ohne Normverweise (bei holprigem Ergebnis und gewählter KI von der KI geglättet); Anmerkungen mit Zusatz."""
     t = str(text or "")
-    if not betroffen(einstufung) or not hat_verweis(t):
-        return t
-    neu = entfernen(t)
-    if mit_ki and holprig(neu):
-        k = _ki_glaetten(t, neu, f"feststellung_{str(einstufung or '').strip()}")
-        if k and not hat_verweis(k):
-            neu = k
-    return neu
+    if betroffen(einstufung) and hat_verweis(t):
+        neu = entfernen(t)
+        if mit_ki and holprig(neu):
+            k = _ki_glaetten(t, neu, f"feststellung_{str(einstufung or '').strip()}")
+            if k and not hat_verweis(k):
+                neu = k
+        t = neu
+    return mit_zusatz(t, einstufung)
 
 
 def stempel(text) -> str:
-    return "nf1" + hashlib.sha1(re.sub(r"\s+", " ", str(text or "")).strip().encode()).hexdigest()[:12]
+    return "nf2" + hashlib.sha1(re.sub(r"\s+", " ", str(text or "")).strip().encode()).hexdigest()[:12]
 
 
-def anwenden(d: dict, stds: list, mit_ki: bool = True) -> bool:
-    """Sachverhalt eines Eintrags normfrei machen (bestehende und neue Texte). True = geändert.
-    Vorher übernimmt fs_norm die genannten Punkte in Hauptbezug/weitere."""
+def anwenden(d: dict, stds: list, mit_ki: bool = True, geschuetzt: bool = False) -> bool:
+    """Sachverhalt eines Eintrags normfrei machen, Anmerkungen mit Zusatz (bestehende und neue Texte). True = geändert.
+    Vorher übernimmt fs_norm die genannten Punkte in Hauptbezug/weitere.
+    geschuetzt: steht schon im DQS Audit-Manager (Finding übertragen bzw. Anmerkung im Textfeld) – nicht anfassen."""
     from . import fs_norm
     sv = str(d.get("sachverhalt") or "")
     if not sv.strip() or not betroffen(d.get("einstufung")) or d.get("normfrei_aus") == stempel(sv):
         return False
-    if d.get("dqs_uebertragen"):
+    if d.get("dqs_uebertragen") or geschuetzt:
         return False   # Ben (18.12.2026): schon im DQS Audit-Manager – nicht automatisch umschreiben (sonst wieder eingeblendet)
-    if not hat_verweis(sv):
+    if not hat_verweis(sv) and mit_zusatz(sv, d.get("einstufung")) == sv:
         d["normfrei_aus"] = stempel(sv)
         return True
-    fs_norm.anwenden(d, stds)
+    if hat_verweis(sv):
+        fs_norm.anwenden(d, stds)
     neu = bereinigen(sv, d.get("einstufung"), mit_ki)
     if neu.strip() and neu != sv:
         d["sachverhalt_vorher"] = sv

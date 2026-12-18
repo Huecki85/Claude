@@ -5368,6 +5368,7 @@ Auditsprache: Deutsch
         „Mein Text“ bekommt den Ausgangstext. Eigene Änderungen am Sachverhalt bleiben."""
         import time
         from app import fs_ki, ki, server, report
+        from app import fs_normfrei
         aid = audits.create_draft()["id"]
         audits.update_stammdaten(aid, {"Organisation": "KI GmbH", "Standard1": "ISO 27001"})
         post = lambda d: server.post_item(None, {"art": "feststellung", "daten": d}, {}, aid)["id"]
@@ -5397,9 +5398,10 @@ Auditsprache: Deutsch
             warten()
             fs_ki.anstossen(aid, warten=True)
             A, B, C = lesen(a), lesen(b), lesen(c)
-            self.assertEqual(A["sachverhalt"], "KI(Anmerkung): Prozess für Verdachtsfälle vorhanden.")
+            # Ben (18.12.2026): Anmerkungen bekommen den festen Zusatz (Aufgabe erfasst, Fristen, Stand geprüft)
+            self.assertEqual(A["sachverhalt"], "KI(Anmerkung): Prozess für Verdachtsfälle vorhanden. " + fs_normfrei.ANMERKUNG_ZUSATZ)
             self.assertEqual(A["sachverhalt_vorher"], "Prozess für Verdachtsfälle vorhanden.")
-            self.assertEqual(B["sachverhalt"], "schon formuliert")
+            self.assertEqual(B["sachverhalt"], "schon formuliert. " + fs_normfrei.ANMERKUNG_ZUSATZ)
             self.assertEqual(C["sachverhalt"], "Fehler beim Formulieren")
             self.assertIn("Zeitlimit", C["ki_hinweis"])
             self.assertEqual(aufrufe.count("Fehler beim Formulieren"), 1)   # kein neuer Versuch vor 30 min
@@ -5407,13 +5409,13 @@ Auditsprache: Deutsch
             d = {k: v for k, v in A.items() if k not in ("_id", "ki_quelle")}
             server.put_item(None, {"daten": {**d, "rohtext": "neuer Text"}}, {}, aid, str(a))
             fs_ki.anstossen(aid, warten=True)
-            self.assertEqual(lesen(a)["sachverhalt"], "KI(Anmerkung): neuer Text")
+            self.assertEqual(lesen(a)["sachverhalt"], "KI(Anmerkung): neuer Text. " + fs_normfrei.ANMERKUNG_ZUSATZ)
             d = {k: v for k, v in lesen(a).items() if k not in ("_id", "ki_quelle")}
             server.put_item(None, {"daten": {**d, "sachverhalt": "Mein eigener Sachverhalt"}}, {}, aid, str(a))
             warten()
             n = len(aufrufe)
             fs_ki.anstossen(aid, warten=True)
-            self.assertEqual(lesen(a)["sachverhalt"], "Mein eigener Sachverhalt")
+            self.assertEqual(lesen(a)["sachverhalt"], "Mein eigener Sachverhalt. " + fs_normfrei.ANMERKUNG_ZUSATZ)
             self.assertEqual(len(aufrufe), n)
 
     def test_127_ki_sachverhalt_ohne_formulargeruest(self):
@@ -5599,9 +5601,9 @@ Auditsprache: Deutsch
         }
         for a, b in faelle.items():
             self.assertEqual(fs_normfrei.entfernen(a), b)
-        self.assertFalse(fs_normfrei.betroffen("Anmerkung"))
-        self.assertFalse(fs_normfrei.betroffen("Positive Feststellung"))
-        self.assertTrue(fs_normfrei.betroffen("NC A (major)") and fs_normfrei.betroffen("Verbesserungspotenzial (VP)"))
+        # Ben (18.12.2026 mittags): auch Anmerkungen und positive Aspekte ohne Normverweise
+        for e in ("Anmerkung", "Positive Feststellung", "NC A (major)", "Verbesserungspotenzial (VP)"):
+            self.assertTrue(fs_normfrei.betroffen(e))
         # bestehende Feststellung wird angepasst, genannte Punkte kommen in die Normfelder; Anmerkung bleibt
         aid = audits.create_draft()["id"]
         audits.update_stammdaten(aid, {"Organisation": "Normfrei GmbH", "Standard1": "ISO 27001"})
@@ -5618,7 +5620,8 @@ Auditsprache: Deutsch
             self.assertEqual(x["kriterium"], "ISO 27001 6.1.2")
             for k in ("6.1.3", "8.1", "9.1"):
                 self.assertIn(k, x["kriterium_weitere"])
-            self.assertEqual(lesen(anm)["sachverhalt"], "Hinweis gemäß ISO 27001 A.5.1.")
+            self.assertEqual(lesen(anm)["sachverhalt"], "Hinweis. " + fs_normfrei.ANMERKUNG_ZUSATZ)
+            self.assertEqual(fs_normfrei.mit_zusatz(lesen(anm)["sachverhalt"], "Anmerkung"), lesen(anm)["sachverhalt"])   # nur einmal
             # zweiter Lauf ändert nichts mehr
             self.assertEqual(fs_ki.braucht_arbeit(aid), 0)
         # künftig: Regel im Prompt, Ausgabe bereinigt
@@ -5632,8 +5635,14 @@ Auditsprache: Deutsch
         self.assertEqual(out, "Die Leitlinie wurde nicht überprüft.")
         self.assertIn("KEINE NORMVERWEISE", prompts[0])
         with mock.patch.object(ki, "frage", frage):
-            ki.formulieren("feststellung", "Leitlinie alt", {"einstufung": "Anmerkung"})
-        self.assertNotIn("KEINE NORMVERWEISE", prompts[-1])
+            out = ki.formulieren("feststellung", "Leitlinie alt", {"einstufung": "Anmerkung"})
+        self.assertIn("KEINE NORMVERWEISE", prompts[-1])
+        self.assertIn("ergänzt die App selbst", prompts[-1])
+        self.assertEqual(out, "Die Leitlinie wurde nicht überprüft. " + fs_normfrei.ANMERKUNG_ZUSATZ)
+        with mock.patch.object(ki, "frage", lambda *a, **k: {"text": "Gemäß ISO 27001 A.5.1 ist die Leitlinie vorbildlich gepflegt."}):
+            out = ki.formulieren("feststellung", "Leitlinie", {"einstufung": "Positive Feststellung"})
+        self.assertNotIn("27001", out)
+        self.assertNotIn("definierten Fristen", out)
 
     def test_131_dqs_feststellung_uebertragen(self):
         """Ben (17.12.2026): Haken „in den DQS Audit-Manager übernommen“; Änderung danach wird angezeigt."""

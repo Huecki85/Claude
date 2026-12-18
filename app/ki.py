@@ -688,9 +688,7 @@ SACHVERHALT_REGEL = ("AUSGABE: Nur der Text für das Feld „Sachverhalt“ als 
                      "Einstufung, Kurzbezeichnung, Norm/Regelwerk, Normkapitel und Bereich stehen in eigenen Feldern: nicht "
                      "als Zeilen oder Felder wiederholen, keine Feldbezeichnungen wie „Einstufung:“, „Kurzbezeichnung:“, "
                      "„Norm:“ oder „Feststellung:“, keine Überschriften, keine Aufzählungszeichen, kein Markdown. "
-                     "Die Anforderung (Norm und Kapitel) wird, wo der Prompt es verlangt, im Satz genannt – außer bei "
-                     "Nichtkonformitäten, Verbesserungspotenzialen und identifizierten Schwachstellen: dort keine Normverweise "
-                     "im Text (Ben, 18.12.2026).")
+                     "Keine Normverweise im Text (Ben, 18.12.2026): Norm und Kapitel stehen in eigenen Feldern.")
 _FELD = re.compile(r"^\s*(?:[-*•]\s*)?\**\s*(einstufung|kurzbezeichnung|kurztitel|titel|norm\s*/\s*regelwerk|regelwerk|norm(?:kapitel|bezug|punkt)?|"
                    r"kapitel|standard|bereich(?:\s*/\s*prozess)?|prozess|klassifizierung|kategorie|art der feststellung|"
                    r"feststellung|sachverhalt|beschreibung|objektive[rn]? nachweis(?:e)?|nachweis(?:e)?|anforderung|bewertung|"
@@ -787,8 +785,10 @@ def formulieren(art: str, text: str, kontext: dict | None = None, audit_id: str 
     if art == "feststellung":
         anweisung = prompt(f"feststellung_{einst}") or prompt("feststellung_Anmerkung") or "Formuliere die Feststellung auditfest."
         anweisung += "\n\n" + SACHVERHALT_REGEL
-        if fs_normfrei.betroffen(einst):   # Ben (18.12.2026): keine Normverweise im Text von NC/VP
+        if fs_normfrei.betroffen(einst):   # Ben (18.12.2026): keine Normverweise im Text (alle Einstufungen)
             anweisung += "\n\n" + fs_normfrei.NORMFREI_REGEL
+        if fs_normfrei.ist_anmerkung(einst):
+            anweisung += "\n\n" + fs_normfrei.ANMERKUNG_REGEL
     else:
         anweisung = prompt("notiz_formulieren") or "Formuliere die Stichpunkte als neutrale Auditnotiz."
     ktext = "\n".join(f"- {k}: {v}" for k, v in kontext.items() if str(v or "").strip())

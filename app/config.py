@@ -55,6 +55,9 @@ VERALTETE_PROMPTS = {"zusammenfassung_audit": ["Schreibe die Zusammenfassung des
 
 
 # Ben (18.12.2026): keine Normverweise im Text von NC/VP/IS – die bisherigen Standard-Prompts verlangten sie
+for _k, _v in {"feststellung_Positive Feststellung": "Formuliere eine positive Feststellung: konkret, sachlich, was gut umgesetzt ist und woran es erkennbar war.",
+               "feststellung_Anmerkung": "Formuliere eine Anmerkung: kurz und sachlich."}.items():
+    VERALTETE_PROMPTS.setdefault(_k, []).append(_v)
 for _k, _v in {'feststellung_NC A (major)': 'Formuliere eine Hauptabweichung (NC A, major) auditfest: 1) Anforderung (Norm + Kapitel/Annex), 2) Sachverhalt mit objektivem Nachweis, 3) warum die Anforderung nicht erfüllt ist und warum die Wirksamkeit des Managementsystems grundsätzlich in Frage steht. Keine Lösungsvorschläge.', 'feststellung_NC B (minor)': 'Formuliere eine Nebenabweichung (NC B, minor) auditfest: 1) Anforderung (Norm + Kapitel/Annex), 2) Sachverhalt mit objektivem Nachweis, 3) worin die Abweichung besteht. Einzelfall, Wirksamkeit des Systems insgesamt nicht in Frage gestellt. Keine Lösungsvorschläge.', 'feststellung_Verbesserungspotenzial (VP)': 'Formuliere ein Verbesserungspotenzial: kurz, konstruktiv, ohne Abweichung zu unterstellen, mit Bezug auf Norm/Kapitel, wo sinnvoll. Keine Beratung (keine konkrete Lösung vorgeben).', 'feststellung_Identifizierte Schwachstelle (IS)': 'Formuliere eine identifizierte Schwachstelle: beschreibe das Risiko bzw. die Schwäche sachlich, ohne Abweichung festzustellen, mit Bezug auf Norm/Kapitel, wo sinnvoll.'}.items():
     VERALTETE_PROMPTS.setdefault(_k, []).append(_v)
 
@@ -143,7 +146,8 @@ def _ohne_hinweis(cfg: dict) -> None:
             alt = d.pop("feststellung_Hinweis")
             if k != "ki_prompts":
                 d.setdefault("feststellung_Anmerkung", alt)   # KI-Wahl für Hinweise gilt für Anmerkungen
-            elif str(alt or "").strip() not in ("", ALTER_HINWEIS_PROMPT) and                     d.get("feststellung_Anmerkung") in (None, "", "Formuliere eine Anmerkung: kurz und sachlich."):
+            elif str(alt or "").strip() not in ("", ALTER_HINWEIS_PROMPT) and                     (d.get("feststellung_Anmerkung") in (None, "", "Formuliere eine Anmerkung: kurz und sachlich.")
+                            or d.get("feststellung_Anmerkung") == load_defaults().get("ki_prompts", {}).get("feststellung_Anmerkung")):
                 d["feststellung_Anmerkung"] = alt   # eigener Hinweis-Prompt wird der Anmerkungs-Prompt
     bt = cfg.get("bericht_tabellen") or {}
     if isinstance(bt.get("Anm"), list):
