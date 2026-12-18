@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-18T10:25",
+ "stand": "2026-12-18T11:16",
  "eintraege": [
+  {
+   "hash": "c720403",
+   "datum": "2026-12-18T11:16",
+   "titel": "Managementsystem und Prozesse: Kennungen und Prozesse nach DQS-Prozessmodell (K01–K04, P01–P14) statt E.xx; frühere Angaben werden übernommen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_prozesse.py",
+     "plus": 45,
+     "minus": 5
+    },
+    {
+     "pfad": "app/dqs_prozessmodell.py",
+     "plus": 58,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_dqs_prozessmodell.py",
+     "plus": 57,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 9,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "29b392c",
    "datum": "2026-12-18T10:25",
