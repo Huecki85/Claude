@@ -3647,7 +3647,7 @@ async function tabDokument(t, did) {
             <option value="dokument" ${opt.ansicht === "dokument" ? "selected" : ""}>Im Dokument bearbeiten</option>
             <option value="beides" ${opt.ansicht === "beides" ? "selected" : ""}>Feldliste + Dokument</option>
             <option value="liste" ${opt.ansicht === "liste" ? "selected" : ""}>Nur Feldliste</option></select></label>
-          <button class="ghost" id="dok-pdf" title="PDF aus der Word-Datei erzeugen und im Dokumentordner ablegen">PDF erzeugen</button>
+          <button id="dok-pdf" title="PDF aus der Word-Datei erzeugen und neben dem Word-Dokument im Auditordner ablegen">📄 PDF erzeugen</button>
           <button class="ghost" id="dok-oeffnen">In Word öffnen</button></div>
         <div class="fuell"><div class="fuell-balken"><div style="width:${pz}%"></div></div>
           <b>${v.gefuellt} von ${v.gesamt}</b> Feldern ausgefüllt (${pz} %)${v.gefuellt < v.gesamt ? ` · <a href="#" id="naechstes-leer">zum nächsten leeren Feld</a>` : " ✓"}</div>
