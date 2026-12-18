@@ -323,6 +323,8 @@ async function route() {
     zeigeAktiv();
     if (h[0] === "transfer") {
       if (h[1]) await renderTransfer(h[1]); else { location.hash = "#/"; return; }  // Transferaudits stehen in der Auditübersicht (Ben, 15.12.2026)
+    } else if (h[0] === "unternehmen" && h[1] && h[2]) {
+      await renderFirma(h[1], decodeURIComponent(h[2]), h[3] || "");   // Startmaske (Ben, 18.12.2026), startmaske.js
     } else if (h[0] === "einstellungen") {
       renderEinstellungen();
     } else if (h[0] === "wissen") {
@@ -384,63 +386,27 @@ async function renderUebersicht(filter = {}) {
   document.title = "Auditmanager";
   const status = S.cfg.listen.auditstatus;
   app().innerHTML = `
-  <h1>Auditübersicht</h1>
+  <h1>Auditmanager</h1>
   ${startReiter("audits")}
-  <div class="start-aktionen">
-    <div class="card"><h2>Neues Audit anlegen</h2>
-      <p class="muted">Legt einen Entwurf an. Zuerst füllst du das Audit-Stammdatenblatt aus und wählst die Dokumente –
-      der Auditordner entsteht erst nach Prüfung und Bestätigung.</p>
-      <button id="neu">Neues Audit anlegen</button></div>
-    <div class="card"><h2>Bestehendes Audit öffnen</h2>
-      <p class="muted">Audit in der Liste unten anklicken. Der gespeicherte Arbeitsstand wird geladen; es wird nichts neu angelegt oder kopiert.</p>
-      ${localStorage.getItem("letztesAudit") && S.auditListe.find(a => a.id === localStorage.getItem("letztesAudit"))
-        ? `<button class="sekundaer" id="zuletzt">Zuletzt bearbeitetes Audit öffnen</button>` : ""}</div>
-  </div>
-  <div class="card">
-    <div class="row">
+  <!-- Ben (18.12.2026): Startmaske mit Dashboard und Unternehmen je Zertifizierungsstelle (startmaske.js) -->
+  <div class="row" style="margin-bottom:10px"><span class="spacer"></span>
+    ${localStorage.getItem("letztesAudit") && S.auditListe.find(a => a.id === localStorage.getItem("letztesAudit"))
+      ? `<button class="sekundaer" id="zuletzt">Zuletzt bearbeitetes Audit öffnen</button>` : ""}
+    <button id="neu">+ Neues Unternehmen / Audit</button></div>
+  <div id="dashboard"><div class="muted">Dashboard wird geladen …</div></div>
+  <details class="card alle-audits" id="alle-audits" ${localStorage.getItem("alleAuditsOffen") === "1" ? "open" : ""}>
+  <summary><b>Alle Audits als Liste</b> <span class="muted klein">(Suche, Status, Archiv, Zert.-Stelle umstellen, löschen)</span></summary>
+    <div class="row" style="margin-top:10px">
       <input id="suche" placeholder="Suchen: Organisation, Auditname, Standard, Auditnummer …" style="flex:2" value="${esc(filter.suche || "")}">
       <select id="status" style="flex:1"><option value="">Alle Status</option>${status.map(s => `<option ${filter.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>
       <label class="row" style="gap:6px;flex:0 0 auto"><input type="checkbox" id="archiv" ${filter.archiv ? "checked" : ""}> Archiv</label>
     </div>
     <div id="liste" style="margin-top:12px"></div>
-  </div>`;
+  </details>`;
+  $("#alle-audits").ontoggle = () => localStorage.setItem("alleAuditsOffen", $("#alle-audits").open ? "1" : "0");
+  renderDashboard($("#dashboard"));
   // Ben (15.12.2026): zuerst die Zertifizierungsstelle wählen. Alles Bisherige gilt für TNC; der DQS-Teil kommt später.
-  $("#neu").onclick = () => {
-    const dlg = $("#modal"), form = $("#modal-form");
-    form.innerHTML = `<h2 style="margin-top:0">Neues Audit – für welche Zertifizierungsstelle?</h2>
-      <div class="row" style="gap:12px;margin:16px 0">
-        <button type="button" id="stelle-tnc" style="flex:1;padding:18px;font-size:1.1em">TNC</button>
-        <button type="button" id="stelle-dqs" class="sekundaer" style="flex:1;padding:18px;font-size:1.1em">DQS</button></div>
-      <div id="stelle-hinweis"></div>
-      <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
-    // Ben (15.12.2026): unter TNC zweite Ebene – Audit oder Transferaudit
-    $("#stelle-tnc", form).onclick = () => {
-      form.innerHTML = `<h2 style="margin-top:0">TNC – was möchtest du anlegen?</h2>
-        <div class="row" style="gap:12px;margin:16px 0">
-          <button type="button" id="art-audit" style="flex:1;padding:18px;font-size:1.1em">Audit</button>
-          <button type="button" id="art-transfer" style="flex:1;padding:18px;font-size:1.1em">Transferaudit</button></div>
-        <div class="row"><button type="button" class="sekundaer" id="art-zurueck">← Zurück</button><span class="spacer"></span>
-          <button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
-      $("#art-audit", form).onclick = async () => {
-        dlg.close();
-        const a = await tryApi("POST", "/api/audits", { zertstelle: "TNC" });
-        if (a) location.hash = `#/audit/${a.id}/stammdaten`;
-      };
-      $("#art-transfer", form).onclick = async () => {
-        dlg.close();
-        const a = await tryApi("POST", "/api/transfer");
-        if (a) location.hash = `#/transfer/${a.id}`;
-      };
-      $("#art-zurueck", form).onclick = () => { dlg.close(); $("#neu").click(); };
-    };
-    // Ben (15.12.2026): DQS-Audit – Stammdatenblatt, Dokumentenübersicht und Dokumente (zuerst CF33 Remote-Audit)
-    $("#stelle-dqs", form).onclick = async () => {
-      dlg.close();
-      const a = await tryApi("POST", "/api/audits", { zertstelle: "DQS" });
-      if (a) location.hash = `#/audit/${a.id}/stammdaten`;
-    };
-    dlg.showModal();
-  };
+  $("#neu").onclick = () => neuesAuditWaehlen();
   if ($("#zuletzt")) $("#zuletzt").onclick = () => (location.hash = `#/audit/${localStorage.getItem("letztesAudit")}`);
   const lade = async () => {
     const q = new URLSearchParams({ suche: $("#suche").value, status: $("#status").value, archiv: $("#archiv").checked ? "1" : "0" });
@@ -495,8 +461,49 @@ async function renderUebersicht(filter = {}) {
   lade();
 }
 
+// Neues Audit für ein neues Unternehmen: zuerst die Zertifizierungsstelle (Ben, 15.12.2026); mit stelle direkt deren Auswahl
+function neuesAuditWaehlen(stelle) {
+  const dlg = $("#modal"), form = $("#modal-form");
+  form.innerHTML = `<h2 style="margin-top:0">Neues Audit – für welche Zertifizierungsstelle?</h2>
+    <div class="row" style="gap:12px;margin:16px 0">
+      <button type="button" id="stelle-tnc" style="flex:1;padding:18px;font-size:1.1em">TNC</button>
+      <button type="button" id="stelle-dqs" class="sekundaer" style="flex:1;padding:18px;font-size:1.1em">DQS</button></div>
+    <div id="stelle-hinweis"></div>
+    <div class="row"><span class="spacer"></span><button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
+  // Ben (15.12.2026): unter TNC zweite Ebene – Audit oder Transferaudit
+  $("#stelle-tnc", form).onclick = () => {
+    form.innerHTML = `<h2 style="margin-top:0">TNC – was möchtest du anlegen?</h2>
+      <div class="row" style="gap:12px;margin:16px 0">
+        <button type="button" id="art-audit" style="flex:1;padding:18px;font-size:1.1em">Audit</button>
+        <button type="button" id="art-transfer" style="flex:1;padding:18px;font-size:1.1em">Transferaudit</button></div>
+      <div class="row"><button type="button" class="sekundaer" id="art-zurueck">← Zurück</button><span class="spacer"></span>
+        <button value="abbrechen" class="sekundaer">Abbrechen</button></div>`;
+    $("#art-audit", form).onclick = async () => {
+      dlg.close();
+      const a = await tryApi("POST", "/api/audits", { zertstelle: "TNC" });
+      if (a) location.hash = `#/audit/${a.id}/stammdaten`;
+    };
+    $("#art-transfer", form).onclick = async () => {
+      dlg.close();
+      const a = await tryApi("POST", "/api/transfer");
+      if (a) location.hash = `#/transfer/${a.id}`;
+    };
+    $("#art-zurueck", form).onclick = () => { dlg.close(); neuesAuditWaehlen(); };
+  };
+  // Ben (15.12.2026): DQS-Audit – Stammdatenblatt, Dokumentenübersicht und Dokumente (zuerst CF33 Remote-Audit)
+  $("#stelle-dqs", form).onclick = async () => {
+    dlg.close();
+    const a = await tryApi("POST", "/api/audits", { zertstelle: "DQS" });
+    if (a) location.hash = `#/audit/${a.id}/stammdaten`;
+  };
+  dlg.returnValue = ""; dlg.onclose = null;
+  if (!dlg.open) dlg.showModal();
+  if (stelle === "TNC") $("#stelle-tnc", form).click();
+  else if (stelle === "DQS") $("#stelle-dqs", form).click();
+}
+
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
-const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Audits</a>
+const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Start</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a>
   <a href="#/wissen" class="${aktiv === "wissen" ? "aktiv" : ""}">Wissensablage</a>
   <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a>
@@ -1210,6 +1217,7 @@ function renderAudit() {
   ];
   const cur = steps.findIndex(s => !s[1]);
   app().innerHTML = `
+    <nav class="tabs jahre" id="jahresleiste" hidden></nav>
     ${zertstelle() === "DQS" ? `<div class="stelle-kopf"><span class="badge">DQS</span></div>` : ""}
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
     <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
@@ -1217,6 +1225,7 @@ function renderAudit() {
     <div id="syncleiste" class="syncleiste"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
+  ladeJahresleiste($("#jahresleiste"));   // Ben (18.12.2026): Jahresreiter über der ersten Reiterreihe (startmaske.js)
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
   else ({ stammdaten: tabStammdaten, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]

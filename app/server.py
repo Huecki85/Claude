@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen, unternehmen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -231,7 +231,25 @@ def list_audits(h, body, q):
 
 @route("POST", r"/api/audits")
 def new_audit(h, body, q):
-    return audits.create_draft(str((body or {}).get("zertstelle") or "TNC"))
+    b = body or {}
+    return audits.create_draft(str(b.get("zertstelle") or "TNC"), str(b.get("organisation") or ""),
+                               str(b.get("jahr") or ""), str(b.get("vorlage") or ""))
+
+
+# Startmaske: Dashboard und Unternehmen je Zertifizierungsstelle, Jahresreiter im Audit (Ben, 18.12.2026)
+@route("GET", r"/api/unternehmen")
+def get_unternehmen(h, body, q):
+    return unternehmen.uebersicht()
+
+
+@route("GET", r"/api/unternehmen/firma")
+def get_firma(h, body, q):
+    return unternehmen.firma(q.get("stelle", ["TNC"])[0], q.get("key", [""])[0])
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/unternehmen")
+def get_audit_firma(h, body, q, aid):
+    return unternehmen.firma_zu_audit(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/zertstelle")

@@ -306,18 +306,26 @@ def set_zertstelle(audit_id: str, stelle: str) -> dict:
     return get_audit(audit_id)
 
 
-def create_draft(zertstelle: str = "TNC") -> dict:
+def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = "", vorlage_id: str = "") -> dict:
+    """Neuer Entwurf. Aus der Startmaske (Ben, 18.12.2026) auch für ein bestehendes Unternehmen: Organisation und
+    Auditjahr vorgegeben, Stammdaten der Organisation aus dessen letztem Audit (unternehmen.vorbelegung)."""
     c = cfg()
     sd = {}
     for f in config.field_defs(c):
         if "vorbelegung" in f:
             sd[f["key"]] = f["vorbelegung"]
+    if organisation or vorlage_id:
+        from . import unternehmen
+        sd.update(unternehmen.vorbelegung(organisation, vorlage_id))
+    jahr = str(jahr or "").strip()
+    if not re.fullmatch(r"\d{4}", jahr):
+        jahr = ""
     aid = db.new_id()
     with db.tx() as con:
-        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten, zertstelle) VALUES (?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO audits(id, created_at, updated_at, phase, status, stammdaten, zertstelle, jahr) VALUES (?,?,?,?,?,?,?,?)",
                     (aid, db.now(), db.now(), "entwurf", "Entwurf", db.j(sd),
-                     zertstelle if zertstelle in ZERTSTELLEN else "TNC"))
-        db.log(con, aid, "Audit-Entwurf angelegt")
+                     zertstelle if zertstelle in ZERTSTELLEN else "TNC", jahr))
+        db.log(con, aid, "Audit-Entwurf angelegt", f"{sd.get('Organisation', '')} {jahr}".strip())
     return get_audit(aid)
 
 
