@@ -491,10 +491,11 @@ def info(audit_id: str, sd: dict) -> dict:
     dqs = dqs_soll(audit_id)
     extra = {}
     if dqs is not None:
-        from . import dqs_zeitplan
+        from . import dqs_zeitplan, planvorschlag
         g = dqs_zeitplan.gemerkt(audit_id) or {}
         extra = {"dqs_standorte": dqs_zeitplan.standorte(audit_id, sd), "dqs_auditoren": g.get("auditoren") or [],
-                 "dqs_zeitplan": g.get("datei") or ""}
+                 "dqs_zeitplan": g.get("datei") or "",
+                 "dqs_zyklus": planvorschlag.zyklus_info(audit_id, sd)}
     return {
         **extra,
         "dqs_soll": dqs,

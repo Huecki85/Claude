@@ -1518,6 +1518,78 @@ async function tabPlanung(t) {
     <div class="dropzone" id="plan-ue-zone" tabindex="0"><input type="file" accept="${dqsS ? ".docx,.pdf,.xlsx" : ".docx,.pdf"}" multiple hidden>
       <span class="dz-text">${dqsS ? "DQS-Auditzeitplan (Excel aus dem DQS Audit-Manager) oder DQS-Auditplan (PDF, Stufe 1 und/oder Stufe 2) hierher ziehen oder klicken – Audittage, Zeiten, Themen, Normkapitel, Teilnehmer, Auditoren und Remote werden ausgelesen, die Datei wird im Auditordner abgelegt. Ein neuer Plan derselben Stufe ersetzt die bisherige Planung (wird aufbewahrt)."
         : "Aus verbundenem Audit übernehmen: ausgefüllten Auditplan (Word oder PDF) hierher ziehen oder klicken – Sessions, Zeiten, Themen, Personen und Normforderungen werden 1:1 übernommen, die Audittage auf den Auditzeitraum dieses Audits gelegt."}</span></div>`;
+  // Ben (18.12.2026): in der Gesamtübersicht jeden Tag des Auditzeitraums anhaken, dann „Auditplanung erstellen“ –
+  // Vorschlag mit Abstimmung des Audittages, fachlichen Sessions, Auditorenzeit (ab 2 Auditoren), Tagesabschlussgespräch
+  // und „Ende des Audittages“. DQS: Sessions aus dem abgelegten Auditzyklusplan (Prozesse, die dieses Jahr dran sind).
+  const WT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+  const zeitraumTage = st => { const [von, bis] = info.zeitraum[st] || ["", ""]; const out = [];
+    if (!von) return out; let d = von; while (d <= (bis || von) && out.length < 62) { out.push(d); d = naechsterTag(d); } return out; };
+  const wochentag = iso => new Date(iso + "T12:00:00").getDay();
+  const gewaehlteTage = st => { const gem = ((pi && pi.vorschlag_tage) || {})[st];
+    const liste = zeitraumTage(st);
+    if (Array.isArray(gem)) return gem.filter(d => liste.includes(d));
+    const geplant = alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig)).map(x => x.datum).filter(d => liste.includes(d));
+    return geplant.length ? geplant : liste.filter(d => ![0, 6].includes(wochentag(d))); };
+  function vorschlagKarte(stufen) {
+    const z = info.dqs_zyklus;
+    return `<div class="card planvorschlag"><div class="row"><b>Audittage auswählen und Auditplanung erstellen</b>
+      <span class="muted klein">Tage anhaken, an denen auditiert wird – der Auditmanager erstellt daraus einen Auditplanvorschlag</span></div>
+      ${stufen.map(st => { const l = zeitraumTage(st), gew = gewaehlteTage(st);
+        return `<div class="vorschlag-stufe"><div class="klein"><b>${noetig ? STUFEN_NAME[st] : "Auditzeitraum"}</b>
+          ${l.length ? `<span class="muted">${esc(deDatum(l[0]))} – ${esc(deDatum(l[l.length - 1]))}, ${gew.length} von ${l.length} Tag(en) gewählt</span>` : ""}</div>
+          ${l.length ? `<div class="vorschlag-tage">${l.map(d => `<label class="vorschlag-tag ${[0, 6].includes(wochentag(d)) ? "we" : ""}">
+            <input type="checkbox" data-vtag="${st}" value="${d}" ${gew.includes(d) ? "checked" : ""}> ${WT[wochentag(d)]} ${esc(deDatum(d).slice(0, 6))}</label>`).join("")}</div>`
+          : `<p class="hinweis warn klein">Im Stammdatenblatt fehlt der Zeitraum${noetig && st === "stufe1" ? " für Stufe 1" : ""}.</p>`}</div>`; }).join("")}
+      ${istDqs ? `<div class="vorschlag-zyklus">
+        <div class="dropzone klein" id="zyklus-zone" tabindex="0"><input type="file" accept=".xlsx,.xlsm,.docx,.pdf,.csv" hidden>
+          <span class="dz-text">${z ? `Auditzyklusplan: <b>${esc(z.datei)}</b> – zum Ersetzen neue Datei hierher ziehen oder klicken`
+            : "DQS-Auditzyklusplan hierher ziehen oder klicken (Excel, Word, PDF) – geplant werden die Prozesse, die im Zyklusplan für dieses Jahr dran sind"}</span></div>
+        ${z ? `<div class="row klein">Spalte für dieses Audit: <select id="zyklus-spalte"><option value="">– bitte wählen –</option>
+            ${z.spalten.map(x => `<option ${x === z.spalte ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+            <span class="muted">${z.spalte ? `${z.faellig.length} von ${z.prozesse} Prozess(en) fällig${z.spalte_fest ? "" : " (automatisch nach Jahr/Auditart gewählt)"}` : "keine Spalte erkannt"}</span></div>
+          ${z.faellig.length ? `<div class="klein muted">${z.faellig.map(p => esc((p.nr ? p.nr + " " : "") + p.name)).join(" · ")}</div>` : ""}`
+          : `<p class="muted klein">Ohne Zyklusplan werden alle Prozesse aus „Managementsystem und seine Prozesse“ eingeplant.</p>`}</div>` : ""}
+      <div class="row" style="margin-top:8px"><label class="klein">Beginn <input type="time" id="vorschlag-beginn" value="${esc((pi && pi.vorschlag_beginn) || "09:00")}"></label>
+        <span class="spacer"></span><button type="button" id="vorschlag-erstellen">🗓 Auditplanung erstellen</button></div>
+      <p class="muted klein">Jeder Tag beginnt mit „Abstimmung des Audittages“ (am ersten Tag danach das Eröffnungsgespräch) und endet mit
+        ${team.length > 1 ? "30 Minuten Auditorenzeit, " : ""}dem Tagesabschlussgespräch (am letzten Tag dem Abschlussgespräch) und „Ende des Audittages“.
+        Dazwischen die fachlichen Sessions${team.length > 1 ? " – parallel je Auditor" : ""}, verteilt auf die beauftragte Auditzeit; gegen 12 Uhr eine Mittagspause.
+        Eine vorhandene Planung wird nur nach Rückfrage ersetzt und aufbewahrt.</p></div>`;
+  }
+  function vorschlagBinden(stufen) {
+    $$("[data-vtag]", t).forEach(cb => cb.onchange = async () => {
+      const st = cb.dataset.vtag, gew = $$(`[data-vtag="${st}"]`, t).filter(x => x.checked).map(x => x.value);
+      await piSpeichern({ vorschlag_tage: { ...((pi && pi.vorschlag_tage) || {}), [st]: gew } }); render();
+    });
+    if ($("#vorschlag-beginn", t)) $("#vorschlag-beginn", t).onchange = e => piSpeichern({ vorschlag_beginn: e.target.value });
+    if ($("#zyklus-zone", t)) ablageEinrichten($("#zyklus-zone", t), async files => {
+      try {
+        const r = await api("POST", `/api/audits/${a.id}/planung/zyklusplan`, { dateien: await dateienAlsBase64(files) });
+        info.dqs_zyklus = r;
+        toast(`Auditzyklusplan eingelesen: ${r.prozesse} Prozess(e)` + (r.spalte ? `, Spalte „${r.spalte}“: ${r.faellig.length} fällig.` : " – bitte die Spalte für dieses Audit wählen."), !r.spalte, 9000);
+        render();
+      } catch (e) { toast(e.message, true, 12000); }
+    });
+    if ($("#zyklus-spalte", t)) $("#zyklus-spalte", t).onchange = async e => {
+      try { info.dqs_zyklus = await api("PUT", `/api/audits/${a.id}/planung/zyklusplan`, { spalte: e.target.value }); render(); }
+      catch (err) { toast(err.message, true); }
+    };
+    if ($("#vorschlag-erstellen", t)) $("#vorschlag-erstellen", t).onclick = async () => {
+      const auswahl = {}, sollH = {};
+      stufen.forEach(st => { const g = gewaehlteTage(st); if (g.length) { auswahl[st] = g; sollH[st] = sollStufe(st); } });
+      if (!Object.keys(auswahl).length) return toast("Bitte zuerst die Tage anhaken, an denen auditiert wird.", true);
+      const body = { stufen: auswahl, soll: sollH, beginn: ($("#vorschlag-beginn", t) || {}).value || "09:00" };
+      let r;
+      try {
+        r = await api("POST", `/api/audits/${a.id}/planung/vorschlag`, body);
+        if (r.rueckfrage) { if (!confirm(r.rueckfrage)) return; r = await api("POST", `/api/audits/${a.id}/planung/vorschlag`, { ...body, ersetzen: true }); }
+      } catch (e) { return toast(e.message, true, 12000); }
+      toast(`Auditplanvorschlag erstellt: ${r.tage} Audittag(e), ${r.zeilen} Zeile(n); Sessions aus ${r.herkunft}`
+        + (r.ersetzt ? `, ${r.ersetzt} bisherige(r) Tag(e) ersetzt (aufbewahrt)` : "") + "."
+        + (r.hinweise.length ? " Bitte prüfen: " + r.hinweise.join(" ") : ""), !!r.hinweise.length, 15000);
+      planSync(); tabPlanung(t);
+    };
+  }
   function renderUebersicht(navHtml, probleme) {
     const tageVon = st => alleTage.filter(x => tagStufe(x) === st && !(x.stufe1 && !noetig));
     const stufen = noetig ? ["stufe1", "audit"] : ["audit"];
@@ -1546,6 +1618,7 @@ async function tabPlanung(t) {
       Remote-Anteil, Verteilung der Vor- und Nachbereitung und wie viel jeder Auditor getrennt von den anderen auditiert.</p>
     ${navHtml}
     ${ueZone()}
+    ${vorschlagKarte(stufen)}
     ${probleme.length ? `<div class="hinweis err"><b>⚠ Auditplan passt nicht zum Stammdatenblatt</b><ul>${probleme.map(p => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
     ${(() => { const P = stufen.map(planPruefung), gesamt = P.some(x => x.ok === false) ? false : P.every(x => x.ok === true) ? true : null;
       return `<div class="card planpruefung"><div class="row">${lampe(gesamt)}<b>Prüfung Auditplan</b>
@@ -1620,6 +1693,7 @@ async function tabPlanung(t) {
       </tbody></table></div></div>` : ""}`;
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
     planKnoepfe();
+    vorschlagBinden(stufen);
     $$("[data-matrix]", t).forEach(el => el.onclick = () => { S.planMatrix = el.dataset.matrix; render(); });
     $$("[data-soll]", t).forEach(inp => inp.onchange = async () => {
       try {
