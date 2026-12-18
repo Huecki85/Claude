@@ -89,6 +89,20 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
 
+## Startmaske: Dashboard und Unternehmen (Ben, 18.12.2026)
+
+- Die Startseite (Reiter „Start“) zeigt Kennzahlen (Unternehmen, Audits im laufenden Jahr, in Vorbereitung,
+  in Durchführung, Bericht in Arbeit, offene Prüfungen), die nächsten Audittermine und die Unternehmen
+  getrennt nach Zertifizierungsstelle (TNC | DQS). Die bisherige Auditliste steht darunter unter „Alle Audits als Liste“.
+- Ein Unternehmen sind alle Audits mit gleichem Organisationsnamen (Groß-/Kleinschreibung egal) bei derselben
+  Stelle; Transferaudits zählen zu TNC (`app/unternehmen.py`).
+- Unternehmen anklicken: oben die Jahresreiter, ganz links das aktuelle Jahr (vorausgewählt), dann frühere Jahre.
+  Für das gewählte Jahr: bestehendes Audit öffnen oder „Neues Audit für <Jahr> anlegen“. Das neue Audit übernimmt nur
+  die „Stammdaten der Organisation“ aus dem neuesten Audit des Unternehmens; das Jahr wird gemerkt (Spalte `audits.jahr`),
+  bis Von/Bis eingetragen sind.
+- Im Audit steht dieselbe Jahresleiste über der ersten Reiterreihe. Ein Jahr mit genau einem Audit öffnet dieses
+  (gleicher Reiter), sonst die Unternehmensseite dieses Jahres.
+
 ## Quelldokumente einlesen und abgleichen (auch bei bestehenden Audits)
 
 Im Stammdatenblatt „Aus Quelldokumenten vorbefüllen“ bzw. nach dem Anlegen „Mit Quelldokumenten
