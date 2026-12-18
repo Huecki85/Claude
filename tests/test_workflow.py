@@ -5078,6 +5078,11 @@ Auditsprache: Deutsch
             self.assertEqual((w2["strecke_km"], w2["reisezeit_h"]), (hin[0]["strecke_km"], hin[0]["reisezeit_h"]))
             w3 = abrechnung.reise_berechnen("Bremen, Konsul-Smidt-Straße 8p", "Leopoldshöhe", neu=True)            # bewusst neu
             self.assertFalse(w3.get("gemerkt"))
+            # Ben (18.12.2026): Reisen immer chronologisch, auch wenn eine frühere Reise später eingetragen wird
+            x = abrechnung.reise_speichern(aid, {**w2, "datum": "2026-10-19", "hin_rueck": True})
+            reihe = [(r["datum"], r.get("richtung")) for r in x["reisen"]]
+            self.assertEqual(reihe, sorted(reihe, key=lambda t: (t[0], {"hin": 0, "rueck": 2}.get(t[1], 1))))
+            self.assertEqual(reihe[0], ("2026-10-19", "hin"))
         config.save({"routendienst": ""})
 
     def test_115_auditordner_umbenannt_wird_wiedergefunden(self):

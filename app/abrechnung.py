@@ -397,6 +397,13 @@ def _liste(audit_id: str, kind: str) -> list[dict]:
         "SELECT id, data FROM items WHERE audit_id=? AND kind=? ORDER BY id", (audit_id, kind))]
 
 
+def reisen_sortiert(reisen: list[dict]) -> list[dict]:
+    """Ben (18.12.2026): Reisen immer chronologisch – Datum, am selben Tag Hinweg vor Rückweg, dann Eingabereihenfolge.
+    Reisen ohne Datum stehen am Ende."""
+    rang = {"hin": 0, "rueck": 2}
+    return sorted(reisen, key=lambda r: (str(r.get("datum") or "9999-99-99"), rang.get(r.get("richtung"), 1), r.get("id") or 0))
+
+
 def _belege(audit_id: str) -> list[dict]:
     return _liste(audit_id, "beleg")
 
@@ -547,7 +554,7 @@ def uebersicht(audit_id: str) -> dict:
     dash = [{"kategorie": k, "anzahl": anzahl[k], "netto": round(summen[k], 2)} for k in KATEGORIEN if anzahl[k]]
     if hin_rueck_aufteilen(audit_id, sd):
         pass
-    reisen = _liste(audit_id, "reise")
+    reisen = reisen_sortiert(_liste(audit_id, "reise"))
     for r in sorted(reisen, key=lambda x: -x["id"]):   # bisher eingetragene Strecken merken (neueste gilt)
         strecke_merken(r, nur_neu=True)
     je = _je_auditor(audit_id, sd)
@@ -1572,7 +1579,7 @@ def excel_werte(audit_id: str, vorhanden: list[str] | None = None) -> dict:
     je = _je_auditor(audit_id, sd)
     ohne = ohne_kosten(audit_id)
     werte: dict = {}
-    reisen = sorted(_liste(audit_id, "reise"), key=lambda r: r.get("datum") or "9999")
+    reisen = reisen_sortiert(_liste(audit_id, "reise"))
     f = lambda r: 2 if r.get("hin_rueck", True) else 1
     eintr = {"strecke": [], "zeit": [], "uebernachtung": [], "ticket": [], "sonstige": []}
     reisen = [r for r in reisen if r.get("auditor") not in ohne]
@@ -1919,8 +1926,7 @@ def excel_werte_dqs(audit_id: str) -> dict:
     wer = ich(sd)
     v = config.load().get("dqs_reisekosten") or {}
     ohne = ohne_kosten(audit_id)
-    reisen = sorted([r for r in _liste(audit_id, "reise") if r.get("auditor") == wer and wer not in ohne],
-                    key=lambda r: r.get("datum") or "9999")
+    reisen = reisen_sortiert([r for r in _liste(audit_id, "reise") if r.get("auditor") == wer and wer not in ohne])
     f = lambda r: 2 if r.get("hin_rueck", True) else 1
     belege = sorted([b for b in _belege(audit_id) if b.get("auditor") == wer and wer not in ohne
                      and isinstance(b.get("netto"), (int, float))], key=lambda b: b.get("datum") or "9999")
