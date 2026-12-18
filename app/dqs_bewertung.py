@@ -193,10 +193,15 @@ def anstossen(audit_id: str, sofort: bool = False) -> None:
                     dqs_checkliste.aktualisieren(audit_id)
                 except Exception as e:
                     fehler.append(f"ISO-27001-Checkliste: {e}")
+                try:   # Ben (18.12.2026): Reiter „Auditierte Themen“ aktualisiert sich ebenfalls mit den Notizen
+                    from . import dqs_themen
+                    dqs_themen.aktualisieren(audit_id)
+                except Exception as e:
+                    fehler.append(f"Auditierte Themen: {e}")
                 if fehler:
                     raise RuntimeError("; ".join(fehler))
             if _noetig(audit_id):
-                fortschritt.als_job("Bewertung des Managementsystems und ISO-27001-Checkliste aktualisieren", audit_id,
+                fortschritt.als_job("Bewertung des Managementsystems, Auditierte Themen und ISO-27001-Checkliste aktualisieren", audit_id,
                                     f"#/audit/{audit_id}/msbewertung", f"msb-{audit_id}", arbeit)
         except Exception as e:
             print(f"DQS-Bewertung/Checkliste nicht aktualisiert: {e}")
@@ -218,8 +223,8 @@ def _noetig(audit_id: str) -> bool:
         z = zustand(audit_id)
         if z.get("modus") != MODUS or z.get("material") != material_hash(audit_id, z):
             return True
-        from . import dqs_checkliste
-        return dqs_checkliste.noetig(audit_id)
+        from . import dqs_checkliste, dqs_themen
+        return dqs_checkliste.noetig(audit_id) or dqs_themen.noetig(audit_id)
     except Exception:
         return False
 

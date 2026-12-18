@@ -6141,6 +6141,89 @@ Auditsprache: Deutsch
         self.assertEqual(openpyxl.load_workbook(pfad)["Annex A"]["J9"].value, "egal")
         self.assertEqual(dqs_checkliste.fuellstand(aid)["gefuellt"], dqs_checkliste.fuellstand(aid)["gesamt"])
 
+    def test_139_dqs_auditierte_themen(self):
+        """Ben (18.12.2026): Reiter „Auditierte Themen“ – jedes Thema einmal, alle Felder des DQS-Formulars, Referenzdokumente
+        nur mit Version und Datum, Aktualisierung mit den Notizen, eigene Änderungen bleiben (Vorschlag)."""
+        import re
+        from app import dqs_bewertung, dqs_themen
+        cfg = config.load()
+        config.save({"ki_auswahl": {**(cfg.get("ki_auswahl") or {}), "dqs_themen": "aus"}})
+        self.assertTrue(dqs_themen.hat_version_und_datum("Berechtigungskonzept, Version 2.1, 01.02.2027"))
+        self.assertTrue(dqs_themen.hat_version_und_datum("IS-Leitlinie v1.3 vom März 2026"))
+        self.assertFalse(dqs_themen.hat_version_und_datum("IS-Leitlinie vom 01.02.2027"))
+        self.assertFalse(dqs_themen.hat_version_und_datum("IS-Leitlinie Version 3"))
+        self.assertEqual(dqs_themen.thema_schluessel("Zugangssteuerung (Fortsetzung)"), dqs_themen.thema_schluessel("Zugangssteuerung"))
+        aid = audits.create_draft("DQS")["id"]
+        sd = {"Organisation": "Themen GmbH", "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Rezertifizierungsaudit",
+              "Auditleiter": "Ben Hücker", "Von": "2027-03-01", "Bis": "2027-03-02", "DQSAZ": "AZ-78"}
+        audits.update_stammdaten(aid, sd)
+        kz = planung._auditoren_kz(sd)[0][1]
+        tag = {"datum": "2027-03-01", "stufe": "audit", "zeilen": [
+            {"uid": "s1", "von": "09:00", "bis": "10:00", "prozess": "Zugangssteuerung", "auditor": kz,
+             "partner": "IT-Leitung", "norm": "ISO 27001:2022 A.5.15, A.8.05"},
+            {"uid": "s2", "von": "10:00", "bis": "11:00", "prozess": "Zugangssteuerung (Fortsetzung)", "auditor": kz,
+             "partner": "Administrator", "norm": "ISO 27001:2022 A.5.18"},
+            {"uid": "s3", "von": "11:00", "bis": "12:00", "prozess": "Physische Sicherheit", "auditor": kz, "norm": "ISO 27001:2022 A.7.01"}]}
+        with db.tx() as con:
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "audittag", db.j(tag), 1, db.now(), db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "eigennotiz", db.j({"session": "s1", "notiz": "Die Zugangssteuerung ist in der Berechtigungsrichtlinie geregelt. "
+                                                  "Rezertifizierung der Zugänge erfolgt halbjährlich.",
+                                                  "dokumente": "Berechtigungskonzept, Version 2.1, 01.02.2027\nScreenshot AD-Gruppen"}),
+                         1, db.now(), db.now()))
+            con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                        (aid, "eigennotiz", db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen."}),
+                         2, db.now(), db.now()))
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            v = dqs_themen.ansicht(aid)
+        th = {t["titel"]: t for t in v["themen"]}
+        self.assertEqual(sorted(th), ["Physische Sicherheit", "Zugangssteuerung"])   # doppelt auditiert → einmal
+        z = th["Zugangssteuerung"]
+        f = {x["feld"]: x for x in z["felder"]}
+        self.assertEqual(f["auditiert"]["text"], "Ja")
+        self.assertEqual(f["gruppe"]["text"], "P09 Identitäts- und Zugangsverwaltung")
+        self.assertEqual(f["refdok"]["text"], "Berechtigungskonzept, Version 2.1, 01.02.2027")   # Screenshot ohne Version/Datum fehlt
+        self.assertIn("IT-Leitung", f["eigner"]["text"])
+        self.assertIn("Administrator", f["eigner"]["text"])
+        self.assertIn("halbjährlich", f["details"]["text"])
+        self.assertIn("Austritten", f["details"]["text"])
+        self.assertIn("A.5.15", f["anforderungen"]["text"])
+        self.assertTrue(z["vollstaendig"])
+        self.assertFalse(th["Physische Sicherheit"]["auditiert"])
+        self.assertIn("Auditdetails", th["Physische Sicherheit"]["fehlen"])
+        # eigene Änderung bleibt, neue Notiz → Vorschlag
+        dqs_themen.feld_speichern(aid, z["key"], "eigner", "Leitung IT-Betrieb")
+        with db.tx() as con:
+            con.execute("UPDATE items SET data=? WHERE audit_id=? AND kind='eigennotiz' AND position=2",
+                        (db.j({"session": "s2", "notiz": "Stichprobe von fünf Austritten: Zugänge wurden zeitnah entzogen.",
+                               "dokumente": "Austrittsprozess Rev. 4 vom 15.01.2027"}), aid))
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
+        self.assertEqual(f["eigner"]["text"], "Leitung IT-Betrieb")
+        self.assertEqual(f["eigner"]["status"], "eigen")
+        self.assertIn("Austrittsprozess Rev. 4 vom 15.01.2027", f["refdok"]["text"])   # aktualisiert mit den Notizen
+        # KI-Antwort fließt in Auditdetails und Referenzdokumente (gefiltert: nur mit Version und Datum)
+        config.save({"ki_auswahl": {**(config.load().get("ki_auswahl") or {}), "dqs_themen": "lokal"}})
+        from app import ki
+        def frage(system, prompt, zweck, schema):
+            keys = re.findall(r"key=(\w+)", prompt)
+            return {"themen": [{"key": k, "auditdetails": "Neutraler Absatz zum Audit.", "referenzdokumente":
+                                ["Rollenkonzept, Version 1.0, 03/2026", "Handbuch ohne Stand"], "anforderungen": ["DSGVO Art. 32"]} for k in keys]}
+        with mock.patch.object(ki, "status", return_value={"bereit": True}), mock.patch.object(ki, "frage", side_effect=frage), \
+                mock.patch.object(dqs_bewertung, "anstossen"):
+            dqs_themen.aktualisieren(aid)
+            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
+        self.assertEqual(f["details"]["text"], "Neutraler Absatz zum Audit.")
+        self.assertIn("Rollenkonzept, Version 1.0, 03/2026", f["refdok"]["text"])
+        self.assertNotIn("Handbuch ohne Stand", f["refdok"]["text"])
+        self.assertIn("DSGVO Art. 32", f["anforderungen"]["text"])
+        # Vorschlag übernehmen → Feld folgt wieder den Notizen
+        dqs_themen.vorschlag(aid, z["key"], "eigner", True)
+        with mock.patch.object(dqs_bewertung, "anstossen"):
+            f = {x["feld"]: x for x in next(t for t in dqs_themen.ansicht(aid)["themen"] if t["key"] == z["key"])["felder"]}
+        self.assertEqual(f["eigner"]["status"], "auto")
+
 class ImportInhaltTest(unittest.TestCase):
     """Ben (17.12.2026): Andere Dokumente als Beauftragung/Kalkulation/Kundeninfo liefern keine Stammdaten; ihr Inhalt
     geht in das passende Dokument der Auditdoku, Konflikte entscheidet Ben."""

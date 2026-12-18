@@ -980,6 +980,7 @@ const PROMPT_ORTE = {
   normbezug_bestimmen: ["feststellung", "#nb-bestimmen", "Die Stelle ist „⚖ Normbezug bestimmen“ im Dialog einer Feststellung. Läuft außerdem automatisch im Hintergrund."],
   dqs_bewertung: ["msbewertung", "#msb-text"],
   dqs_checkliste: ["iso27001", "#ck-tabelle"],
+  dqs_themen: ["msthemen", "#dt-themen"],
   audit_chat: ["stammdaten", "#btn-chat", "Die Stelle ist der Knopf „💬 Chat“ oben rechts in jedem geöffneten Audit."],
   chat_prozessdokumente: ["msprozesse", "#btn-chat", "Die Stelle ist der Chat (Knopf „💬 Chat“ oben rechts), z. B. „Übernimm die Dokumente in Managementsystem und Prozesse“."],
   chat_prozesse_abgleich: ["msprozesse", "#mp-doks", "Läuft im selben Befehl nach dem Lesen der Dokumente: Eigner und Dokumente für jeden Prozess."],
@@ -1090,7 +1091,8 @@ async function renderPrompts() {
       ["audittrail_dokumente", "Dokumente der Organisation prüfen", "Reiter „Audittrail“, Ablagefeld im Dashboard: Das Dokument wird mit nummerierten Absätzen an die gewählte KI gegeben; sie nennt Feststellungen, Inkonsistenzen und offene Prüfpunkte mit Fundstelle und wörtlichem Zitat (die App prüft das Zitat nach). Ohne KI: Stichwortsuche (in Bearbeitung, TBD, abgelaufene Prüftermine, abweichende Versionen).", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ unter Einstellungen → Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
     ["DQS: Bewertung und ISO-27001-Checkliste", [["dqs_bewertung", "Bewertung des Managementsystems und seiner Prozesse", "DQS-Reiter „Bewertung des Managementsystems“: Je Thema (deine Standardtexte, wie in der Auditzusammenfassung) ein Absatz, mit Notizen, Transkripten und Feststellungen individualisiert; ohne Spezifisches bleibt der Standardtext. Läuft automatisch, sobald sich Notizen oder Feststellungen ändern.", true],
-      ["dqs_checkliste", "ISO-27001-Checkliste: Audit Nachweise je Control", "DQS-Reiter „ISO 27001-Checkliste“ bei den Dokumenten: Aus den Notizen der Sessions, die ein Control im Normbezug haben, entsteht die Spalte „Audit Nachweise“. Ohne KI stehen dort die passenden Sätze der Notizen.", true]]],
+      ["dqs_checkliste", "ISO-27001-Checkliste: Audit Nachweise je Control", "DQS-Reiter „ISO 27001-Checkliste“ bei den Dokumenten: Aus den Notizen der Sessions, die ein Control im Normbezug haben, entsteht die Spalte „Audit Nachweise“. Ohne KI stehen dort die passenden Sätze der Notizen.", true],
+      ["dqs_themen", "Auditierte Themen: Auditdetails je Thema", "DQS-Reiter „Auditierte Themen“: Je Thema aus dem Audit ein neutraler, individueller Absatz für „Auditdetails“; dazu Referenzdokumente (nur mit Version und Datum) und genannte gesetzliche/vertragliche Anforderungen aus den Notizen. Läuft automatisch, sobald sich die Notizen ändern; ohne KI werden die Auditdetails aus den Notizen zusammengesetzt.", true]]],
     ["Chat zum Audit", [["audit_chat", "Fragen zum geöffneten Audit beantworten und Inkonsistenzen prüfen", "Knopf „💬 Chat“ oben rechts im geöffneten Audit: Die KI bekommt die Daten dieses Audits (Stammdaten, Prüfung, Kalkulation, Planung, Teilnehmer, Feststellungen, offene Klärungen, gekürzte Notizen) und den bisherigen Chatverlauf. Sie ändert nichts; Korrekturen an Stammdatenfeldern schlägt sie nur vor, übernommen wird erst per Klick (mit ↶ Rückgängig). Befehle wie „Trage in jede Session … ein“ zeigt er als Vorschau, ausgeführt wird per Klick.", true],
       ["chat_prozessdokumente", "Chat-Befehl: Dokumente den DQS-Prozessen zuordnen", "Befehl im Chat, z. B. „Übernimm die Dokumente in Managementsystem und Prozesse“ (nur DQS): Jedes Dokument im Audittrail, jeder Screenshot (Texterkennung) und die Notizen gehen einzeln an die KI; sie nennt Dokumente mit Version, Freigabedatum, Eigner und Prozess. Eingetragen werden nur Dokumente mit Version oder Freigabedatum, als „Name (Version …, Freigabe …)“; erst nach Klick auf „Ausführen“.", true],
       ["chat_prozesse_abgleich", "Chat-Befehl: Eigner und Dokumente für jeden DQS-Prozess", "Zweiter Schritt desselben Befehls: Die KI bekommt alle gefundenen Dokumente, die Teilnehmer mit Funktion und die Audit-Sessions und schlägt für jeden Prozess ohne Eigner einen Verantwortlichen vor und ordnet passende Dokumente zu. Ohne Treffer greift die App auf Session-Teilnehmer und Fachgebiets-Stichworte zurück.", true]]],
@@ -1177,15 +1179,15 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["kalkulation", "Kalkulation"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["msbewertung", "Bewertung des Managementsystems"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["msbewertung", "Bewertung des Managementsystems"], ["msthemen", "Auditierte Themen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", msbewertung: "Bewertung des Managementsystems", feststellung: "Feststellungen", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", msbewertung: "Bewertung des Managementsystems", msthemen: "Auditierte Themen", feststellung: "Feststellungen", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
-  else liste = liste.filter(([k]) => k !== "msprozesse" && k !== "msbewertung");   // nur DQS
+  else liste = liste.filter(([k]) => k !== "msprozesse" && k !== "msbewertung" && k !== "msthemen");   // nur DQS
   return liste.map(([k, l]) => {
     const badge = k === "dokumente" && a.offene_pruefungen ? `<span class="badge err" title="Abweichungen zwischen Word und App prüfen">${a.offene_pruefungen}</span>` : "";
     return `<a href="#/audit/${a.id}/${k}" class="${S.tab === k ? "aktiv" : ""}${k === "dokumente" ? " verwaltung" : ""}">${l}${badge}</a>`;
@@ -1213,7 +1215,7 @@ function renderAudit() {
   const t = $("#tab");
   if (angelegt) ladeDokReiter();
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, dqs_bewertung, dqs_checkliste, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -802,6 +802,29 @@ def put_dqs_bewertung_thema(h, body, q, aid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bewertung/vorschlag")
 def post_dqs_bewertung_vorschlag(h, body, q, aid):
     return dqs_bewertung.vorschlag(aid, str(body.get("key") or ""), bool(body.get("uebernehmen")))
+
+
+# Ben (18.12.2026): Reiter „Auditierte Themen“ (DQS-Formular „Eintrag bearbeiten“ je Thema)
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-themen")
+def get_dqs_themen(h, body, q, aid):
+    return dqs_themen.ansicht(aid)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-themen")
+def put_dqs_themen(h, body, q, aid):
+    return dqs_themen.feld_speichern(aid, str(body.get("key") or ""), str(body.get("feld") or ""), str(body.get("text") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-themen/vorschlag")
+def post_dqs_themen_vorschlag(h, body, q, aid):
+    return dqs_themen.vorschlag(aid, str(body.get("key") or ""), str(body.get("feld") or ""), bool(body.get("uebernehmen")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-themen/aktualisieren")
+def post_dqs_themen_aktualisieren(h, body, q, aid):
+    audits.get_audit(aid)
+    dqs_bewertung.anstossen(aid, sofort=True)
+    return {"gestartet": True}
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/iso-checkliste")

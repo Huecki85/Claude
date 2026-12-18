@@ -383,6 +383,12 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
   Rechts Grün/Rot-Lampe mit allen offenen Pflichtfeldern (Pflicht laut Prüfplan der Vorlage), Klick springt zum Feld.
   Eigene Eingaben gehen vor; in Excel geänderte Werte werden nie still überschrieben.
 
+
+## DQS: Auditierte Themen (Ben, 18.12.2026)
+
+- Reiter **„Auditierte Themen“** (nur DQS, rechts neben „Bewertung des Managementsystems“): jedes fachliche Thema der Auditplanung genau einmal (gleiches Thema in mehreren Sessions, auch „(Fortsetzung)“/„Teil 2“, wird zusammengefasst), mit allen Feldern des DQS-Formulars „Eintrag bearbeiten“, jedes mit 📋, dazu „📋 Alle Felder“ je Thema.
+- Felder: Thema/Prozess · Gruppe (Prozess aus „Managementsystem und seine Prozesse“, über den Normbezug) · Auditiert (Ja, sobald Notizen da sind) · Auditdetails (ein neutraler, auf das Audit bezogener Absatz; KI-Einsatzfall `dqs_themen`, ohne KI aus den Notizen) · Eigentümer (Eigner des Prozesses, sonst Gesprächspartner) · Referenzdokumente (**nur mit Versionsstand und Datum**) · Anforderungen (aus dem Prozess, IT-SiKat bei 1a/1b, in den Notizen genannte Gesetze/Verträge; sonst Normbezug).
+- Aktualisiert sich mit den Notizen (gleicher Hintergrundlauf wie Bewertung/Checkliste). Selbst geänderte Felder bleiben; eine neue automatische Fassung erscheint als Vorschlag. Fehlende Felder sind rot markiert („nur unvollständige“ filtert).
 ## Wissensablage (Startseite → „Wissensablage“)
 
 Ablage für Normen, Gesetze, Leitfäden, Whitepaper und andere wichtige Dokumente (PDF, Word, Excel, Text, HTML).
