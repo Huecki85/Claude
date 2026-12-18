@@ -76,11 +76,12 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "audittrail_vorherige", "audittrail_aenderungen", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
 WAHL = ("lokal", "claude", "aus")
 
 
-INTERNET_STANDARD = {"zusammenfassung_firmenprofil": True, "reise_berechnen": True, "audittrail_recherche": True}
+INTERNET_STANDARD = {"zusammenfassung_firmenprofil": True, "reise_berechnen": True, "audittrail_recherche": True,
+                     "audittrail_aenderungen": True}
 OHNE_INTERNET = ("Du hast in dieser Anfrage keinen Internetzugriff. Verlangt die Anweisung eine Recherche im Internet, "
                  "nutze stattdessen nur das mitgegebene Material (und allgemein bekanntes Wissen, nur wenn sicher). "
                  "Schreibe trotzdem den vollständigen Text und erwähne die fehlende Recherche nicht im Text.")

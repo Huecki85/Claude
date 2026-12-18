@@ -1216,7 +1216,8 @@ def vorlage_pfad(audit_id: str | None = None) -> Path | None:
         folder = audits.audit_folder(audits.get_audit(audit_id))
         if folder and folder.is_dir():
             kand += [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".xlsm") and muster.search(p.name)
-                     and not p.name.startswith(("~$", ".")) and audits.MANAGED_DIR not in p.parts and UNTERORDNER not in p.relative_to(folder).parts[:1]]
+                     and not p.name.startswith(("~$", ".")) and audits.MANAGED_DIR not in p.parts and UNTERORDNER not in p.relative_to(folder).parts[:1]
+                     and audits.VORHERIGE_AUDITS not in p.relative_to(folder).parts[:1]]   # Unterlagen früherer Jahre nicht
     try:
         root = audits.template_root(F["stelle"])
         if root.is_dir():

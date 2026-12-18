@@ -223,6 +223,9 @@ def ordner_wiederfinden(a: dict) -> Path | None:
     return neu
 
 
+VORHERIGE_AUDITS = "Vorherige Audits"   # Ordner für Unterlagen früherer Audits (app/vorheriges_audit.py, Ben 18.12.2026)
+
+
 def audit_folder(a: dict) -> Path | None:
     return Path(a["folder"]) if a.get("folder") else None
 
@@ -1497,6 +1500,8 @@ def scan_audit_folder(audit_id: str) -> list[dict]:
             continue
         rel = p.relative_to(folder)
         if any(part.startswith(".") or part.startswith("~$") for part in rel.parts):
+            continue
+        if rel.parts[0] == VORHERIGE_AUDITS:   # Unterlagen früherer Audits (Audittrail) – keine Dokumente dieses Audits
             continue
         found.add(rel.as_posix())
     known = {r["rel_path"]: r for r in db.conn().execute("SELECT * FROM documents WHERE audit_id=?", (audit_id,))}

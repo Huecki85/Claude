@@ -977,6 +977,8 @@ const PROMPT_ORTE = {
   audittrail_fragen: ["audittrail", "#at-erstellen"],
   audittrail_recherche: ["audittrail", "#at-recherche"],
   audittrail_dokumente: ["audittrail", "#at-zone"],
+  audittrail_vorherige: ["audittrail", "#vj-zone"],
+  audittrail_aenderungen: ["audittrail", "#vj-zone"],
   normbezug_bestimmen: ["feststellung", "#nb-bestimmen", "Die Stelle ist „⚖ Normbezug bestimmen“ im Dialog einer Feststellung. Läuft außerdem automatisch im Hintergrund."],
   dqs_bewertung: ["msbewertung", "#msb-text"],
   dqs_checkliste: ["iso27001", "#ck-tabelle"],
@@ -1088,7 +1090,9 @@ async function renderPrompts() {
     ["Zweisprachige Dokumente", [["uebersetzen", "Texte ins Englische übersetzen", "Haken „Dokumente zweisprachig (Deutsch/Englisch)“ im Stammdatenblatt (Auditprofil): Feststellungen, Zusammenfassung, Unternehmensprofil und der Geltungsbereich (Zertifikatsbestellung) werden im Hintergrund übersetzt und im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung nach dem deutschen Text eingefügt.", true]]],
     ["Audittrail", [["audittrail_fragen", "Fragen je Session erstellen", "Reiter „Audittrail“, Knopf „✨ Audittrail erstellen“ bzw. ↻ an einer Session: Thema, Inhalte, Normbezug, Dauer, Stammdaten und Recherche gehen an die gewählte KI; etwa eine Frage je 6 Minuten. Ohne KI entstehen Fragen aus den Inhalten des Themas und den Titeln der Controls.", true],
       ["audittrail_recherche", "Recherche zum Unternehmen", "Reiter „Audittrail“, Knopf „🔎 Recherche“ (läuft auch bei „Audittrail erstellen“): Unternehmensprofil und Anlässe (Vorfälle, Übernahmen, neue Dienstleistungen …) werden zu Fragen in der passenden Session. Eine echte Internetrecherche gibt es nur mit Claude und Haken 🌐; dabei gehen Organisation, Anschrift und Geltungsbereich an Claude.", true],
-      ["audittrail_dokumente", "Dokumente der Organisation prüfen", "Reiter „Audittrail“, Ablagefeld im Dashboard: Das Dokument wird mit nummerierten Absätzen an die gewählte KI gegeben; sie nennt Feststellungen, Inkonsistenzen und offene Prüfpunkte mit Fundstelle und wörtlichem Zitat (die App prüft das Zitat nach). Ohne KI: Stichwortsuche (in Bearbeitung, TBD, abgelaufene Prüftermine, abweichende Versionen).", true]]],
+      ["audittrail_dokumente", "Dokumente der Organisation prüfen", "Reiter „Audittrail“, Ablagefeld im Dashboard: Das Dokument wird mit nummerierten Absätzen an die gewählte KI gegeben; sie nennt Feststellungen, Inkonsistenzen und offene Prüfpunkte mit Fundstelle und wörtlichem Zitat (die App prüft das Zitat nach). Ohne KI: Stichwortsuche (in Bearbeitung, TBD, abgelaufene Prüftermine, abweichende Versionen).", true],
+      ["audittrail_vorherige", "Unterlagen vorheriger Audits auswerten", "Reiter „Audittrail“, Ablage „Vorherige Audits“ im Dashboard: Je Unterlage (Auditbericht, NK, Notizen …) mit nummerierten Absätzen an die gewählte KI; sie nennt offene Prüfpunkte (NC verifizieren, VP/Empfehlungen, angekündigte Maßnahmen, Veränderungen) und Inkonsistenzen zu den aktuellen Stammdaten mit Fundstelle. Sie kommen in die passende Session. Ohne KI: Textstellen zu Nichtkonformitäten, Verbesserungspotenzialen und Empfehlungen.", true],
+      ["audittrail_aenderungen", "Änderungen von Gesetzen und Normen seit dem vorherigen Audit", "Reiter „Audittrail“, läuft nach der Auswertung eines vorherigen Audits: gesetzliche, normative und sonstige Änderungen seit dem Auditjahr werden zu Fragen in der passenden Session (Kennzeichen §). Eine aktuelle Recherche gibt es nur mit Claude und Haken 🌐. Ohne KI: Katalog der App (ergänzbar in der Konfiguration unter regelwerk_aenderungen).", true]]],
     ["Auditplanung", [["planung_pruefgrundlage", "Neue Prüfgrundlage den ISO-27001-Controls zuordnen", "Ablagefeld „Neue Prüfgrundlage“ unter Einstellungen → Auditplanung: Die KI liest die Anforderungen (z. B. B3S, BSI-Dokument) und ordnet sie den ISO-27001-Controls und Themen zu. Der Text der Prüfgrundlage geht an die gewählte KI.", true]]],
     ["DQS: Bewertung und ISO-27001-Checkliste", [["dqs_bewertung", "Bewertung des Managementsystems und seiner Prozesse", "DQS-Reiter „Bewertung des Managementsystems“: Je Thema (deine Standardtexte, wie in der Auditzusammenfassung) ein Absatz, mit Notizen, Transkripten und Feststellungen individualisiert; ohne Spezifisches bleibt der Standardtext. Läuft automatisch, sobald sich Notizen oder Feststellungen ändern.", true],
       ["dqs_checkliste", "ISO-27001-Checkliste: Audit Nachweise je Control", "DQS-Reiter „ISO 27001-Checkliste“ bei den Dokumenten: Aus den Notizen der Sessions, die ein Control im Normbezug haben, entsteht die Spalte „Audit Nachweise“. Ohne KI stehen dort die passenden Sätze der Notizen.", true],
@@ -6340,6 +6344,7 @@ async function tabAudittrail(t, opt = {}) {
   const befundHtml = (b, kurz) => `<div class="at-befund at-${b.art} ${b.status !== "offen" ? "erledigt" : ""}">
       <div class="row" style="gap:6px;align-items:flex-start">
         <div style="flex:1"><span class="badge ${b.art === "offen" ? "warn" : b.art === "inkonsistenz" ? "orange" : "err"}">${AT_ART[b.art]}${b.einstufung ? " · " + esc(b.einstufung) : ""}</span>
+          ${b.quelle === "vorheriges" ? `<span class="badge grau" title="Erkenntnis aus den Unterlagen des Audits ${esc(b.jahr)}">📁 Audit ${esc(b.jahr)}</span>` : ""}
           ${b.zu_validieren && b.status === "offen" ? `<span class="badge info" title="Laut neuerem Bericht berücksichtigt bzw. umgesetzt – im Audit bestätigen und abhaken">zu validieren</span>` : ""}
           <b>${esc(b.titel)}</b>
           ${b.beschreibung ? `<div class="klein">${esc(b.beschreibung)}</div>` : ""}
@@ -6359,9 +6364,9 @@ async function tabAudittrail(t, opt = {}) {
         <div class="at-akt">${aktionen("befund", b)}</div></div></div>`;
   const frageHtml = f => `<li class="at-frage ${f.status !== "offen" ? "erledigt" : ""}" data-fid="${f._id}">
       <span class="at-text" data-atedit="${f._id}" title="Klicken zum Bearbeiten">${esc(f.frage)}</span>
-      ${f.quelle === "recherche" ? `<span class="badge info" title="${esc(f.hinweis || "")}">🔎 Recherche</span>` : ""}${f.quelle === "eigen" ? `<span class="badge grau">eigene</span>` : ""}
+      ${f.quelle === "recherche" ? `<span class="badge info" title="${esc(f.hinweis || "")}">🔎 Recherche</span>` : ""}${f.quelle === "eigen" ? `<span class="badge grau">eigene</span>` : ""}${f.quelle === "aenderung" ? `<span class="badge info" title="${esc(f.hinweis || "")}">§ Änderung seit ${esc(f.jahr)}</span>` : ""}
       ${f.bezug ? `<span class="muted klein">${esc(f.bezug)}</span>` : ""}
-      ${f.hinweis && f.quelle === "recherche" ? `<div class="klein muted">${esc(f.hinweis)}</div>` : ""}
+      ${f.hinweis && (f.quelle === "recherche" || f.quelle === "aenderung") ? `<div class="klein muted">${esc(f.hinweis)}</div>` : ""}
       <span class="at-akt">${aktionen("frage", f)}</span></li>`;
   // Schlagwortsuche (Ben, 16.12.2026): alle Wörter müssen vorkommen, Groß-/Kleinschreibung egal
   const worte = String(F.suche || "").toLowerCase().split(/\s+/).filter(Boolean);
@@ -6388,7 +6393,8 @@ async function tabAudittrail(t, opt = {}) {
   const zaehl = (l, art) => l.filter(x => !art || x.art === art);
   const offenN = l => l.filter(x => x.status === "offen").length;
   const rech = D.recherche;
-  const doks = D.dokumente.map(d => `<li><a href="/api/audits/${a.id}/audittrail/dokumente/${d._id}/datei" target="_blank">${esc(d.name)}</a>
+  const orgDoks = D.dokumente.filter(d => d.phase !== "vorheriges");   // Unterlagen früherer Audits stehen unter „Vorherige Audits“
+  const doks = orgDoks.map(d => `<li><a href="/api/audits/${a.id}/audittrail/dokumente/${d._id}/datei" target="_blank">${esc(d.name)}</a>
       <span class="badge grau">${d.phase === "audit" ? "während des Audits" : "vorab"}</span>
       ${d.status === "geprueft" ? `<span class="badge ok" title="${esc(d.geprueft_am || "")}">geprüft · ${d.befunde || 0} Befund(e)</span>` : `<span class="badge warn">noch nicht geprüft</span>`}
       <button type="button" class="mini" data-atpruef="${d._id}">${d.status === "geprueft" ? "Erneut prüfen" : "Prüfen"}</button>
@@ -6434,9 +6440,10 @@ async function tabAudittrail(t, opt = {}) {
         <label class="row" style="gap:3px;margin:0"><input type="radio" name="at-phase" value="audit" ${F.phase === "audit" ? "checked" : ""}> während des Audits</label></div>
       <div class="dropzone" tabindex="0" id="at-zone"><input type="file" multiple hidden accept=".pdf,.docx,.xlsx,.txt,.md,.csv,.rtf,.odt,.pages,.doc,.html,.htm">
         <span class="dz-text">Dokumente (PDF, Word, Excel …) hierher ziehen oder klicken – sie werden auf Feststellungen, Inkonsistenzen und offene Prüfpunkte geprüft, jeweils mit Fundstelle.</span></div>
-      ${D.dokumente.length ? `<div class="row" style="gap:6px;margin-top:8px"><button type="button" class="mini" id="at-alle-pruefen">Alle Dokumente prüfen</button>
+      ${orgDoks.length ? `<div class="row" style="gap:6px;margin-top:8px"><button type="button" class="mini" id="at-alle-pruefen">Alle Dokumente prüfen</button>
         <button type="button" class="mini sekundaer" id="at-alle-validieren" title="Fundstellen und Zitate erneut gegen die Dokumente prüfen, doppelte Befunde (auch über Dokumente hinweg) zusammenführen">✓ Alle validieren</button></div>` : ""}
       <ul class="at-doks">${doks || `<li class="muted klein">Noch keine Dokumente.</li>`}</ul>
+      ${typeof vjHtml === "function" ? vjHtml(D) : ""}
       ${rech ? `<details class="at-rech"><summary><b>🔎 Recherche</b> <span class="muted klein">(${esc(rech.am || "")}, ${rech.modus === "claude" ? "Claude" : "lokale KI"}${rech.internet ? ", mit Internet" : ", ohne Internet"}) – ${(rech.anlaesse || []).length} Anlass/Anlässe</span></summary>
         <p class="klein">${esc(rech.profil || "")}</p>
         <ul class="klein">${(rech.anlaesse || []).map(x => `<li><b>${esc(x.thema)}</b>: ${esc(x.sachverhalt)}${x.quelle ? ` <span class="muted">(${esc(x.quelle)})</span>` : ""} → ${esc(sessText(x.session))}</li>`).join("")}</ul></details>` : ""}
@@ -6566,6 +6573,7 @@ async function tabAudittrail(t, opt = {}) {
     const [id, nr, seite] = l.dataset.atsprung.split(",");
     atDokument(D.dokumente.find(x => String(x._id) === id) || { _id: id, name: "" }, +nr, seite ? +seite : null);
   });
+  if (typeof vjBinden === "function") vjBinden(t, D, neu);
   ablageEinrichten($("#at-zone", t), async files => {
     const zone = $("#at-zone", t); zone.classList.add("laeuft");
     let r;

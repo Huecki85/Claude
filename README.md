@@ -389,6 +389,26 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
 - Reiter **„Auditierte Themen“** (nur DQS, rechts neben „Bewertung des Managementsystems“): je Prozess aus „Managementsystem und seine Prozesse“ (K01–K04, P01–P14, Sonderprozesse) ein Kasten mit eigenem Text – nur aus Sessions der Stufe 2 (Ben, 18.12.2026). Sessions gehören über ihren Normbezug zu den Prozessen; Sätze und Dokumente einer Session werden auf ihre Prozesse verteilt (nichts kopiert), Prozesse ohne eigene Session bekommen eindeutig passende Sätze aus den übrigen Stufe-2-Notizen. Gruppe: Managementprozesse (K) bzw. Betriebsprozesse (P). Alle Felder des DQS-Formulars „Eintrag bearbeiten“, jedes mit 📋, dazu „📋 Alle Felder“.
 - Felder: Thema/Prozess · Gruppe · Auditiert (Ja, sobald Notizen da sind) · Auditdetails (ein neutraler, auf das Audit bezogener Absatz; KI-Einsatzfall `dqs_themen`, ohne KI aus den Notizen) · Eigentümer (Eigner des Prozesses, sonst Gesprächspartner) · Referenzdokumente (**nur mit Versionsstand und Datum**) · Anforderungen (aus dem Prozess, IT-SiKat bei 1a/1b, in den Notizen genannte Gesetze/Verträge; sonst Normbezug).
 - Aktualisiert sich mit den Notizen (gleicher Hintergrundlauf wie Bewertung/Checkliste). Selbst geänderte Felder bleiben; eine neue automatische Fassung erscheint als Vorschlag. Fehlende Felder sind rot markiert („nur unvollständige“ filtert).
+## Audittrail: Vorherige Audits (Ben, 18.12.2026)
+
+Im Dashboard des Reiters „Audittrail“ gibt es die Ablage **Vorherige Audits**. Dort wird ein ganzer Ordner mit den
+Unterlagen eines früheren Audits abgelegt (hineinziehen oder klicken und Ordner wählen). Die App fragt nach dem
+Auditjahr (Vorschlag aus dem Ordnernamen), denn auch ältere Jahre können abgelegt werden.
+
+- Ablage: Die Dateien kommen in den Datenordner und – sobald es ihn gibt – in den Auditordner unter
+  `Vorherige Audits/<Jahr>/…` (Unterordner bleiben erhalten, nichts wird überschrieben, bytegleiche Dateien entfallen).
+  Dieser Ordner gehört nicht zu den Dokumenten des aktuellen Audits (kein Abgleich, keine Abrechnungsvorlage daraus).
+- Analyse (Einsatzfall `audittrail_vorherige`): Jede lesbare Unterlage (PDF, Word, Excel, Text …) wird mit nummerierten
+  Absätzen ausgewertet. Ergebnis sind offene Prüfpunkte (NC verifizieren, VP/Empfehlungen nachfragen, angekündigte
+  Maßnahmen, Veränderungen) und Inkonsistenzen zu den aktuellen Stammdaten, mit Fundstelle, Normbezug und Frage, in der
+  passenden Session (Kennzeichen „📁 Audit <Jahr>“). Ohne KI: Textstellen zu Nichtkonformitäten, Verbesserungspotenzialen
+  und Empfehlungen.
+- Änderungen seit dem Audit (Einsatzfall `audittrail_aenderungen`, mit Claude und 🌐 auch per Internetrecherche):
+  gesetzliche, normative und sonstige Änderungen werden Fragen in der passenden Session (Kennzeichen „§ Änderung seit
+  <Jahr>“). Ohne KI gilt ein kleiner Katalog der App (ergänzbar in der Konfiguration unter `regelwerk_aenderungen`).
+- „Erneut analysieren“ ersetzt nur unbearbeitete Punkte; abgehakte, umgewandelte und bearbeitete bleiben. 🗑 nimmt
+  das Jahr aus dem Audittrail, die Kopie im Auditordner bleibt.
+
 ## Wissensablage (Startseite → „Wissensablage“)
 
 Ablage für Normen, Gesetze, Leitfäden, Whitepaper und andere wichtige Dokumente (PDF, Word, Excel, Text, HTML).

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
+from . import abrechnung, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1632,6 +1632,22 @@ def post_audittrail_feststellung(h, body, q, aid, art, iid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/dokumente")
 def post_audittrail_dokumente(h, body, q, aid):
     return audittrail.ablegen(aid, body.get("dateien") or [], str(body.get("phase") or ""))
+
+
+# Ben (18.12.2026): Unterlagen vorheriger Audits (ganzer Ordner, je Auditjahr) → Erkenntnisse in den Audittrail
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/vorherige/(?P<jahr>\d{4})/dateien")
+def post_vorherige_dateien(h, body, q, aid, jahr):
+    return vorheriges_audit.ablegen(aid, jahr, body.get("dateien") or [], str(body.get("ordner") or ""))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/vorherige/(?P<jahr>\d{4})/analysieren")
+def post_vorherige_analysieren(h, body, q, aid, jahr):
+    return vorheriges_audit.analysieren(aid, jahr)
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/audittrail/vorherige/(?P<jahr>\d{4})")
+def delete_vorherige(h, body, q, aid, jahr):
+    return vorheriges_audit.entfernen(aid, jahr)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/audittrail/alle-pruefen")

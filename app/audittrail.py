@@ -32,6 +32,7 @@ MIN_JE_FRAGE = 6
 ARTEN = {"feststellung": "Feststellung", "inkonsistenz": "Inkonsistenz", "offen": "Offener Prüfpunkt"}
 Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE = "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente"
 ALLGEMEIN = eigennotizen.ALLGEMEIN
+VORHERIGES = "vorheriges"   # Phase der Dokumente aus vorherigen Audits (app/vorheriges_audit.py)
 
 
 def _items(audit_id: str, kind: str) -> list[dict]:
@@ -391,6 +392,8 @@ def stellen_lesen(name: str, roh: bytes) -> list[dict]:
 
 
 def _stellen_datei(audit_id: str, d: dict) -> Path:
+    if "/" in str(d["datei"]):   # Unterlagen vorheriger Audits: Originalnamen in Unterordnern → eindeutiger Name
+        return ordner(audit_id) / ("vj_" + hashlib.sha1(str(d["datei"]).encode("utf-8")).hexdigest()[:24] + ".json")
     return ordner(audit_id) / (Path(d["datei"]).stem + ".json")
 
 
@@ -407,6 +410,8 @@ def stellen(audit_id: str, iid: int) -> list[dict]:
 def _hashes(audit_id: str) -> set[str]:
     out = set()
     for d in _items(audit_id, "atdokument"):
+        if d.get("phase") == VORHERIGES:
+            continue
         h = d.get("sha256")
         if not h:
             try:
@@ -746,7 +751,11 @@ def zuordnung_nachziehen(audit_id: str, ss: list[dict] | None = None, alle: bool
     return n
 
 
-def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
+def pruefen(audit_id: str, iid: int, bereinigen: bool = True, vorgabe: dict | None = None) -> dict:
+    """vorgabe (Ben, 18.12.2026, Unterlagen vorheriger Audits): zweck, aufgabe, einleitung, artregel, lokal (Funktion
+    ohne KI), zusatz (Felder je Befund), ohne_feststellung (mögliche Feststellungen werden offene Prüfpunkte)."""
+    vg = vorgabe or {}
+    zweck = vg.get("zweck") or Z_DOKUMENTE
     a = audits.get_audit(audit_id)
     sd = a["stammdaten"]
     d = eigennotizen._eintrag(audit_id, iid, "atdokument")
@@ -757,11 +766,11 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
     ss = sessions(audit_id, sd)
     ab = abschluss_sessions(audit_id, sd)
     einst = [e for e in bericht.einstufungen(sd) if not ki.ist_positiv(e)]
-    status = ki.status(Z_DOKUMENTE)
+    status = ki.status(zweck)
     befunde, modus = [], "stichwort"
     if status["bereit"]:
         modus = status["anbieter"]
-        groesse = ki.abschnitt_groesse(Z_DOKUMENTE)
+        groesse = ki.abschnitt_groesse(zweck)
         teile, akt, laenge = [], [], 0
         for s in st:
             zeile = f"[{s['nr']}] ({s['ort']}) {s['text']}"
@@ -776,8 +785,10 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
             p = ("STAMMDATEN\n" + _kontext(sd) + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
                  f"Mögliche Einstufungen für Feststellungen: {', '.join(einst)}\n"
                  "Sessions (id, Nr., Thema, Normkapitel/Controls laut Auditplan):\n" + json.dumps(liste, ensure_ascii=False) + "\n\n"
-                 "Aufgabe: " + (ki.prompt(Z_DOKUMENTE) or DOKUMENTE_STANDARD) + "\n"
-                 "Feld art: „feststellung“, „inkonsistenz“ oder „offen“ (offener Prüfpunkt). Feld stellen: Nummern der "
+                 + (vg.get("einleitung") or "")
+                 + "Aufgabe: " + (ki.prompt(zweck) or vg.get("aufgabe") or DOKUMENTE_STANDARD) + "\n"
+                 + (vg.get("artregel") or "Feld art: „feststellung“, „inkonsistenz“ oder „offen“ (offener Prüfpunkt). ")
+                 + "Feld stellen: Nummern der "
                  "Absätze in eckigen Klammern. Feld zitat: die Textstelle WÖRTLICH aus dem Dokument (höchstens 2 Sätze). "
                  "Feld einstufung nur bei art feststellung (aus der Liste), sonst leer. Feld normbezug (Pflicht, nie leer): "
                  "Standard + das am besten zutreffende Kapitel/Control, z. B. „ISO 27001 9.1“ oder „ISO 27001 A.5.29“. Feld session: id der Session, in der der Punkt im Audit besprochen werden sollte – "
@@ -789,12 +800,12 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
                  + (f"Dies ist Abschnitt {k} von {len(teile)} des Dokuments.\n" if len(teile) > 1 else "")
                  + f"\nDOKUMENT „{d['name']}“:\n" + "\n".join(teil))
             try:
-                r = ki.frage(ki.system(), p, Z_DOKUMENTE, SCHEMA_DOK) or {}
+                r = ki.frage(ki.system(), p, zweck, SCHEMA_DOK) or {}
             except ki.KiFehler as e:
                 raise audits.Fehler(f"KI: {e}")
             befunde += [b for b in r.get("befunde") or [] if isinstance(b, dict)]
     else:
-        befunde = pruefen_lokal(st)
+        befunde = (vg.get("lokal") or pruefen_lokal)(st)
     gueltig = {s["id"] for s in ss}
     nrn = {s.get("nr"): s["id"] for s in ss}
     nach_nr = {s["nr"]: s for s in st}
@@ -809,6 +820,8 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
         art = "offen" if art.startswith("offen") or "prüfpunkt" in art else "inkonsistenz" if art.startswith("inkons") else \
             "feststellung" if art.startswith("festst") else ""
         titel = str(b.get("titel") or "").strip() or str(b.get("beschreibung") or "").strip()[:80]
+        if art == "feststellung" and vg.get("ohne_feststellung"):
+            art = "offen"
         if not art or not titel or _k(titel) in bleiben:
             continue
         if art == "feststellung" and ki.ist_positiv(b.get("einstufung")):
@@ -837,11 +850,12 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
             "seite": s.get("seite"), "ort": s.get("ort") or "",
             "einstufung": eigennotizen._einstufung(b.get("einstufung"), einst) if art == "feststellung" else "",
             "normbezug": normbezug, "normbezug_auto": nb_auto, "session": sid,
-            "frage": str(b.get("frage") or "").strip(), "status": "offen", "modus": modus, "am": db.now()})
+            "frage": str(b.get("frage") or "").strip(), "status": "offen", "modus": modus, "am": db.now(),
+            **(vg.get("zusatz") or {})})
         bleiben.add(_k(titel))
         n += 1
     d = eigennotizen._eintrag(audit_id, iid, "atdokument")
-    d.update(status="geprueft", geprueft_am=db.now(), modus=modus, stellen=len(st), befunde=n)
+    d.update(status=vg.get("status") or "geprueft", geprueft_am=db.now(), modus=modus, stellen=len(st), befunde=n)
     eigennotizen._speichern(audit_id, iid, _ohne_id(d))
     if bereinigen:   # doppelte Befunde (auch aus anderen Dokumenten) gleich ausblenden
         _dubletten(audit_id)
@@ -851,7 +865,7 @@ def pruefen(audit_id: str, iid: int, bereinigen: bool = True) -> dict:
 
 def alle_pruefen(audit_id: str) -> dict:
     """Ben (15.12.2026): Knopf „Alle Dokumente prüfen“."""
-    doks = _items(audit_id, "atdokument")
+    doks = [d for d in _items(audit_id, "atdokument") if d.get("phase") != VORHERIGES]
     if not doks:
         raise audits.Fehler("Es sind noch keine Dokumente abgelegt.")
     n, fehler = 0, []
@@ -1171,14 +1185,15 @@ def uebersicht(audit_id: str) -> dict:
         b["screenshots"] = bilder.get(b["_id"], [])
     dokumente = _items(audit_id, "atdokument")
     rech = next(iter(_items(audit_id, "atrecherche")), None)
-    return {"sessions": [{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
+    from . import vorheriges_audit
+    return {"vorherige": vorheriges_audit.uebersicht(audit_id), "sessions": [{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
                                                  "dauer", "anzahl", "norm", "label")} for s in ss]
                         + [{**{k: s.get(k) for k in ("id", "nr", "stufe1", "thema", "kuerzel", "datum", "zeit", "partner", "ort",
                                                       "label")}, "dauer": _minuten(s.get("zeit")), "norm": "", "abschluss": True}
                            for s in ab],
             "fragen": fragen, "befunde": befunde, "dokumente": dokumente, "recherche": rech, "mein": mein,
             "einstufungen": bericht.einstufungen(sd),
-            "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE)},
+            "ki": {z: ki.status(z) for z in (Z_FRAGEN, Z_RECHERCHE, Z_DOKUMENTE, "audittrail_vorherige", "audittrail_aenderungen")},
             "internet": ki.internet(Z_RECHERCHE)}
 
 
