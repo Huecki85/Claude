@@ -19,11 +19,14 @@ Befehle:
 """
 from __future__ import annotations
 
+import datetime as dt
+import json
 import re
 import unicodedata
 from collections import Counter
+from difflib import SequenceMatcher
 
-from . import audits, db, fortschritt, ki, planung, wordsync
+from . import audits, config, db, fortschritt, ki, planung, wordsync
 
 BEFEHLE = ("sessions_setzen", "prozesse_dokumente", "stammdaten_setzen")
 SESSION_FELDER = {"ort": "Bereich/Abteilung", "partner": "Teilnehmer/Gesprächspartner", "standort": "Standort"}
@@ -37,7 +40,10 @@ STANDARD_PROMPT_DOKS = (
     "Material steht, dazu Version und Freigabedatum (bzw. Stand/Gültig ab), soweit angegeben, und den Eigner bzw. "
     "Verantwortlichen des Dokuments (Funktion oder Name, wie im Material). Ordne jedes Dokument dem oder den passenden "
     "Prozessen der Liste zu (Nr.). Erfinde keine Version, kein Datum und keinen Eigner: was nicht im Material steht, "
-    "bleibt leer.")
+    "bleibt leer. Nicht aufnehmen: Rechnungen, Angebote, Anschreiben, E-Mails, Screenshots, Auditunterlagen der "
+    "Zertifizierungsstelle (Auditplan, Auditbericht). Als Name den Titel des Dokuments, nicht den Dateinamen (ohne "
+    "Endung wie .pdf). Ein „Gültig bis“ oder „nächste Überprüfung“ ist kein Freigabedatum. Eigner ist eine Person oder "
+    "Funktion der Organisation, nie ein Werkzeug oder eine KI.")
 
 
 def _norm(t) -> str:
@@ -161,6 +167,7 @@ def _dokumenttext(aid: str, d: dict) -> str:
     return kopf + ("\n…\n" + "\n".join(rest) if rest else "")
 
 
+_DATUM = re.compile(r"\b\d{1,2}\.\d{1,2}\.(?:19|20)?\d{2}\b|\b(?:19|20)\d{2}-\d{2}-\d{2}\b")
 _OCR: dict = {}
 
 
@@ -247,6 +254,10 @@ def vorschau_prozesse(aid: str, b: dict | None = None) -> dict:
         text = (s["lesen"]() or "").strip()
         if len(text) < 15:
             continue
+        # Ben (18.12.2026): 87 Quellen einzeln dauerten mit der lokalen KI 11 Minuten. Screenshots und Notizen ohne
+        # jede Versions-/Datumsangabe können kein eintragbares Dokument liefern und werden übersprungen.
+        if s["art"] != "Dokument" and not (_META.search(text) or _DATUM.search(text)):
+            continue
         gelesen += 1
         prompt = (f"{anweisung}\n\nPROZESSE (Nr.: Prozess):\n{liste}\n\nMATERIAL ({s['art']} „{s['name']}“):\n{text[:12000]}\n\n"
                   "AUSGABE: JSON {\"dokumente\": [{\"name\", \"version\", \"freigabe\" (Datum wie im Material), \"eigner\", "
@@ -265,27 +276,77 @@ def vorschau_prozesse(aid: str, b: dict | None = None) -> dict:
     return _prozesse_auswerten(prozesse, gefunden, fehler, gelesen)
 
 
+_ENDUNG = re.compile(r"\.(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|odt|png|jpe?g|msg|eml)$", re.I)
+_KEIN_DOKUMENT = re.compile(r"rechnung|anschreiben|angebot|invoice|bildschirmfoto|screenshot|e-?mail\b|lieferschein|"
+                            r"auditplan|auditbericht|auditprogramm|zertifikat", re.I)
+_KEIN_EIGNER = re.compile(r"\b(claude|chatgpt|gpt|copilot|gemini|ollama|ki|ai|unbekannt|n/?a|keine angabe)\b", re.I)
+
+
+def _bereinigen(x: dict, heute: dt.date | None = None) -> dict | None:
+    """Name ohne Dateiendung, keine Rechnungen/Schreiben, kein Werkzeug als Eigner, kein Freigabedatum in der Zukunft."""
+    heute = heute or dt.date.today()
+    name = _ENDUNG.sub("", str(x.get("name") or "").strip())
+    name = re.sub(r"\s+", " ", name.replace("_", " ")).strip(" -–·")
+    if len(name) < 3 or _KEIN_DOKUMENT.search(name):
+        return None
+    eigner = str(x.get("eigner") or "").strip()
+    if _KEIN_EIGNER.search(eigner):
+        eigner = ""
+    freigabe = str(x.get("freigabe") or "").strip()
+    d = wordsync.parse_date(freigabe)
+    if d and (d.date() if hasattr(d, "date") else d) > heute:   # „gültig bis“ statt Freigabe
+        freigabe = ""
+    return {**x, "name": name, "eigner": eigner, "freigabe": freigabe}
+
+
+def _klammer(n: str) -> str:
+    m = re.search(r"\(([^()]*)\)\s*$", n)
+    return _norm(m.group(1)) if m else ""
+
+
+def _gleich(a: str, b: str) -> bool:
+    """Gleiches Dokument? „IS-Politik“ = „Leitlinie zur Informationssicherheit (IS-Politik)“, kleine Abweichungen."""
+    na, nb = _norm(a), _norm(b)
+    if not na or not nb:
+        return False
+    if na == nb or _klammer(a) == nb or _klammer(b) == na:
+        return True
+    kurz, lang = sorted((na, nb), key=len)
+    if len(kurz) >= 8 and len(kurz) >= 0.6 * len(lang) and re.search(rf"(^| ){re.escape(kurz)}( |$)", lang):
+        return True
+    return SequenceMatcher(None, na, nb).ratio() >= 0.88
+
+
 def _prozesse_auswerten(prozesse: list[dict], gefunden: list[dict], fehler: list[str], gelesen: int) -> dict:
     nrs = {_norm(p["nr"]): p for p in prozesse}
     namen = {_norm(p["prozess"]): p for p in prozesse}
     ohne_version, ohne_prozess = [], []
     doks: dict = {}
+    # Gruppen gleicher Dokumente (auch „IS-Politik“ = „Leitlinie zur Informationssicherheit (IS-Politik)“)
+    gruppen: list[list[dict]] = []
     for x in gefunden:
-        if not _version_text(x):
-            ohne_version.append(str(x["name"]).strip())
+        y = _bereinigen(x)
+        if not y:
             continue
-        k = _norm(x["name"])
-        if k in doks:
-            alt = doks[k]
-            if _neuer(alt, x):
-                x["prozesse"] = list(dict.fromkeys((x.get("prozesse") or []) + (alt.get("prozesse") or [])))
-                x["eigner"] = x.get("eigner") or alt.get("eigner")
-                doks[k] = x
-            else:
-                alt["prozesse"] = list(dict.fromkeys((alt.get("prozesse") or []) + (x.get("prozesse") or [])))
-                alt["eigner"] = alt.get("eigner") or x.get("eigner")
+        g = next((g for g in gruppen if any(_gleich(z["name"], y["name"]) for z in g)), None)
+        if g is None:
+            gruppen.append([y])
+        else:
+            g.append(y)
+    for g in gruppen:
+        titel = max((z["name"] for z in g), key=len)   # der ausführlichere Titel bleibt
+        mit = [z for z in g if _version_text(z)]
+        if not mit:
+            ohne_version.append(titel)
             continue
-        doks[k] = x
+        beste = mit[0]
+        for z in mit[1:]:
+            if _neuer(beste, z):
+                beste = z
+        eigner = Counter(str(z.get("eigner") or "").strip() for z in g if str(z.get("eigner") or "").strip())
+        doks[_norm(titel)] = {**beste, "name": titel,
+                              "eigner": eigner.most_common(1)[0][0] if eigner else "",
+                              "prozesse": list(dict.fromkeys(nr for z in g for nr in (z.get("prozesse") or [])))}
     je_prozess: dict = {}
     for x in doks.values():
         ziele = []
@@ -361,6 +422,10 @@ def ausfuehren_prozesse(aid: str, v: dict) -> dict:
         if len(daten) > 1:
             dqs_prozesse.aendern(aid, {"prozess": daten})
             gesetzt += 1
+    alt = gespeichert(aid, "prozesse_dokumente")
+    if alt:
+        alt["ausgefuehrt"] = db.now()
+        _ablage(aid, "prozesse_dokumente").write_text(json.dumps(alt, ensure_ascii=False), encoding="utf-8")
     return {"text": f"{gesetzt} Prozesse im Reiter „Managementsystem und seine Prozesse“ ergänzt.", "hinweise": hinweise,
             "kind": "msprozesse", "ids": []}
 
@@ -389,13 +454,38 @@ def ausfuehren_stammdaten(aid: str, v: dict) -> dict:
 
 # ------------------------------------------------------------------ Verteiler
 
+def _ablage(aid: str, name: str):
+    if not re.fullmatch(r"\w+", aid) or name not in BEFEHLE:
+        raise audits.Fehler("Ungültige Angabe.")
+    p = config.data_dir() / "chat"
+    p.mkdir(parents=True, exist_ok=True)
+    return p / f"{aid}_{name}.json"
+
+
+def gespeichert(aid: str, name: str) -> dict:
+    """Letzte Vorschau eines Befehls (Ben, 18.12.2026: die Auswertung dauert Minuten – sie darf beim Neuladen oder
+    Reiterwechsel nicht verloren gehen)."""
+    p = _ablage(aid, name)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def vorschau(aid: str, b: dict) -> dict:
     name = str((b or {}).get("befehl") or "")
     audits.get_audit(aid)
+    if name == "prozesse_dokumente":
+        try:
+            v = vorschau_prozesse(aid, b)
+        except audits.Fehler as e:   # auch der Fehler bleibt abrufbar (Seite neu geladen)
+            _ablage(aid, name).write_text(json.dumps({"abbruch": str(e), "erstellt": db.now()}, ensure_ascii=False), encoding="utf-8")
+            raise
+        v["erstellt"] = db.now()
+        _ablage(aid, name).write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
+        return v
     if name == "sessions_setzen":
         return vorschau_sessions(aid, b)
-    if name == "prozesse_dokumente":
-        return vorschau_prozesse(aid, b)
     if name == "stammdaten_setzen":
         return vorschau_stammdaten(aid, b)
     raise audits.Fehler(f"Unbekannter Befehl „{name}“.")

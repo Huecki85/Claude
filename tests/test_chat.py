@@ -167,3 +167,39 @@ class ChatFallbackTest(unittest.TestCase):
             self.assertEqual([b["befehl"] for b in r["befehle"]], ["prozesse_dokumente"])
             r = chat.antworten(aid, "Welche Dokumente hat der Prozess Risikomanagement?")
             self.assertEqual(r["befehle"], [])
+
+
+class ChatBereinigenTest(unittest.TestCase):
+    def test_dubletten_und_unsinn(self):
+        from app import chat_befehle
+        prozesse = [{"nr": "E.01", "prozess": "Kontext und ISMS", "eigner": "", "refdok": ""},
+                    {"nr": "E.08", "prozess": "Personalsicherheit", "eigner": "", "refdok": ""}]
+        gefunden = [
+            {"name": "IS-Politik", "version": "1.0", "freigabe": "", "eigner": "CISO", "prozesse": ["E.01"]},
+            {"name": "Leitlinie zur Informationssicherheit (IS-Politik)", "version": "1.2", "freigabe": "01.03.2026",
+             "eigner": "CISO", "prozesse": ["E.01"]},
+            {"name": "Rechnung Anschreiben.pdf", "version": "", "freigabe": "02.02.2026", "eigner": "", "prozesse": ["E.01"]},
+            {"name": "M-RL-34", "version": "", "freigabe": "18.09.2099", "eigner": "", "prozesse": ["E.01"]},
+            {"name": "Onboarding_Checkliste.docx", "version": "2", "freigabe": "", "eigner": "Claude", "prozesse": ["E.08"]}]
+        v = chat_befehle._prozesse_auswerten(prozesse, gefunden, [], 4)
+        a = {x["nr"]: x for x in v["aenderungen"]}
+        self.assertEqual(a["E.01"]["refdok_neu"], "Leitlinie zur Informationssicherheit (IS-Politik) (Version 1.2, Freigabe 01.03.2026)")
+        self.assertEqual(a["E.01"]["eigner_neu"], "CISO")
+        self.assertEqual(a["E.08"]["refdok_neu"], "Onboarding Checkliste (Version 2)")
+        self.assertEqual(a["E.08"]["eigner_neu"], "")
+        self.assertEqual(v["ohne_version"], ["M-RL-34"])   # Datum in der Zukunft ist kein Freigabedatum
+
+    def test_vorschau_bleibt_gespeichert(self):
+        from app import chat_befehle, dqs_prozesse
+        aid = audits.create_draft("DQS")["id"]
+        with db.tx() as c:
+            c.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                      (aid, "eigennotiz", db.j({"session": "s", "notiz": "Leitlinie V2 vom 01.02.2026"}), 1, db.now(), db.now()))
+        nr = dqs_prozesse.aufbauen(aid)["prozesse"][0]["nr"]
+        antwort = {"dokumente": [{"name": "Leitlinie", "version": "2", "freigabe": "", "eigner": "", "prozesse": [nr]}]}
+        with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "frage", return_value=antwort):
+            chat_befehle.vorschau(aid, {"befehl": "prozesse_dokumente"})
+        g = chat_befehle.gespeichert(aid, "prozesse_dokumente")
+        self.assertTrue(g["erstellt"])
+        chat_befehle.ausfuehren(aid, g)
+        self.assertTrue(chat_befehle.gespeichert(aid, "prozesse_dokumente")["ausgefuehrt"])

@@ -4,7 +4,8 @@
    Stammdatenfeldern werden erst mit „Übernehmen“ gespeichert (normale Stammdaten-Anfrage, also mit ↶ Rückgängig).
    Der Verlauf bleibt lokal im Browser (je Audit). */
 (function () {
-  const CHAT = { offen: localStorage.getItem("chatOffen") === "1", laeuft: false };
+  const CHAT = { offen: localStorage.getItem("chatOffen") === "1", laeuft: false, pending: new Set(), nachTm: null };
+  const lokalZeit = t => Date.parse(String(t || "").replace(" ", "T")) || 0;   // Serverzeit „JJJJ-MM-TT hh:mm:ss“ (lokal)
   const chatAudit = () => (location.hash.match(/^#\/audit\/(\w+)/) || [])[1] || "";
   const schluessel = aid => `chatVerlauf_${aid}`;
   const laden = aid => { try { return JSON.parse(localStorage.getItem(schluessel(aid)) || "[]"); } catch (e) { return []; } };
@@ -69,6 +70,7 @@
         </div>`).join("") + (CHAT.laeuft ? `<div class="chat-b ki"><div class="chat-text chat-denkt">Die KI liest das Audit …</div></div>` : "");
     }
     verlaufEl.scrollTop = verlaufEl.scrollHeight;
+    nachladen(aid, v);
     verlaufEl.querySelectorAll(".chat-vorschlag").forEach(b => b.onclick = () => {
       const t = b.textContent.trim();
       if (!t.endsWith("…")) return senden(t);
@@ -115,14 +117,19 @@
       : x.status === "verworfen" ? `<div class="klein chat-status">verworfen</div>`
       : a.length ? `<button type="button" class="mini" data-bfaus="${i}:${j}">Ausführen</button>
          <button type="button" class="mini sekundaer" data-bfweg="${i}:${j}">Verwerfen</button>` : "";
-    return `<div class="chat-befehl">${kopf}<ul class="chat-liste">${liste}${mehr}</ul>${extra}${fuss}</div>`;
+    const neu = x.befehl === "prozesse_dokumente" && !["ausgefuehrt", "laeuft"].includes(x.status)
+      ? `<button type="button" class="mini sekundaer" data-bfneu="${i}:${j}" title="Material neu einlesen (dauert einige Minuten)">↻ Neu einlesen</button>` : "";
+    const zeit = v.erstellt ? `<div class="klein chat-hinweis">Ausgewertet am ${esc(String(v.erstellt).replace(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d).*/, "$3.$2.$1 $4"))}${v.gelesen != null ? `, ${v.gelesen} Quellen gelesen` : ""}</div>` : "";
+    return `<div class="chat-befehl">${kopf}<ul class="chat-liste">${liste}${mehr}</ul>${extra}${zeit}${fuss}${neu}</div>`;
   }
 
   async function befehlVorschau(aid, i, j) {
     let v = laden(aid);
     const x = v[i] && (v[i].befehle || [])[j];
     if (!x) return;
-    x.status = "laeuft"; delete x.fehler; sichern(aid, v); if (chatAudit() === aid) zeichnen();
+    x.status = "laeuft"; x.gestartet = Date.now(); delete x.fehler; sichern(aid, v);
+    const key = `${aid}:${i}:${j}`; CHAT.pending.add(key);
+    if (chatAudit() === aid) zeichnen();
     const body = { befehl: { befehl: x.befehl, felder: x.felder, ausser: x.ausser, nur: x.nur, modus: x.modus } };
     try {
       const r = x.befehl === "prozesse_dokumente"
@@ -133,9 +140,38 @@
     } catch (e) {
       v = laden(aid); const y = v[i] && v[i].befehle[j]; if (!y) return;
       y.status = "fehler"; y.fehler = e.message;
-    }
+    } finally { CHAT.pending.delete(key); }
     sichern(aid, v);
     if (chatAudit() === aid) zeichnen();
+  }
+
+  // Läuft eine lange Auswertung nicht mehr in dieser Seite (Neuladen, Reiterwechsel), holt der Chat das Ergebnis vom Server
+  function nachladen(aid, v) {
+    clearTimeout(CHAT.nachTm);
+    const offen = [];
+    v.forEach((b, i) => (b.befehle || []).forEach((x, j) => {
+      if (x.status === "laeuft" && x.befehl === "prozesse_dokumente" && !CHAT.pending.has(`${aid}:${i}:${j}`)) offen.push([i, j, x]);
+    }));
+    if (!offen.length) return;
+    CHAT.nachTm = setTimeout(async () => {
+      let g = {};
+      try { g = await api("GET", `/api/audits/${aid}/chat/vorschau?befehl=prozesse_dokumente`); } catch (e) { g = {}; }
+      const w = laden(aid);
+      let geaendert = false;
+      for (const [i, j] of offen) {
+        const y = w[i] && (w[i].befehle || [])[j];
+        if (!y || y.status !== "laeuft") continue;
+        if (g.erstellt && lokalZeit(g.erstellt) >= (y.gestartet || 0) - 5000) {
+          if (g.abbruch) { y.status = "fehler"; y.fehler = g.abbruch; } else { y.vorschau = g; y.status = "vorschau"; }
+          geaendert = true;
+        }
+        else if (typeof jobLaeuft === "function" && !jobLaeuft(`chat-${aid}`) && Date.now() - (y.gestartet || 0) > 30000) {
+          y.status = "fehler"; y.fehler = "Die Auswertung wurde abgebrochen (z. B. App neu gestartet). Bitte erneut versuchen."; geaendert = true;
+        }
+      }
+      if (geaendert) sichern(aid, w);
+      if (chatAudit() === aid && !fenster.hidden) zeichnen();
+    }, 5000);
   }
 
   async function befehlAusfuehren(pos, ja) {
@@ -217,10 +253,18 @@
   }
 
   // Befehl direkt aus einem Reiter starten (z. B. Knopf im Reiter „Managementsystem und seine Prozesse“)
-  window.chatBefehl = (befehl, text) => {
+  window.chatBefehl = async (befehl, text) => {
     const aid = chatAudit();
     if (!aid) return;
     CHAT.offen = true; localStorage.setItem("chatOffen", "1"); sichtbar();
+    let g = {};
+    try { g = await api("GET", `/api/audits/${aid}/chat/vorschau?befehl=${encodeURIComponent(befehl)}`); } catch (e) { g = {}; }
+    if (g.erstellt && !g.abbruch && !g.ausgefuehrt && Date.now() - lokalZeit(g.erstellt) < 7 * 86400000) {
+      const w = laden(aid);
+      w.push({ rolle: "ki", text: "Hier ist die letzte Auswertung. „Ausführen“ trägt sie ein, „↻ Neu einlesen“ liest das Material erneut.",
+        am: new Date().toISOString(), befehle: [{ befehl, felder: [], ausser: [], nur: [], modus: "", status: "vorschau", vorschau: g }] });
+      sichern(aid, w); return zeichnen();
+    }
     const v = laden(aid);
     v.push({ rolle: "ki", text: text || "Befehl gestartet.", am: new Date().toISOString(),
       befehle: [{ befehl, felder: [], ausser: [], nur: [], modus: "", status: "laeuft" }] });

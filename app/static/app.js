@@ -6500,7 +6500,8 @@ async function tabMsProzesse(t) {
     ${D.dateien.length ? `<p class="klein">Abgelegt: ${D.dateien.map(d => `${esc(d.datei)} (${d.prozesse} Prozesse)`).join(", ")}</p>` : `<p class="muted klein">Noch keine Prozess-Tabelle abgelegt – die Prozesse kommen aus den fachlichen Themen der Auditplanung.</p>`}
     <div class="row" style="gap:8px"><button type="button" id="mp-export">⬇ Excel für den DQS Audit-Manager im Auditordner speichern</button>
       <button type="button" class="sekundaer" id="mp-doks" title="Liest Dokumente im Audittrail, Screenshots und Notizen; Vorschau im Chat, eingetragen wird erst mit „Ausführen“">✨ Dokumente aus Dokumenten, Screenshots und Notizen übernehmen</button><span class="spacer"></span>
-      <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div></div>
+      <button type="button" class="sekundaer mini" id="mp-wieder">Entfernte Prozesse wiederherstellen</button></div>
+    <p class="muted klein" style="margin:6px 0 0">✨ liest die Dokumente im Audittrail, Screenshots und Notizen (mit der lokalen KI einige Minuten). Die Vorschau erscheint im Chat rechts; in die Tabelle kommt sie erst mit „Ausführen“.</p></div>
   <div class="card" style="overflow:auto"><table class="tabelle klein mp-tab"><thead><tr><th>Nr.</th><th>Prozess</th><th>Neu</th><th>Referenz</th><th>Eigner/Verantwortlicher</th><th>Referenzdokumente</th><th>Relevante Anforderungen</th><th></th></tr></thead>
     <tbody>${D.prozesse.map((p, i) => `<tr data-mp="${i}"><td>${esc(p.nr)}</td><td><b>${esc(p.prozess)}</b>${herkunft[p.quelle] ? `<br><span class="badge grau">${herkunft[p.quelle]}</span>` : ""}</td>
       <td><select data-mpf="neu"><option ${p.neu !== "Ja" ? "selected" : ""}>Nein</option><option ${p.neu === "Ja" ? "selected" : ""}>Ja</option></select></td>

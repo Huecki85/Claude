@@ -452,6 +452,14 @@ def post_chat_vorschau(h, body, q, aid):
     return chat_befehle.vorschau(aid, body.get("befehl") or {})
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/chat/vorschau")
+def get_chat_vorschau(h, body, q, aid):
+    """Zuletzt berechnete Vorschau eines Befehls (übersteht Neuladen und Reiterwechsel)."""
+    from . import chat_befehle
+    audits.get_audit(aid)
+    return chat_befehle.gespeichert(aid, (q.get("befehl") or [""])[0])
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/chat/ausfuehren")
 def post_chat_ausfuehren(h, body, q, aid):
     """Befehl aus dem Chat ausführen – nur auf Knopfdruck, mit „↶ Rückgängig“."""
