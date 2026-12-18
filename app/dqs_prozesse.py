@@ -21,6 +21,7 @@ import io
 import re
 import zipfile
 from pathlib import Path
+from html import unescape
 from xml.sax.saxutils import escape
 
 from . import audits, config, db, dqs_bestellung, dqs_prozessmodell, dqs_zeitplan, normkatalog, planung, wordsync
@@ -112,16 +113,36 @@ def ist_prozesse(name: str, roh: bytes) -> bool:
     return len(kopf) >= 5 and kopf[1] == "prozess" and kopf[4].startswith("referenz")
 
 
+def _validierungen(xml: str) -> list[dict]:
+    out = []
+    for m in re.finditer(r'<dataValidation\b([^>]*)>(.*?)</dataValidation>', xml, re.S):
+        attr, inhalt = m.group(1), m.group(2)
+        sq = re.search(r'sqref="([^"]*)"', attr)
+        f = re.search(r'<formula1>(.*?)</formula1>', inhalt, re.S)
+        werte = []
+        if f:
+            t = f.group(1).replace("&quot;", '"').strip()
+            if t.startswith('"') and t.endswith('"'):
+                werte = [x.strip() for x in t.strip('"').split(",") if x.strip()]
+        out.append({"xml": m.group(0), "sqref": sq.group(1) if sq else "", "werte": werte,
+                    "dqs": 'showErrorMessage="1"' in attr})
+    return out
+
+
+def _standards(xml: str) -> list[str]:
+    """Erlaubte Werte der Spalte „Standard“. Die Auswahlliste der DQS (mit Fehlermeldung) gilt vor einer, die beim
+    Kopieren aus einer anderen Datei hineingeraten ist (Ben, 18.12.2026: „ISO/IEC 27001:2022“ ließ sich nicht einlesen)."""
+    d = [v for v in _validierungen(xml) if re.match(r"D\d", v["sqref"]) and v["werte"]]
+    d.sort(key=lambda v: not v["dqs"])
+    return list(dict.fromkeys(w for v in d[:1] for w in v["werte"]))
+
+
 def lesen(roh: bytes) -> dict:
     with zipfile.ZipFile(io.BytesIO(roh)) as z:
         b = dqs_zeitplan._blaetter(z)
         rows = dqs_zeitplan._zeilen(z, b[BLATT])
         xml = z.read(b[BLATT]).decode("utf-8", "replace")
-    standards = []
-    m = re.search(r'sqref="D2[^"]*"\s*>\s*<formula1>&quot;(.*?)&quot;</formula1>', xml, re.S) or \
-        re.search(r'<dataValidation[^>]*sqref="D[^"]*"[^>]*>\s*<formula1>"?&quot;(.*?)&quot;', xml, re.S)
-    if m:
-        standards = [s.strip() for s in m.group(1).split(",") if s.strip()]
+    standards = _standards(xml)
     zeilen = []
     for r in rows[1:]:
         r = [str(x).strip() if x is not None else "" for x in r] + [""] * 8
@@ -295,7 +316,8 @@ def aufbauen(audit_id: str) -> dict:
         z19 = set(p["iso27019"]) | {c for c in kat27019 if c in p["iso27001"]}
         if t and _schluessel(t["thema"]) == _schluessel(p["prozess"]):
             z19 |= set(t["iso27019"])
-            p["iso27001"] = _sortiert(p["iso27001"] + [c for c in t["iso27001"] if c in alle27001])
+            if p.get("quelle") != "modell":   # Modell-Prozesse behalten genau ihre Kapitel/Controls (sonst z. B. 9.3 doppelt)
+                p["iso27001"] = _sortiert(p["iso27001"] + [c for c in t["iso27001"] if c in alle27001])
             z19 |= {c for c in t["iso27001"] if c not in alle27001 and c in kat27019}
         p["iso27019"] = _sortiert(z19)
         p["itsikat"] = _sortiert(t["itsikat"]) if t else []
@@ -424,13 +446,19 @@ def referenz(p: dict, haken: dict) -> str:
     return "\n".join(t for t in teile if t)
 
 
+# Schreibweise des DQS Audit-Managers (Auswahlliste der Spalte „Standard“, auch für § 11 Abs. 1a/1b). „ISO/IEC 27001:2022“
+# lehnt der Import ab (Ben, 18.12.2026).
+DQS_STANDARD = "ISO 27001:2022"
+
+
 def standard_name(haken: dict, dateien: list[dict]) -> str:
     erlaubt = [s for d in dateien for s in d.get("standards") or []]
     for k in ("1b", "1a", "iso27001"):
         if haken.get(k):
-            name = STANDARD_NAME[k]
-            return next((s for s in erlaubt if _haken_aus(s) == k), name)
-    return STANDARD_NAME["iso27001"]
+            treffer = next((s for s in erlaubt if _haken_aus(s) == k), None)
+            if treffer:
+                return treffer
+    return erlaubt[0] if erlaubt else DQS_STANDARD
 
 
 # ------------------------------------------------------------------ Bearbeiten
@@ -485,74 +513,252 @@ def _vorlage_bytes(audit_id: str, standard: str = "") -> bytes | None:
     return None
 
 
-def _xml_ausfuellen(roh: bytes, rows: list[list]) -> bytes:
+class _Strings:
+    """Gemeinsame Zeichenketten (xl/sharedStrings.xml) – wie Excel und der DQS Audit-Manager schreiben (keine Inline-Texte)."""
+
+    def __init__(self, roh: bytes | None):
+        self.kopf, self.si = '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">', []
+        self.texte: dict = {}
+        if roh:
+            x = roh.decode("utf-8")
+            m = re.search(r"<sst\b[^>]*>", x)
+            if m:
+                self.kopf = re.sub(r'\s(?:count|uniqueCount)="\d+"', "", m.group(0))
+            self.si = re.findall(r"<si>.*?</si>|<si/>", x, re.S)
+            for i, si in enumerate(self.si):
+                t = unescape("".join(re.findall(r"<t(?:\s[^>]*)?>(.*?)</t>", si, re.S)))
+                self.texte.setdefault(t, i)
+        self.anzahl = 0
+
+    def index(self, text: str) -> int:
+        self.anzahl += 1
+        t = str(text)
+        if t not in self.texte:
+            self.si.append(f'<si><t xml:space="preserve">{escape(t)}</t></si>')
+            self.texte[t] = len(self.si) - 1
+        return self.texte[t]
+
+    def xml(self) -> bytes:
+        kopf = self.kopf.replace("<sst", f'<sst count="{max(self.anzahl, len(self.si))}" uniqueCount="{len(self.si)}"', 1)
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + kopf + "".join(self.si) + "</sst>").encode("utf-8")
+
+
+def _validierungen_reparieren(s: str) -> str:
+    """Auswahllisten der DQS (mit Fehlermeldung) ab Zeile 2; fremde Listen auf denselben Spalten (z. B. „ISO/IEC 27001:2022“
+    aus einer kopierten Tabelle) entfallen."""
+    vs = _validierungen(s)
+    dqs_spalten = {v["sqref"][:1] for v in vs if v["dqs"]}
+    if not dqs_spalten:
+        return s
+    for v in vs:
+        if not v["dqs"] and v["sqref"][:1] in dqs_spalten:
+            s = s.replace(v["xml"], "", 1)
+        elif v["dqs"]:
+            neu = re.sub(r'sqref="([A-Z]+)\d+:([A-Z]+)(\d+)"', r'sqref="\g<1>2:\g<2>\g<3>"', v["xml"], count=1)
+            s = s.replace(v["xml"], neu, 1)
+    n = len(re.findall(r"<dataValidation\b", s))
+    return re.sub(r'<dataValidations count="\d+"', f'<dataValidations count="{n}"', s, count=1)
+
+
+_KPI_SYNONYME = [(r"personal", "P04"), (r"ereignis|vorfall|vorfäll|incident", "P14"),
+                 (r"kontinuit|continuity|notfall|aufrechterhaltung|verfügbar", "P11"),
+                 (r"leistungsbewertung|verbesserung", "K04"), (r"risiko", "K03"), (r"lieferant", "P12"),
+                 (r"schwachstell|bedrohung|patch", "P10"), (r"zugang|identit|berechtigung", "P09"),
+                 (r"physisch", "P05"), (r"asset|werte\b", "P02"), (r"recht|compliance", "P13"),
+                 (r"führung|fuehrung|leitung|steuerungsprozess", "K02"), (r"kontext", "K01")]
+
+
+def _kpi_prozess(name: str, namen: list[str], nrn: dict) -> str | None:
+    """Prozess der Prozessliste für einen KPI-Eintrag mit altem Prozessnamen (z. B. „Kontinuität“ → P11)."""
+    from difflib import SequenceMatcher
+    k = _schluessel(name)
+    if not k or name.strip() in namen:
+        return None
+    gleich = next((n for n in namen if _schluessel(n) == k), None)
+    if gleich:   # „Leistungsbewertung und -verbesserung“ → „Leistungsbewertung und Verbesserung“
+        return gleich
+    beste = max(namen, key=lambda n: SequenceMatcher(None, _schluessel(n), k).ratio(), default=None)
+    if beste and SequenceMatcher(None, _schluessel(beste), k).ratio() >= 0.75:
+        return beste
+    for muster, nr in _KPI_SYNONYME:
+        if re.search(muster, name, re.I) and nr in nrn:
+            return nrn[nr]
+    return None
+
+
+def _xml_ausfuellen(roh: bytes, rows: list[list], hinweise: list | None = None) -> bytes:
+    roh = _inline_zu_sst(roh)
     zin = zipfile.ZipFile(io.BytesIO(roh))
-    pfad = dqs_zeitplan._blaetter(zin)[BLATT]
+    blaetter = dqs_zeitplan._blaetter(zin)
+    pfad = blaetter[BLATT]
+    namen = set(zin.namelist())
+    sst = _Strings(zin.read("xl/sharedStrings.xml") if "xl/sharedStrings.xml" in namen else None)
     s = zin.read(pfad).decode("utf-8")
     stil = {}
     m = re.search(r'<row r="2"[^>]*>(.*?)</row>', s, re.S)
     for c in re.finditer(r'<c r="([A-Z]+)2" s="(\d+)"', m.group(1) if m else ""):
         stil[c.group(1)] = c.group(2)
+    leer_stil = {}
+    m = re.search(rf'<row r="{len(rows) + 3}"[^>]*>(.*?)</row>', s, re.S)
+    for c in re.finditer(r'<c r="([A-Z]+)\d+" s="(\d+)"', m.group(1) if m else ""):
+        leer_stil[c.group(1)] = c.group(2)
     spalten = "ABCDEFGH"
 
-    def zeile(n: int, werte: list) -> str:
+    def zeile(n: int, werte: list, alt: str = "") -> str:
         zellen = []
+        st_quelle = stil if any(w not in ("", None) for w in werte) else (leer_stil or stil)
         for i, w in enumerate(werte):
             col = spalten[i]
-            st = f' s="{stil[col]}"' if col in stil else ""
+            st = f' s="{st_quelle[col]}"' if col in st_quelle else ""
             if w in ("", None):
-                if col in stil:
+                if col in st_quelle:
                     zellen.append(f'<c r="{col}{n}"{st}/>')
                 continue
-            zellen.append(f'<c r="{col}{n}"{st} t="inlineStr"><is><t xml:space="preserve">{escape(str(w))}</t></is></c>')
-        return f'<row r="{n}" spans="1:8">{"".join(zellen)}</row>'
+            zellen.append(f'<c r="{col}{n}"{st} t="s"><v>{sst.index(w)}</v></c>')
+        attr = re.match(r"<row\b([^>]*?)/?>", alt)
+        attr = re.sub(r'\s(?:r|spans)="[^"]*"', "", attr.group(1)) if attr else ""
+        return f'<row r="{n}" spans="1:8"{attr}>{"".join(zellen)}</row>'
 
     alte = {int(x.group(1)): x.group(0) for x in re.finditer(r'<row r="(\d+)"[^>]*?(?:/>|>.*?</row>)', s, re.S)}
     letzte = max([1, *alte.keys()])
     neu = [alte.get(1, "")]
     for n in range(2, max(letzte, len(rows) + 1) + 1):
         if n - 2 < len(rows):
-            neu.append(zeile(n, rows[n - 2]))
+            neu.append(zeile(n, rows[n - 2], alte.get(n, "")))
         elif n in alte:
-            neu.append(zeile(n, [""] * 8))
+            neu.append(zeile(n, [""] * 8, alte.get(n, "")))
     s = re.sub(r"<sheetData>.*?</sheetData>|<sheetData/>", lambda _: "<sheetData>" + "".join(neu) + "</sheetData>", s, count=1, flags=re.S)
     s = re.sub(r'<dimension ref="[^"]*"/>', f'<dimension ref="A1:H{max(letzte, len(rows) + 1)}"/>', s, count=1)
+    s = _validierungen_reparieren(s)
+    ersetzt = {pfad: s.encode("utf-8")}
+    # Prozess KPIs: Prozessnamen müssen in der Prozessliste stehen (Auswahlliste Prozesse!B)
+    kpi = blaetter.get("Prozess KPIs")
+    if kpi and kpi in namen:
+        k = zin.read(kpi).decode("utf-8")
+        alt_texte = {i: t for t, i in sst.texte.items()}
+        pnamen = [str(r[1]) for r in rows]
+        nrn = {dqs_prozessmodell.nr_norm(r[0]): str(r[1]) for r in rows}
+
+        def kpi_zelle(mm):
+            text = alt_texte.get(int(mm.group(3)), "")
+            ziel = _kpi_prozess(text, pnamen, nrn)
+            if not ziel:
+                return mm.group(0)
+            if hinweise is not None and not any(f"„{text}“" in h for h in hinweise):
+                hinweise.append(f"Prozess KPIs: „{text}“ → „{ziel}“ (Name muss in der Prozessliste stehen).")
+            return f'{mm.group(1)}{mm.group(2)}<v>{sst.index(ziel)}</v></c>'
+        k2 = re.sub(r'(<c r="A(?:[2-9]|\d\d+)"[^>]*t="s"[^>]*>)()<v>(\d+)</v></c>', kpi_zelle, k)
+        if k2 != k:
+            ersetzt[kpi] = k2.encode("utf-8")
+    ersetzt["xl/sharedStrings.xml"] = sst.xml()
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
         for info in zin.infolist():
-            zout.writestr(info, s.encode("utf-8") if info.filename == pfad else zin.read(info.filename))
+            zout.writestr(info, ersetzt.pop(info.filename) if info.filename in ersetzt else zin.read(info.filename))
+        if "xl/sharedStrings.xml" in ersetzt:   # Vorlage ohne gemeinsame Zeichenketten: Datei und Verweise ergänzen
+            zout.writestr("xl/sharedStrings.xml", ersetzt.pop("xl/sharedStrings.xml"))
+    daten = out.getvalue()
+    if "xl/sharedStrings.xml" not in namen:
+        daten = _sst_eintragen(daten)
+    return _inline_zu_sst(daten)
+
+
+def _inline_zu_sst(roh: bytes) -> bytes:
+    """Inline-Texte (so schreibt openpyxl) in gemeinsame Zeichenketten umwandeln, wie Excel und der DQS Audit-Manager."""
+    zin = zipfile.ZipFile(io.BytesIO(roh))
+    namen = set(zin.namelist())
+    sst = _Strings(zin.read("xl/sharedStrings.xml") if "xl/sharedStrings.xml" in namen else None)
+    ersetzt = {}
+    for n in namen:
+        if not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n):
+            continue
+        x = zin.read(n).decode("utf-8")
+
+        def zelle(m):
+            attr = re.sub(r'\st="inlineStr"', "", m.group(1))
+            text = unescape("".join(re.findall(r"<t(?:\s[^>]*)?>(.*?)</t>", m.group(2) or "", re.S)))
+            return f'<c{attr} t="s"><v>{sst.index(text)}</v></c>' if text else f"<c{attr}/>"
+        y = re.sub(r'<c(\s[^>]*?t="inlineStr"[^>]*?)(?:/>|>(?:<is>(.*?)</is>|<is/>)?</c>)', zelle, x, flags=re.S)
+        if y != x:
+            ersetzt[n] = y.encode("utf-8")
+    if not ersetzt:
+        return roh
+    ersetzt["xl/sharedStrings.xml"] = sst.xml()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            zout.writestr(info, ersetzt.pop(info.filename) if info.filename in ersetzt else zin.read(info.filename))
+        for n, d in ersetzt.items():
+            zout.writestr(n, d)
+    return _sst_eintragen(out.getvalue()) if "xl/sharedStrings.xml" not in namen else out.getvalue()
+
+
+def _sst_eintragen(roh: bytes) -> bytes:
+    zin = zipfile.ZipFile(io.BytesIO(roh))
+    ct = zin.read("[Content_Types].xml").decode("utf-8")
+    rels = zin.read("xl/_rels/workbook.xml.rels").decode("utf-8")
+    if "sharedStrings" not in ct:
+        ct = ct.replace("</Types>", '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-'
+                                    'officedocument.spreadsheetml.sharedStrings+xml"/></Types>')
+    if "sharedStrings" not in rels:
+        rels = rels.replace("</Relationships>", '<Relationship Id="rIdSst1" Type="http://schemas.openxmlformats.org/'
+                                                'officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>')
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            d = ct.encode() if info.filename == "[Content_Types].xml" else rels.encode() if info.filename == "xl/_rels/workbook.xml.rels" \
+                else zin.read(info.filename)
+            zout.writestr(info, d)
     return out.getvalue()
 
 
 def _neu(rows: list[list], standard: str) -> bytes:
+    """Neue Datei im Aufbau des DQS Audit-Managers (Ben, 18.12.2026: die frühere openpyxl-Datei ließ sich nicht einlesen).
+    Wie das Original: Kennwort „AM3(de)“ in den Dokumenteigenschaften, Auswahllisten mit Fehlermeldung (Neu: Ja/Nein,
+    Standard „ISO 27001:2022“), Blatt „Prozess KPIs“ mit seinen Auswahllisten, Kommentar an „Referenz“, Spaltenbreiten."""
     from openpyxl import Workbook
     from openpyxl.comments import Comment
     from openpyxl.styles import Alignment, Font
     from openpyxl.worksheet.datavalidation import DataValidation
     wb = Workbook()
+    wb.properties.creator = ""
+    wb.properties.lastModifiedBy = ""
+    wb.properties.keywords = "AM3(de)"
+    wb.properties.title = wb.properties.subject = wb.properties.description = wb.properties.category = ""
     ws = wb.active
     ws.title = BLATT
+    ws.sheet_format.defaultColWidth = 30
     ws.append(KOPF)
+    ws.row_dimensions[1].height = 48
     for c in ws[1]:
         c.font = Font(bold=True)
-    ws["E1"].comment = Comment("Referenz, bitte keinen Text eintragen und Kapitelnummern mit einem Semikolon trennen (4.1; 4.2)", "Author")
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    ws["E1"].comment = Comment("Referenz, bitte keinen Text eintragen und Kapitelnummern mit einem Semikolon trennen (4.1; 4.2)", "Autor")
     for col, breite in zip("ABCDEFGH", [9, 40, 9, 40, 40, 40, 40, 40]):
         ws.column_dimensions[col].width = breite
     for r in rows:
-        ws.append(r)
+        ws.append([w if w not in ("", None) else None for w in r])
         for c in ws[ws.max_row]:
             c.alignment = Alignment(wrap_text=True, vertical="top")
-    dv = DataValidation(type="list", formula1='"Ja,Nein"')
-    dv.add("C2:C150")
-    ws.add_data_validation(dv)
-    dv = DataValidation(type="list", formula1=f'"{standard}"')
-    dv.add("D2:D150")
-    ws.add_data_validation(dv)
+
+    def liste(werte: str, bereich: str, titel: str, text: str) -> DataValidation:
+        dv = DataValidation(type="list", formula1=werte, showErrorMessage=True, errorTitle=titel, error=text)
+        dv.add(bereich)
+        return dv
+    ws.add_data_validation(liste('"Ja,Nein"', "C2:C150", "Invalid value", "The value must be either Ja or Nein"))
+    ws.add_data_validation(liste(f'"{standard}"', "D2:D150", "Invalid standard", f"The value must be one of: {standard}"))
     k = wb.create_sheet("Prozess KPIs")
+    k.sheet_format.defaultColWidth = 30
     k.append(["Prozess", "KPI", "Aktuelles Ziel", "Ziele erreicht", "Trend"])
+    k.add_data_validation(liste("Prozesse!$B$2:$B50", "A2:A150", "Invalid process",
+                                'must be one of the processes listed in "the process" worksheet'))
+    k.add_data_validation(liste('"Nein,Teilweise,Meist,Ja,Neuer KPI"', "D2:D150", "Invalid value",
+                                "The value must be one of: Nein,Teilweise,Meist,Ja,Neuer KPI"))
+    k.add_data_validation(liste('"Positiv,Negativ,Stabil"', "E2:E150", "Invalid value",
+                                "The value must be one of: Positiv,Negativ,Stabil"))
     out = io.BytesIO()
     wb.save(out)
-    return out.getvalue()
+    return _inline_zu_sst(out.getvalue())
 
 
 def exportieren(audit_id: str) -> dict:
@@ -566,7 +772,7 @@ def exportieren(audit_id: str) -> dict:
     daten = None
     if vorlage:
         try:
-            daten = _xml_ausfuellen(vorlage, rows)
+            daten = _xml_ausfuellen(vorlage, rows, hinweise)
         except Exception:
             hinweise.append("Die abgelegte DQS-Datei ließ sich nicht ausfüllen – die Datei wurde im selben Aufbau neu erzeugt.")
     if daten is None:
