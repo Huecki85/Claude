@@ -38,8 +38,8 @@ STANDARD_PROMPT_DOKS = (
     "Lies aus dem Material alle Dokumente der Organisation (Richtlinien, Leitlinien, Verfahren, Prozessbeschreibungen, "
     "Arbeitsanweisungen, Konzepte, Handbücher, Pläne, Register, Formulare). Gib je Dokument den Namen so an, wie er im "
     "Material steht, dazu Version und Freigabedatum (bzw. Stand/Gültig ab), soweit angegeben, und den Eigner bzw. "
-    "Verantwortlichen des Dokuments (Funktion oder Name, wie im Material). Ordne jedes Dokument dem oder den passenden "
-    "Prozessen der Liste zu (Nr.). Erfinde keine Version, kein Datum und keinen Eigner: was nicht im Material steht, "
+    "Verantwortlichen des Dokuments (Funktion oder Name, wie im Material). Prüfe für jedes Dokument genau, zu welchen "
+    "Prozessen der Liste es fachlich passt (Titel, Inhalt, Normbezug), und nenne alle passenden (Nr.). Erfinde keine Version, kein Datum und keinen Eigner: was nicht im Material steht, "
     "bleibt leer. Nicht aufnehmen: Rechnungen, Angebote, Anschreiben, E-Mails, Screenshots, Auditunterlagen der "
     "Zertifizierungsstelle (Auditplan, Auditbericht). Als Name den Titel des Dokuments, nicht den Dateinamen (ohne "
     "Endung wie .pdf). Ein „Gültig bis“ oder „nächste Überprüfung“ ist kein Freigabedatum. Eigner ist eine Person oder "
@@ -273,7 +273,13 @@ def vorschau_prozesse(aid: str, b: dict | None = None) -> dict:
         for x in (r or {}).get("dokumente") or []:
             if isinstance(x, dict) and str(x.get("name") or "").strip():
                 gefunden.append({**x, "quelle": f"{s['art']} „{s['name']}“"})
-    return _prozesse_auswerten(prozesse, gefunden, fehler, gelesen)
+    try:
+        team = [n for n, _ in planung.team_teilnehmer(a.get("stammdaten") or {})]
+    except Exception:
+        team = []
+    kontext = {"personen": _personen(aid), "sessions": _sessions(aid), "team": team,
+               "ki": ki.wahl(ZWECK_ABGLEICH) != "aus"}
+    return _prozesse_auswerten(prozesse, gefunden, fehler, gelesen, kontext)
 
 
 _ENDUNG = re.compile(r"\.(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|odt|png|jpe?g|msg|eml)$", re.I)
@@ -317,7 +323,8 @@ def _gleich(a: str, b: str) -> bool:
     return SequenceMatcher(None, na, nb).ratio() >= 0.88
 
 
-def _prozesse_auswerten(prozesse: list[dict], gefunden: list[dict], fehler: list[str], gelesen: int) -> dict:
+def _prozesse_auswerten(prozesse: list[dict], gefunden: list[dict], fehler: list[str], gelesen: int,
+                        kontext: dict | None = None) -> dict:
     nrs = {_norm(p["nr"]): p for p in prozesse}
     namen = {_norm(p["prozess"]): p for p in prozesse}
     ohne_version, ohne_prozess = [], []
@@ -358,46 +365,278 @@ def _prozesse_auswerten(prozesse: list[dict], gefunden: list[dict], fehler: list
                     p = next((q for q in prozesse if re.match(rf"{m.group(1)}\.?\s*0*{m.group(2)}$", str(q["nr"]), re.I)), None)
             if p and p not in ziele:
                 ziele.append(p)
-        if not ziele:
-            ohne_prozess.append(f"{x['name']} ({_version_text(x)})")
-            continue
         for p in ziele:
             je_prozess.setdefault(p["prozess"], []).append(x)
-    aenderungen = []
+    # Ben (18.12.2026): „überall ein Eigner/Verantwortlicher“ und möglichst überall Dokumente → Abgleich über alle Prozesse
+    abgleich = _abgleich(prozesse, list(doks.values()), je_prozess, kontext) if kontext is not None else {}
+    zugeordnet = {_norm(x["name"]) for liste in je_prozess.values() for x in liste}
+    ohne_prozess = [f"{x['name']} ({_version_text(x)})" for k, x in doks.items() if k not in zugeordnet]
+    aenderungen, ohne_dokument = [], []
     for p in prozesse:
-        liste = je_prozess.get(p["prozess"])
-        if not liste:
-            continue
+        liste = je_prozess.get(p["prozess"]) or []
         alt_zeilen = [z for z in str(p.get("refdok") or "").splitlines() if z.strip()]
         neu_zeilen = list(alt_zeilen)
         for x in sorted(liste, key=lambda d: _norm(d["name"])):
-            zeile = f"{str(x['name']).strip()} ({_version_text(x)})"
+            zeile = x.get("zeile") or f"{str(x['name']).strip()} ({_version_text(x)})"
             g = _norm(x["name"])
             pos = next((i for i, z in enumerate(neu_zeilen) if _grundname(z) == g), None)
             if pos is None:
                 neu_zeilen.append(zeile)
-            else:
+            elif not x.get("zeile"):
                 neu_zeilen[pos] = zeile
+        if not neu_zeilen:
+            ohne_dokument.append(f"{p['nr']} {p['prozess']}".strip())
         eigner_alt = str(p.get("eigner") or "").strip()
-        eigner = Counter(str(x.get("eigner") or "").strip() for x in liste if str(x.get("eigner") or "").strip())
+        eigner = Counter(str(x.get("eigner") or "").strip() for x in liste
+                         if str(x.get("eigner") or "").strip() and not x.get("zeile"))
         eigner_neu = eigner_alt or ", ".join(e for e, _ in eigner.most_common(2))
+        eigner_grund = "laut Dokument" if eigner_neu and not eigner_alt else ""
+        if not eigner_neu and abgleich.get(p["prozess"]):
+            eigner_neu, eigner_grund = abgleich[p["prozess"]]
         hinweis = ""
         if eigner_alt and eigner and _norm(eigner.most_common(1)[0][0]) not in _norm(eigner_alt):
             hinweis = f"In den Dokumenten steht als Eigner „{eigner.most_common(1)[0][0]}“ – Eintrag bleibt."
         refdok_neu = "\n".join(neu_zeilen)
         if refdok_neu != "\n".join(alt_zeilen) or eigner_neu != eigner_alt:
             aenderungen.append({"prozess": p["prozess"], "nr": p["nr"], "refdok_alt": str(p.get("refdok") or ""),
-                                "refdok_neu": refdok_neu, "eigner_alt": eigner_alt, "eigner_neu": eigner_neu, "hinweis": hinweis,
+                                "refdok_neu": refdok_neu, "eigner_alt": eigner_alt, "eigner_neu": eigner_neu,
+                                "eigner_grund": eigner_grund, "hinweis": hinweis,
                                 "neu": [z for z in neu_zeilen if z not in alt_zeilen]})
     if not aenderungen and not ohne_prozess and doks:
-        raise audits.Fehler(f"Alle {len(doks)} gefundenen Dokumente mit Version/Freigabedatum stehen bereits in der Tabelle.")
+        raise audits.Fehler(f"Alle {len(doks)} gefundenen Dokumente mit Version/Freigabedatum stehen bereits in der Tabelle"
+                            " und jeder Prozess hat einen Eigner.")
     if not aenderungen and not ohne_prozess:
         raise audits.Fehler("Im Material wurden keine Dokumente mit Version oder Freigabedatum gefunden"
                             + (f" (gelesen: {gelesen} Quellen; Fehler: {'; '.join(fehler)[:300]})" if fehler else f" (gelesen: {gelesen} Quellen).")
                             + (f" Ohne Version/Datum: {', '.join(sorted(set(ohne_version))[:15])}." if ohne_version else ""))
-    return {"befehl": "prozesse_dokumente", "titel": f"Managementsystem und Prozesse: Dokumente in {len(aenderungen)} Prozessen",
+    return {"befehl": "prozesse_dokumente", "titel": f"Managementsystem und Prozesse: Eigner und Dokumente in {len(aenderungen)} Prozessen",
             "aenderungen": aenderungen, "ohne_version": sorted(set(ohne_version)), "ohne_prozess": ohne_prozess,
-            "fehler": fehler, "gelesen": gelesen}
+            "ohne_dokument": ohne_dokument, "fehler": fehler, "gelesen": gelesen}
+
+
+# ------------------------------------------------------------------ Abgleich: Eigner und Dokumente für jeden Prozess
+
+ZWECK_ABGLEICH = "chat_prozesse_abgleich"
+STANDARD_PROMPT_ABGLEICH = (
+    "Du prüfst die Prozessliste eines Managementsystems (ISO/IEC 27001). Jeder Prozess braucht einen Eigner bzw. "
+    "Verantwortlichen, und möglichst jeder Prozess soll die passenden Dokumente der Organisation haben. "
+    "1) Eigner: Wähle für jeden Prozess die Person der Organisation, die fachlich verantwortlich ist. Grundlage sind die "
+    "Teilnehmer mit ihrer Funktion, die Teilnehmer der Audit-Session zum selben Thema und die Eigner der zugeordneten "
+    "Dokumente. Faustregeln: Leitung, Kontext, Politik, Ziele, Managementbewertung → Geschäftsführung (CEO); "
+    "ISMS, Risiko, Audit, Vorfälle, Awareness → ISB; IT-Betrieb, Technik, Zugang, Netz, Backup, Entwicklung → CTO bzw. "
+    "IT-Leitung; Personal → Personalverantwortliche; Lieferanten → Einkauf; Datenschutz → DSB. Gib den Namen so an, wie "
+    "er in der Teilnehmerliste steht, mit Funktion in Klammern, z. B. „Max Muster (ISB)“. Nimm nie einen Auditor, eine "
+    "KI oder ein Werkzeug. 2) Dokumente: Prüfe für jeden Prozess genau jedes Dokument der Liste und nenne alle, die "
+    "fachlich zum Prozess gehören (Titel, Inhalt, Normbezug); ein Dokument darf zu mehreren Prozessen gehören. Nenne nur "
+    "Dokumente aus der Liste, unverändert, und erfinde keine. Begründe den Eigner in wenigen Worten.")
+SCHEMA_ABGLEICH = {"type": "object", "additionalProperties": False, "required": ["prozesse"], "properties": {
+    "prozesse": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                                            "required": ["nr", "eigner", "grund", "dokumente"],
+                                            "properties": {"nr": {"type": "string"}, "eigner": {"type": "string"},
+                                                           "grund": {"type": "string"},
+                                                           "dokumente": {"type": "array", "items": {"type": "string"}}}}}}}
+
+# Fachgebiete: Prozess und Dokument gehören zusammen, wenn sie ein Stichwort desselben Gebiets enthalten (ohne KI)
+GEBIETE = [
+    ("leitung", r"leitung|leitlinie|politik|policy|kontext|interessierte|geltungsbereich|anwendungsbereich|(?<![a-zäöüß])ziele?\b|"
+                r"managementbewertung|management ?review|führung|fuehrung|organisation|(?<![a-zäöüß])rollen|isms|(?<![a-zäöüß])handbuch"),
+    ("risiko", r"risiko|risk|erklärung zur anwendbarkeit|soa\b|anwendbarkeit|schutzbedarf|bedrohung"),
+    ("dokumentation", r"dokumentenlenkung|lenkung|dokumentation|aufzeichnung|vorlage"),
+    ("audit", r"internes? audit|auditprogramm intern|bewertung|überwachung|ueberwachung|messung|kennzahl|kpi|wirksamkeit"),
+    ("verbesserung", r"verbesserung|korrektur|nichtkonformit|abweichung|massnahme|maßnahme"),
+    ("personal", r"personal|mitarbeit|onboarding|offboarding|eintritt|austritt|schulung|awareness|sensibilis|kompetenz|"
+                 r"bewusstsein|vertraulichkeit|verpflichtung|disziplinar"),
+    ("lieferant", r"lieferant|dienstleister|beschaffung|einkauf|auftragsverarbeit|outsourc|vertrag|cloud"),
+    ("asset", r"asset|inventar|(?<![a-zäöüß])werte|klassifi|kennzeichnung|informationsaustausch|datenträger|datentraeger|entsorgung|löschung"),
+    ("zugang", r"zugang|zugriff|berechtigung|identit|passwort|kennwort|authentifi|benutzer|rechte|privilegiert|mfa"),
+    ("physisch", r"physisch|gebäude|gebaeude|zutritt|besucher|perimeter|facility|umgebung|clean desk|arbeitsplatz|"
+                 r"versorgung|verkabelung"),
+    ("betrieb", r"betrieb|änderung|aenderung|change|kapazität|kapazitaet|malware|virenschutz|schwachstell|patch|"
+                r"konfiguration|penetration|härtung|haertung|backup|datensicherung|protokoll|logging|überwachung|monitoring|"
+                r"zeitsynchron|software ?install"),
+    ("netz", r"netz|netzwerk|firewall|segment|fernzugriff|vpn|web ?filter|telearbeit|homeoffice|mobil"),
+    ("krypto", r"krypto|verschlüssel|verschluessel|schlüssel|schluessel|zertifikatsverwaltung"),
+    ("entwicklung", r"entwicklung|software|sdlc|(?<![a-zäöüß])programm|(?<![a-zäöüß])code|(?<![a-zäöüß])test|projekt|anforderungsmanagement"),
+    ("vorfall", r"vorfall|incident|störung|stoerung|ereignis|meldung|forensi|beweis"),
+    ("notfall", r"notfall|kontinuität|kontinuitaet|bcm|krise|wiederanlauf|wiederherstell|ikt-bereitschaft|resilienz"),
+    ("recht", r"(?<![a-zäöüß])recht|gesetz|compliance|datenschutz|dsgvo|privatsphäre|urheber|regulator|enwg|kritis|anforderung"),
+    ("ot", r"leittechnik|netzleit|fernwirk|scada|prozessnetz|ot\b|steuerung|energieanlage"),
+]
+_GEBIET_RE = [(n, re.compile(m, re.I)) for n, m in GEBIETE]
+# Funktion des Verantwortlichen je Fachgebiet (Reihenfolge = Vorrang; „isb“ als Rückfall für alles Übrige)
+ROLLE = {"leitung": ["ceo", "geschäftsführ", "geschaeftsfuehr", "vorstand", "leitung"],
+         "personal": ["personal", "hr", "human"], "lieferant": ["einkauf", "beschaffung", "lieferant"],
+         "physisch": ["facility", "haustechnik", "gebäude", "standort"], "recht": ["datenschutz", "dsb", "compliance", "recht"],
+         "zugang": ["cto", "it-leit", "it leit", "administrat", "it"], "betrieb": ["cto", "it-leit", "it leit", "betrieb", "it"],
+         "netz": ["cto", "it-leit", "it leit", "netz", "it"], "krypto": ["cto", "it-leit", "it"],
+         "entwicklung": ["cto", "entwicklung", "it"], "ot": ["leittechnik", "netzleit", "technik", "cto"],
+         "notfall": ["bcm", "notfall", "isb", "cto"]}
+_ISB = ["isb", "informationssicherheit", "ciso", "isms"]
+
+
+def _gebiete(text: str) -> set:
+    return {n for n, r in _GEBIET_RE if r.search(str(text or ""))}
+
+
+def _personen(aid: str) -> list[dict]:
+    """Personen der Organisation (Teilnehmer, Teilnehmer der Sessions) – ohne Auditteam."""
+    try:
+        sd = audits.get_audit(aid).get("stammdaten") or {}
+    except Exception:
+        sd = {}
+    team = {_norm(n) for n, _ in planung.team_teilnehmer(sd)}
+    out, gesehen = [], set()
+    for t in planung._items(aid, "teilnehmer"):
+        n = str(t.get("name") or "").strip()
+        if n and _norm(n) not in team and _norm(n) not in gesehen:
+            gesehen.add(_norm(n))
+            out.append({"name": n, "funktion": str(t.get("funktion") or "").strip()})
+    for _, _, z in _zeilen(aid):
+        for n in re.split(r"[,;/\n]|\bund\b", str(z.get("partner") or "")):
+            n = n.strip(" -–()")
+            if len(n) > 2 and _norm(n) not in team and _norm(n) not in gesehen:
+                gesehen.add(_norm(n))
+                out.append({"name": n, "funktion": ""})
+    return out
+
+
+def _sessions(aid: str) -> list[dict]:
+    out, gesehen = [], set()
+    for _, _, z in _zeilen(aid):
+        th = str(z.get("thema") or "").strip()
+        k = (_norm(th), _norm(z.get("partner")), _norm(z.get("ort")))
+        if th and str(z.get("partner") or z.get("ort") or "").strip() and k not in gesehen:
+            gesehen.add(k)
+            out.append({"thema": th, "abteilung": str(z.get("ort") or "").strip(), "teilnehmer": str(z.get("partner") or "").strip()})
+    return out
+
+
+def _person_text(p: dict) -> str:
+    return f"{p['name']} ({p['funktion']})" if p.get("funktion") else p["name"]
+
+
+def _person_fuer(personen: list[dict], stichworte: list[str]) -> dict | None:
+    for s in stichworte:
+        for p in personen:
+            f = _norm(p.get("funktion"))
+            if f and re.search(rf"(^| |-){re.escape(_norm(s))}", f):
+                return p
+    return None
+
+
+def _eigner_lokal(p: dict, personen: list[dict], sessions: list[dict]) -> tuple[str, str]:
+    """Eigner ohne KI: Teilnehmer der Session zum Thema, sonst Funktion nach Fachgebiet, sonst ISB/Leitung."""
+    ziel = _norm(p.get("thema") or p.get("prozess"))
+    for s in sessions:
+        t = _norm(s["thema"])
+        if t and ziel and (t == ziel or (min(len(t), len(ziel)) >= 6 and (t in ziel or ziel in t))
+                           or SequenceMatcher(None, t, ziel).ratio() >= 0.8):
+            namen = [n.strip(" -–()") for n in re.split(r"[,;/\n]|\bund\b", s["teilnehmer"]) if len(n.strip()) > 2]
+            for n in namen:
+                q = next((q for q in personen if _norm(q["name"]) == _norm(n)), None)
+                if q:
+                    return _person_text(q), f"Teilnehmer der Session „{s['thema']}“"
+            if namen:
+                return namen[0], f"Teilnehmer der Session „{s['thema']}“"
+    geb = _gebiete(f"{p.get('prozess')} {p.get('thema')}")
+    for g in [g for g, _ in GEBIETE if g in geb]:
+        q = _person_fuer(personen, ROLLE.get(g, []))
+        if q:
+            return _person_text(q), f"Funktion passt zum Fachgebiet ({q.get('funktion')})"
+    q = _person_fuer(personen, _ISB) or _person_fuer(personen, ROLLE["leitung"])
+    if q:
+        return _person_text(q), f"keine Fachfunktion gefunden – {q.get('funktion')} als Gesamtverantwortliche/r"
+    if personen:
+        return _person_text(personen[0]), "einzige bekannte Person der Organisation – bitte prüfen"
+    return "ISB", "keine Teilnehmer erfasst – bitte Namen ergänzen"
+
+
+def _dokumente_lokal(p: dict, katalog: list[dict]) -> list[dict]:
+    geb = _gebiete(f"{p.get('prozess')} {p.get('thema')}")
+    if not geb:
+        return []
+    return [d for d in katalog if _gebiete(d["name"]) & geb]
+
+
+def _katalog(doks: list[dict], prozesse: list[dict]) -> list[dict]:
+    """Alle Dokumente mit Version/Datum: neu gefundene und solche, die schon bei einem Prozess stehen."""
+    out = list(doks)
+    for p in prozesse:
+        for z in str(p.get("refdok") or "").splitlines():
+            z = z.strip()
+            if z and "(" in z and not any(_gleich(d["name"], _grundname(z)) or _norm(d["name"]) == _grundname(z) for d in out):
+                out.append({"name": re.sub(r"\s*\([^()]*\)\s*$", "", z), "zeile": z, "eigner": ""})
+    return out
+
+
+def _abgleich(prozesse: list[dict], doks: list[dict], je_prozess: dict, kontext: dict) -> dict:
+    """Ergänzt je_prozess um passende Dokumente; liefert {prozess: (eigner, begründung)} für Prozesse ohne Eigner."""
+    personen, sessions = kontext.get("personen") or [], kontext.get("sessions") or []
+    katalog = _katalog(doks, prozesse)
+    team = {_norm(n) for n in kontext.get("team") or []}
+    ki_eigner: dict = {}
+    if kontext.get("ki") and katalog + personen:
+        anweisung = ki.prompt(ZWECK_ABGLEICH) or STANDARD_PROMPT_ABGLEICH
+        pers = "\n".join(f"- {_person_text(p)}" for p in personen) or "(keine erfasst)"
+        sess = "\n".join(f"- {s['thema']}: Abteilung {s['abteilung'] or '–'}; Teilnehmer {s['teilnehmer'] or '–'}"
+                         for s in sessions[:80]) or "(keine)"
+        dok = "\n".join(f"- {d['name']}" + (f" (Eigner: {d['eigner']})" if d.get("eigner") else "") for d in katalog) or "(keine)"
+        for i in range(0, len(prozesse), 10):
+            teil = prozesse[i:i + 10]
+            fortschritt.melden(f"Abgleich Eigner und Dokumente: Prozesse {i + 1}–{i + len(teil)} von {len(prozesse)}")
+            pl = "\n".join(
+                f"- {p['nr']}: {p['prozess']}" + (f" (Thema: {p['thema']})" if p.get("thema") and p["thema"] != p["prozess"] else "")
+                + f"; Controls: {', '.join((p.get('iso27001') or [])[:12]) or '–'}"
+                + f"; Eigner bisher: {p.get('eigner') or '–'}"
+                + f"; Dokumente bisher: {', '.join(x['name'] for x in je_prozess.get(p['prozess']) or []) or str(p.get('refdok') or '').replace(chr(10), ', ') or '–'}"
+                for p in teil)
+            prompt = (f"{anweisung}\n\nPERSONEN DER ORGANISATION:\n{pers}\n\nAUDIT-SESSIONS:\n{sess}\n\n"
+                      f"DOKUMENTE (mit Version/Freigabe):\n{dok}\n\nPROZESSE:\n{pl}\n\n"
+                      "AUSGABE: JSON {\"prozesse\": [{\"nr\", \"eigner\", \"grund\", \"dokumente\": [Namen aus der Liste]}]} – "
+                      "für jeden Prozess der Liste genau ein Eintrag.")
+            try:
+                r = ki.frage(ki.system(), prompt, zweck=ZWECK_ABGLEICH, schema=SCHEMA_ABGLEICH)
+            except ki.KiFehler as e:
+                print(f"Chat-Befehl Abgleich: {e}")
+                continue
+            for x in (r or {}).get("prozesse") or []:
+                if not isinstance(x, dict):
+                    continue
+                p = next((q for q in teil if _norm(q["nr"]) == _norm(x.get("nr")) or _norm(q["prozess"]) == _norm(x.get("nr"))), None)
+                if not p:
+                    continue
+                e = str(x.get("eigner") or "").strip()
+                if e and not _KEIN_EIGNER.search(e) and not any(t and t in _norm(e) for t in team):
+                    ki_eigner[p["prozess"]] = (e, ("KI: " + str(x.get("grund") or "").strip()).strip(": "))
+                for n in x.get("dokumente") or []:
+                    d = next((d for d in katalog if _norm(d["name"]) == _norm(n)), None) \
+                        or next((d for d in katalog if _gleich(d["name"], str(n))), None)
+                    liste = je_prozess.setdefault(p["prozess"], [])
+                    if d and not any(_norm(y["name"]) == _norm(d["name"]) for y in liste) \
+                            and _norm(d["name"]) not in {_grundname(z) for z in str(p.get("refdok") or "").splitlines() if z.strip()}:
+                        liste.append(d)
+    # Dokumente, die noch bei keinem Prozess stehen: zu den Prozessen desselben Fachgebiets
+    belegt = {_norm(x["name"]) for liste in je_prozess.values() for x in liste} | \
+             {_grundname(z) for p in prozesse for z in str(p.get("refdok") or "").splitlines() if z.strip()}
+    for d in katalog:
+        if _norm(d["name"]) in belegt:
+            continue
+        geb = _gebiete(d["name"])
+        for p in prozesse:
+            if geb and geb & _gebiete(f"{p.get('prozess')} {p.get('thema')}"):
+                je_prozess.setdefault(p["prozess"], []).append(d)
+    out = {}
+    for p in prozesse:
+        liste = je_prozess.setdefault(p["prozess"], [])
+        vorhanden = [z for z in str(p.get("refdok") or "").splitlines() if z.strip()]
+        if not liste and not vorhanden:   # ohne KI-Treffer: Stichworte desselben Fachgebiets
+            for d in _dokumente_lokal(p, katalog):
+                liste.append(d)
+        if not liste:
+            je_prozess.pop(p["prozess"], None)
+        if not str(p.get("eigner") or "").strip():
+            out[p["prozess"]] = ki_eigner.get(p["prozess"]) or _eigner_lokal(p, personen, sessions)
+    return out
 
 
 def ausfuehren_prozesse(aid: str, v: dict) -> dict:

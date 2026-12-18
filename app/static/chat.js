@@ -100,7 +100,7 @@
       liste = a.slice(0, MAX).map(z => `<li>${esc(z.label)}: ${esc(z.feldname)} ${z.alt ? `<s>${esc(z.alt)}</s> → ` : ""}<b>${esc(z.neu) || "(leer)"}</b></li>`).join("");
     } else if (x.befehl === "prozesse_dokumente") {
       liste = a.slice(0, MAX).map(z => `<li><b>${esc(z.nr)} ${esc(z.prozess)}</b>
-        ${z.eigner_neu !== z.eigner_alt ? `<div class="klein">Eigner: <b>${esc(z.eigner_neu)}</b></div>` : ""}
+        ${z.eigner_neu !== z.eigner_alt ? `<div class="klein">Eigner: <b>${esc(z.eigner_neu)}</b>${z.eigner_grund ? ` <span class="chat-hinweis">(${esc(z.eigner_grund)})</span>` : ""}</div>` : ""}
         ${(z.neu || []).length ? `<div class="klein">Neu/aktualisiert: ${z.neu.map(esc).join("; ")}</div>` : ""}
         ${z.hinweis ? `<div class="klein chat-status">${esc(z.hinweis)}</div>` : ""}</li>`).join("");
     } else {
@@ -110,6 +110,7 @@
     const extra = [
       (v.ausgelassen || []).length ? `Ausgelassen: ${v.ausgelassen.map(esc).join("; ")}` : "",
       (v.ohne_prozess || []).length ? `Keinem Prozess zugeordnet (nicht eingetragen): ${v.ohne_prozess.map(esc).join("; ")}` : "",
+      (v.ohne_dokument || []).length ? `Ohne passendes Dokument mit Version/Freigabe: ${v.ohne_dokument.map(esc).join("; ")}` : "",
       (v.ohne_version || []).length ? `Ohne Version/Freigabedatum (nicht eingetragen): ${v.ohne_version.map(esc).join("; ")}` : "",
       (v.fehler || []).length ? `Nicht gelesen: ${v.fehler.map(esc).join("; ")}` : "",
     ].filter(Boolean).map(t => `<div class="klein chat-hinweis">${t}</div>`).join("");

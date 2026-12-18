@@ -149,12 +149,57 @@ class ChatBefehleTest(unittest.TestCase):
                                   "eigner": "ISB", "prozesse": [p["nr"]]}]}
         with mock.patch.object(ki, "wahl", return_value="lokal"), mock.patch.object(ki, "frage", return_value=antwort):
             v = chat_befehle.vorschau(aid, {"befehl": "prozesse_dokumente"})
-        self.assertEqual(len(v["aenderungen"]), 1)
+        self.assertTrue(any(x["prozess"] == p["prozess"] for x in v["aenderungen"]))
+        self.assertTrue(all(x["eigner_neu"] for x in v["aenderungen"]))   # Ben (18.12.): überall ein Eigner
         r = chat_befehle.ausfuehren(aid, v)
         self.assertEqual(r["hinweise"], [])
         neu = next(x for x in dqs_prozesse.aufbauen(aid)["prozesse"] if x["prozess"] == p["prozess"])
         self.assertIn("Informationssicherheitsleitlinie (Version 3.1, Freigabe 01.02.2026)", neu["refdok"])
         self.assertEqual(neu["eigner"], p["eigner"] or "ISB")
+
+
+class ChatAbgleichTest(unittest.TestCase):
+    """Ben (18.12.2026): jeder Prozess braucht einen Eigner, möglichst überall Dokumente."""
+    PROZESSE = [{"nr": "P01", "prozess": "Führung und Managementbewertung", "thema": "", "eigner": "", "refdok": ""},
+                {"nr": "P02", "prozess": "Zugangssteuerung", "thema": "", "eigner": "", "refdok": ""},
+                {"nr": "P03", "prozess": "Personalsicherheit", "thema": "", "eigner": "", "refdok": ""},
+                {"nr": "P04", "prozess": "Lieferantenbeziehungen", "thema": "Lieferanten", "eigner": "Frau Einkauf", "refdok": ""}]
+    PERSONEN = [{"name": "Benjamin Muster", "funktion": "CEO"}, {"name": "Thies Test", "funktion": "CTO"},
+                {"name": "Jonas Probe", "funktion": "ISB"}]
+    GEFUNDEN = [{"name": "Berechtigungskonzept", "version": "2.0", "freigabe": "", "eigner": "", "prozesse": []},
+                {"name": "Onboarding-Prozess", "version": "1", "freigabe": "", "eigner": "", "prozesse": ["P03"]},
+                {"name": "Dienstleistersteuerung", "version": "", "freigabe": "01.02.2026", "eigner": "", "prozesse": []}]
+
+    def test_ohne_ki(self):
+        from app import chat_befehle
+        sessions = [{"thema": "Personalsicherheit", "abteilung": "HR", "teilnehmer": "Jonas Probe, Thies Test"}]
+        v = chat_befehle._prozesse_auswerten(self.PROZESSE, self.GEFUNDEN, [], 2,
+                                             {"personen": self.PERSONEN, "sessions": sessions, "ki": False})
+        a = {x["nr"]: x for x in v["aenderungen"]}
+        self.assertEqual(a["P01"]["eigner_neu"], "Benjamin Muster (CEO)")
+        self.assertEqual(a["P02"]["eigner_neu"], "Thies Test (CTO)")
+        self.assertEqual(a["P03"]["eigner_neu"], "Jonas Probe (ISB)")          # Teilnehmer der Session zum Thema
+        self.assertIn("Session", a["P03"]["eigner_grund"])
+        self.assertEqual(a["P04"]["eigner_neu"], "Frau Einkauf")              # vorhandener Eigner bleibt
+        self.assertIn("Berechtigungskonzept (Version 2.0)", a["P02"]["refdok_neu"])
+        self.assertIn("Dienstleistersteuerung (Freigabe 01.02.2026)", a["P04"]["refdok_neu"])
+        self.assertEqual(v["ohne_prozess"], [])
+        self.assertEqual(v["ohne_dokument"], ["P01 Führung und Managementbewertung"])
+
+    def test_mit_ki(self):
+        from app import chat_befehle
+        antwort = {"prozesse": [{"nr": "P01", "eigner": "Benjamin Muster (CEO)", "grund": "Leitung", "dokumente": ["Berechtigungskonzept"]},
+                                {"nr": "P02", "eigner": "Claude", "grund": "", "dokumente": ["Erfunden"]},
+                                {"nr": "P03", "eigner": "Jonas Probe (ISB)", "grund": "Awareness", "dokumente": []}]}
+        with mock.patch.object(ki, "frage", return_value=antwort):
+            v = chat_befehle._prozesse_auswerten(self.PROZESSE, self.GEFUNDEN, [], 2,
+                                                 {"personen": self.PERSONEN, "sessions": [], "ki": True})
+        a = {x["nr"]: x for x in v["aenderungen"]}
+        self.assertEqual(a["P01"]["eigner_neu"], "Benjamin Muster (CEO)")
+        self.assertIn("Berechtigungskonzept", a["P01"]["refdok_neu"])
+        self.assertEqual(a["P02"]["eigner_neu"], "Thies Test (CTO)")          # KI-Eigner „Claude“ verworfen → Regel
+        self.assertNotIn("Erfunden", a["P02"]["refdok_neu"])
+        self.assertEqual(a["P03"]["eigner_neu"], "Jonas Probe (ISB)")
 
 
 class ChatFallbackTest(unittest.TestCase):

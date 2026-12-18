@@ -416,5 +416,10 @@ Der Chat führt auch Befehle aus. Die KI erkennt den Befehl, die App zeigt eine 
   „chat_prozessdokumente“). Eingetragen werden nur Dokumente mit Version und/oder Freigabedatum, als
   „Name (Version …, Freigabe TT.MM.JJJJ)“ in „Referenzdokumente“; bei mehreren Fassungen gilt die neueste. Der Eigner der
   Dokumente wird Eigner des Prozesses, wenn dort noch nichts steht.
+  Danach folgt ein Abgleich über alle Prozesse (Einsatzfall „chat_prozesse_abgleich“, Ben 18.12.2026): Jeder Prozess
+  ohne Eigner bekommt einen Verantwortlichen (KI anhand Teilnehmer mit Funktion, Audit-Sessions und Dokument-Eignern;
+  ohne Treffer Teilnehmer der Session zum Thema, dann Funktion nach Fachgebiet, dann ISB bzw. Geschäftsführung), und
+  jedes Dokument wird geprüft, zu welchen Prozessen es noch passt. Die Begründung steht in der Vorschau; vorhandene
+  Eigner bleiben.
 - **Stammdaten setzen**.
 
