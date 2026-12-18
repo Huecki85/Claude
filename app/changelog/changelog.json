@@ -1,6 +1,59 @@
 {
- "stand": "2026-12-18T16:05",
+ "stand": "2026-12-18T21:40",
  "eintraege": [
+  {
+   "hash": "faab1e8",
+   "datum": "2026-12-18T21:40",
+   "titel": "KRITIS-Audit als dritte TNC-Auditart (Stufe 1)",
+   "text": "Neues Audit → TNC → KRITIS-Audit mit Prüfumfang KRITIS/SzA/KRITIS + SzA. Vorlagen aus\nTNC/KRITIS, Vorauswahl nach Umfang, beim Anlegen Ordner „Dokumente BSI“/„Dokumente TNC“\nmit Zuordnung der Vorlagen, Reiter „KRITIS-Freigabe“ (Checkliste des Freigabeprotokolls\nder A501-F-202 mit Lampen und Ablage je Ordner). Auditabrechnung unter Dokumente TNC.",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 17,
+     "minus": 0
+    },
+    {
+     "pfad": "app/abrechnung.py",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/audits.py",
+     "plus": 82,
+     "minus": 16
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/kritis.py",
+     "plus": 274,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 27,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 73,
+     "minus": 9
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_kritis.py",
+     "plus": 105,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "3d6ed0a",
    "datum": "2026-12-18T16:05",
