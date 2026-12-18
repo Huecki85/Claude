@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-18T06:54",
+ "stand": "2026-12-18T07:07",
  "eintraege": [
+  {
+   "hash": "1ed578b",
+   "datum": "2026-12-18T07:07",
+   "titel": "Auditplanung: Prüfung Auditplan gegen die Kriterien des DQS-Prüfprotokolls (grüne/rote Lampe in der Gesamtübersicht)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 71,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 7,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "1d77b29",
    "datum": "2026-12-18T06:54",
