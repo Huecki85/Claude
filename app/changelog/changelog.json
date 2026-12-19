@@ -1,6 +1,59 @@
 {
- "stand": "2026-12-19T21:06",
+ "stand": "2026-12-19T21:16",
  "eintraege": [
+  {
+   "hash": "f651272",
+   "datum": "2026-12-19T21:16",
+   "titel": "Einstellungen: Reiter Ablageorte (alle Ordner, Finder-Dialog); eigene Abrechnungsbelege zusätzlich in eigene Ablage kopieren (z. B. iCloud)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/ablageorte.py",
+     "plus": 117,
+     "minus": 0
+    },
+    {
+     "pfad": "app/abrechnung.py",
+     "plus": 77,
+     "minus": 1
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 28,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 53,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 9,
+     "minus": 0
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_ablageorte.py",
+     "plus": 107,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "b56a49d",
    "datum": "2026-12-19T21:06",
