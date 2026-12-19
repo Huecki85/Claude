@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-19T21:40",
+ "stand": "2026-12-19T21:54",
  "eintraege": [
+  {
+   "hash": "50aecd4",
+   "datum": "2026-12-19T21:54",
+   "titel": "DQS-Bestellung: Tage je Auditor und Auditzeit je Standort aus der Aufstellung unten (Termin/Anzahl Tage), weißen Überlagerungstext ignorieren",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_bestellung.py",
+     "plus": 127,
+     "minus": 16
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_dqs_bestellung_team.py",
+     "plus": 91,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "d36c735",
    "datum": "2026-12-19T21:40",
