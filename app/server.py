@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen, unternehmen
+from . import abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, wissen, unternehmen, finder_tags
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -2140,6 +2140,7 @@ def main():
     screenshots.beobachter_starten()
     unterschriften.hintergrund_starten()
     bild96.hintergrund_starten()   # vorhandene Screenshots einmalig auf 96 ppi
+    finder_tags.hintergrund_starten()   # Finder-Tag der Zert.-Stelle auf alle Auditordner (Ben, 19.12.2026)
     try:
         uebernahme.auditplan_quellen_bereinigen()   # einmalig: Auditpläne nicht mehr als Stammdatenquelle
     except Exception as e:  # Start nicht blockieren

@@ -305,7 +305,17 @@ def set_zertstelle(audit_id: str, stelle: str) -> dict:
     with db.tx() as con:
         con.execute("UPDATE audits SET zertstelle=?, updated_at=? WHERE id=?", (stelle, db.now(), audit_id))
         db.log(con, audit_id, "Zertifizierungsstelle geändert", stelle)
+    _finder_tags(audit_id, stelle_wechsel=True)
     return get_audit(audit_id)
+
+
+def _finder_tags(audit_id: str, stelle_wechsel: bool = False) -> None:
+    """Finder-Tag der Zertifizierungsstelle auf Auditordner und Dokumente (Ben, 19.12.2026)."""
+    try:
+        from . import finder_tags
+        finder_tags.audit_taggen(audit_id, stelle_wechsel=stelle_wechsel)
+    except Exception as e:  # nie die eigentliche Arbeit blockieren
+        print(f"Finder-Tags: {e}")
 
 
 def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = "", vorlage_id: str = "",
@@ -1451,6 +1461,7 @@ def create_audit_folder(audit_id: str) -> dict:
         if abgelegt:
             _log(audit_id, "DQS-Bestellung im Auditordner abgelegt", ", ".join(abgelegt))
         write_snapshot(audit_id)
+        _finder_tags(audit_id)
         return {"audit": get_audit(audit_id), "ordner": str(folder), **result}
 
 
@@ -1788,6 +1799,7 @@ def sync_all(audit_id: str) -> dict:
         zweisprachig.anstossen(audit_id, get_audit(audit_id)["stammdaten"])
     except Exception as e:
         print(f"Zweisprachig: {e}")
+    _finder_tags(audit_id)
     return {"dokumente": results, "zeit": db.now(), "neu_angelegt": [k["ziel"] for k in neu_je_std] + list(remote.get("neu") or []),
             "entfernt": verwaist, **({"hinweis_remote": remote["hinweis"]} if remote.get("hinweis") else {})}
 

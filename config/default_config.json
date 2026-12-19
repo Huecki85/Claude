@@ -1521,6 +1521,8 @@
   ],
   "ich": "",
   "screenshots_uebernehmen": true,
+  "_finder_tags_hinweis": "Finder-Tag je Zertifizierungsstelle: Name und Farbnummer (1 grau, 2 grün, 3 lila, 4 blau, 5 gelb, 6 rot, 7 orange). Auditordner, Unterordner und Dokumente bekommen den Tag ihrer Stelle (Ben, 19.12.2026).",
+  "finder_tags": {"TNC": ["TNC", 4], "DQS": ["DQS", 3], "RINA": ["RINA", 5], "Versatus": ["Versatus", 6], "BHBC": ["BHBC", 2]},
   "_fremde_abschnitte_hinweis": "Ab einer Zeile, die auf eines dieser Muster passt, gehören die Felder eines Dokuments anderen (z. B. dem Veto-Prüfer im Freigabeprotokoll): sie erscheinen nicht in der App und zählen nicht zum Füllstand; im Word-Dokument bleiben sie unverändert (Ben, 14.12.2026).",
   "fremde_abschnitte": [
     "^Veto-Vorprüfung"
