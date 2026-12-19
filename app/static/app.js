@@ -605,7 +605,8 @@ function tabsSortiert() {
 // Ben (15.12.2026): Unterreiter „Allgemein“ | „Auditplanung“ – Themen, Standards/Prüfgrundlagen und Pflichtthemen gelten für alle Audits
 const einstReiter = aktiv => `<nav class="tabs unterreiter" style="margin-bottom:14px">
   <a href="#" data-einst="allgemein" class="${aktiv === "allgemein" ? "aktiv" : ""}">Allgemein</a>
-  <a href="#" data-einst="planung" class="${aktiv === "planung" ? "aktiv" : ""}">Auditplanung</a></nav>`;
+  <a href="#" data-einst="planung" class="${aktiv === "planung" ? "aktiv" : ""}">Auditplanung</a>
+  <a href="#" data-einst="ablageorte" class="${aktiv === "ablageorte" ? "aktiv" : ""}">Ablageorte</a></nav>`;
 document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-einst-link], #th-einst")) S.einstTab = "planung"; });
 function einstReiterBinden() {
   $$("[data-einst]").forEach(a => a.onclick = e => { e.preventDefault(); S.einstTab = a.dataset.einst; renderEinstellungen(); });
@@ -701,6 +702,7 @@ async function renderEinstPlanung() {
 
 function renderEinstellungen() {
   if (S.einstTab === "planung") return renderEinstPlanung();
+  if (S.einstTab === "ablageorte") return renderEinstAblageorte();
   document.title = "Einstellungen – Auditmanager";
   let liste = tabsSortiert();
   app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}${einstReiter("allgemein")}
@@ -790,6 +792,45 @@ function bausteineEditor() {
     liste.push({ id: "b" + Date.now().toString(36), gruppe: letzte.gruppe || "", ueberschrift: "", bedingung: "immer", text: "" }); zeichnen();
     const t = $$(".tb-baustein textarea", el).pop(); if (t) t.focus(); };
   zeichnen();
+}
+
+/* ---------------------------------------------------------------- Einstellungen → Ablageorte (Ben, 19.12.2026) */
+// Alle Ordnerpfade an einer Stelle: „Ordner wählen …“ öffnet den Finder-Dialog, der Pfad bleibt auch von Hand änderbar.
+async function renderEinstAblageorte(D) {
+  document.title = "Einstellungen: Ablageorte – Auditmanager";
+  if (!D) { try { D = await api("GET", "/api/ablageorte"); } catch (e) { return toast(e.message, true); } }
+  const neu = async r => { if (!r) return; S.cfg = await api("GET", "/api/config"); renderEinstAblageorte(r); };
+  app().innerHTML = `<h1>Einstellungen</h1>${startReiter("einstellungen")}${einstReiter("ablageorte")}
+    <div class="card"><h2 style="margin-top:0">Ablageorte</h2>
+      <p class="muted klein" style="margin-top:0">Alle Ordner, die die App benutzt. „Ordner wählen …“ öffnet den Finder-Dialog; der Pfad lässt sich auch direkt ändern (Enter oder Feld verlassen speichert). Beim Ändern werden keine Dateien verschoben.</p>
+      <div class="abl-liste">${D.orte.map(o => `<div class="abl-ort" data-key="${o.key}">
+        <div class="abl-kopf"><b>${esc(o.name)}</b>
+          ${o.fest ? "" : o.wert ? (o.vorhanden ? `<span class="badge ok">vorhanden</span>` : `<span class="badge err">nicht erreichbar</span>`) : `<span class="badge">${esc(o.leer || "Voreinstellung")}</span>`}
+          ${o.icloud ? `<span class="badge">iCloud</span>` : ""}</div>
+        <div class="muted klein">${esc(o.info)}</div>
+        <div class="row abl-zeile">
+          <input class="abl-pfad" value="${esc(o.wert)}" ${o.fest ? "readonly" : ""} placeholder="${esc(o.leer || o.standard || "")}" spellcheck="false">
+          ${o.fest ? "" : `<button type="button" class="klein" data-ablwahl ${D.mac ? "" : "disabled title=\"nur auf dem Mac\""}>Ordner wählen …</button>`}
+          <button type="button" class="klein ghost" data-ablfinder ${o.vorhanden ? "" : "disabled"}>Im Finder</button>
+          ${!o.fest && o.wert && (o.leer || o.wert !== o.standard) ? `<button type="button" class="klein ghost" data-ablleer title="${o.leer ? esc(o.leer) : "Voreinstellung: " + esc(o.standard)}">${o.leer ? "Leeren" : "Voreinstellung"}</button>` : ""}
+        </div>
+        ${!o.fest && !o.wert && o.pfad ? `<div class="klein muted">zurzeit: ${esc(o.pfad)}</div>` : ""}</div>`).join("")}</div></div>`;
+  einstReiterBinden();
+  $$(".abl-ort").forEach(box => {
+    const key = box.dataset.key, inp = $(".abl-pfad", box);
+    if (!inp.readOnly) {
+      inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } };
+      inp.onchange = async () => neu(await tryApi("PUT", `/api/ablageorte/${key}`, { wert: inp.value }, "Ablageort gespeichert."));
+    }
+    const w = $("[data-ablwahl]", box);
+    if (w) w.onclick = async () => { w.disabled = true; toast("Der Finder-Dialog ist geöffnet …");
+      const r = await tryApi("POST", `/api/ablageorte/${key}/waehlen`); w.disabled = false;
+      if (r && !r.abgebrochen) toast("Ablageort gespeichert."); neu(r); };
+    const f = $("[data-ablfinder]", box);
+    if (f) f.onclick = () => tryApi("POST", `/api/ablageorte/${key}/finder`);
+    const l = $("[data-ablleer]", box);
+    if (l) l.onclick = async () => neu(await tryApi("PUT", `/api/ablageorte/${key}`, { wert: "" }, "Ablageort zurückgesetzt."));
+  });
 }
 
 /* ---------------------------------------------------------------- Sprung Prompt <-> Verwendung (Ben, 14.12.2026) */
@@ -5498,10 +5539,9 @@ function einstellungen() {
   const fm = feldMap();
   form.innerHTML = `<h2 style="margin-top:0">Einstellungen</h2>
     <div class="grid">
-      <div class="feld breit"><label>Vorlagen- bzw. Dokumentenordner</label><input name="vorlagen_ordner" value="${esc(c.vorlagen_ordner)}">
-        <div class="muted klein">Neue Vorlagen einfach in diesen Ordner legen und „Liste aktualisieren“ klicken. Formularfelder mit denselben Namen wie im Stammdatenblatt (z. B. Organisation, ZA1, Standard1) werden automatisch befüllt.</div></div>
+      <div class="feld breit"><label>Ordner (Vorlagen, Audit-Ablage, Belege, Screenshots)</label>
+        <div class="muted klein">Stehen jetzt unter Einstellungen → <a href="#/einstellungen" id="set-ablageorte">Ablageorte</a> (mit Finder-Dialog).</div></div>
       <div class="feld"><label>Unterordner durchsuchen</label><select name="vorlagen_unterordner_durchsuchen"><option value="1" ${c.vorlagen_unterordner_durchsuchen ? "selected" : ""}>ja</option><option value="0" ${c.vorlagen_unterordner_durchsuchen ? "" : "selected"}>nein</option></select></div>
-      <div class="feld breit"><label>Audit-Ablage (darin: Organisation / Jahr_Auditname)</label><input name="audit_ablage" value="${esc(c.audit_ablage)}"></div>
       <div class="feld"><label>Unterordner für Nachweise (werden nie verändert)</label><input name="nachweis_unterordner" value="${esc(c.nachweis_unterordner)}"></div>
       <div class="feld"><label>Programm für Word-Dokumente</label><input name="word_app" value="${esc(c.word_app)}"></div>
       <div class="feld"><label>Synchronisierung alle … Sekunden</label><input name="sync_intervall_sekunden" type="number" min="10" value="${esc(c.sync_intervall_sekunden)}"></div>
@@ -5521,7 +5561,6 @@ function einstellungen() {
     const listen = {};
     Object.keys(c.listen).forEach(k => listen[k] = fd.get("liste_" + k).split("\n").map(s => s.trim()).filter(Boolean));
     await tryApi("PUT", "/api/config", {
-      vorlagen_ordner: fd.get("vorlagen_ordner"), audit_ablage: fd.get("audit_ablage"),
       vorlagen_unterordner_durchsuchen: fd.get("vorlagen_unterordner_durchsuchen") === "1",
       nachweis_unterordner: fd.get("nachweis_unterordner"), word_app: fd.get("word_app"),
       sync_intervall_sekunden: +fd.get("sync_intervall_sekunden") || 30, pflichtfelder: fd.getAll("pf"), listen,
@@ -5529,6 +5568,8 @@ function einstellungen() {
     S.cfg = await api("GET", "/api/config");
     route();
   };
+  const al = $("#set-ablageorte", form);
+  if (al) al.onclick = () => { S.einstTab = "ablageorte"; dlg.close(); if (location.hash === "#/einstellungen") renderEinstellungen(); };
   dlg.returnValue = "";
   dlg.showModal();
 }
@@ -5621,6 +5662,10 @@ async function abrechnungBereich(el, aid) {
         <div class="card"><h2 style="margin-top:0">Eigene Belege</h2>
           <div class="dropzone" id="ab-zone" tabindex="0"><input type="file" accept=".pdf,image/*" multiple hidden>
             <span class="dz-text">Belege hierher ziehen oder klicken (PDF oder Foto). Die App liest Kategorie, Datum und Beträge aus${D.ki !== "aus" ? " – nur wenn kein Nettobetrag erkannt wird, hilft die KI" : ""}. Sie werden ${esc(D.ich || "dir")} zugeordnet.</span></div>
+          <div class="klein muted ab-zusatz-info">${D.zusatzordner
+            ? `📁 Zusätzlich als Kopie in: <span class="pfad">${esc(D.zusatz_ziel)}</span> <a href="#" data-ablageorte>ändern</a>
+               ${D.zusatz_offen ? `<div class="hinweis warn klein">${D.zusatz_offen} eigene(r) Beleg(e) liegen dort noch nicht. <button type="button" class="klein" id="ab-zusatz-nach">Jetzt kopieren</button></div>` : ""}`
+            : `Zusätzliche Ablage für Belege (z. B. iCloud): <a href="#" data-ablageorte>unter Einstellungen → Ablageorte festlegen</a>`}</div>
         </div>
         <div class="card"><div class="row"><h2 style="margin:0">Reisen</h2><span class="spacer"></span><button type="button" id="ab-reise-neu">＋ Reise eingeben</button></div>
           ${D.reisen.length ? `<table class="ab-tab"><thead><tr><th>Datum</th><th>Auditor</th><th>Start → Ziel</th><th class="zahl">km inkl. Aufschlag</th><th class="zahl">Reisezeit inkl. Aufschlag</th><th>Hin/Rück</th><th></th></tr></thead><tbody>
@@ -5664,7 +5709,7 @@ async function abrechnungBereich(el, aid) {
         <div class="card"><h2 style="margin-top:0">Belege (${D.belege.length})</h2>
         ${D.belege.length ? `<table class="ab-tab"><thead><tr><th>Beleg</th><th>Auditor</th><th>Datum</th><th>Kategorie</th><th class="zahl">Netto</th><th class="zahl">MwSt</th><th class="zahl">Brutto</th><th>Beschreibung</th><th title="Beleg angesehen">✓</th><th></th></tr></thead><tbody>
           ${D.belege.map(b => `<tr data-beleg="${b.id}" class="${b.netto == null || !b.auditor ? "ab-offen" : ""}">
-            <td><a href="#" data-aboeffnen="${b.id}" title="Beleg öffnen">${esc(b.name)}</a>${b.fehler ? `<div class="klein fehlertext">${esc(b.fehler)}</div>` : ""}
+            <td><a href="#" data-aboeffnen="${b.id}" title="Beleg öffnen">${esc(b.name)}</a>${b.zusatz_pfad ? ` <span class="klein" title="Kopie: ${esc(b.zusatz_pfad)}">📁</span>` : ""}${b.fehler ? `<div class="klein fehlertext">${esc(b.fehler)}</div>` : ""}${b.zusatz_fehler ? `<div class="klein fehlertext">${esc(b.zusatz_fehler)}</div>` : ""}
               <div class="klein muted">${b.quelle === "ki" ? "von der KI gelesen" : b.quelle === "hand" ? "von Hand" : "lokal gelesen"}</div></td>
             <td>${audSel('data-f="auditor"', b.auditor, !b.auditor)}</td>
             <td><input type="date" data-f="datum" value="${esc(b.datum || "")}"></td>
@@ -5726,6 +5771,8 @@ async function abrechnungBereich(el, aid) {
     $$("tr[data-co] [data-cof]", el).forEach(inp => inp.onchange = async () => {
       neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/co/${inp.closest("tr").dataset.co}`, { [inp.dataset.cof]: inp.value }));
     });
+    $$("[data-ablageorte]", el).forEach(x => x.onclick = e => { e.preventDefault(); S.einstTab = "ablageorte"; location.hash = "#/einstellungen"; });
+    if ($("#ab-zusatz-nach", el)) $("#ab-zusatz-nach", el).onclick = async () => { const r = await tryApi("POST", `/api/audits/${aid}/abrechnung/zusatz-nachholen`); if (r) { toast(`${r.kopiert} Beleg(e) kopiert.`); neu(r); } };
     $$("[data-aboeffnen]", el).forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.aboeffnen}/oeffnen`); });
     $$("[data-cooeffnen]", el).forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/audits/${aid}/abrechnung/co/${x.dataset.cooeffnen}/oeffnen`); });
     $$("[data-abneu]", el).forEach(x => x.onclick = async () => neu(await tryApi("POST", `/api/audits/${aid}/abrechnung/belege/${x.dataset.abneu}/auslesen`)));

@@ -946,3 +946,12 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 details.alle-audits > summary { cursor: pointer; }
 .tabs.jahre a.leer.aktiv { color: var(--blau); font-weight: 600; }
 .kacheln.dashboard { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+
+/* Einstellungen → Ablageorte (Ben, 19.12.2026) */
+.abl-liste { display: grid; gap: 14px; }
+.abl-ort { border: 1px solid var(--rand); border-radius: 8px; padding: 10px 12px; }
+.abl-kopf { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; }
+.abl-zeile { gap: 8px; margin-top: 6px; }
+.abl-pfad { flex: 1; min-width: 260px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.abl-pfad[readonly] { background: transparent; color: var(--muted, #666); }
+.ab-zusatz-info { margin-top: 8px; }

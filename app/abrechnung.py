@@ -384,6 +384,78 @@ def _frei(ziel: Path, name: str) -> Path:
     return p
 
 
+# ------------------------------------------------------------------ Zusätzliche Ablage der Belege (Ben, 19.12.2026)
+# Eigene Belege kommen zusätzlich als Kopie in einen frei wählbaren Ordner (config belege_zusatzordner), darin
+# <Organisation>/<Jahr_Auditname> wie in der Audit-Ablage. Es wird nur kopiert, nie verschoben oder überschrieben;
+# liegt dieselbe Datei dort schon, entsteht keine zweite Kopie. Belege der Co-Auditoren werden nicht kopiert.
+
+def zusatzordner() -> Path | None:
+    s = str(config.load().get("belege_zusatzordner") or "").strip()
+    return Path(s).expanduser() if s else None
+
+
+def _zusatz_ziel(audit_id: str) -> Path | None:
+    basis = zusatzordner()
+    if not basis:
+        return None
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    if folder and folder.name:
+        return basis / audits.safe_name(folder.parent.name) / audits.safe_name(folder.name)
+    org = a["stammdaten"].get("Organisation") or a.get("name") or audit_id
+    return basis / audits.safe_name(org)
+
+
+def _gleich(a: Path, b: Path) -> bool:
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        return a.read_bytes() == b.read_bytes()
+    except OSError:
+        return False
+
+
+def _zusatz_kopieren(audit_id: str, p: Path, d: dict) -> None:
+    """Beleg in die zusätzliche Ablage kopieren; Ergebnis (Pfad oder Fehler) steht danach im Eintrag."""
+    ziel = _zusatz_ziel(audit_id)
+    if not ziel or not p.is_file():
+        return
+    try:
+        if not (zusatzordner() or ziel).is_dir():
+            raise OSError("Ordner nicht erreichbar")
+        ziel.mkdir(parents=True, exist_ok=True)
+        q = next((x for x in [ziel / p.name] + sorted(ziel.glob(f"{p.stem} (*){p.suffix}")) if x.is_file() and _gleich(x, p)), None)
+        if q is None:
+            q = _frei(ziel, p.name)
+            with open(p, "rb") as quelle, open(q, "xb") as kopie:   # nie überschreiben
+                shutil.copyfileobj(quelle, kopie)
+            shutil.copystat(str(p), str(q))
+        d["zusatz_pfad"], d["zusatz_fehler"] = str(q), ""
+    except OSError as e:
+        d["zusatz_fehler"] = f"Nicht in die zusätzliche Ablage kopiert ({zusatzordner()}): {e}"
+
+
+def _zusatz_faellig(b: dict) -> bool:
+    return not b.get("co") and not b.get("zusatz_pfad")
+
+
+def zusatz_nachholen(audit_id: str) -> dict:
+    """Bisherige eigene Belege dieses Audits nachträglich in die zusätzliche Ablage kopieren."""
+    if not zusatzordner():
+        raise Fehler("Es ist noch keine zusätzliche Ablage für Belege eingestellt.")
+    n = 0
+    for b in _belege(audit_id):
+        if not _zusatz_faellig(b):
+            continue
+        iid = b.pop("id")
+        _zusatz_kopieren(audit_id, Path(b.get("pfad") or ""), b)
+        _speichern(audit_id, iid, b)
+        n += bool(b.get("zusatz_pfad"))
+    with db.tx() as con:
+        db.log(con, audit_id, "Belege zusätzlich abgelegt", f"{n} Beleg(e) nach {_zusatz_ziel(audit_id)} kopiert")
+    return {"kopiert": n, **uebersicht(audit_id)}
+
+
 def _verschieben(audit_id: str, p: Path, auditor: str) -> Path:
     """Datei in den Unterordner des Auditors verschieben (nur innerhalb der Ablage)."""
     ziel = _ordner_fuer(audit_id, auditor)
@@ -580,7 +652,9 @@ def uebersicht(audit_id: str) -> dict:
             "ablage": str(_ablage(audit_id)), "vorlage": str(vorlage_pfad(audit_id) or ""), "ausgabe": einst.get("ausgabe") or {},
             "vorlage_dauerhaft": bool(_app_kopie(audit_id)), "vorlage_zeit": einst.get("vorlage_zeit") or "",
             "eigene_zellen": len(einst.get("zellen") or {}), "stelle": form(audit_id)["stelle"],
-            "formular": form(audit_id)["titel"]}
+            "formular": form(audit_id)["titel"],
+            "zusatzordner": str(zusatzordner() or ""), "zusatz_ziel": str(_zusatz_ziel(audit_id) or ""),
+            "zusatz_offen": sum(1 for b in belege if _zusatz_faellig(b)) if zusatzordner() else 0}
 
 
 def _einstellungen(audit_id: str) -> tuple[int | None, dict]:
@@ -668,6 +742,8 @@ def ablegen(audit_id: str, dateien: list[dict], auditor: str = "", co: bool = Fa
         if wer and wer != auditor:
             p = _verschieben(audit_id, p, wer)
         d = {"name": p.name, "pfad": str(p), "abgelegt": db.now(), "geprueft": False, "auditor": wer, "co": co, **d}
+        if not co:
+            _zusatz_kopieren(audit_id, p, d)
         with db.tx() as con:
             cur = con.execute("INSERT INTO items(audit_id, kind, data, position, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                               (audit_id, "beleg", db.j(d), 0, db.now(), db.now()))
