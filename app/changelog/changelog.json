@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-18T21:40",
+ "stand": "2026-12-19T06:52",
  "eintraege": [
+  {
+   "hash": "a716006",
+   "datum": "2026-12-19T06:52",
+   "titel": "Finder-Tags je Zertifizierungsstelle auf Auditordner, Unterordner und Dokumente",
+   "text": "Auditordner samt Inhalt bekommen den Finder-Tag ihrer Zertifizierungsstelle (TNC, DQS; RINA,\nVersatus, BHBC vorbereitet), der Organisationsordner die Tags aller seiner Audits. Gesetzt beim\nAnlegen, bei jedem Abgleich, beim Wechsel der Stelle (alter Tag weg) und beim Start für alle\nbestehenden Audits. Eigene Tags bleiben erhalten.",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/finder_tags.py",
+     "plus": 218,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_finder_tags.py",
+     "plus": 80,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "faab1e8",
    "datum": "2026-12-18T21:40",
