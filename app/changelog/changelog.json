@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-19T22:15",
+ "stand": "2026-12-19T22:21",
  "eintraege": [
+  {
+   "hash": "0e8ae05",
+   "datum": "2026-12-19T22:21",
+   "titel": "Auditplan Creator: Verfügbarkeit je Auditor und Audittag",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 13,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 23,
+     "minus": 7
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 14,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "6754927",
    "datum": "2026-12-19T22:15",
