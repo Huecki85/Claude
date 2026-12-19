@@ -151,5 +151,96 @@ class DqsBestellungTeamTest(unittest.TestCase):
         self.assertEqual(len(d["standorte"]), 1)
 
 
+METZ = """DQS GmbH | Musterweg 1 | 60433 Frankfurt am Main
+Herrn Max Prüfer No
+Unternehmen: METZ Beispiel GmbH, Im Tal 2 78176 Blumberg
+Bestellung B200001DQS-1
+Auftrag zur Begutachtung
+Regelwerk(e) ISO / IEC 27001:2022
+Pos. Beschreibung Regelwerk Menge Einheit Betrag EUR 110
+1,00 Systemanalyse ISMS22 2,00 PT 1.800,00
+Re-Zertifizierung
+AZ/Standort: 285793
+METZ Beispiel GmbH
+Im Tal 2
+78176 Blumberg
+Regelwerk: ISO / IEC 27001:2022
+Termin: 02.12.2026-03.12.2026
+Auditleiter: Max Prüfer
+2,00 Audit ISMS22 0,50 PT 450,00
+Re-Zertifizierung
+AZ/Standort: 285793
+METZ Beispiel GmbH
+Im Tal 2
+78176 Blumberg
+Regelwerk: ISO / IEC 27001:2022
+Termin: 01.03.2027-12.03.2027
+Auditleiter: Max Prüfer
+Positionssumme 2.250,00 EUR
+Auditleiter/Auditoren-Nr.: Max Prüfer, 39834297
+Telefon, E-Mail: +49 160 1111111, max@example.org
+AZ/Standort: 285793, METZ Beispiel GmbH, Blumberg, EAC 19.1
+Regelwerk: ISO / IEC 27001:2022
+Termin/Anzahl Tage: 02.12.2026-03.12.2026, 2,00 PT
+Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026
+Auditleiter/Auditoren-Nr.: Max Prüfer, 39834297
+Telefon, E-Mail: +49 160 1111111, max@example.org
+AZ/Standort: 285793, METZ Beispiel GmbH, Blumberg, EAC 19.1
+Regelwerk: ISO / IEC 27001:2022
+Termin/Anzahl Tage: 01.03.2027-12.03.2027, 0,50 PT
+Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026
+Seite 3 von 6
+Bestellung Nr. B200001DQS-1
+Co-Auditor/Auditoren-Nr.: Günter Zweit, 809809
+Telefon, E-Mail: +49 170 4700025, guenter@example.org
+AZ/Standort: 285793, METZ Beispiel GmbH, Blumberg, EAC 19.1
+Regelwerk: ISO / IEC 27001:2022
+Termin/Anzahl Tage: 08.03.2027-11.03.2027, 4,00 PT
+Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026
+Co-Auditor/Auditoren-Nr.: Günter Zweit, 809809
+Telefon, E-Mail: +49 170 4700025, guenter@example.org
+AZ/Standort: 285800, METZ Beispiel Werk Hüfingen GmbH, Hüfingen, EAC 19.1
+Regelwerk: ISO / IEC 27001:2022
+Termin/Anzahl Tage: 12.03.2027, 1,00 PT
+Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026
+"""
+
+
+class DqsAufstellungTest(unittest.TestCase):
+    """Ben (19.12.2026): Aufstellung unten in der Bestellung – Tage je Auditor und Auditzeit je Standort."""
+
+    def test_tage_je_auditor(self):
+        d = best.auswerten(METZ)
+        self.assertEqual(len(d["zuordnungen"]), 4)
+        st = {e["name"]: e for e in d["auditoren_stunden"]}
+        self.assertEqual((st["Max Prüfer"]["stufe1_pt"], st["Max Prüfer"]["audit_pt"]), (2.0, 0.5))
+        self.assertEqual((st["Günter Zweit"]["rolle"], st["Günter Zweit"]["audit_pt"], st["Günter Zweit"]["stunden"]),
+                         ("coauditor", 5.0, 40.0))
+        self.assertEqual(st["Günter Zweit"]["email"], "guenter@example.org")
+        w = {x["feld"]: x["wert"] for x in best.kandidaten(d, "B.pdf")[0]}
+        self.assertEqual((w["Auditor1"], w["EMailAuditor1"]), ("Günter Zweit", "guenter@example.org"))
+
+    def test_auditzeit_je_standort(self):
+        d = best.auswerten(METZ)
+        orte = {s["az"]: s for s in d["standorte"]}
+        self.assertEqual((orte["285793"]["stufe1_pt"], orte["285793"]["audit_pt"], orte["285793"]["sitz"]), (2.0, 4.5, True))
+        h = orte["285800"]
+        self.assertEqual((h["name"], h["ort"], h["audit_pt"], h["von"], h["auditoren"]),
+                         ("METZ Beispiel Werk Hüfingen GmbH", "Hüfingen", 1.0, "2027-03-12", ["Günter Zweit"]))
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "METZ Beispiel GmbH", "Strasse": "Im Tal 2", "PLZ": "78176",
+                                       "Ort": "Blumberg", "Standard1": "ISO 27001"})
+        self.assertEqual(best.standorte_uebernehmen(aid, d)["neu"], 1)
+        liste = standorte.liste(audits.get_audit(aid)["stammdaten"])
+        self.assertEqual([(x["az"], x["dauer1"]) for x in liste], [("285793", "36"), ("285800", "8")])
+        # frühere Auswertung (nur Positionen) hatte 4 h eingetragen: wird beim erneuten Auswerten ersetzt, eigene Werte nicht
+        liste[0]["dauer1"], liste[1]["dauer1"] = "4", "7"
+        audits.update_stammdaten(aid, {"Standorte": liste})
+        alt = {"standorte": [{"az": "285793", "regelwerke": {"ISO 27001": 0.5}}, {"az": "285800", "regelwerke": {"ISO 27001": 0.5}}]}
+        best.standorte_uebernehmen(aid, d, alt)
+        liste = standorte.liste(audits.get_audit(aid)["stammdaten"])
+        self.assertEqual([x["dauer1"] for x in liste], ["36", "7"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,10 +32,21 @@ _AUDITART = [
 ]
 
 
+def _sichtbar(o) -> bool:
+    """Weißer (unsichtbarer) Text liegt in DQS-Bestellungen über dem sichtbaren (z. B. „100205486, lector.ai …“ über
+    „AZ/Standort: 31638681, …“) und würde die Zeile beim Auslesen vermischen."""
+    if o.get("object_type") != "char":
+        return True
+    c = o.get("non_stroking_color")
+    if isinstance(c, (list, tuple)) and c and all(isinstance(x, (int, float)) for x in c):
+        return not (len(c) in (1, 3) and min(c) >= 0.98)
+    return True
+
+
 def text_aus_pdf(data: bytes) -> str:
     import pdfplumber
     with pdfplumber.open(io.BytesIO(data)) as pdf:
-        return "\n".join(p.extract_text() or "" for p in pdf.pages)
+        return "\n".join(p.filter(_sichtbar).extract_text() or "" for p in pdf.pages)
 
 
 def ist_bestellung(text: str) -> bool:
@@ -243,6 +254,7 @@ def auswerten(text: str) -> dict:
         kontakte.setdefault(m.group(2).strip(), {"auditoren_nr": m.group(3), "telefon": m.group(4).strip(),
                                                  "email": m.group(5).strip(), "rolle": _rolle(m.group(1).strip())})
     d["kontakte"] = kontakte
+    d["zuordnungen"] = basis_bloecke(text, d["positionen"])
     d["auditoren_stunden"] = auditoren_stunden(d)
     d["standorte"] = standorte_aus_positionen(d)
     such("zertifizierungsstelle", r"Akkreditierung der folgenden \"DQS-Zertifizierungsstelle\"\s*\n?durchgeführt:\s*\n(.+)")
@@ -252,6 +264,63 @@ def auswerten(text: str) -> dict:
 def _ist(a: str, b: str) -> bool:
     n = lambda x: re.sub(r"[^a-zäöüß]", "", re.sub(r"\b(herrn?|frau|dr|prof)\.?\s", "", (x or "").lower() + " "))
     return bool(n(a)) and n(a) == n(b)
+
+
+_BLOCK = re.compile(
+    r"(?P<rolle>[A-Za-zÄÖÜäöü -]+?)/Auditoren-Nr\.:\s*(?P<name>.+?),\s*(?P<nr>\d+)\s*\n"
+    r"(?:\s*Telefon, E-Mail:\s*(?P<tel>[^\n]*?),\s*(?P<mail>\S+@\S+)\s*\n)?"
+    r"\s*AZ/Standort:\s*(?P<az>\d+)\s*,\s*(?P<ort>[^\n]+)\n"
+    r"(?:\s*Regelwerk:\s*(?P<rw>[^\n]+)\n)?"
+    r"\s*Termin/Anzahl Tage:\s*(?P<termin>[^\n]+?),\s*(?P<pt>[\d.,]+)\s*PT")
+
+
+def _ueberlapp(a1: str, a2: str, b1: str, b2: str) -> int:
+    from datetime import date
+    if not (a1 and b1):
+        return -1
+    x = max(date.fromisoformat(a1), date.fromisoformat(b1))
+    y = min(date.fromisoformat(a2 or a1), date.fromisoformat(b2 or b1))
+    return (y - x).days + 1
+
+
+def basis_bloecke(text: str, positionen: list[dict]) -> list[dict]:
+    """Ben (19.12.2026): die Aufstellung unten in der Bestellung – je Block Person (Auditleiter/Co-Auditor …), Standort
+    (AZ, Firmierung, Ort, EAC), Regelwerk und „Termin/Anzahl Tage“. Daraus kommen die beauftragten Tage je Auditor und
+    die Auditzeit je Standort. Die Phase (Stufe 1, Audit, Bericht) kommt von der passenden Position (gleiche Menge und
+    überlappender Termin, sonst gleiche Menge ohne Termin, sonst überlappender Termin)."""
+    rein = "\n".join(z for z in text.splitlines()
+                     if not re.match(r"\s*(Seite \d+ von \d+|Bestellung Nr\.\s*B\d+DQS|de|No)\s*$", z))
+    out, benutzt = [], set()
+    for m in _BLOCK.finditer(rein):
+        teile = [x.strip() for x in m.group("ort").split(",") if x.strip()]
+        eac = ""
+        if teile and teile[-1].upper().startswith("EAC"):
+            eac = teile.pop()[3:].strip()
+        ort = teile.pop() if len(teile) > 1 else ""
+        t = re.findall(DATUM, m.group("termin"))
+        von, bis = (_iso(t[0]), _iso(t[-1])) if t else ("", "")
+        b = {"rolle_text": m.group("rolle").strip(), "rolle": _rolle(m.group("rolle")), "name": m.group("name").strip(),
+             "auditoren_nr": m.group("nr"), "telefon": (m.group("tel") or "").strip(), "email": m.group("mail") or "",
+             "az": m.group("az"), "standort_name": ", ".join(teile), "ort": ort, "eac": eac,
+             "regelwerk": (m.group("rw") or "").strip(), "termin": m.group("termin").strip(), "von": von, "bis": bis,
+             "pt": _zahl(m.group("pt")) or 0.0}
+        menge = lambda p: abs((p.get("menge") or 0) - b["pt"]) < 1e-6
+        idx = None
+        for k, p in enumerate(positionen):
+            if k not in benutzt and menge(p) and _ueberlapp(von, bis, p.get("von", ""), p.get("bis", "")) > 0:
+                idx = k
+                break
+        if idx is None:
+            idx = next((k for k, p in enumerate(positionen) if k not in benutzt and menge(p) and not p.get("von")), None)
+        if idx is not None:
+            benutzt.add(idx)
+        else:
+            best = max(((_ueberlapp(von, bis, p.get("von", ""), p.get("bis", "")), k) for k, p in enumerate(positionen)), default=(0, None))
+            idx = best[1] if best[0] > 0 else None
+        b["position"] = positionen[idx]["pos"] if idx is not None else ""
+        b["phase"] = positionen[idx]["phase"] if idx is not None else "audit"
+        out.append(b)
+    return out
 
 
 def auditoren_stunden(d: dict) -> list[dict]:
@@ -273,7 +342,12 @@ def auditoren_stunden(d: dict) -> list[dict]:
 
     if lead:
         person(lead, "auditleiter")
-    for p in d.get("positionen") or []:
+    bloecke = d.get("zuordnungen") or []
+    for b in bloecke:   # Aufstellung unten in der Bestellung ist maßgeblich
+        e = person(b["name"], b["rolle"])
+        k = {"stufe1": "stufe1_pt", "audit": "audit_pt", "bericht": "bericht_pt"}.get(b["phase"], "sonst_pt")
+        e[k] = round(e[k] + b["pt"], 3)
+    for p in ([] if bloecke else d.get("positionen") or []):
         pers = p.get("personen") or []
         for x in pers:
             person(x["name"], x["rolle"])
@@ -291,7 +365,8 @@ def auditoren_stunden(d: dict) -> list[dict]:
     for t in d.get("auditteam") or []:   # „Kenntnisse des Audit-Teams“: alle Mitglieder des Teams
         person(t["name"], "coauditor")
     for e in out:
-        k = next((v for n, v in (d.get("kontakte") or {}).items() if _ist(n, e["name"])), {})
+        k = next((v for n, v in (d.get("kontakte") or {}).items() if _ist(n, e["name"])), {}) \
+            or next((b for b in bloecke if _ist(b["name"], e["name"])), {})
         for f in ("auditoren_nr", "telefon", "email"):
             if k.get(f):
                 e[f] = k[f]
@@ -329,11 +404,39 @@ def standorte_aus_positionen(d: dict) -> list[dict]:
         for x in p.get("personen") or []:
             if x["name"] not in s["auditoren"]:
                 s["auditoren"].append(x["name"])
+    bloecke = d.get("zuordnungen") or []
+    if bloecke:   # Auditzeit je Standort aus der Aufstellung unten (alle Auditoren)
+        for s in out:
+            s["stufe1_pt"], s["audit_pt"], s["regelwerke"], s["von"], s["bis"], s["auditoren"] = 0.0, 0.0, {}, "", "", []
+        for b in bloecke:
+            s = next((x for x in out if x["az"] == b["az"]), None)
+            if s is None:
+                s = {"az": b["az"], "name": b["standort_name"], "strasse": "", "plz": "", "ort": b["ort"], "land": "",
+                     "stufe1_pt": 0.0, "audit_pt": 0.0, "von": "", "bis": "", "regelwerke": {}, "auditoren": []}
+                out.append(s)
+            if not s["name"]:
+                s["name"] = b["standort_name"]
+            if not s["ort"]:
+                s["ort"] = b["ort"]
+            if b.get("eac"):
+                s["eac"] = b["eac"]
+            if b["phase"] in ("stufe1", "audit"):
+                s[b["phase"] + "_pt"] = round(s[b["phase"] + "_pt"] + b["pt"], 3)
+            if b["phase"] == "audit":
+                st = tn.norm_standard(b.get("regelwerk") or "")
+                key = st[0] if st else (b.get("regelwerk") or "")
+                s["regelwerke"][key] = round(s["regelwerke"].get(key, 0) + b["pt"], 3)
+                if b["von"] and (not s["von"] or b["von"] < s["von"]):
+                    s["von"] = b["von"]
+                if b["bis"] and (not s["bis"] or b["bis"] > s["bis"]):
+                    s["bis"] = b["bis"]
+            if b["name"] not in s["auditoren"]:
+                s["auditoren"].append(b["name"])
     u = d.get("unternehmen") or {}
     for s in out:
         if not s["name"] and u.get("name"):
             s["name"] = u["name"]
-        s["sitz"] = bool(u.get("strasse")) and re.sub(r"\W", "", s["strasse"].lower()) == re.sub(r"\W", "", u["strasse"].lower()) \
+        s["sitz"] = (not s["strasse"] and _ist(s["name"], u.get("name", "")) and _ist(s["ort"], u.get("ort", ""))) or bool(u.get("strasse")) and re.sub(r"\W", "", s["strasse"].lower()) == re.sub(r"\W", "", u["strasse"].lower()) \
             and s["plz"] == u.get("plz", "")
     return out
 
@@ -513,7 +616,7 @@ def _h(pt: float) -> str:
     return tn._zahl(pt * 8) if pt else ""
 
 
-def standorte_uebernehmen(audit_id: str, d: dict) -> dict:
+def standorte_uebernehmen(audit_id: str, d: dict, alt: dict | None = None) -> dict:
     """Standorte der Bestellung in die Standortliste der Stammdaten: bekannte Standorte (gleiches AZ, gleiche Firmierung
     oder Anschrift) werden nur ergänzt – vorhandene Angaben bleiben stehen –, die übrigen neu angelegt. Je Standort:
     Anschrift, AZ, Termin des Audits und die Stunden des Audits (PT × 8 h, ohne Stufe 1) beim passenden Standard."""
@@ -527,6 +630,17 @@ def standorte_uebernehmen(audit_id: str, d: dict) -> dict:
         liste = so.ordnen(so.bereinigen([{"zentrale": True}]), sd)
     aktiv = [i for i in range(1, 5) if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---")]
     neu = ergaenzt = 0
+
+    def dauer_von(bb):
+        out = {}
+        for std, pt in (bb.get("regelwerke") or {}).items():
+            k = _standard_index(sd, std, aktiv)
+            key = f"dauer{k}" if k else "dauer"
+            out[key] = out.get(key, 0) + pt
+        return {k: _h(v) for k, v in out.items()}
+    # Werte, die eine frühere Auswertung derselben Bestellung eingetragen hat, dürfen ersetzt werden (nicht Bens eigene)
+    frueher = {x.get("az"): {**dauer_von(x), "von": x.get("von", ""), "bis": x.get("bis", "")}
+               for x in ((alt or {}).get("standorte") or []) if x.get("az")}
     for b in best:
         def passt(x):
             if b["az"] and str(x.get("az") or "") == b["az"]:
@@ -542,14 +656,11 @@ def standorte_uebernehmen(audit_id: str, d: dict) -> dict:
         werte = {"az": b["az"], "von": b["von"], "bis": b["bis"]}
         if not e.get("zentrale"):
             werte.update({f: b[f] for f in ("name", "strasse", "plz", "ort", "land")})
-        dauer = {}
-        for std, pt in (b.get("regelwerke") or {}).items():
-            k = _standard_index(sd, std, aktiv)
-            key = f"dauer{k}" if k else "dauer"
-            dauer[key] = dauer.get(key, 0) + pt
-        werte.update({k: _h(v) for k, v in dauer.items()})
+        werte.update(dauer_von(b))
+        fr = frueher.get(b["az"]) or {}
         for f, v in werte.items():
-            if v and not str(e.get(f) or "").strip():
+            cur = str(e.get(f) or "").strip()
+            if v and (not cur or (fr.get(f) and cur == fr[f])):
                 e[f] = v
         if b.get("audit_pt") and i is None:
             e["auditiert"] = True
@@ -589,15 +700,15 @@ def neu_auswerten(audit_id: str) -> dict:
             continue
         c, d = r
         speichern(audit_id, e.get("datei") or "Bestellung.pdf", data, d)
-        alle.append((c, d))
+        alle.append((c, d, e))
     if not alle:
         raise audits.Fehler("Keine eingelesene DQS-Bestellung gefunden" + (f" (Datei fehlt: {', '.join(fehlt)})" if fehlt else "") + ".")
     team = {"Auditleiter", "EMailAuditleiter"} | {f"{p}{i}" for p in ("Auditor", "EMailAuditor", "Experte") for i in range(1, 7)}
-    kand = [x for c, _ in alle for x in c if x["feld"] in team]
+    kand = [x for c, _, _ in alle for x in c if x["feld"] in team]
     res = audits.apply_candidates(audit_id, kand, []) if kand else {"uebernommen": [], "konflikte": []}
     st = {"neu": 0, "ergaenzt": 0}
-    for _, d in alle:
-        r = standorte_uebernehmen(audit_id, d)
+    for _, d, alt in alle:
+        r = standorte_uebernehmen(audit_id, d, alt)
         st["neu"] += r["neu"]
         st["ergaenzt"] += r["ergaenzt"]
     return {"uebernommen": res.get("uebernommen", []), "konflikte": res.get("konflikte", []), "standorte": st,

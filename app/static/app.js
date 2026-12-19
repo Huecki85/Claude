@@ -3736,7 +3736,7 @@ function standorteHtml(f, sd) {
       ${s.zentrale || zertstelle() === "DQS" ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
       || `<tr><td colspan="16" class="muted">Noch keine zusätzlichen Standorte erfasst.</td></tr>`}</tbody></table></div>
     ${zertstelle() !== "DQS" && (liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null))) ? standortPruefung(sd, liste) : ""}</div>
-    ${zertstelle() === "DQS" ? `<div class="muted klein">DQS: Standorte, AZ, Termin und Stunden des Audits (PT × 8 h, ohne Stufe 1) kommen aus der DQS-Bestellung; vorhandene Angaben werden dabei nicht überschrieben.</div>` : ""}
+    ${zertstelle() === "DQS" ? `<div class="muted klein">DQS: Standorte, AZ, Termin und Auditzeit je Standort (alle Auditoren, PT × 8 h, ohne Stufe 1) kommen aus der Aufstellung unten in der DQS-Bestellung; vorhandene Angaben werden dabei nicht überschrieben.</div>` : ""}
     <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px"><button class="sekundaer" id="st-neu">+ Zusätzlichen Standort hinzufügen</button>
       ${zertstelle() === "DQS" ? "" : `<button class="sekundaer" id="st-sc-auf" title="Bereich auswählen wie ⌘⇧4 – z. B. die Standorttabelle der Kalkulation. Das Bild wird nur gelesen, nicht abgelegt.">📷 Screenshot aus der Kalkulation</button>
       <div class="dropzone st-sc-zone" id="st-sc-zone" tabindex="0" title="Screenshot der Kalkulation hierher ziehen, klicken oder mit ⌘V einfügen"><span class="dz-text">… oder Bild hierher ziehen / ⌘V</span><input type="file" accept="image/*" hidden></div>`}</div>
@@ -4277,7 +4277,7 @@ function dqsTeamStandorteHtml(b) {
       <td class="klein">${esc([e.auditoren_nr ? "Nr. " + e.auditoren_nr : "", e.email, e.telefon].filter(Boolean).join(" · "))}</td></tr>`).join("")}
     ${(team || []).length > 1 ? `<tr class="summe"><td colspan="2"><b>Summe</b></td><td style="text-align:right">${z(sm("stufe1_pt"))}</td><td style="text-align:right">${z(sm("audit_pt"))}</td>
       <td style="text-align:right"><b>${z(sm("stunden"))}</b></td><td style="text-align:right">${z(sm("bericht_pt"))}</td><td></td></tr>` : ""}</tbody></table>
-    <p class="muted klein">Auditzeit = (Stufe 1 + Audit) × 8 h. Eine Position zählt für den dort genannten Co-Auditor bzw. Fachexperten, sonst für den Auditleiter. Co-Auditoren und Experten stehen im Stammdatenblatt unter Auditteam.</p>
+    <p class="muted klein">Auditzeit = (Stufe 1 + Audit) × 8 h. Grundlage ist die Aufstellung unten in der Bestellung („Termin/Anzahl Tage“ je Auditor und Standort); die Phase kommt von der passenden Position. Co-Auditoren und Experten stehen im Stammdatenblatt unter Auditteam.</p>
     <h4>Standorte lt. Bestellung</h4>
     <table class="kompakt"><thead><tr><th>AZ</th><th>Firmierung</th><th>Anschrift</th><th style="text-align:right">Stufe 1 (PT)</th><th style="text-align:right">Audit (PT)</th><th>Termin Audit</th><th>Auditoren</th></tr></thead><tbody>
     ${(orte || []).map(s => `<tr><td>${esc(s.az || "")}</td><td>${esc(s.name || "")}${s.sitz ? ` <span class="badge">Sitz</span>` : ""}</td>
