@@ -461,8 +461,11 @@ def dqs_soll(audit_id: str) -> dict | None:
     pos = best[-1].get("positionen") or []
     pt = lambda ph: sum(p.get("menge") or 0 for p in pos if p.get("phase") == ph and (p.get("einheit") or "PT") == "PT")
     s1, au = pt("stufe1"), pt("audit")
+    # Ben (19.12.2026): beauftragte Zeit je Auditor (Positionen der Bestellung)
+    je = [{"name": e["name"], "kuerzel": kuerzel(e["name"]), "rolle": e.get("rolle", ""), "s1_pt": e.get("stufe1_pt", 0),
+           "audit_pt": e.get("audit_pt", 0), "h": e.get("stunden", 0)} for e in best[-1].get("auditoren_stunden") or []]
     return {"bestellung": True, "nr": best[-1].get("bestellnummer") or "", "s1_pt": s1, "audit_pt": au,
-            "s1": s1 * 8, "audit": (s1 + au) * 8}
+            "s1": s1 * 8, "audit": (s1 + au) * 8, "je_auditor": je}
 
 
 def _pruefgrundlagen_info() -> list[dict]:

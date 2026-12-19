@@ -75,6 +75,54 @@ def _phase(beschreibung: str) -> str:
     return "sonstiges"
 
 
+# Ben (19.12.2026): „in der Beauftragung siehst du doch, wer die Co-Auditoren sind und wie viele Stunden welcher
+# Auditor beauftragt ist; auch die Standorte sind daraus auslesbar“.
+_PERSON = re.compile(r"(Auditleiter(?:in)?|Co-?\s?Auditor(?:in)?|Auditor(?:in)?(?:\s+in\s+Ausbildung)?|Auditoren|"
+                     r"Fachexpert(?:e|in)|Technische[rn]?\s+Expert(?:e|in)|Expert(?:e|in)|Beobachter(?:in)?)\s*:\s*(.+)")
+
+
+def _rolle(bez: str) -> str:
+    b = bez.lower()
+    if b.startswith("auditleiter"):
+        return "auditleiter"
+    if "expert" in b:
+        return "experte"
+    if "beobachter" in b:
+        return "beobachter"
+    return "coauditor"
+
+
+def _namen(s: str) -> list[str]:
+    s = re.sub(r",?\s*\d{6,}\s*$", "", s.strip())   # angehängte Auditoren-Nr.
+    return [x.strip() for x in re.split(r"\s*;\s*|\s*,\s*|\s+und\s+|\s*/\s*", s) if x.strip() and not re.match(r"^\d+$", x.strip())]
+
+
+def _personen(block: list[str]) -> list[dict]:
+    out = []
+    for z in block:
+        m = _PERSON.match(z)
+        if not m:
+            continue
+        for n in _namen(m.group(2)):
+            if not any(x["name"] == n for x in out):
+                out.append({"name": n, "rolle": _rolle(m.group(1))})
+    return out
+
+
+def _anschrift(zeilen: list[str]) -> dict:
+    """[„lector.ai GmbH“, „Konsul-Smidt-Straße 8p“, „28217 Bremen“(, „Deutschland“)] -> Felder der Standortliste."""
+    z = [x for x in zeilen if x]
+    i = next((k for k, x in enumerate(z) if re.match(r"^(?:[A-Z]{1,2}-)?\d{4,5}\s+\S", x)), None)
+    if i is None:
+        return {"name": " ".join(z[:1]), "strasse": " ".join(z[1:2])}
+    m = re.match(r"^(?:[A-Z]{1,2}-)?(\d{4,5})\s+(.+)", z[i])
+    out = {"plz": m.group(1), "ort": m.group(2).strip(), "strasse": z[i - 1] if i >= 1 else "",
+           "name": " ".join(z[:i - 1]) if i >= 2 else ""}
+    if i + 1 < len(z):
+        out["land"] = z[i + 1]
+    return out
+
+
 def _positionen(text: str) -> list[dict]:
     """Positionen „1,00 Systemanalyse ISMS22 2,00 PT 1.800,00“ mit dem Block darunter (AZ, Termin, Auditleiter …)."""
     zeilen = text.splitlines()
@@ -107,6 +155,8 @@ def _positionen(text: str) -> list[dict]:
             if mm:
                 p[{"AZ/Standort": "az_standort", "Regelwerk": "regelwerk", "Termin": "termin", "Auditleiter": "auditleiter",
                    "Lieferdatum": "lieferdatum", "Berichtssprache": "berichtssprache"}[mm.group(1)]] = mm.group(2).strip()
+        # Ben (19.12.2026): Personen der Position (Auditleiter, Co-Auditor, Auditor, Fachexperte …)
+        p["personen"] = _personen(block)
         # Anschrift im Block: Zeilen zwischen „AZ/Standort“ und „Regelwerk“
         try:
             a = next(k for k, z in enumerate(block) if z.startswith("AZ/Standort"))
@@ -184,8 +234,108 @@ def auswerten(text: str) -> dict:
         d["ansprechpartner"] = {"name": m.group(1).strip(), "email": (m.group(2) or "").rstrip(","),
                                 "telefon": (m.group(3) or m.group(4) or "").strip()}
     such("auditsprache", r"Auditsprache:\s*(\S+)")
+    m = re.search(r"\n\s*(?:Herrn|Frau)\s+(.+?)(?:\s+No)?\s*\n", text)
+    if m:
+        d["empfaenger"] = m.group(1).strip()
+    # Kontaktdaten je Person aus den Basisdaten („Auditleiter/Auditoren-Nr.: Name, Nr“ + „Telefon, E-Mail: …“)
+    kontakte = {}
+    for m in re.finditer(r"([A-Za-zÄÖÜäöü -]+?)/Auditoren-Nr\.:\s*(.+?),\s*(\d+)\s*\n\s*Telefon, E-Mail:\s*([+\d ()/-]*?),\s*(\S+@\S+)", text):
+        kontakte.setdefault(m.group(2).strip(), {"auditoren_nr": m.group(3), "telefon": m.group(4).strip(),
+                                                 "email": m.group(5).strip(), "rolle": _rolle(m.group(1).strip())})
+    d["kontakte"] = kontakte
+    d["auditoren_stunden"] = auditoren_stunden(d)
+    d["standorte"] = standorte_aus_positionen(d)
     such("zertifizierungsstelle", r"Akkreditierung der folgenden \"DQS-Zertifizierungsstelle\"\s*\n?durchgeführt:\s*\n(.+)")
     return d
+
+
+def _ist(a: str, b: str) -> bool:
+    n = lambda x: re.sub(r"[^a-zäöüß]", "", re.sub(r"\b(herrn?|frau|dr|prof)\.?\s", "", (x or "").lower() + " "))
+    return bool(n(a)) and n(a) == n(b)
+
+
+def auditoren_stunden(d: dict) -> list[dict]:
+    """Beauftragte Zeit je Person. Eine Position gehört den dort genannten Co-Auditoren/Auditoren/Experten; nennt sie
+    nur den Auditleiter (oder niemanden), gehört sie dem Auditleiter bzw. dem Empfänger der Bestellung.
+    Stunden = (Stufe 1 + Audit) × 8 h; Bericht und Sonstiges werden getrennt gezeigt."""
+    lead = d.get("auditleiter") or d.get("empfaenger") or ""
+    out: list[dict] = []
+
+    def person(name: str, rolle: str) -> dict:
+        e = next((x for x in out if _ist(x["name"], name)), None)
+        if e is None:
+            e = {"name": name, "rolle": "auditleiter" if _ist(name, lead) else rolle,
+                 "stufe1_pt": 0.0, "audit_pt": 0.0, "bericht_pt": 0.0, "sonst_pt": 0.0}
+            out.append(e)
+        elif rolle == "auditleiter":
+            e["rolle"] = "auditleiter"
+        return e
+
+    if lead:
+        person(lead, "auditleiter")
+    for p in d.get("positionen") or []:
+        pers = p.get("personen") or []
+        for x in pers:
+            person(x["name"], x["rolle"])
+        andere = [x for x in pers if x["rolle"] != "auditleiter"]
+        wer = [x["name"] for x in andere] or [x["name"] for x in pers if x["rolle"] == "auditleiter"] or ([lead] if lead else [])
+        if (p.get("einheit") or "PT") != "PT" or not wer:
+            continue
+        menge = (p.get("menge") or 0.0) / len(wer)
+        k = {"stufe1": "stufe1_pt", "audit": "audit_pt", "bericht": "bericht_pt"}.get(p.get("phase"), "sonst_pt")
+        for n in wer:
+            e = person(n, "coauditor")
+            e[k] = round(e[k] + menge, 3)
+            if len(wer) > 1:
+                e["geteilt"] = True
+    for t in d.get("auditteam") or []:   # „Kenntnisse des Audit-Teams“: alle Mitglieder des Teams
+        person(t["name"], "coauditor")
+    for e in out:
+        k = next((v for n, v in (d.get("kontakte") or {}).items() if _ist(n, e["name"])), {})
+        for f in ("auditoren_nr", "telefon", "email"):
+            if k.get(f):
+                e[f] = k[f]
+        e["stunden"] = round((e["stufe1_pt"] + e["audit_pt"]) * 8, 2)
+    return out
+
+
+def standorte_aus_positionen(d: dict) -> list[dict]:
+    """Standorte der Bestellung: je „AZ/Standort“ (sonst je Anschrift) mit Anschrift, Terminen und Personentagen."""
+    out: list[dict] = []
+    for p in d.get("positionen") or []:
+        adr = _anschrift(p.get("anschrift") or [])
+        az = str(p.get("az_standort") or "").strip()
+        if not az and not (adr.get("strasse") or adr.get("ort")):
+            continue
+        s = next((x for x in out if (az and x["az"] == az) or (not az and not x["az"] and x["strasse"] == adr.get("strasse", "")
+                                                                 and x["plz"] == adr.get("plz", ""))), None)
+        if s is None:
+            s = {"az": az, "name": "", "strasse": "", "plz": "", "ort": "", "land": "", "stufe1_pt": 0.0, "audit_pt": 0.0,
+                 "von": "", "bis": "", "regelwerke": {}, "auditoren": []}
+            out.append(s)
+        for f in ("name", "strasse", "plz", "ort", "land"):
+            if adr.get(f) and not s[f]:
+                s[f] = adr[f]
+        if (p.get("einheit") or "PT") == "PT" and p.get("phase") in ("stufe1", "audit"):
+            s[p["phase"] + "_pt"] = round(s[p["phase"] + "_pt"] + (p.get("menge") or 0), 3)
+            if p["phase"] == "audit":
+                st = tn.norm_standard(p.get("regelwerk") or "")
+                key = st[0] if st else (p.get("regelwerk") or p.get("regelwerk_code") or "")
+                s["regelwerke"][key] = round(s["regelwerke"].get(key, 0) + (p.get("menge") or 0), 3)
+                if p.get("von") and (not s["von"] or p["von"] < s["von"]):
+                    s["von"] = p["von"]
+                if p.get("bis") and (not s["bis"] or p["bis"] > s["bis"]):
+                    s["bis"] = p["bis"]
+        for x in p.get("personen") or []:
+            if x["name"] not in s["auditoren"]:
+                s["auditoren"].append(x["name"])
+    u = d.get("unternehmen") or {}
+    for s in out:
+        if not s["name"] and u.get("name"):
+            s["name"] = u["name"]
+        s["sitz"] = bool(u.get("strasse")) and re.sub(r"\W", "", s["strasse"].lower()) == re.sub(r"\W", "", u["strasse"].lower()) \
+            and s["plz"] == u.get("plz", "")
+    return out
 
 
 def kandidaten(d: dict, datei: str) -> tuple[list[dict], list[dict]]:
@@ -211,6 +361,16 @@ def kandidaten(d: dict, datei: str) -> tuple[list[dict], list[dict]]:
     add("Telefon", ap.get("telefon"), "„Ansprechpartner beim Kunden“")
     add("Auditleiter", d.get("auditleiter"), "„Auditleiter/Auditoren-Nr.“")
     add("EMailAuditleiter", d.get("auditor_email"), "„Telefon, E-Mail“ des Auditleiters")
+    # Ben (19.12.2026): Co-Auditoren und Fachexperten aus der Bestellung ins Auditteam
+    stunden = d.get("auditoren_stunden") if "auditoren_stunden" in d else auditoren_stunden(d)
+    co = [e for e in stunden if e["rolle"] in ("coauditor",)]
+    ex = [e for e in stunden if e["rolle"] == "experte"]
+    for i, e in enumerate(co[:6], 1):
+        wo = "Positionen (Co-Auditor/Auditor)" if e["stufe1_pt"] or e["audit_pt"] else "„Kenntnisse des Audit-Teams“"
+        add(f"Auditor{i}", e["name"], wo)
+        add(f"EMailAuditor{i}", e.get("email"), "„Telefon, E-Mail“")
+    for i, e in enumerate(ex[:6], 1):
+        add(f"Experte{i}", e["name"], "Positionen (Fachexperte)")
     add("Mitarbeiter", d.get("mitarbeiter"), "„Stand Basisdaten“")
     add("Vorgabe_EAC", d.get("eac"), "„EAC“")
     add("Sprache", d.get("auditsprache"), "„Auditsprache“")
@@ -337,3 +497,108 @@ def nach_anlegen(audit_id: str, folder: Path) -> list[str]:
                 d["abgelegt"] = "auditordner"
                 con.execute("UPDATE items SET data=? WHERE id=? AND audit_id=?", (db.j(d), r["id"], audit_id))
     return out
+
+
+# ------------------------------------------------------------------ Standortliste und Auditteam (Ben, 19.12.2026)
+
+def _standard_index(sd: dict, std: str, aktiv: list[int]) -> int | None:
+    for i in aktiv:
+        s = tn.norm_standard(str(sd.get(f"Standard{i}") or ""))
+        if s and s[0] == std:
+            return i
+    return aktiv[0] if len(aktiv) == 1 else None
+
+
+def _h(pt: float) -> str:
+    return tn._zahl(pt * 8) if pt else ""
+
+
+def standorte_uebernehmen(audit_id: str, d: dict) -> dict:
+    """Standorte der Bestellung in die Standortliste der Stammdaten: bekannte Standorte (gleiches AZ, gleiche Firmierung
+    oder Anschrift) werden nur ergänzt – vorhandene Angaben bleiben stehen –, die übrigen neu angelegt. Je Standort:
+    Anschrift, AZ, Termin des Audits und die Stunden des Audits (PT × 8 h, ohne Stufe 1) beim passenden Standard."""
+    from . import audits, standorte as so
+    best = d.get("standorte") or standorte_aus_positionen(d)
+    if not best:
+        return {"neu": 0, "ergaenzt": 0}
+    sd = dict(audits.get_audit(audit_id)["stammdaten"])
+    liste = so.liste(sd)
+    if not liste:
+        liste = so.ordnen(so.bereinigen([{"zentrale": True}]), sd)
+    aktiv = [i for i in range(1, 5) if str(sd.get(f"Standard{i}") or "").strip() not in ("", "---")]
+    neu = ergaenzt = 0
+    for b in best:
+        def passt(x):
+            if b["az"] and str(x.get("az") or "") == b["az"]:
+                return True
+            if x.get("zentrale") and b.get("sitz"):
+                return True
+            if b["strasse"] and so._n(x.get("strasse")) == so._n(b["strasse"]) and so._n(x.get("plz") or x.get("ort")) == so._n(b["plz"] or b["ort"]):
+                return True
+            return bool(b["name"]) and not b["strasse"] and so._n(x.get("name")) == so._n(b["name"])
+        i = next((k for k, x in enumerate(liste) if passt(x)), None)
+        e = dict(liste[i]) if i is not None else {a: (False if a in so.BOOL else "") for a in so.ATTRS}
+        vorher = dict(e)
+        werte = {"az": b["az"], "von": b["von"], "bis": b["bis"]}
+        if not e.get("zentrale"):
+            werte.update({f: b[f] for f in ("name", "strasse", "plz", "ort", "land")})
+        dauer = {}
+        for std, pt in (b.get("regelwerke") or {}).items():
+            k = _standard_index(sd, std, aktiv)
+            key = f"dauer{k}" if k else "dauer"
+            dauer[key] = dauer.get(key, 0) + pt
+        werte.update({k: _h(v) for k, v in dauer.items()})
+        for f, v in werte.items():
+            if v and not str(e.get(f) or "").strip():
+                e[f] = v
+        if b.get("audit_pt") and i is None:
+            e["auditiert"] = True
+        if i is None:
+            liste.append(e)
+            neu += 1
+        elif e != vorher:
+            liste[i] = e
+            ergaenzt += 1
+    if neu or ergaenzt or not so.bereinigen(sd.get("Standorte")):
+        audits.update_stammdaten(audit_id, {"Standorte": liste})
+    return {"neu": neu, "ergaenzt": ergaenzt}
+
+
+def datei_bytes(audit_id: str, e: dict) -> bytes | None:
+    from . import audits
+    folder = audits.audit_folder(audits.get_audit(audit_id))
+    for p in ([folder / e["ablage"]] if folder and e.get("abgelegt") == "auditordner" and e.get("ablage") else []) + \
+             [_warte_ordner(audit_id) / str(e.get("datei") or "")]:
+        if p.is_file():
+            return p.read_bytes()
+    return None
+
+
+def neu_auswerten(audit_id: str) -> dict:
+    """Bereits eingelesene Bestellungen erneut auswerten (Auditteam mit Stunden, Standorte) und übernehmen:
+    leere Felder des Auditteams werden gefüllt, abweichende Werte erscheinen als Konflikt (nichts still überschrieben)."""
+    from . import audits
+    alle, fehlt = [], []
+    for e in liste(audit_id):
+        data = datei_bytes(audit_id, e)
+        if data is None:
+            fehlt.append(e.get("datei") or e.get("bestellnummer") or "?")
+            continue
+        r = als_kandidaten(e.get("datei") or "Bestellung.pdf", data)
+        if not r:
+            continue
+        c, d = r
+        speichern(audit_id, e.get("datei") or "Bestellung.pdf", data, d)
+        alle.append((c, d))
+    if not alle:
+        raise audits.Fehler("Keine eingelesene DQS-Bestellung gefunden" + (f" (Datei fehlt: {', '.join(fehlt)})" if fehlt else "") + ".")
+    team = {"Auditleiter", "EMailAuditleiter"} | {f"{p}{i}" for p in ("Auditor", "EMailAuditor", "Experte") for i in range(1, 7)}
+    kand = [x for c, _ in alle for x in c if x["feld"] in team]
+    res = audits.apply_candidates(audit_id, kand, []) if kand else {"uebernommen": [], "konflikte": []}
+    st = {"neu": 0, "ergaenzt": 0}
+    for _, d in alle:
+        r = standorte_uebernehmen(audit_id, d)
+        st["neu"] += r["neu"]
+        st["ergaenzt"] += r["ergaenzt"]
+    return {"uebernommen": res.get("uebernommen", []), "konflikte": res.get("konflikte", []), "standorte": st,
+            "fehlt": fehlt}

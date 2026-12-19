@@ -22,7 +22,7 @@ KARTE_X = ("zertnr", "sprache1", "pdf1", "a3_1", "a4_1", "scope1", "sprache2", "
            "sprache3", "pdf3", "a3_3", "a4_3", "scope3")
 KARTE_X_VORGABE = {"sprache1": "Deutsch", "sprache2": "Englisch"}
 ATTRS = ("name", "strasse", "plz", "ort", "land", "von", "bis", "personen", "dauer", "dauer1", "dauer2", "dauer3", "dauer4",
-         "zentrale", "auditiert") + KARTE_X
+         "zentrale", "auditiert", "az") + KARTE_X   # az: DQS-Aktenzeichen des Standorts (Ben, 19.12.2026)
 BOOL = ("zentrale", "auditiert")
 SUFFIX = re.compile(r"^(.*)_(\d+)$")
 

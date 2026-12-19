@@ -306,6 +306,7 @@ def post_sources(h, body, q, aid):
     allc, notes = [], []
     fdefs = config.field_defs()
     plaene = []
+    bestellungen = []   # Ben (19.12.2026): Standorte der DQS-Bestellung nach den Stammdaten in die Standortliste
     for f in files:
         data = base64.b64decode(f.get("daten", ""))
         if len(data) > MAX_UPLOAD:
@@ -322,6 +323,7 @@ def post_sources(h, body, q, aid):
             if best:
                 c, d_ = best
                 e_ = dqs_bestellung.speichern(aid, f.get("name", "Bestellung.pdf"), data, d_)
+                bestellungen.append(d_)
                 allc.extend(c)
                 notes.append(f"{f.get('name')}: DQS-Bestellung {d_.get('bestellnummer', '')} ausgewertet und gespeichert – "
                              + ("im Auditordner abgelegt." if e_["abgelegt"] == "auditordner"
@@ -345,6 +347,12 @@ def post_sources(h, body, q, aid):
                 "audit": _detail(aid), "kandidaten": []}
     allc = audits.standards_zuordnen(aid, allc)
     res = audits.apply_candidates(aid, allc, notes)
+    for d_ in bestellungen:
+        st_ = dqs_bestellung.standorte_uebernehmen(aid, d_)
+        if st_["neu"] or st_["ergaenzt"]:
+            res.setdefault("hinweise", []).append(f"Standortliste aus der DQS-Bestellung: {st_['neu']} Standort(e) neu, {st_['ergaenzt']} ergänzt.")
+            if audits.get_audit(aid)["phase"] == "angelegt":
+                res["sync"] = audits.sync_all(aid)
     if plan:
         res["plan"] = plan
     if res.get("sync"):
@@ -487,6 +495,17 @@ def post_kalkulation_standorte(h, body, q, aid):
         audits.write_snapshot(aid)
     res["audit"] = _detail(aid)
     res.update(tnc_kalkulation.ansicht(aid))
+    return res
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-bestellung/neu-auswerten")
+def post_dqs_bestellung_neu(h, body, q, aid):
+    """Ben (19.12.2026): Auditteam mit Stunden und Standorte aus der Bestellung (auch für schon eingelesene)."""
+    res = dqs_bestellung.neu_auswerten(aid)
+    if audits.get_audit(aid)["phase"] == "angelegt":
+        res["sync"] = audits.sync_all(aid)
+        audits.write_snapshot(aid)
+    res["audit"] = _detail(aid)
     return res
 
 

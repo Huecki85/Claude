@@ -1555,7 +1555,12 @@ async function tabPlanung(t) {
     ${dqsS ? `<div class="card"><div class="row"><b>Zeiten lt. DQS-Bestellung</b><span class="muted klein">Personentage × 8 h, Stufe 1 = Systemanalyse</span></div>
       ${dqsS.bestellung ? `<table class="zeiten"><thead><tr><th>Bestellung</th>${noetig ? "<th>Stufe 1</th>" : ""}<th>Audit</th><th>Summe</th><th>Remote max. (${esc(String(s.remoteMax).replace(".", ","))} %)</th></tr></thead><tbody>
         <tr><td>${esc(dqsS.nr)}</td>${noetig ? `<td>${esc(String(dqsS.s1_pt).replace(".", ","))} PT = ${hDe(dqsS.s1 * 60)} h</td>` : ""}<td>${esc(String(dqsS.audit_pt).replace(".", ","))} PT = ${hDe((dqsS.audit - dqsS.s1) * 60)} h</td>
-        <td>${hDe(dqsS.audit * 60)} h</td><td>${rm(dqsS.audit)}</td></tr></tbody></table>`
+        <td>${hDe(dqsS.audit * 60)} h</td><td>${rm(dqsS.audit)}</td></tr></tbody></table>
+        ${(dqsS.je_auditor || []).length ? `<table class="zeiten" style="margin-top:8px"><thead><tr><th>Auditor lt. Bestellung</th><th>Rolle</th>${noetig ? "<th>Stufe 1</th>" : ""}<th>Audit</th><th>Beauftragt</th><th>Geplant</th><th></th></tr></thead><tbody>
+          ${dqsS.je_auditor.map(x => { const k = team.find(p => p.kuerzel === x.kuerzel || p.name === x.name), ist = k ? (g.ist[k.kuerzel] || 0) : null;
+            return `<tr><td>${esc(x.name)}${k ? ` <span class="muted klein">(${esc(k.kuerzel)})</span>` : ` <span class="muted klein" title="Nicht im Auditteam des Stammdatenblatts">nicht im Auditteam</span>`}</td><td>${esc(DQS_ROLLE[x.rolle] || "")}</td>
+              ${noetig ? `<td>${esc(String(x.s1_pt).replace(".", ","))} PT</td>` : ""}<td>${esc(String(x.audit_pt).replace(".", ","))} PT</td><td>${hDe(x.h * 60)} h</td>
+              <td>${ist == null ? "–" : hDe(ist) + " h"}</td><td>${ist == null ? "" : diffBadge(ist, x.h)}</td></tr>`; }).join("")}</tbody></table>` : ""}`
         : `<p class="hinweis warn klein">Noch keine DQS-Bestellung eingelesen. Lege sie im Stammdatenblatt ab – dann steht hier die beauftragte Auditzeit.</p>`}
       <div class="soll-felder" style="max-width:420px">${sollFeld("RemoteAnteilMax", "Max. Remote-Anteil (%)", "30")}</div></div>` : `<div class="card"><div class="row"><b>Zeiten lt. Beauftragung</b><span class="muted klein">je Standard aus den Positionen der Beauftragung (beim Einlesen übernommen, hier oder im Stammdatenblatt änderbar)</span>
         <span class="spacer"></span><label class="sekundaer klein knopf">Beauftragung einlesen …<input type="file" id="bf-datei" accept=".pdf,.docx" multiple hidden></label></div>
@@ -3643,6 +3648,8 @@ function stRelevant(s, k) {
   return h.some(x => x > 0) ? h[k - 1] > 0 : true;
 }
 function stSpalten(sd) {
+  // DQS (Ben, 19.12.2026): AZ je Standort aus der DQS-Bestellung
+  if (zertstelle() === "DQS") return [["az", "AZ", 8]].concat(ST_SPALTEN_BASIS, stdAktiv(sd).map(([i, n]) => [`dauer${i}`, `${n} (h)`, 6, "zahl"]));
   return ST_SPALTEN_BASIS.concat(stdAktiv(sd).map(([i, n]) => [`dauer${i}`, `${n} (h)`, 6, "zahl"]));
 }
 // Plausibilität: verteilte Auditzeit je Standard gegen die Beauftragung (ohne Stufe 1), Personen, Datum
@@ -3724,14 +3731,15 @@ function standorteHtml(f, sd) {
         : `<input type="checkbox" data-sstd="${k}" ${stRelevant(s, k) ? "checked" : ""} ${s.standards_hand ? "" : 'class="st-auto" title="Vorbelegt aus den Stunden – Klick legt es fest"'}>`}</td>`).join("")}
       <td style="text-align:center">${s.zentrale ? "" : `<input type="checkbox" data-sa="auditiert" ${s.auditiert ? "checked" : ""}>`}</td>
       ${kZellen(s)}
-      <td style="white-space:nowrap">${s.zentrale ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>
+      <td style="white-space:nowrap">${s.zentrale ? "" : `${zertstelle() === "DQS" ? "" : `<button class="ghost klein" data-st-auf="${i}" title="Angaben für die Zertifikatsbestellung (Registriernummer, Sprachen, PDF/Papier, Geltungsbereich)">${S.stOffen && S.stOffen.has(i) ? "▾" : "▸"} Zertifikat</button>`}
         <button class="ghost klein" data-st-del="${i}" title="Standort entfernen">✕</button>`}</td></tr>
-      ${s.zentrale ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
+      ${s.zentrale || zertstelle() === "DQS" ? "" : standortZusatzHtml(s, i, ++karte, nSp)}`).join("")
       || `<tr><td colspan="16" class="muted">Noch keine zusätzlichen Standorte erfasst.</td></tr>`}</tbody></table></div>
-    ${liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null)) ? standortPruefung(sd, liste) : ""}</div>
+    ${zertstelle() !== "DQS" && (liste.length > 1 || liste.some(x => stdAktiv(sd).some(([k]) => zahlDe(x[`dauer${k}`]) != null))) ? standortPruefung(sd, liste) : ""}</div>
+    ${zertstelle() === "DQS" ? `<div class="muted klein">DQS: Standorte, AZ, Termin und Stunden des Audits (PT × 8 h, ohne Stufe 1) kommen aus der DQS-Bestellung; vorhandene Angaben werden dabei nicht überschrieben.</div>` : ""}
     <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:8px"><button class="sekundaer" id="st-neu">+ Zusätzlichen Standort hinzufügen</button>
-      <button class="sekundaer" id="st-sc-auf" title="Bereich auswählen wie ⌘⇧4 – z. B. die Standorttabelle der Kalkulation. Das Bild wird nur gelesen, nicht abgelegt.">📷 Screenshot aus der Kalkulation</button>
-      <div class="dropzone st-sc-zone" id="st-sc-zone" tabindex="0" title="Screenshot der Kalkulation hierher ziehen, klicken oder mit ⌘V einfügen"><span class="dz-text">… oder Bild hierher ziehen / ⌘V</span><input type="file" accept="image/*" hidden></div></div>
+      ${zertstelle() === "DQS" ? "" : `<button class="sekundaer" id="st-sc-auf" title="Bereich auswählen wie ⌘⇧4 – z. B. die Standorttabelle der Kalkulation. Das Bild wird nur gelesen, nicht abgelegt.">📷 Screenshot aus der Kalkulation</button>
+      <div class="dropzone st-sc-zone" id="st-sc-zone" tabindex="0" title="Screenshot der Kalkulation hierher ziehen, klicken oder mit ⌘V einfügen"><span class="dz-text">… oder Bild hierher ziehen / ⌘V</span><input type="file" accept="image/*" hidden></div>`}</div>
     <div id="st-vorschlag">${standortVorschlagHtml(liste)}</div>
     ${f.hilfe ? `<div class="muted klein">${esc(f.hilfe)}</div>` : ""}</div>`;
 }
@@ -3861,13 +3869,15 @@ function standorteBinden(t) {
     } catch (e) { toast(e.message, true, 9000); }
     if (S.audit && S.audit.id === aid && S.tab === "stammdaten") neuZeichnen();
   };
-  $("#st-sc-auf", box).onclick = e => { e.preventDefault(); lesen({ aufnehmen: true }); };
   const zone = $("#st-sc-zone", box);
+  if (zone) {   // DQS: kein Screenshot aus der TNC-Kalkulation (Ben, 19.12.2026)
+  $("#st-sc-auf", box).onclick = e => { e.preventDefault(); lesen({ aufnehmen: true }); };
   ablageEinrichten(zone, async files => {
     const bild = files.find(f => f.type.startsWith("image/"));
     if (!bild) return toast("Bitte ein Bild (Screenshot) ablegen.", true);
     lesen({ daten: (await dateienAlsBase64([bild]))[0].daten });
   });
+  }
   if (_stPaste) document.removeEventListener("paste", _stPaste);
   _stPaste = async e => {
     if (S.tab !== "stammdaten" || !$("#st-sc-zone")) return;
@@ -4221,7 +4231,7 @@ async function zeigeDqsBestellungen(box) {
       ["Basisdaten", [b.mitarbeiter != null ? b.mitarbeiter + " Mitarbeiter" : "", b.stand_basisdaten ? "Stand " + deDatum(b.stand_basisdaten) : "", b.eac ? "EAC " + b.eac : ""].filter(Boolean).join(", ")],
       ["Auditsprache", b.auditsprache], ["Zertifizierungsstelle", b.zertifizierungsstelle],
       ["DQS-Ansprechpartner", [b.dqs_zeichen, b.dqs_telefon, b.dqs_email].filter(Boolean).join(" · ")],
-      ["Auditteam", (b.auditteam || []).map(x => `${x.name} (${x.regelwerk_code}, ${x.codegruppe} ${x.akkreditierung}: ${x.branchen})`).join("; ")],
+      ["Kenntnisse des Audit-Teams", (b.auditteam || []).map(x => `${x.name} (${x.regelwerk_code}, ${x.codegruppe} ${x.akkreditierung}: ${x.branchen})`).join("; ")],
       ["Ablage", b.abgelegt === "auditordner" ? "Auditordner: " + b.ablage : "wird beim Anlegen in den Auditordner gelegt"],
     ].filter(([, v]) => v);
     return `<details class="gruppe" open><summary>DQS-Bestellung ${esc(b.bestellnummer || b.datei || "")}</summary>
@@ -4234,9 +4244,49 @@ async function zeigeDqsBestellungen(box) {
         <td style="text-align:right;white-space:nowrap">${eur(x.betrag_eur)}</td>
         <td class="klein">${esc([x.lieferdatum ? "Lieferung: " + x.lieferdatum : "", x.berichtssprache ? "Berichtssprache: " + x.berichtssprache : ""].filter(Boolean).join(" · "))}</td></tr>`).join("")}
       ${b.positionssumme_eur != null ? `<tr><td></td><td colspan="4"><b>Positionssumme</b></td><td style="text-align:right"><b>${eur(b.positionssumme_eur)}</b></td><td></td></tr>` : ""}
-      </tbody></table></div></details>`;
+      </tbody></table>
+      ${dqsTeamStandorteHtml(b)}</div></details>`;
   }).join("") + jatHtml;
   box.insertAdjacentHTML("afterbegin", dash);
+  $$("[data-dqs-neu]", box).forEach(b => b.onclick = async e => {
+    e.preventDefault(); b.disabled = true;
+    try {
+      const r = await api("POST", `/api/audits/${S.audit.id}/dqs-bestellung/neu-auswerten`, {});
+      S.audit = r.audit;
+      const k = (r.konflikte || []).length;
+      toast(`Auditteam: ${(r.uebernommen || []).length} Feld(er) übernommen${k ? `, ${k} Abweichung(en) zur Klärung` : ""}. Standortliste: ${r.standorte.neu} neu, ${r.standorte.ergaenzt} ergänzt.`, false, 7000);
+      renderAudit();
+    } catch (err) { toast(err.message, true, 6000); b.disabled = false; }
+  });
+}
+
+// Ben (19.12.2026): Auditteam mit beauftragter Zeit je Auditor und Standorte aus der DQS-Bestellung
+const DQS_ROLLE = { auditleiter: "Auditleiter", coauditor: "Co-Auditor", experte: "Fachexperte", beobachter: "Beobachter" };
+function dqsTeamStandorteHtml(b) {
+  const z = v => v ? String(Math.round(v * 100) / 100).replace(".", ",") : "–";
+  const team = b.auditoren_stunden, orte = b.standorte;
+  if (!team && !orte) return `<p class="hinweis klein">Diese Bestellung wurde vor der Auswertung von Auditteam und Standorten eingelesen.
+    <button class="sekundaer klein" data-dqs-neu>↻ Auditteam und Standorte auslesen</button></p>`;
+  const sm = k => (team || []).reduce((a, e) => a + (e[k] || 0), 0);
+  return `<h4>Auditteam lt. Bestellung</h4>
+    <table class="kompakt"><thead><tr><th>Name</th><th>Rolle</th><th style="text-align:right">Stufe 1 (PT)</th><th style="text-align:right">Audit (PT)</th>
+      <th style="text-align:right">Auditzeit (h)</th><th style="text-align:right">Bericht (PT)</th><th>Kontakt</th></tr></thead><tbody>
+    ${(team || []).map(e => `<tr><td>${esc(e.name)}${e.geteilt ? ` <span class="muted klein" title="Position nennt mehrere Personen – gleichmäßig aufgeteilt">geteilt</span>` : ""}</td>
+      <td>${esc(DQS_ROLLE[e.rolle] || e.rolle || "")}</td><td style="text-align:right">${z(e.stufe1_pt)}</td><td style="text-align:right">${z(e.audit_pt)}</td>
+      <td style="text-align:right"><b>${z(e.stunden)}</b></td><td style="text-align:right">${z(e.bericht_pt)}</td>
+      <td class="klein">${esc([e.auditoren_nr ? "Nr. " + e.auditoren_nr : "", e.email, e.telefon].filter(Boolean).join(" · "))}</td></tr>`).join("")}
+    ${(team || []).length > 1 ? `<tr class="summe"><td colspan="2"><b>Summe</b></td><td style="text-align:right">${z(sm("stufe1_pt"))}</td><td style="text-align:right">${z(sm("audit_pt"))}</td>
+      <td style="text-align:right"><b>${z(sm("stunden"))}</b></td><td style="text-align:right">${z(sm("bericht_pt"))}</td><td></td></tr>` : ""}</tbody></table>
+    <p class="muted klein">Auditzeit = (Stufe 1 + Audit) × 8 h. Eine Position zählt für den dort genannten Co-Auditor bzw. Fachexperten, sonst für den Auditleiter. Co-Auditoren und Experten stehen im Stammdatenblatt unter Auditteam.</p>
+    <h4>Standorte lt. Bestellung</h4>
+    <table class="kompakt"><thead><tr><th>AZ</th><th>Firmierung</th><th>Anschrift</th><th style="text-align:right">Stufe 1 (PT)</th><th style="text-align:right">Audit (PT)</th><th>Termin Audit</th><th>Auditoren</th></tr></thead><tbody>
+    ${(orte || []).map(s => `<tr><td>${esc(s.az || "")}</td><td>${esc(s.name || "")}${s.sitz ? ` <span class="badge">Sitz</span>` : ""}</td>
+      <td>${esc([s.strasse, [s.plz, s.ort].filter(Boolean).join(" "), s.land].filter(Boolean).join(", "))}</td>
+      <td style="text-align:right">${z(s.stufe1_pt)}</td><td style="text-align:right">${z(s.audit_pt)}</td>
+      <td>${s.von ? esc(deDatum(s.von) + (s.bis && s.bis !== s.von ? " – " + deDatum(s.bis) : "")) : ""}</td><td class="klein">${esc((s.auditoren || []).join(", "))}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="muted">Keine Standortangaben in den Positionen gefunden.</td></tr>`}</tbody></table>
+    <div class="row" style="gap:8px;margin-top:6px"><span class="muted klein">Die Standorte stehen in der Standortliste des Stammdatenblatts.</span><span class="spacer"></span>
+      <button class="sekundaer klein" data-dqs-neu title="Bestellung erneut auswerten: leere Felder des Auditteams füllen, Standortliste ergänzen (nichts wird überschrieben)">↻ Erneut auswerten und übernehmen</button></div>`;
 }
 
 async function speichereFelder(werte, na) {

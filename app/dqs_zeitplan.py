@@ -210,6 +210,13 @@ def standorte(audit_id: str, sd: dict) -> list[str]:
     v = standort_vorgabe(sd)
     if v and v not in out:
         out.append(v)
+    # Ben (19.12.2026): weitere Standorte der Standortliste (aus der DQS-Bestellung) als „AZ-Ort“
+    from . import standorte as so
+    for s in so.liste(sd):
+        az, ort = str(s.get("az") or "").strip(), str(s.get("ort") or "").strip()
+        x = f"{az}-{ort}" if az and ort else ""
+        if x and x not in out and not any(y.startswith(az + "-") for y in out):
+            out.append(x)
     for t in planung.tage(audit_id):
         for z in t.get("zeilen") or []:
             s = str(z.get("standort") or "").strip()

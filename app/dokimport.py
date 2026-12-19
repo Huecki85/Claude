@@ -934,6 +934,12 @@ def _uebernehmen(audit_id: str, lauf: dict, a: dict, fmap: dict, plan_modus: str
             r = mod.als_kandidaten(Path(name).stem + ".pdf", roh)
             if r:
                 mod.speichern(audit_id, name, roh, r[1])
+                if mod is dqs_bestellung:   # Ben (19.12.2026): Standorte der Bestellung in die Standortliste
+                    st = dqs_bestellung.standorte_uebernehmen(audit_id, r[1])
+                    if st["neu"] or st["ergaenzt"]:
+                        ergebnis["hinweise"].append(f"{name}: Standortliste {st['neu']} Standort(e) neu, {st['ergaenzt']} ergänzt.")
+                        if a["phase"] == "angelegt":
+                            ergebnis["nicht_aktualisiert"] += _nicht_aktualisiert(audits.sync_all(audit_id))
                 ergebnis["dqs"].append(name)
     # Inhalte hochgeladener Auditdokumente → passendes Dokument im Auditordner (Ben, 17.12.2026)
     from . import imp_inhalt
