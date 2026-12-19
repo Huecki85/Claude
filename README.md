@@ -380,9 +380,10 @@ AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), s
 
 ## Auditplan Creator (Ben, 19.12.2026)
 
-In der Gesamtübersicht der Auditplanung öffnet **🧭 Auditplan Creator** ein Fenster für die angehakten Audittage
-(`app/plancreator.py`, `app/static/plancreator.js`):
+Auf den Seiten **Stufe 1** und **Stufe 2** (bzw. „Auditplan“) der Auditplanung öffnet **🧭 Auditplan Creator** ein Fenster
+für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2026: nicht in der Gesamtübersicht):
 
+- **Audittage anhaken** (alle Tage des Zeitraums der Stufe; die Auswahl gilt auch in der Gesamtübersicht).
 - **Tagesbeginn und Tagesende je Audittag** (Vorgabe 09:00–17:30, „Für alle Tage übernehmen“), Fahrzeit zwischen Standorten (Vorgabe 30 min).
 - **Auditzeit je Standort, aufgeteilt nach Standard** – vorbelegt aus der Standortliste (Kalkulation) und auf halbe Stunden
   gerundet. Die Summe je Standard bleibt bei der beauftragten Auditzeit: wird ein Standort aufgerundet (16,88 h → 17 h),
@@ -393,7 +394,7 @@ In der Gesamtübersicht der Auditplanung öffnet **🧭 Auditplan Creator** ein 
   Rahmen wie beim Auditplanvorschlag, Rahmensessions zählen zum Standort, an dem sie stattfinden; am ersten Termin eines
   weiteren Standorts eine „Begehung Standort …“; Fahrten (nicht anrechenbar) bei Standortwechsel am selben Tag.
   Reicht die Auditzeit nicht für die eingestellten Zeitfenster, enden alle Tage gleichmäßig früher; reicht sie nicht
-  aus, wird das Tagesende des letzten Tages überschritten (Hinweis). Stufe 1 findet komplett am Hauptstandort statt.
+  aus, wird das Tagesende des letzten Tages überschritten (Hinweis). Auf der Seite Stufe 1 wird nur Stufe 1 geplant, komplett am Hauptstandort.
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 

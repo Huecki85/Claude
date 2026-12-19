@@ -30,12 +30,16 @@ const pcH = h => (Math.round((h || 0) * 100) / 100).toLocaleString("de-DE", { ma
 const pcMin = s => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
 const pcWT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 
-// ctx: { a, sd, pi, piSpeichern, stufen, gewaehlteTage, sollStufe, stdZeilen, noetig, istDqs, stufenName, fertig }
+// Ben (19.12.2026, 22:11): der Creator steht auf den Seiten Stufe 1 und Stufe 2 (nicht in der Gesamtübersicht) und plant
+// nur die Tage dieser Stufe; die Audittage werden im Fenster angehakt.
+// ctx: { a, sd, pi, piSpeichern, stufe, zeitraumTage, gewaehlteTage, sollStufe, stdZeilen, noetig, istDqs, stufenName, fertig }
 async function planCreator(ctx) {
   const { a, sd, noetig } = ctx;
-  const tageListe = ctx.stufen.flatMap(st => ctx.gewaehlteTage(st).map(d => ({ datum: d, stufe: st })))
-    .sort((x, y) => x.datum.localeCompare(y.datum));
-  if (!tageListe.length) return toast("Bitte zuerst die Tage anhaken, an denen auditiert wird.", true);
+  const stufe = noetig && ctx.stufe === "stufe1" ? "stufe1" : "audit";
+  const alleTage = ctx.zeitraumTage(stufe);
+  if (!alleTage.length) return toast(`Im Stammdatenblatt fehlt der Zeitraum${stufe === "stufe1" ? " für Stufe 1" : ""}.`, true, 8000);
+  const gewaehlt = new Set(ctx.gewaehlteTage(stufe));
+  const tageListe = () => alleTage.filter(d => gewaehlt.has(d)).map(d => ({ datum: d, stufe }));
 
   // Spalten = Standards mit beauftragter Auditzeit (Stufe 2 bzw. Audit), sonst eine Spalte „Auditzeit“
   const sollAudit = ctx.sollStufe("audit");
@@ -47,7 +51,7 @@ async function planCreator(ctx) {
     if (spalten.length && sonst > 0.01) spalten.push({ key: "sonst", name: "Positionen ohne Standard", soll: Math.round(sonst * 100) / 100 });
   }
   if (!spalten.length) spalten = [{ key: "gesamt", name: "Auditzeit", soll: sollAudit }];
-  const nurStufe1 = tageListe.every(x => noetig && x.stufe === "stufe1");
+  const nurStufe1 = stufe === "stufe1";
 
   let basis;
   try { basis = await api("POST", `/api/audits/${a.id}/planung/creator/basis`, { spalten }); }
@@ -57,7 +61,7 @@ async function planCreator(ctx) {
   const keys = basis.standorte.map(o => o.key);
   const passt = gem.werte && Object.keys(gem.werte).length === keys.length && keys.every(k => gem.werte[k]);
   const P = {
-    tage: Object.fromEntries(tageListe.map(t => [t.datum, { beginn: (gem.tage || {})[t.datum]?.beginn || (ctx.pi && ctx.pi.vorschlag_beginn) || "09:00",
+    tage: Object.fromEntries(alleTage.map(d => ({ datum: d })).map(t => [t.datum, { beginn: (gem.tage || {})[t.datum]?.beginn || (ctx.pi && ctx.pi.vorschlag_beginn) || "09:00",
       ende: (gem.tage || {})[t.datum]?.ende || "17:30" }])),
     werte: passt ? JSON.parse(JSON.stringify(gem.werte)) : Object.fromEntries(basis.standorte.map(o => [o.key, { ...o.gerundet }])),
     folge: passt && Array.isArray(gem.folge) && gem.folge.length === keys.length && gem.folge.every(k => keys.includes(k)) ? [...gem.folge] : keys,
@@ -74,36 +78,39 @@ async function planCreator(ctx) {
   const rest = sp => sp.soll == null ? 0 : Math.round((sp.soll - summeSp(sp)) * 100) / 100;
   const fenster = d => { const t = P.tage[d], b = pcMin(t.beginn), e = pcMin(t.ende); if (b == null || e == null || e <= b) return 0;
     return (e - b - (e - b > 360 ? 30 : 0)) / 60; };
-  const speichern = () => ctx.piSpeichern({ creator: { tage: P.tage, werte: P.werte, folge: P.folge, fahrzeit: P.fahrzeit } });
+  const speichern = () => ctx.piSpeichern({ creator: { ...(((ctx.pi && ctx.pi.creator) || {})), tage: { ...(((ctx.pi && ctx.pi.creator) || {}).tage || {}), ...P.tage },
+    werte: P.werte, folge: P.folge, fahrzeit: P.fahrzeit } });
+  const auswahlSpeichern = () => ctx.piSpeichern({ vorschlag_tage: { ...((ctx.pi && ctx.pi.vorschlag_tage) || {}), [stufe]: [...gewaehlt].sort() } });
 
   const [dlg, mengeDlg] = pcDialoge();
   const box = $(".pc-inhalt", dlg);
 
   function render() {
-    const tageS2 = tageListe.filter(t => !(noetig && t.stufe === "stufe1"));
-    const s1Tage = tageListe.filter(t => noetig && t.stufe === "stufe1");
+    const tl = tageListe();
     const benoetigt = P.folge.reduce((s, k) => s + summeOrt(k), 0) / lanes;
-    const verfuegbar = tageS2.reduce((s, t) => s + fenster(t.datum), 0)
+    const verfuegbar = tl.reduce((s, t) => s + fenster(t.datum), 0)
       - Math.max(P.folge.filter(k => summeOrt(k) > 0).length - 1, 0) * (pcZahl(P.fahrzeit) || 0) / 60;
     const reste = spalten.filter(sp => Math.abs(rest(sp)) >= 0.01);
-    box.innerHTML = `<div class="row"><h2 style="margin:0">🧭 Auditplan Creator</h2><span class="spacer"></span>
+    box.innerHTML = `<div class="row"><h2 style="margin:0">🧭 Auditplan Creator – ${esc(noetig ? ctx.stufenName[stufe] : "Auditplan")}</h2><span class="spacer"></span>
         <button type="button" class="ghost klein" data-pc="schliessen">✕</button></div>
       <p class="muted klein">Voreinstellungen aus Stammdaten, Kalkulation und Beauftragung – alles änderbar. Das Audit beginnt immer am Hauptstandort.</p>
 
-      <h3>Audittage</h3>
-      <div class="tabelle-scroll"><table class="zeiten pc-tage"><thead><tr><th>Tag</th>${noetig ? "<th>Stufe</th>" : ""}<th>Tagesbeginn</th><th>Tagesende</th>
+      <h3>Audittage <span class="muted klein">(anhaken, an welchen Tagen auditiert wird)</span></h3>
+      <div class="tabelle-scroll"><table class="zeiten pc-tage"><thead><tr><th></th><th>Tag</th><th>Tagesbeginn</th><th>Tagesende</th>
         <th title="Tagesende − Tagesbeginn, bei mehr als 6 Stunden abzüglich 30 Minuten Mittagspause">Zeitfenster</th></tr></thead><tbody>
-        ${tageListe.map(t => { const dt = new Date(t.datum + "T12:00:00");
-          return `<tr><td>${pcWT[dt.getDay()]} ${esc(deDatum(t.datum))}</td>${noetig ? `<td>${esc(ctx.stufenName[t.stufe] || "")}</td>` : ""}
-          <td><input type="time" data-pcb="${t.datum}" value="${esc(P.tage[t.datum].beginn)}"></td>
-          <td><input type="time" data-pce="${t.datum}" value="${esc(P.tage[t.datum].ende)}"></td>
-          <td>${pcH(fenster(t.datum))} h</td></tr>`; }).join("")}
+        ${alleTage.map(d => { const dt = new Date(d + "T12:00:00"), an = gewaehlt.has(d);
+          return `<tr class="${an ? "" : "pc-aus"} ${[0, 6].includes(dt.getDay()) ? "pc-we" : ""}"><td><input type="checkbox" data-pctag="${d}" ${an ? "checked" : ""} aria-label="auditiert"></td>
+          <td>${pcWT[dt.getDay()]} ${esc(deDatum(d))}</td>
+          <td><input type="time" data-pcb="${d}" value="${esc(P.tage[d].beginn)}" ${an ? "" : "disabled"}></td>
+          <td><input type="time" data-pce="${d}" value="${esc(P.tage[d].ende)}" ${an ? "" : "disabled"}></td>
+          <td>${an ? pcH(fenster(d)) + " h" : "–"}</td></tr>`; }).join("")}
         </tbody></table></div>
-      <div class="row klein">Für alle Tage: <input type="time" id="pc-alle-b" value="${esc(P.tage[tageListe[0].datum].beginn)}"> –
-        <input type="time" id="pc-alle-e" value="${esc(P.tage[tageListe[0].datum].ende)}">
+      <div class="row klein">Für alle Tage: <input type="time" id="pc-alle-b" value="${esc(P.tage[(tl[0] || { datum: alleTage[0] }).datum].beginn)}"> –
+        <input type="time" id="pc-alle-e" value="${esc(P.tage[(tl[0] || { datum: alleTage[0] }).datum].ende)}">
         <button type="button" class="klein sekundaer" data-pc="alle">übernehmen</button>
-        <span class="spacer"></span><label>Fahrzeit zwischen Standorten <input id="pc-fahrzeit" inputmode="numeric" style="width:60px" value="${esc(String(P.fahrzeit))}"> min</label></div>
-      ${s1Tage.length ? `<p class="muted klein">${esc(ctx.stufenName.stufe1 || "Stufe 1")}: ${pcH(ctx.sollStufe("stufe1") || 0)} h, komplett am Hauptstandort.</p>` : ""}
+        <span class="spacer"></span>${nurStufe1 ? "" : `<label>Fahrzeit zwischen Standorten <input id="pc-fahrzeit" inputmode="numeric" style="width:60px" value="${esc(String(P.fahrzeit))}"> min</label>`}</div>
+      ${nurStufe1 ? `<p class="klein">Beauftragte Auditzeit Stufe 1: <b>${ctx.sollStufe("stufe1") == null ? "–" : pcH(ctx.sollStufe("stufe1")) + " h"}</b>, komplett am Hauptstandort
+        (${esc((haupt || {}).name || "Hauptstandort")}). Zeitfenster der gewählten Tage: <b>${pcH(tl.reduce((s, t) => s + fenster(t.datum), 0))} h</b> je Auditor.</p>` : ""}
 
       ${nurStufe1 ? "" : `<h3>Auditzeit je Standort <span class="muted klein">(Stunden, auf halbe Stunden gerundet; grau = Kalkulation)</span></h3>
       <div class="tabelle-scroll"><table class="zeiten pc-orte"><thead><tr><th></th><th>Standort</th>
@@ -128,7 +135,7 @@ async function planCreator(ctx) {
           : `<span class="badge ok">passt</span>`}
         <span class="muted">(Abstimmung, Eröffnung und Abschluss zählen mit zur Auditzeit)</span></p>`}
 
-      <div class="row" style="margin-top:10px"><button type="button" class="sekundaer klein" data-pc="reset">↺ Zurück auf Kalkulation</button>
+      <div class="row" style="margin-top:10px">${nurStufe1 ? "" : `<button type="button" class="sekundaer klein" data-pc="reset">↺ Zurück auf Kalkulation</button>`}
         <span class="spacer"></span><button type="button" class="sekundaer" data-pc="schliessen">Abbrechen</button>
         <button type="button" data-pc="erstellen">🗓 Auditplan erstellen</button></div>`;
     binden();
@@ -136,12 +143,14 @@ async function planCreator(ctx) {
 
   function binden() {
     $$("[data-pc=schliessen]", box).forEach(b => b.onclick = () => dlg.close());
+    $$("[data-pctag]", box).forEach(cb => cb.onchange = () => {
+      if (cb.checked) gewaehlt.add(cb.dataset.pctag); else gewaehlt.delete(cb.dataset.pctag); auswahlSpeichern(); render(); });
     $$("[data-pcb],[data-pce]", box).forEach(inp => inp.onchange = () => {
       const d = inp.dataset.pcb || inp.dataset.pce; P.tage[d][inp.dataset.pcb ? "beginn" : "ende"] = inp.value; speichern(); render(); });
     const alle = $("[data-pc=alle]", box);
     if (alle) alle.onclick = () => { const b = $("#pc-alle-b", box).value, e = $("#pc-alle-e", box).value;
-      Object.values(P.tage).forEach(t => { if (b) t.beginn = b; if (e) t.ende = e; }); speichern(); render(); };
-    $("#pc-fahrzeit", box).onchange = e => { P.fahrzeit = Math.max(0, parseInt(e.target.value, 10) || 0); speichern(); render(); };
+      tageListe().forEach(x => { const t = P.tage[x.datum]; if (b) t.beginn = b; if (e) t.ende = e; }); speichern(); render(); };
+    if ($("#pc-fahrzeit", box)) $("#pc-fahrzeit", box).onchange = e => { P.fahrzeit = Math.max(0, parseInt(e.target.value, 10) || 0); speichern(); render(); };
     $$("[data-pcw]", box).forEach(inp => inp.onchange = () => {
       const [k, sp] = inp.dataset.pcw.split("|"), v = pcZahl(inp.value);
       if (v == null || v < 0) { toast("Bitte eine Zahl ≥ 0 eintragen.", true); return render(); }
@@ -188,12 +197,14 @@ async function planCreator(ctx) {
   }
 
   async function erstellen() {
+    const tl = tageListe();
+    if (!tl.length) return toast("Bitte die Tage anhaken, an denen auditiert wird.", true);
     const offen = nurStufe1 ? [] : spalten.filter(sp => Math.abs(rest(sp)) >= 0.01);
     if (offen.length && !confirm(`Die Gesamtauditzeit passt noch nicht zur Beauftragung:\n\n${offen.map(sp => `• ${sp.name}: ${rest(sp) > 0 ? "Rest" : "zu viel"} ${pcH(Math.abs(rest(sp)))} h`).join("\n")}\n\nTrotzdem den Plan erstellen?`)) return;
     const body = {
-      tage: tageListe.map(t => ({ datum: t.datum, stufe: t.stufe, beginn: P.tage[t.datum].beginn, ende: P.tage[t.datum].ende })),
+      tage: tl.map(t => ({ datum: t.datum, stufe: t.stufe, beginn: P.tage[t.datum].beginn, ende: P.tage[t.datum].ende })),
       standorte: P.folge.map(k => ({ name: ort(k).name, haupt: ort(k).haupt, stunden: summeOrt(k) })),
-      soll_s1: noetig ? ctx.sollStufe("stufe1") : null, fahrzeit: P.fahrzeit,
+      soll_s1: nurStufe1 ? ctx.sollStufe("stufe1") : null, fahrzeit: P.fahrzeit,
     };
     let r;
     try {

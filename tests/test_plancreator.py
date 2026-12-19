@@ -116,6 +116,29 @@ class CreatorTest(unittest.TestCase):
         self.assertTrue(any("gleichmäßig früher" in h for h in r["hinweise"]))
         self.assertEqual(geplant[-1]["zeilen"][-2]["prozess"], "Abschlussgespräch")
 
+    def test_zeit_je_standort_bleibt_bei_frueherem_tagesende(self):
+        aid = anlegen(Auditor1="Erika Muster")
+        tage = [{"datum": d, "beginn": "09:00", "ende": "17:30", "stufe": "audit"}
+                for d in ("2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12")]
+        orte = [{"name": "Netz AG", "stunden": 21, "haupt": True}, {"name": "Netz AG Leitstelle", "stunden": 13},
+                {"name": "Netz AG Umspannwerk", "stunden": 9.5}]
+        r = plancreator.erstellen(aid, tage, orte)
+        self.assertEqual({x["name"]: x["geplant_h"] for x in r["je_standort"]},
+                         {"Netz AG": 21, "Netz AG Leitstelle": 13, "Netz AG Umspannwerk": 9.5})
+        self.assertEqual(personen_minuten(planung.tage(aid)), int(43.5 * 60))
+        self.assertFalse([z for t in planung.tage(aid) for z in t["zeilen"]
+                          if z["dauer"] == 0 and z["prozess"] != "Ende des Audittages"])
+
+    def test_nur_stufe1_am_hauptstandort(self):
+        aid = anlegen(ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01", Stufe1Bis="2027-02-01")
+        r = plancreator.erstellen(aid, [{"datum": "2027-02-01", "beginn": "09:00", "ende": "17:30", "stufe": "stufe1"}],
+                                  [{"name": "Netz AG", "stunden": 0, "haupt": True}], soll_s1=6)
+        t = planung.tage(aid)
+        self.assertEqual(r["tage"], 1)
+        self.assertTrue(t[0]["stufe1"])
+        self.assertEqual(personen_minuten(t), 6 * 60)
+        self.assertEqual({z.get("ort") for z in t[0]["zeilen"]}, {"Netz AG"})
+
 
 if __name__ == "__main__":
     unittest.main()

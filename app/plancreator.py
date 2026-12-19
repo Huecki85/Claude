@@ -263,7 +263,8 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
             rest_pm = budget[oi]
             letzter_ort = all(b <= 0 for b in budget[oi + 1:])
             bedarf_w = math.ceil(rest_pm / L)
-            if letzter_ort or bedarf_w >= frei:
+            reise_min = fahrzeit + 30 if fahrzeit else 15
+            if letzter_ort or bedarf_w >= frei or (not letzter and frei - bedarf_w <= reise_min):
                 bedarf_w = math.ceil(max(rest_pm - nach_w * k_team, 0) / L)
             w = min(bedarf_w, frei)
             w = w - w % 5 if w < bedarf_w else w
@@ -314,6 +315,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
             gruppe = fach[-L:] if len(fach) >= L else fach
             for z in gruppe:
                 z["dauer"] = max(z["dauer"] + diff // L, 0)
+            out[-1]["zeilen"] = [z for z in out[-1]["zeilen"] if z["dauer"] > 0 or z["prozess"] in RAHMEN]
             oi_last = len(orte) - 1
             while oi_last > 0 and geplant[oi_last] == 0:
                 oi_last -= 1

@@ -1454,8 +1454,7 @@ async function tabPlanung(t) {
           ${z.faellig.length ? `<div class="klein muted">${z.faellig.map(p => esc((p.nr ? p.nr + " " : "") + p.name)).join(" · ")}</div>` : ""}`
           : `<p class="muted klein">Ohne Zyklusplan werden alle Prozesse aus „Managementsystem und seine Prozesse“ eingeplant.</p>`}</div>` : ""}
       <div class="row" style="margin-top:8px"><label class="klein">Beginn <input type="time" id="vorschlag-beginn" value="${esc((pi && pi.vorschlag_beginn) || "09:00")}"></label>
-        <span class="spacer"></span><button type="button" class="sekundaer" id="plan-creator" title="Tagesbeginn/-ende je Tag, Auditzeit je Standort und Standard (halbe Stunden), Restsumme per Drag &amp; Drop verteilen – Plan beginnt am Hauptstandort">🧭 Auditplan Creator</button>
-        <button type="button" id="vorschlag-erstellen">🗓 Auditplanung erstellen</button></div>
+        <span class="spacer"></span><button type="button" id="vorschlag-erstellen">🗓 Auditplanung erstellen</button></div>
       <p class="muted klein">Jeder Tag beginnt mit „Abstimmung des Audittages“ (am ersten Tag danach das Eröffnungsgespräch) und endet mit
         ${team.length > 1 ? "30 Minuten Auditorenzeit, " : ""}dem Tagesabschlussgespräch (am letzten Tag dem Abschlussgespräch) und „Ende des Audittages“.
         Dazwischen die fachlichen Sessions${team.length > 1 ? " – parallel je Auditor" : ""}, verteilt auf die beauftragte Auditzeit; gegen 12 Uhr eine Mittagspause.
@@ -1479,9 +1478,6 @@ async function tabPlanung(t) {
       try { info.dqs_zyklus = await api("PUT", `/api/audits/${a.id}/planung/zyklusplan`, { spalte: e.target.value }); render(); }
       catch (err) { toast(err.message, true); }
     };
-    // Ben (19.12.2026): Auditplan Creator (plancreator.js)
-    if ($("#plan-creator", t)) $("#plan-creator", t).onclick = () => planCreator({ a, sd, pi, piSpeichern, stufen, gewaehlteTage, sollStufe, stdZeilen,
-      noetig, istDqs, stufenName: STUFEN_NAME, fertig: () => { planSync(); tabPlanung(t); } });
     if ($("#vorschlag-erstellen", t)) $("#vorschlag-erstellen", t).onclick = async () => {
       const auswahl = {}, sollH = {};
       stufen.forEach(st => { const g = gewaehlteTage(st); if (g.length) { auswahl[st] = g; sollH[st] = sollStufe(st); } });
@@ -1752,6 +1748,7 @@ async function tabPlanung(t) {
     t.innerHTML = `
     <div class="row"><h2 style="margin:0">Auditplanung</h2><span class="muted klein" id="gespeichert"></span>
       <span class="spacer"></span>
+      <button type="button" class="klein" id="plan-creator" title="Audittage und Tageszeiten wählen, Auditzeit je Standort und Standard (halbe Stunden), Restsumme per Drag &amp; Drop verteilen – der Plan beginnt am Hauptstandort">🧭 Auditplan Creator</button>
       ${true ? `<button type="button" class="klein sekundaer" id="themen-umschalten">${S.planThemenAus ? "Themenleiste einblenden" : "Themenleiste ausblenden"}</button>` : ""}
       <button type="button" class="klein sekundaer" id="vollbild">${document.body.classList.contains("planvoll") ? "Vollbild beenden" : "⛶ Vollbild"}</button></div>
     ${navHtml}
@@ -1843,6 +1840,9 @@ async function tabPlanung(t) {
   function binden(tage, stufe, von, bis) {
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
     planKnoepfe();
+    // Ben (19.12.2026): Auditplan Creator je Stufe (plancreator.js) – plant nur die Tage dieser Stufe
+    if ($("#plan-creator", t)) $("#plan-creator", t).onclick = () => planCreator({ a, sd, pi, piSpeichern, stufe, zeitraumTage, gewaehlteTage,
+      sollStufe, stdZeilen, noetig, istDqs, stufenName: STUFEN_NAME, fertig: () => { planSync(); tabPlanung(t); } });
     $$("[data-spalte]", t).forEach(cb => cb.onchange = async () => {
       await piSpeichern({ spalten: $$("[data-spalte]", t).filter(x => x.checked).map(x => x.dataset.spalte) }); planSync(); render();
     });

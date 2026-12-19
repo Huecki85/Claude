@@ -967,3 +967,5 @@ dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; 
 .abl-pfad { flex: 1; min-width: 260px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 .abl-pfad[readonly] { background: transparent; color: var(--muted, #666); }
 .ab-zusatz-info { margin-top: 8px; }
+.pc-tage tr.pc-aus td { color: var(--grau, #8a8a8a); }
+.pc-tage tr.pc-we td:nth-child(2) { font-style: italic; }
