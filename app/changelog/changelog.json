@@ -1,6 +1,61 @@
 {
- "stand": "2026-12-19T21:16",
+ "stand": "2026-12-19T21:24",
  "eintraege": [
+  {
+   "hash": "b61de21",
+   "datum": "2026-12-19T21:24",
+   "titel": "Merge claude/project-thread-pqfo3c (Ablageorte) in Auditplan Creator",
+   "text": "",
+   "dateien": []
+  },
+  {
+   "hash": "45781a2",
+   "datum": "2026-12-19T21:24",
+   "titel": "Auditplanung: Auditplan Creator (Tageszeiten je Tag, Auditzeit je Standort/Standard auf halbe Stunden, Restsumme per Drag & Drop, Start am Hauptstandort)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 19,
+     "minus": 0
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 455,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 18,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 5,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 213,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 13,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 121,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "f651272",
    "datum": "2026-12-19T21:16",
