@@ -4184,6 +4184,13 @@ function tabStammdaten(t) {
 async function zeigeDqsBestellungen(box) {
   let u_;
   try { u_ = await api("GET", `/api/audits/${S.audit.id}/dqs-unterlagen`); } catch (e) { return; }
+  if (u_.neu_ausgewertet && u_.neu_ausgewertet.audit) {   // ältere Bestellung: Auditteam und Standorte nachgezogen
+    const r = u_.neu_ausgewertet, k = (r.konflikte || []).length;
+    S.audit = r.audit;
+    toast(`DQS-Bestellung neu ausgewertet – Auditteam ergänzt${k ? ` (${k} Abweichung(en) zur Klärung)` : ""}; Standortliste: ${r.standorte.neu} neu, ${r.standorte.ergaenzt} ergänzt.`, false, 8000);
+    renderAudit();
+    return;
+  }
   const liste = u_.bestellungen, jats = u_.jat, az = u_.auditzeit;
   if (!liste.length && !jats.length) { box.innerHTML = ""; return; }
   const pt = v => v == null ? "–" : String(Math.round(v * 100) / 100).replace(".", ",") + " PT";

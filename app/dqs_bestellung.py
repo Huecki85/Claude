@@ -18,6 +18,9 @@ from . import quellen_tuevnord as tn
 
 DATUM = r"(\d{1,2}\.\d{1,2}\.\d{4})"
 KIND = "dqsbestellung"
+# 2 (Ben, 19.12.2026): Auditteam mit Tagen je Auditor und Standorte aus der Aufstellung unten. Ältere Einträge werden
+# beim Öffnen des Stammdatenblatts einmal neu ausgewertet und übernommen (nur leere Felder, nichts überschrieben).
+AUSWERTUNG_VERSION = 2
 
 # DQS-Auftragsart → Auditart der App
 _AUDITART = [
@@ -254,6 +257,7 @@ def auswerten(text: str) -> dict:
         kontakte.setdefault(m.group(2).strip(), {"auditoren_nr": m.group(3), "telefon": m.group(4).strip(),
                                                  "email": m.group(5).strip(), "rolle": _rolle(m.group(1).strip())})
     d["kontakte"] = kontakte
+    d["version"] = AUSWERTUNG_VERSION
     d["zuordnungen"] = basis_bloecke(text, d["positionen"])
     d["auditoren_stunden"] = auditoren_stunden(d)
     d["standorte"] = standorte_aus_positionen(d)

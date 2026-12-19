@@ -518,9 +518,20 @@ def get_dqs_bestellungen(h, body, q, aid):
 @route("GET", r"/api/audits/(?P<aid>\w+)/dqs-unterlagen")
 def get_dqs_unterlagen(h, body, q, aid):
     """Bestellung(en), JAT und der Abgleich der Auditzeit (Ben, 15.12.2026)."""
+    neu = None
+    if any((e.get("version") or 0) < dqs_bestellung.AUSWERTUNG_VERSION for e in dqs_bestellung.liste(aid)):
+        # Ben (19.12.2026): vor dem Update eingelesene Bestellung – Auditteam und Standorte jetzt nachziehen
+        try:
+            neu = dqs_bestellung.neu_auswerten(aid)
+            if audits.get_audit(aid)["phase"] == "angelegt":
+                audits.sync_all(aid)
+                audits.write_snapshot(aid)
+            neu["audit"] = _detail(aid)
+        except audits.Fehler:
+            neu = None
     a = audits.get_audit(aid)
     return {"bestellungen": dqs_bestellung.liste(aid), "jat": dqs_jat.liste(aid),
-            "auditzeit": dqs_jat.abgleich(aid, a["stammdaten"])}
+            "auditzeit": dqs_jat.abgleich(aid, a["stammdaten"]), "neu_ausgewertet": neu}
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/quelle-waehlen")

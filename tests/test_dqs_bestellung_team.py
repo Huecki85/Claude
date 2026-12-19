@@ -251,6 +251,26 @@ class DqsAufstellungTest(unittest.TestCase):
         self.assertEqual(d["eac"], "19.1")
         self.assertNotIn("auditsprache", d)
 
+    def test_alte_auswertung_nachziehen(self):
+        """Vor dem Update eingelesene Bestellung: Auditteam und Standorte werden nachgezogen."""
+        import tempfile
+        import fixtures_import as fi
+        pdf = Path(tempfile.mkdtemp()) / "B.pdf"
+        z = METZ.splitlines()
+        fi.text_pdf(pdf, [z[i:i + 45] for i in range(0, len(z), 45)])
+        aid = audits.create_draft("DQS")["id"]
+        alt = best.auswerten(best.text_aus_pdf(pdf.read_bytes()))
+        for k in ("version", "zuordnungen", "auditoren_stunden", "standorte"):
+            alt.pop(k)
+        best.speichern(aid, "B.pdf", pdf.read_bytes(), alt)
+        audits.update_stammdaten(aid, {"Organisation": "METZ Beispiel GmbH", "Strasse": "Im Tal 2", "PLZ": "78176",
+                                       "Ort": "Blumberg", "Standard1": "ISO 27001", "Auditleiter": "Max Prüfer"})
+        r = best.neu_auswerten(aid)
+        sd = audits.get_audit(aid)["stammdaten"]
+        self.assertEqual(sd["Auditor1"], "Günter Zweit")
+        self.assertEqual(r["standorte"]["neu"], 1)
+        self.assertEqual(best.liste(aid)[0]["version"], best.AUSWERTUNG_VERSION)
+
 
 if __name__ == "__main__":
     unittest.main()
