@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-19T21:54",
+ "stand": "2026-12-19T22:00",
  "eintraege": [
+  {
+   "hash": "751e951",
+   "datum": "2026-12-19T22:00",
+   "titel": "DQS-Bestellung an echter METZ-Bestellung geprüft: Mitarbeiter je Standort, EAC mit Punkt, Telefon über Zeilenumbruch, leere Auditsprache",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_bestellung.py",
+     "plus": 15,
+     "minus": 9
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 3,
+     "minus": 3
+    },
+    {
+     "pfad": "tests/test_dqs_bestellung_team.py",
+     "plus": 10,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "50aecd4",
    "datum": "2026-12-19T21:54",
