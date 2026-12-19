@@ -1,6 +1,59 @@
 {
- "stand": "2026-12-19T21:24",
+ "stand": "2026-12-19T21:40",
  "eintraege": [
+  {
+   "hash": "d36c735",
+   "datum": "2026-12-19T21:40",
+   "titel": "DQS-Bestellung: Co-Auditoren mit beauftragter Zeit je Auditor und Standortliste aus den Positionen",
+   "text": "- Personen je Position (Auditleiter, Co-Auditor, Auditor, Fachexperte), Kontakte aus den Basisdaten\n- Auditteam lt. Bestellung (Stufe 1/Audit/Bericht in PT, Auditzeit in h) -> Auditor1-6, EMailAuditor, Experte\n- Standorte je AZ/Standort mit Anschrift, Termin und PT -> Standortliste (nur ergänzen, nie überschreiben), AZ-Spalte\n- Standortliste im DQS-Stammdatenblatt, Standorte als AZ-Ort in der Auditplanung, Soll/Ist je Auditor\n- Knopf „Erneut auswerten und übernehmen“ für schon eingelesene Bestellungen",
+   "dateien": [
+    {
+     "pfad": "app/dokimport.py",
+     "plus": 6,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dqs_bestellung.py",
+     "plus": 265,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dqs_zeitplan.py",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 4,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 19,
+     "minus": 0
+    },
+    {
+     "pfad": "app/standorte.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 59,
+     "minus": 9
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 4,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_dqs_bestellung_team.py",
+     "plus": 155,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "b61de21",
    "datum": "2026-12-19T21:24",
