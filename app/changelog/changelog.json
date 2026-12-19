@@ -1,6 +1,69 @@
 {
- "stand": "2026-12-19T06:52",
+ "stand": "2026-12-19T21:06",
  "eintraege": [
+  {
+   "hash": "b56a49d",
+   "datum": "2026-12-19T21:06",
+   "titel": "Wissensablage entfernt (wandert zu Jarvis)",
+   "text": "Reiter, Server-Routen, app/wissen.py, KI-Suchgrundlage (Feststellungen, Normbezug, Audittrail, Chat), Config-Schlüssel, CSS, README und Tests entfernt.",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 0,
+     "minus": 17
+    },
+    {
+     "pfad": "app/audittrail.py",
+     "plus": 0,
+     "minus": 3
+    },
+    {
+     "pfad": "app/chat.py",
+     "plus": 1,
+     "minus": 8
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/fs_normbezug.py",
+     "plus": 2,
+     "minus": 13
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 0,
+     "minus": 5
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 1,
+     "minus": 68
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 189
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 0,
+     "minus": 11
+    },
+    {
+     "pfad": "app/wissen.py",
+     "plus": 0,
+     "minus": 741
+    },
+    {
+     "pfad": "tests/test_wissen.py",
+     "plus": 0,
+     "minus": 120
+    }
+   ]
+  },
   {
    "hash": "a716006",
    "datum": "2026-12-19T06:52",
