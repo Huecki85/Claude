@@ -329,8 +329,6 @@ async function route() {
       await renderFirma(h[1], decodeURIComponent(h[2]), h[3] || "");   // Startmaske (Ben, 18.12.2026), startmaske.js
     } else if (h[0] === "einstellungen") {
       renderEinstellungen();
-    } else if (h[0] === "wissen") {
-      await renderWissen();
     } else if (h[0] === "changelog") {
       await renderChangelog();
     } else if (h[0] === "prompts") {
@@ -525,7 +523,6 @@ function neuesAuditWaehlen(stelle) {
 /* ================================================================ Startseite: Reiter „Prompts“ (gilt für alle Audits) */
 const startReiter = aktiv => `<nav class="tabs" style="margin-bottom:14px"><a href="#/" class="${aktiv === "audits" ? "aktiv" : ""}">Start</a>
   <a href="#/prompts" class="${aktiv === "prompts" ? "aktiv" : ""}">Prompts</a>
-  <a href="#/wissen" class="${aktiv === "wissen" ? "aktiv" : ""}">Wissensablage</a>
   <a href="#/einstellungen" class="${aktiv === "einstellungen" ? "aktiv" : ""}">Einstellungen</a>
   <a href="#/changelog" class="${aktiv === "changelog" ? "aktiv" : ""}">Change Log</a></nav>`;
 
@@ -587,191 +584,6 @@ async function codeZeigen(e) {
   $("[data-zu]", dlg).onclick = zu;
   dlg.addEventListener("cancel", zu);
   dlg.showModal();
-}
-
-/* ================================================================ Startseite: Reiter „Wissensablage“ (Ben, 16.12.2026)
-   Normen, Gesetze, Whitepaper und andere wichtige Dokumente lokal ablegen; Volltextsuche, die auch die KI-Funktionen
-   als Suchgrundlage nutzen (app/wissen.py). */
-function wissenMarkieren(text, q) {
-  let h = esc(text);
-  const worte = (q || "").split(/\s+/).map(w => w.replace(/[^\wÄÖÜäöüß§.]/g, "")).filter(w => w.length >= 3).slice(0, 12);
-  worte.forEach(w => { const st = w.length > 5 ? w.slice(0, w.length - 2) : w; h = h.replace(new RegExp(`(${st.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\wäöüß]*)`, "gi"), "<mark>$1</mark>"); });
-  return h;
-}
-
-async function renderWissen() {
-  document.title = "Wissensablage – Auditmanager";
-  const F = S.wi || (S.wi = { suche: "", kategorie: "", filter: "" });
-  let D;
-  try { D = await api("GET", "/api/wissen"); } catch (e) { app().innerHTML = `<h1>Wissensablage</h1>${startReiter("wissen")}<div class="hinweis err">${esc(e.message)}</div>`; return; }
-  const katOpt = (sel, leer) => `<option value="">${leer}</option>` + D.kategorien.map(k => `<option ${k === sel ? "selected" : ""}>${esc(k)}</option>`).join("");
-  const statusText = d => d.status === "bereit" ? `${d.seiten ? d.seiten + " S. · " : ""}${d.abschnitte} Fundstellen`
-    : d.status === "fehler" ? `<span class="err">Fehler: ${esc(d.fehler)}</span>` : d.status === "ohne_text" ? `<span class="err">kein Text gefunden</span>` : "wird eingelesen …";
-  const gruppen = {};
-  D.dokumente.forEach(d => (gruppen[d.kategorie || "Sonstiges"] = gruppen[d.kategorie || "Sonstiges"] || []).push(d));
-  const zeile = d => `<tr data-did="${d.id}">
-      <td><b>${esc(d.titel || d.name)}</b>${d.ausgabe ? ` <span class="badge grau">${esc(d.ausgabe)}</span>` : ""}
-        <div class="muted klein">${esc(d.datei)}${d.schlagworte ? ` · ${esc(d.schlagworte)}` : ""}</div>${d.notiz ? `<div class="klein">${esc(d.notiz)}</div>` : ""}</td>
-      <td class="klein">${statusText(d)}</td>
-      <td><label class="klein" title="Fundstellen aus diesem Dokument den KI-Funktionen als Suchgrundlage mitgeben"><input type="checkbox" data-wiki ${d.ki ? "checked" : ""}> KI</label></td>
-      <td style="white-space:nowrap"><button type="button" class="mini sekundaer" data-wiauf title="Mit dem Standardprogramm öffnen">Öffnen</button>
-        <button type="button" class="mini ghost" data-wifinder title="Im Finder zeigen">📁</button>
-        <button type="button" class="mini ghost" data-wiedit title="Titel, Kategorie, Schlagworte, Notiz bearbeiten">✎</button>
-        <button type="button" class="mini ghost" data-wiweg title="Aus der Ablage nehmen (wiederherstellbar)">✕</button></td></tr>`;
-  const liste = Object.keys(gruppen).sort((a, b) => D.kategorien.indexOf(a) - D.kategorien.indexOf(b)).map(k => `
-      <h3 style="margin:14px 0 4px">${esc(k)} <span class="badge grau">${gruppen[k].length}</span></h3>
-      <table class="wi-tabelle"><colgroup><col style="width:52%"><col style="width:18%"><col style="width:8%"><col style="width:22%"></colgroup><tbody>${gruppen[k].map(zeile).join("")}</tbody></table>`).join("");
-  const nutz = D.ki_nutzung || {};
-  app().innerHTML = `<h1>Wissensablage</h1>${startReiter("wissen")}
-    <div class="card"><div class="row" style="gap:10px">
-        <input type="search" id="wi-suche" placeholder="🔍 In allen Dokumenten suchen (Stichworte, ganzer Feststellungstext oder Kennung wie „8.8“ / „§ 8a“)" value="${esc(F.suche)}" style="flex:1">
-        <select id="wi-kat" style="max-width:200px">${katOpt(F.kategorie, "alle Kategorien")}</select>
-        <input id="wi-filter" placeholder="nur Dokumente mit … (z. B. 27002)" value="${esc(F.filter)}" style="max-width:220px"></div>
-      <div id="wi-erg"></div></div>
-    <div class="card"><div class="row"><h2 style="margin:0">Dokumente <span class="badge grau">${D.dokumente.length}</span></h2><span class="spacer"></span>
-        <button type="button" class="klein sekundaer" id="wi-ordner" title="${esc(D.ordner)}">📁 Ablageordner öffnen</button>
-        <button type="button" class="klein sekundaer" id="wi-abgleich" title="Neue oder geänderte Dateien im Ablageordner einlesen">↻ Ordner neu einlesen</button></div>
-      <div class="dropzone" tabindex="0" id="wi-zone" style="margin-top:10px"><input type="file" accept="${D.endungen.join(",")}" multiple hidden>
-        <div class="dz-text">Normen, Gesetze, Whitepaper, Leitfäden … hierher ziehen oder klicken (PDF, Word, Excel, Text, HTML).
-          Die Dateien bleiben lokal im Ablageordner; gescannte PDFs werden per Texterkennung gelesen. Du kannst Dateien auch direkt im Finder in den Ablageordner legen und dann „Ordner neu einlesen“.</div>
-        <div class="row klein" style="gap:8px;margin-top:6px" onclick="event.stopPropagation()">Kategorie für neue Dateien:
-          <select id="wi-neukat" style="max-width:200px">${katOpt("", "automatisch erkennen")}</select>
-          <input id="wi-neutags" placeholder="Schlagworte (optional)" style="max-width:240px"></div></div>
-      ${liste || `<p class="muted">Noch keine Dokumente abgelegt.</p>`}
-      ${D.volltext ? "" : `<p class="muted klein">Hinweis: Diese Python-Version hat keine SQLite-Volltextsuche; es wird eine einfachere Suche verwendet.</p>`}</div>
-    <div class="card"><h2 style="margin-top:0">Als Suchgrundlage für die KI</h2>
-      <p class="muted klein">Passende Auszüge aus den Dokumenten mit Haken „KI“ werden diesen KI-Funktionen mitgegeben – an die KI, die auf der Seite
-        <a href="#/prompts">Prompts</a> für den jeweiligen Einsatzfall gewählt ist (Voreinstellung: lokal). Bei Claude gehen die Auszüge an Anthropic.</p>
-      <label><input type="checkbox" data-winutz="feststellung" ${nutz.feststellung ? "checked" : ""}> Feststellungen formulieren (Sachverhalt, passende Kapitel/Controls)</label><br>
-      <label><input type="checkbox" data-winutz="audittrail" ${nutz.audittrail ? "checked" : ""}> Audittrail: Fragen je Session</label>
-      <p class="muted klein" style="margin-bottom:0">Im Feststellungsdialog zeigt der Kasten „📚 Wissensablage“ die passenden Kapitel/Controls aus den abgelegten Normen.</p></div>`;
-  const neu = () => renderWissen();
-  ablageEinrichten($("#wi-zone"), async files => {
-    let r;
-    try {
-      r = await apiJob("POST", "/api/wissen/hochladen", { dateien: await dateienAlsBase64(files), angaben: { kategorie: $("#wi-neukat").value, schlagworte: $("#wi-neutags").value } },
-        `Wissensablage: ${files.length} Datei(en) einlesen`);
-    } catch (e) { return toast(e.message, true); }
-    toast(`${r.abgelegt.length} Datei(en) abgelegt und eingelesen` + (r.doppelt.length ? ` · schon vorhanden: ${r.doppelt.join(", ")}` : ""), false, 6000);
-    if (location.hash.startsWith("#/wissen")) neu();
-  });
-  $("#wi-ordner").onclick = () => api("POST", "/api/wissen/ordner", {}).catch(e => toast(e.message, true));
-  $("#wi-abgleich").onclick = async () => {
-    try { const r = await apiJob("POST", "/api/wissen/abgleichen", {}, "Wissensablage: Ordner einlesen"); toast(`${r.neu} neu, ${r.geaendert} geändert, ${r.entfernt} entfernt`); } catch (e) { return toast(e.message, true); }
-    if (location.hash.startsWith("#/wissen")) neu();
-  };
-  $$("[data-winutz]").forEach(c => c.onchange = () => api("PUT", "/api/wissen-ki", { [c.dataset.winutz]: c.checked }).then(() => toast("Gespeichert")).catch(e => toast(e.message, true)));
-  const dok = el => D.dokumente.find(d => d.id === +el.closest("[data-did]").dataset.did);
-  $$("[data-wiki]").forEach(c => c.onchange = () => api("PUT", `/api/wissen/${dok(c).id}`, { ki: c.checked }).catch(e => toast(e.message, true)));
-  $$("[data-wiauf]").forEach(b => b.onclick = () => api("POST", `/api/wissen/${dok(b).id}/oeffnen`, {}).catch(e => toast(e.message, true)));
-  $$("[data-wifinder]").forEach(b => b.onclick = () => api("POST", `/api/wissen/${dok(b).id}/oeffnen`, { finder: true }).catch(e => toast(e.message, true)));
-  $$("[data-wiweg]").forEach(b => b.onclick = async () => {
-    const d = dok(b);
-    if (!confirm(`„${d.titel || d.name}“ aus der Wissensablage nehmen?\n\nDie Datei wird nicht gelöscht, sondern im Ablageordner nach „.entfernt“ verschoben.`)) return;
-    try { await api("POST", `/api/wissen/${d.id}/entfernen`, {}); } catch (e) { return toast(e.message, true); }
-    neu();
-  });
-  $$("[data-wiedit]").forEach(b => b.onclick = () => wissenBearbeiten(dok(b), D.kategorien, neu));
-  // Suche
-  const ergebnis = async () => {
-    const box = $("#wi-erg");
-    if (!box) return;
-    if (!F.suche.trim()) { box.innerHTML = ""; return; }
-    const p = new URLSearchParams({ q: F.suche, filter: F.filter });
-    if (F.kategorie) p.append("kategorie", F.kategorie);
-    let r;
-    try { r = await api("GET", `/api/wissen/suche?${p}`); } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
-    box.innerHTML = (r.kapitel.length ? `<div class="klein" style="margin-top:10px"><b>Passende Kapitel/Controls:</b> ${r.kapitel.map(k =>
-        `<a href="#" class="wi-kap" data-wiab="${k.abschnitt_id}" title="${esc(k.dokument)}, S. ${k.seite}">${esc(k.kennung)} ${esc(k.titel)}</a> <span class="muted">(${esc(k.dokument)})</span>`).join(" · ")}</div>` : "")
-      + (r.treffer.length ? `<ol class="wi-treffer">${r.treffer.map(t => `<li><div class="row" style="gap:8px;align-items:baseline">
-          <b>${esc(t.titel)}</b><span class="muted klein">${t.seite ? "S. " + t.seite : ""}${t.ueberschrift ? " · " + esc(t.ueberschrift) : ""}</span><span class="spacer"></span>
-          <button type="button" class="mini sekundaer" data-wiab="${t.abschnitt_id}">Ganze Fundstelle</button></div>
-          <div class="klein">${wissenMarkieren(t.ausschnitt, F.suche)}</div></li>`).join("")}</ol>` : `<p class="muted">Keine Treffer.</p>`);
-    $$("[data-wiab]", box).forEach(a => a.onclick = e => { e.preventDefault(); wissenFundstelle(+a.dataset.wiab, F.suche); });
-  };
-  let tmr;
-  const neuSuchen = () => { clearTimeout(tmr); tmr = setTimeout(ergebnis, 300); };
-  $("#wi-suche").oninput = e => { F.suche = e.target.value; neuSuchen(); };
-  $("#wi-filter").oninput = e => { F.filter = e.target.value; neuSuchen(); };
-  $("#wi-kat").onchange = e => { F.kategorie = e.target.value; ergebnis(); };
-  ergebnis();
-}
-
-function wissenBearbeiten(d, kategorien, fertig) {
-  const dlg = document.createElement("dialog");
-  dlg.innerHTML = `<h3 style="margin-top:0">Dokument bearbeiten</h3><div class="muted klein">${esc(d.datei)}</div>
-    <div class="grid" style="margin-top:10px">
-      <div class="feld"><label>Titel</label><input name="titel" value="${esc(d.titel)}"></div>
-      <div class="feld"><label>Kategorie</label><select name="kategorie">${kategorien.map(k => `<option ${k === d.kategorie ? "selected" : ""}>${esc(k)}</option>`).join("")}</select></div>
-      <div class="feld"><label>Ausgabestand (z. B. 2022)</label><input name="ausgabe" value="${esc(d.ausgabe)}"></div>
-      <div class="feld"><label>Schlagworte</label><input name="schlagworte" value="${esc(d.schlagworte)}"></div>
-      <div class="feld"><label>Quelle / Link</label><input name="quelle" value="${esc(d.quelle)}"></div>
-      <div class="feld" style="grid-column:1/-1"><label>Notiz (warum wichtig?)</label><textarea name="notiz" rows="3">${esc(d.notiz)}</textarea></div></div>
-    <div class="row" style="margin-top:10px"><span class="spacer"></span><button type="button" class="sekundaer" data-zu>Abbrechen</button> <button type="button" data-ok>Speichern</button></div>`;
-  document.body.appendChild(dlg);
-  const zu = () => { dlg.close(); dlg.remove(); };
-  $("[data-zu]", dlg).onclick = zu;
-  dlg.addEventListener("cancel", zu);
-  $("[data-ok]", dlg).onclick = async () => {
-    const w = {};
-    $$("[name]", dlg).forEach(el => w[el.name] = el.value);
-    try { await api("PUT", `/api/wissen/${d.id}`, w); } catch (e) { return toast(e.message, true); }
-    zu(); fertig();
-  };
-  dlg.showModal();
-}
-
-async function wissenFundstelle(id, q) {
-  let r;
-  try { r = await api("GET", `/api/wissen/abschnitt/${id}`); } catch (e) { return toast(e.message, true); }
-  const dlg = document.createElement("dialog");
-  dlg.className = "cl-dialog";
-  dlg.innerHTML = `<div class="row" style="gap:8px;align-items:baseline"><h3 style="margin:0;flex:1">${esc(r.dokument.titel)}</h3>
-      <span class="muted klein">${r.abschnitt.seite ? "Seite " + r.abschnitt.seite : ""}</span>
-      <button type="button" class="sekundaer klein" data-auf>Dokument öffnen</button> <button type="button" class="sekundaer" data-zu>Schließen</button></div>
-    <div class="wi-fund">${r.umgebung.map(a => `<div class="${a.id === id ? "wi-akt" : "muted"}">${a.ueberschrift ? `<b>${esc(a.ueberschrift)}</b>${a.seite ? ` <span class="klein muted">(S. ${a.seite})</span>` : ""}<br>` : ""}${wissenMarkieren(a.text, a.id === id ? q : "").replace(/\n/g, "<br>")}</div>`).join("<hr>")}</div>`;
-  document.body.appendChild(dlg);
-  const zu = () => { dlg.close(); dlg.remove(); };
-  $("[data-zu]", dlg).onclick = zu;
-  $("[data-auf]", dlg).onclick = () => api("POST", `/api/wissen/${r.dokument.id}/oeffnen`, {}).then(() => toast(r.abschnitt.seite ? `Geöffnet – Fundstelle auf Seite ${r.abschnitt.seite}` : "Geöffnet")).catch(e => toast(e.message, true));
-  dlg.addEventListener("cancel", zu);
-  dlg.showModal();
-}
-
-/* Feststellungsdialog: passende Kapitel/Controls aus der Wissensablage (z. B. ISO 27002) zum Text der Feststellung */
-function wissenFundstellen(form) {
-  const box = document.createElement("div");
-  box.className = "vorschlag"; box.id = "wi-vorschlag";
-  ($("#nb-vorschlag", form) || $(".grid", form)).after(box);
-  const fW = form.querySelector('[name="kriterium_weitere"]');
-  let timer;
-  const bezug = k => /27002/.test(k.dokument) && /^\d+\.\d+$/.test(k.kennung) && +k.kennung.split(".")[0] >= 5 ? `ISO 27001 A.${k.kennung}` : `${k.dokument} ${k.kennung}`;
-  const frage = async () => {
-    const t = ["rohtext", "sachverhalt", "nachweis"].map(n => (form.querySelector(`[name="${n}"]`) || {}).value || "").join("\n");
-    if (t.trim().length < 15) { box.innerHTML = ""; return; }
-    let r;
-    try { r = await api("POST", "/api/wissen/suche", { text: t, limit: 6, je_dokument: 3 }); } catch (e) { box.innerHTML = ""; return; }
-    if (!r.kapitel.length && !r.treffer.length) {
-      box.innerHTML = `<div class="muted klein">📚 Wissensablage: keine passenden Fundstellen. <a href="#/wissen">Normen ablegen</a></div>`; return;
-    }
-    box.innerHTML = `<div class="row" style="gap:6px"><b>📚 Wissensablage</b><span class="muted klein">passende Kapitel/Controls aus deinen abgelegten Dokumenten – bitte prüfen</span></div>
-      ${r.kapitel.slice(0, 6).map((k, i) => `<div class="nb-zeile"><a href="#" data-wiab="${k.abschnitt_id}" title="Fundstelle lesen">${esc(k.kennung)} ${esc(k.titel)}</a>
-        <span class="muted klein">${esc(k.dokument)}${k.seite ? ", S. " + k.seite : ""}</span><span class="spacer"></span>
-        ${fW ? `<button type="button" class="mini sekundaer" data-wiplus="${i}" title="Zu „Weitere betroffene Kapitel / Controls“ hinzufügen">＋ ${esc(bezug(k))}</button>` : ""}</div>`).join("")
-      || r.treffer.slice(0, 3).map(t => `<div class="nb-zeile"><a href="#" data-wiab="${t.abschnitt_id}">${esc(t.titel)}${t.seite ? ", S. " + t.seite : ""}</a> <span class="muted klein">${esc(t.ausschnitt.slice(0, 140))}</span></div>`).join("")}`;
-    $$("[data-wiab]", box).forEach(a => a.onclick = e => { e.preventDefault(); wissenFundstelle(+a.dataset.wiab, t); });
-    $$("[data-wiplus]", box).forEach(b => b.onclick = () => {
-      const neu = bezug(r.kapitel[+b.dataset.wiplus]);
-      const teile = fW.value.split(";").map(x => x.trim()).filter(Boolean);
-      if (!teile.includes(neu)) { fW.value = [...teile, neu].join("; "); fW.dispatchEvent(new Event("input")); }
-      b.disabled = true;
-    });
-  };
-  ["rohtext", "sachverhalt", "nachweis"].forEach(n => {
-    const el = form.querySelector(`[name="${n}"]`);
-    if (el) el.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(frage, 600); });
-  });
-  frage();
 }
 
 /* ================================================================ Startseite: Reiter „Einstellungen“ (Ben, 14.12.2026)
@@ -5557,7 +5369,7 @@ function eintragDialog(kind, daten, fs) {
     <p class="muted klein">Audit: ${esc(a.stammdaten.Organisation || "")} · ${esc(a.stammdaten.Auditname || "")}</p>
     <div class="grid">${sc.felder.map(feld).join("")}</div>
     <div class="row" style="margin-top:16px"><span class="spacer"></span><button value="abbrechen" class="ghost" formnovalidate>Abbrechen</button><button value="ok" id="dlg-ok">Speichern</button></div>`;
-  if (kind === "feststellung") { normFelder(form); normBestimmenKnopf(form, a.id, daten); normVorschlag(form, a.id); wissenFundstellen(form); kiFormulierenKnopf(form, a.id); }
+  if (kind === "feststellung") { normFelder(form); normBestimmenKnopf(form, a.id, daten); normVorschlag(form, a.id); kiFormulierenKnopf(form, a.id); }
   if (kind === "feststellung" && !daten._id) {
     const nr = form.querySelector('[name="nr"]'); api("GET", `/api/audits/${a.id}/eintraege?art=feststellung`).then(l => nr.value = String(l.length + 1));
   }

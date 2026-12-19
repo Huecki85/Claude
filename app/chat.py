@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import audits, db, ki, wissen
+from . import audits, db, ki
 
 ZWECK = "audit_chat"
 _FELDWERT = {"type": "object", "additionalProperties": False, "required": ["feld", "wert"],
@@ -227,15 +227,8 @@ def antworten(aid: str, frage: str, verlauf=None) -> dict:
     if ki.wahl(ZWECK) == "aus":
         raise audits.Fehler("Für den Chat ist keine KI gewählt (Seite „Prompts“ → Chat zum Audit).")
     ktext, gekuerzt = kontext(aid)
-    wtext = ""
-    try:
-        wtext = wissen.kontext_fuer("feststellung", frage, 3000)
-    except Exception as e:
-        print(f"Chat Wissensablage: {e}")
     anweisung = ki.prompt(ZWECK) or STANDARD_PROMPT
     teile = [anweisung, REGEL, "AUDITDATEN:\n" + ktext]
-    if wtext:
-        teile.append(wtext)
     v = _verlauf(verlauf)
     if v:
         teile.append("BISHERIGER CHATVERLAUF:\n" + v)

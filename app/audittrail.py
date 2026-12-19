@@ -290,10 +290,7 @@ def _ki_fragen(sd: dict, s: dict, rech: str) -> list[dict]:
     liste = [{"id": s["id"], "session": s.get("nr"), "thema": s.get("thema"), "dauer_min": s["dauer"],
               "anzahl_fragen": s["anzahl"], "inhalte": s["inhalt"], "normbezug": s["norm"],
               "gespraechspartner": s.get("partner"), "bereich": s.get("ort")}]
-    from . import wissen   # Wissensablage als Suchgrundlage (Ben, 16.12.2026)
-    wtext = wissen.kontext_fuer("audittrail", " ".join(str(x) for x in (s.get("thema"), s.get("inhalt"), s.get("norm")) if x), 3000)
     p = ("STAMMDATEN\n" + _kontext(sd) + (f"\n\nRECHERCHE ZUM UNTERNEHMEN\n{rech}" if rech else "")
-         + (f"\n\n{wtext}" if wtext else "")
          + f"\n\nAuditierte Standards: {', '.join(planung.standards(sd)) or '–'}\n"
          + "Session (id, Nr., Thema, Dauer in Minuten, gewünschte Anzahl Fragen, Inhalte, Normbezug):\n"
          + json.dumps(liste, ensure_ascii=False) + "\n\nAufgabe: " + (ki.prompt(Z_FRAGEN) or FRAGEN_STANDARD) + "\n"

@@ -8,8 +8,7 @@ welche weiteren Controls und/oder Kapitel dazugehören.“
   Gültig sind nur Nummern der ISO/IEC 27001:2022 (Kapitel 4–10, Anhang A 5.1–8.34, bei 27019/IT-SiKat auch ENR).
 - Ohne KI: Stichwortkatalog (normkatalog) ohne Dateinamen/Versionen, technische Sachverhalte bevorzugen A.8,
   dazu fachlich verwandte Controls aus VERWANDT.
-- Der Normtext der ISO 27002 liegt nicht im Programm (urheberrechtlich geschützt). Hat Ben sie in der Wissensablage
-  abgelegt (app/wissen.py), gehen passende Controls als Kandidaten und Auszüge als Kontext mit; sonst eigenes Wissen der KI.
+- Der Normtext der ISO 27002 liegt nicht im Programm (urheberrechtlich geschützt); die KI nutzt ihr eigenes Wissen.
 """
 from __future__ import annotations
 
@@ -166,19 +165,9 @@ def mit_ki(text: str, std: str, einstufung: str = "", bisher: str = "", audit_id
     for c in [vor["haupt"]] + vor["weitere"] + [x for c in [vor["haupt"]] + vor["weitere"][:2] for x in VERWANDT.get(c, [])]:
         if c and c in gueltig and c not in kandidaten:
             kandidaten.append(c)
-    # Wissensablage (Ben, 16.12.2026): passende Controls aus einer abgelegten ISO 27002 als Kandidaten, Auszüge als Kontext
-    from . import wissen
-    try:
-        for k in wissen.kapitel(_sauber(text), filter="27002", limit=6):
-            c = f"A.{k['kennung']}" if re.match(r"^[5-8]\.\d{1,2}$", k["kennung"]) else ""
-            if c and c in gueltig and c not in kandidaten:
-                kandidaten.append(c)
-    except Exception:
-        pass
-    wtext = wissen.kontext_fuer("feststellung", _sauber(text), 4000)
     anweisung = ki.prompt(ZWECK) or STANDARD_PROMPT
     katalog = "\n".join(f"{c} {t}" for c, t in sorted(gueltig.items(), key=lambda x: (x[0].startswith("A."), _schluessel(x[0]))) if t)
-    p = (f"{anweisung}\n\n" + (f"{wtext}\n\n" if wtext else "")
+    p = (f"{anweisung}\n\n"
          + "PRÜFSCHRITTE: 1) Worum geht es im Sachverhalt fachlich (Technik, Organisation, Personal, Physisch)? "
            "2) Welcher Control-Zweck wird unmittelbar verfehlt? Das ist der Hauptbezug. 3) Welche weiteren Controls/Kapitel "
            "sind tatsächlich mitbetroffen (nicht nur thematisch entfernt)? Kapitel 4.x (Kontext, interessierte Parteien, "
