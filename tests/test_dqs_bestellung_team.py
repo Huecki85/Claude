@@ -233,6 +233,7 @@ class DqsAufstellungTest(unittest.TestCase):
         self.assertEqual(best.standorte_uebernehmen(aid, d)["neu"], 1)
         liste = standorte.liste(audits.get_audit(aid)["stammdaten"])
         self.assertEqual([(x["az"], x["dauer1"]) for x in liste], [("285793", "36"), ("285800", "8")])
+        self.assertEqual([x["personen"] for x in liste], ["", "605"])
         # frühere Auswertung (nur Positionen) hatte 4 h eingetragen: wird beim erneuten Auswerten ersetzt, eigene Werte nicht
         liste[0]["dauer1"], liste[1]["dauer1"] = "4", "7"
         audits.update_stammdaten(aid, {"Standorte": liste})
@@ -240,6 +241,15 @@ class DqsAufstellungTest(unittest.TestCase):
         best.standorte_uebernehmen(aid, d, alt)
         liste = standorte.liste(audits.get_audit(aid)["stammdaten"])
         self.assertEqual([x["dauer1"] for x in liste], ["36", "7"])
+
+    def test_kopfangaben(self):
+        t = METZ.replace("Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026\nSeite 3",
+                         "Stand Basisdaten: 605 Mitarbeiter gesamt, 06.05.2026\nAnsprechpartner beim Kunden: Herr Carl Muster, "
+                         "Email: carl@example.org, Tel.: +49\n7702 8593900\nAuditsprache:\nSeite 3")
+        d = best.auswerten(t)
+        self.assertEqual(d["ansprechpartner"]["telefon"], "+49 7702 8593900")
+        self.assertEqual(d["eac"], "19.1")
+        self.assertNotIn("auditsprache", d)
 
 
 if __name__ == "__main__":

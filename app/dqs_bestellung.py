@@ -224,7 +224,7 @@ def auswerten(text: str) -> dict:
     m = re.search(r"Stand Basisdaten:\s*(\d+)\s*Mitarbeiter[^,\n]*,\s*" + DATUM, text)
     if m:
         d["mitarbeiter"], d["stand_basisdaten"] = int(m.group(1)), _iso(m.group(2))
-    eac = re.findall(r"EAC\s+(\d+(?:\s*,\s*\d+)*)", text)
+    eac = re.findall(r"EAC\s+(\d+(?:\.\d+)?(?:\s*,\s*\d+(?:\.\d+)?)*)", text)
     if eac:
         d["eac"] = eac[0].replace(" ", "")
     # „Termin/Anzahl Tage“-Zeilen (Basisdaten je Position)
@@ -243,8 +243,8 @@ def auswerten(text: str) -> dict:
     m = re.search(r"Ansprechpartner beim Kunden:\s*(.+?)(?:,\s*Email:\s*(\S+?))?(?:,\s*Tel\.?:\s*([+\d ()/-]*))?\s*(?:\n([+\d ()/-]{6,}))?\s*\n", text)
     if m:
         d["ansprechpartner"] = {"name": m.group(1).strip(), "email": (m.group(2) or "").rstrip(","),
-                                "telefon": (m.group(3) or m.group(4) or "").strip()}
-    such("auditsprache", r"Auditsprache:\s*(\S+)")
+                                "telefon": " ".join(x.strip() for x in (m.group(3), m.group(4)) if x and x.strip())}
+    such("auditsprache", r"Auditsprache:[ \t]*(\S+)")
     m = re.search(r"\n\s*(?:Herrn|Frau)\s+(.+?)(?:\s+No)?\s*\n", text)
     if m:
         d["empfaenger"] = m.group(1).strip()
@@ -271,7 +271,8 @@ _BLOCK = re.compile(
     r"(?:\s*Telefon, E-Mail:\s*(?P<tel>[^\n]*?),\s*(?P<mail>\S+@\S+)\s*\n)?"
     r"\s*AZ/Standort:\s*(?P<az>\d+)\s*,\s*(?P<ort>[^\n]+)\n"
     r"(?:\s*Regelwerk:\s*(?P<rw>[^\n]+)\n)?"
-    r"\s*Termin/Anzahl Tage:\s*(?P<termin>[^\n]+?),\s*(?P<pt>[\d.,]+)\s*PT")
+    r"\s*Termin/Anzahl Tage:\s*(?P<termin>[^\n]+?),\s*(?P<pt>[\d.,]+)\s*PT"
+    r"(?:\s*\n\s*Stand Basisdaten:\s*(?P<ma>\d+)\s*Mitarbeiter)?")
 
 
 def _ueberlapp(a1: str, a2: str, b1: str, b2: str) -> int:
@@ -303,7 +304,7 @@ def basis_bloecke(text: str, positionen: list[dict]) -> list[dict]:
              "auditoren_nr": m.group("nr"), "telefon": (m.group("tel") or "").strip(), "email": m.group("mail") or "",
              "az": m.group("az"), "standort_name": ", ".join(teile), "ort": ort, "eac": eac,
              "regelwerk": (m.group("rw") or "").strip(), "termin": m.group("termin").strip(), "von": von, "bis": bis,
-             "pt": _zahl(m.group("pt")) or 0.0}
+             "pt": _zahl(m.group("pt")) or 0.0, "mitarbeiter": m.group("ma") or ""}
         menge = lambda p: abs((p.get("menge") or 0) - b["pt"]) < 1e-6
         idx = None
         for k, p in enumerate(positionen):
@@ -315,8 +316,9 @@ def basis_bloecke(text: str, positionen: list[dict]) -> list[dict]:
         if idx is not None:
             benutzt.add(idx)
         else:
-            best = max(((_ueberlapp(von, bis, p.get("von", ""), p.get("bis", "")), k) for k, p in enumerate(positionen)), default=(0, None))
-            idx = best[1] if best[0] > 0 else None
+            best = max(((_ueberlapp(von, bis, p.get("von", ""), p.get("bis", "")), str(p.get("az_standort") or "") == b["az"], -k)
+                        for k, p in enumerate(positionen)), default=(0, False, None))
+            idx = -best[2] if best[0] > 0 else None
         b["position"] = positionen[idx]["pos"] if idx is not None else ""
         b["phase"] = positionen[idx]["phase"] if idx is not None else "audit"
         out.append(b)
@@ -420,6 +422,8 @@ def standorte_aus_positionen(d: dict) -> list[dict]:
                 s["ort"] = b["ort"]
             if b.get("eac"):
                 s["eac"] = b["eac"]
+            if b.get("mitarbeiter"):
+                s["mitarbeiter"] = b["mitarbeiter"]
             if b["phase"] in ("stufe1", "audit"):
                 s[b["phase"] + "_pt"] = round(s[b["phase"] + "_pt"] + b["pt"], 3)
             if b["phase"] == "audit":
@@ -653,8 +657,10 @@ def standorte_uebernehmen(audit_id: str, d: dict, alt: dict | None = None) -> di
         i = next((k for k, x in enumerate(liste) if passt(x)), None)
         e = dict(liste[i]) if i is not None else {a: (False if a in so.BOOL else "") for a in so.ATTRS}
         vorher = dict(e)
-        werte = {"az": b["az"], "von": b["von"], "bis": b["bis"]}
-        if not e.get("zentrale"):
+        werte = {"az": b["az"], "von": b["von"], "bis": b["bis"], "personen": str(b.get("mitarbeiter") or "")}
+        if e.get("zentrale") or b.get("sitz"):
+            werte.pop("personen")   # beim Sitz steht in den Basisdaten die Mitarbeiterzahl des ganzen Unternehmens
+        else:
             werte.update({f: b[f] for f in ("name", "strasse", "plz", "ort", "land")})
         werte.update(dauer_von(b))
         fr = frueher.get(b["az"]) or {}

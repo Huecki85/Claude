@@ -4279,12 +4279,12 @@ function dqsTeamStandorteHtml(b) {
       <td style="text-align:right"><b>${z(sm("stunden"))}</b></td><td style="text-align:right">${z(sm("bericht_pt"))}</td><td></td></tr>` : ""}</tbody></table>
     <p class="muted klein">Auditzeit = (Stufe 1 + Audit) × 8 h. Grundlage ist die Aufstellung unten in der Bestellung („Termin/Anzahl Tage“ je Auditor und Standort); die Phase kommt von der passenden Position. Co-Auditoren und Experten stehen im Stammdatenblatt unter Auditteam.</p>
     <h4>Standorte lt. Bestellung</h4>
-    <table class="kompakt"><thead><tr><th>AZ</th><th>Firmierung</th><th>Anschrift</th><th style="text-align:right">Stufe 1 (PT)</th><th style="text-align:right">Audit (PT)</th><th>Termin Audit</th><th>Auditoren</th></tr></thead><tbody>
+    <table class="kompakt"><thead><tr><th>AZ</th><th>Firmierung</th><th>Anschrift</th><th style="text-align:right">Stufe 1 (PT)</th><th style="text-align:right">Audit (PT)</th><th style="text-align:right" title="lt. Basisdaten; beim Sitz die Mitarbeiter des ganzen Unternehmens">Mitarbeiter</th><th>Termin Audit</th><th>Auditoren</th></tr></thead><tbody>
     ${(orte || []).map(s => `<tr><td>${esc(s.az || "")}</td><td>${esc(s.name || "")}${s.sitz ? ` <span class="badge">Sitz</span>` : ""}</td>
       <td>${esc([s.strasse, [s.plz, s.ort].filter(Boolean).join(" "), s.land].filter(Boolean).join(", "))}</td>
-      <td style="text-align:right">${z(s.stufe1_pt)}</td><td style="text-align:right">${z(s.audit_pt)}</td>
+      <td style="text-align:right">${z(s.stufe1_pt)}</td><td style="text-align:right">${z(s.audit_pt)}</td><td style="text-align:right">${esc(s.mitarbeiter || "")}</td>
       <td>${s.von ? esc(deDatum(s.von) + (s.bis && s.bis !== s.von ? " – " + deDatum(s.bis) : "")) : ""}</td><td class="klein">${esc((s.auditoren || []).join(", "))}</td></tr>`).join("")
-      || `<tr><td colspan="7" class="muted">Keine Standortangaben in den Positionen gefunden.</td></tr>`}</tbody></table>
+      || `<tr><td colspan="8" class="muted">Keine Standortangaben in den Positionen gefunden.</td></tr>`}</tbody></table>
     <div class="row" style="gap:8px;margin-top:6px"><span class="muted klein">Die Standorte stehen in der Standortliste des Stammdatenblatts.</span><span class="spacer"></span>
       <button class="sekundaer klein" data-dqs-neu title="Bestellung erneut auswerten: leere Felder des Auditteams füllen, Standortliste ergänzen (nichts wird überschrieben)">↻ Erneut auswerten und übernehmen</button></div>`;
 }
