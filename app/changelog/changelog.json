@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-19T22:07",
+ "stand": "2026-12-19T22:15",
  "eintraege": [
+  {
+   "hash": "6754927",
+   "datum": "2026-12-19T22:15",
+   "titel": "Auditplan Creator auf die Seiten Stufe 1/Stufe 2 verlegt (Tage im Fenster anhaken, plant nur diese Stufe); Zeit je Standort bleibt genau bei früherem Tagesende",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 4,
+     "minus": 3
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 5,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 38,
+     "minus": 27
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 23,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "02b99b2",
    "datum": "2026-12-19T22:07",
