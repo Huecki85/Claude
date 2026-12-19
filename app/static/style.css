@@ -946,3 +946,16 @@ dialog.imp-vorschau { width: min(980px, 94vw); max-height: 88vh; }
 details.alle-audits > summary { cursor: pointer; }
 .tabs.jahre a.leer.aktiv { color: var(--blau); font-weight: 600; }
 .kacheln.dashboard { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+
+/* Auditplan Creator (Ben, 19.12.2026) */
+dialog.pc-dlg { width: min(1100px, 96vw); padding: 18px 20px; max-height: 90vh; overflow: auto; }
+dialog.pc-dlg h3 { margin: 14px 0 6px; }
+dialog.pc-menge { width: min(440px, 92vw); }
+.pc-orte tr.pc-ziel.drueber td { background: #e3effa; outline: 2px dashed var(--blau, #1f4e79); }
+.pc-orte td.pc-nr { white-space: nowrap; }
+.pc-reste { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.pc-rest { cursor: grab; border: 1px solid #c58b00; background: #fff4d6; border-radius: 14px; padding: 3px 10px; font-size: .9em; user-select: none; }
+.pc-rest.minus { border-color: #b3261e; background: #fde7e5; }
+.pc-rest:active { cursor: grabbing; }
+dialog.pc-dlg input[type=time] { width: auto; }
+dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; }

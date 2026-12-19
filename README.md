@@ -371,6 +371,25 @@ Auditordner. Liegt dort schon eine PDF gleichen Namens, fragt die App immer: „
 `.auditmanager/sicherungen` gesichert) oder „Beide behalten“ (`Name (2).pdf`). Umwandlung mit Microsoft Word per
 AppleScript (beim ersten Mal fragt macOS nach der Erlaubnis, Word zu steuern), sonst mit LibreOffice.
 
+## Auditplan Creator (Ben, 19.12.2026)
+
+In der Gesamtübersicht der Auditplanung öffnet **🧭 Auditplan Creator** ein Fenster für die angehakten Audittage
+(`app/plancreator.py`, `app/static/plancreator.js`):
+
+- **Tagesbeginn und Tagesende je Audittag** (Vorgabe 09:00–17:30, „Für alle Tage übernehmen“), Fahrzeit zwischen Standorten (Vorgabe 30 min).
+- **Auditzeit je Standort, aufgeteilt nach Standard** – vorbelegt aus der Standortliste (Kalkulation) und auf halbe Stunden
+  gerundet. Die Summe je Standard bleibt bei der beauftragten Auditzeit: wird ein Standort aufgerundet (16,88 h → 17 h),
+  wird dort abgerundet, wo das Aufrunden am wenigsten begründet war. Was übrig bleibt (bzw. zu viel ist), steht als
+  **Restsumme** da und wird per Drag & Drop auf einen oder mehrere Standorte gezogen; ein Fenster fragt die Stunden ab.
+  Positionen ohne Standard (z. B. BSI-KritisV) bilden eine eigene Spalte, deren Zeit komplett als Rest erscheint.
+- Der Plan beginnt **immer am Hauptstandort**; die weiteren Standorte folgen nach Nähe der Postleitzahl (mit ↑/↓ änderbar).
+  Rahmen wie beim Auditplanvorschlag, Rahmensessions zählen zum Standort, an dem sie stattfinden; am ersten Termin eines
+  weiteren Standorts eine „Begehung Standort …“; Fahrten (nicht anrechenbar) bei Standortwechsel am selben Tag.
+  Reicht die Auditzeit nicht für die eingestellten Zeitfenster, enden alle Tage gleichmäßig früher; reicht sie nicht
+  aus, wird das Tagesende des letzten Tages überschritten (Hinweis). Stufe 1 findet komplett am Hauptstandort statt.
+- Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
+  und aufbewahrt.
+
 ## Themenleiste der Auditplanung pflegen, neue Prüfgrundlagen
 
 - **Umsortieren:** Themen rechts in der Leiste per Drag & Drop auf ein anderes Thema ziehen (Markierung oben/unten zeigt die

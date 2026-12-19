@@ -1,0 +1,121 @@
+"""Tests Auditplan Creator (Ben, 19.12.2026). Ausführen: python3 -m unittest discover -s tests"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import test_workflow as tw  # noqa: E402
+from test_planvorschlag import personen_minuten  # noqa: E402
+from app import audits, plancreator, planung  # noqa: E402
+
+
+def setUpModule():
+    try:
+        tw.setUpModule()
+    except FileExistsError:
+        pass
+
+
+def anlegen(**extra):
+    aid = audits.create_draft()["id"]
+    sd = {"Organisation": "Netz AG", "Strasse": "Hauptstr. 1", "PLZ": "24768", "Ort": "Rendsburg",
+          "Standard1": "ISO 27001", "Auditart1": "Rezertifizierungsaudit", "Auditleiter": "Max Prüfer",
+          "Von": "2027-03-08", "Bis": "2027-03-12", "Beauftragt_Audit1": "40",
+          "Standorte": [
+              {"name": "Netz AG", "strasse": "Hauptstr. 1", "plz": "24768", "ort": "Rendsburg", "dauer1": "16,88"},
+              {"name": "Netz AG Umspannwerk", "strasse": "Werkweg 2", "plz": "80331", "ort": "München", "dauer1": "8"},
+              {"name": "Netz AG Leitstelle", "strasse": "Kai 3", "plz": "20095", "ort": "Hamburg", "dauer1": "13,12"},
+          ]}
+    sd.update(extra)
+    audits.update_stammdaten(aid, sd)
+    return aid
+
+
+class RundenTest(unittest.TestCase):
+
+    def test_halbe_stunden_summe_bleibt(self):
+        r, rest = plancreator.runden([16.88, 15.12, 8.0], 40)
+        self.assertEqual(r, [17.0, 15.0, 8.0])
+        self.assertEqual(rest, 0)
+
+    def test_aufrunden_wird_woanders_abgezogen(self):
+        r, rest = plancreator.runden([16.88, 15.37, 8.0], 40)
+        self.assertEqual(sum(r), 40)
+        self.assertTrue(all(x * 2 == int(x * 2) for x in r))
+        self.assertEqual(r[0], 17.0)
+
+    def test_rest_bleibt_zum_verteilen(self):
+        r, rest = plancreator.runden([16.88, 12.0, 8.0], 40)
+        self.assertEqual(r, [17.0, 12.0, 8.0])
+        self.assertEqual(rest, 3.0)
+
+    def test_reihenfolge_hauptstandort_zuerst_dann_naechster(self):
+        orte = [{"name": "A", "plz": "24768", "haupt": True}, {"name": "M", "plz": "80331"}, {"name": "H", "plz": "20095"}]
+        self.assertEqual([o["name"] for o in plancreator.reihenfolge(orte)], ["A", "H", "M"])
+
+
+class CreatorTest(unittest.TestCase):
+
+    def test_basis_aus_standortliste(self):
+        aid = anlegen()
+        b = plancreator.basis(aid, [{"key": "1", "name": "ISO 27001", "soll": 40}])
+        namen = [o["name"] for o in b["standorte"]]
+        self.assertEqual(namen[0], "Netz AG")            # Hauptstandort zuerst
+        self.assertTrue(b["standorte"][0]["haupt"])
+        self.assertEqual(namen[1:], ["Netz AG Leitstelle", "Netz AG Umspannwerk"])   # Hamburg vor München
+        self.assertEqual([o["gerundet"]["1"] for o in b["standorte"]], [17.0, 13.0, 8.0])
+        self.assertEqual(b["rest"]["1"], 2.0)
+
+    def test_plan_beginnt_am_hauptstandort_und_trifft_soll(self):
+        aid = anlegen()
+        tage = [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "audit"}
+                for d in ("2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12")]
+        orte = [{"name": "Netz AG", "stunden": 19, "haupt": True}, {"name": "Netz AG Leitstelle", "stunden": 13},
+                {"name": "Netz AG Umspannwerk", "stunden": 8}]
+        r = plancreator.erstellen(aid, tage, orte, fahrzeit=30)
+        geplant = planung.tage(aid)
+        self.assertEqual(personen_minuten(geplant), 40 * 60)
+        erster = geplant[0]["zeilen"]
+        self.assertEqual(erster[0]["prozess"], "Abstimmung des Audittages")
+        self.assertEqual(erster[0]["ort"], "Netz AG")
+        self.assertEqual(erster[1]["prozess"], "Eröffnungsgespräch")
+        self.assertEqual(geplant[0]["beginn"], "08:30")
+        # Standorte in der Reihenfolge: Hauptstandort, Leitstelle, Umspannwerk
+        folge = []
+        for t in geplant:
+            for z in t["zeilen"]:
+                if z.get("ort") and (not folge or folge[-1] != z["ort"]):
+                    folge.append(z["ort"])
+        self.assertEqual(folge, ["Netz AG", "Netz AG Leitstelle", "Netz AG Umspannwerk"])
+        namen = [z["prozess"] for t in geplant for z in t["zeilen"]]
+        self.assertIn("Begehung Standort Netz AG Leitstelle", namen)
+        self.assertEqual(geplant[-1]["zeilen"][-2]["prozess"], "Abschlussgespräch")
+        # Zeit je Standort wie vorgegeben
+        je = {x["name"]: x["geplant_h"] for x in r["je_standort"]}
+        self.assertEqual(je, {"Netz AG": 19, "Netz AG Leitstelle": 13, "Netz AG Umspannwerk": 8})
+        # Fahrten zählen nicht
+        fahrten = [z for t in geplant for z in t["zeilen"] if z["prozess"].startswith("Fahrt ")]
+        self.assertTrue(all(not z["auditor"] for z in fahrten))
+        # zweiter Lauf nur nach Rückfrage
+        self.assertIn("rueckfrage", plancreator.erstellen(aid, tage, orte))
+
+    def test_zwei_auditoren_und_ueberzaehlige_tage(self):
+        aid = anlegen(Auditor1="Erika Muster")
+        tage = [{"datum": d, "beginn": "09:00", "ende": "17:30", "stufe": "audit"}
+                for d in ("2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12")]
+        orte = [{"name": "Netz AG", "stunden": 12, "haupt": True}, {"name": "Netz AG Leitstelle", "stunden": 8}]
+        r = plancreator.erstellen(aid, tage, orte)
+        geplant = planung.tage(aid)
+        self.assertEqual(personen_minuten(geplant), 20 * 60)
+        # 20 Auditorenstunden bei zwei Auditoren füllen fünf Tage nicht: alle gewählten Tage bleiben, sie enden früher
+        self.assertEqual(len(geplant), 5)
+        self.assertTrue(all(any(z["prozess"] not in plancreator.RAHMEN and z["auditor"] for z in t["zeilen"]) for t in geplant))
+        self.assertTrue(any("gleichmäßig früher" in h for h in r["hinweise"]))
+        self.assertEqual(geplant[-1]["zeilen"][-2]["prozess"], "Abschlussgespräch")
+
+
+if __name__ == "__main__":
+    unittest.main()

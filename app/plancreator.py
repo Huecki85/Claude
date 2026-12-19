@@ -1,0 +1,455 @@
+"""Auditplan Creator (Ben, 19.12.2026).
+
+In der Auditplanung öffnet der Knopf „Auditplan Creator“ ein Fenster mit Voreinstellungen, die Ben anpassen kann:
+
+- Tagesbeginn und Tagesende je Audittag.
+- Auditzeit je Standort, aufgeteilt nach Standard (Vorbelegung aus der Standortliste der Stammdaten bzw. der
+  Kalkulation). Jeder Wert wird auf halbe Stunden gerundet. Damit die Gesamtauditzeit laut Beauftragung je Standard
+  gleich bleibt, wird beim Aufrunden an anderer Stelle abgezogen (z. B. 2,11 Tage = 16,88 h → 17 h, die 0,12 h fehlen dann
+  bei einem anderen Standort, der dafür abgerundet wird). Was übrig bleibt (Kalkulation < Beauftragung), steht als
+  Restsumme im Fenster und wird von Ben per Drag & Drop auf einen oder mehrere Standorte verteilt.
+- Daraus entsteht der Auditplan: Das Audit beginnt immer am Hauptstandort (Sitz). Die weiteren Standorte folgen in einer
+  sinnvollen Reihenfolge (nächster Standort nach Postleitzahl, als einfache Näherung für die Entfernung). Wechselt der
+  Standort innerhalb eines Tages, steht dazwischen eine Fahrt (nicht anrechenbar).
+
+Rahmen je Tag wie im Auditplanvorschlag (app/planvorschlag.py): Abstimmung des Audittages, am ersten Tag Eröffnungsgespräch,
+bei mehreren Auditoren Auditorenzeit, Tagesabschlussgespräch bzw. am letzten Tag Abschlussgespräch, Ende des Audittages,
+Mittagspause bei Tagen über 6 Stunden. Die Rahmensessions zählen zur Auditzeit des Standorts, an dem sie stattfinden.
+"""
+from __future__ import annotations
+
+import math
+import re
+import uuid
+from datetime import date
+
+from . import audits, db, eigennotizen, planung, planvorschlag, standorte, wordsync
+
+RASTER = 0.5          # Stunden
+SESSION_MAX = 120     # Minuten je fachlicher Session
+FAHRZEIT = 30         # Minuten zwischen zwei Standorten am selben Tag
+EPS = 1e-6
+RAHMEN = planvorschlag.RAHMEN
+AUDITORENZEIT = planvorschlag.AUDITORENZEIT
+
+
+# ------------------------------------------------------------------ Rundung auf halbe Stunden
+
+def _auf_raster(v: float) -> float:
+    return math.floor(v / RASTER + 0.5 + EPS) * RASTER
+
+
+def runden(werte: list[float], soll: float | None) -> tuple[list[float], float]:
+    """Jeden Wert auf halbe Stunden runden, ohne die Summe über das Soll steigen zu lassen.
+
+    Erst kaufmännisch auf 0,5 h; liegt die Summe dann über dem Soll, wird dort wieder abgerundet, wo das Aufrunden am
+    wenigsten begründet war (kleinster Bruchteil über dem Raster). Ergebnis: (gerundete Werte, Rest = Soll − Summe).
+    Ein positiver Rest wird von Ben verteilt; ein negativer bleibt nur, wenn schon die Kalkulation über dem Soll liegt
+    oder das Soll selbst kein Vielfaches von 0,5 h ist."""
+    r = [_auf_raster(max(v, 0.0)) if v > EPS else 0.0 for v in werte]
+    if soll is None:
+        return r, 0.0
+    while sum(r) - soll >= RASTER - EPS:
+        kand = [i for i, x in enumerate(r) if x >= RASTER - EPS and r[i] - werte[i] > -RASTER + EPS]
+        if not kand:
+            break
+        # wo das Aufrunden am meisten zugelegt hat (bzw. am wenigsten abgerundet wurde)
+        i = max(kand, key=lambda i: (round(r[i] - werte[i], 6), -werte[i]))
+        r[i] -= RASTER
+    return r, round(soll - sum(r), 2)
+
+
+# ------------------------------------------------------------------ Standorte und Vorbelegung
+
+def _schluessel(s: dict) -> str:
+    return "|".join(standorte._n(s.get(k)) for k in ("name", "plz", "ort"))
+
+
+def _plz_zahl(s: dict) -> int | None:
+    m = re.match(r"\s*(\d{4,6})", str(s.get("plz") or ""))
+    return int(m.group(1)[:5].ljust(5, "0")) if m else None
+
+
+def reihenfolge(liste: list[dict]) -> list[dict]:
+    """Hauptstandort zuerst, danach jeweils der nächste Standort nach Postleitzahl (Standorte ohne PLZ zum Schluss,
+    in der Reihenfolge der Liste)."""
+    if not liste:
+        return []
+    haupt = next((s for s in liste if s.get("haupt")), liste[0])
+    offen = [s for s in liste if s is not haupt]
+    out = [haupt]
+    while offen:
+        ref = _plz_zahl(out[-1])
+        mit = [s for s in offen if _plz_zahl(s) is not None]
+        if ref is not None and mit:
+            n = min(mit, key=lambda s: abs(_plz_zahl(s) - ref))
+        elif mit:
+            n = mit[0]
+        else:
+            n = offen[0]
+        out.append(n)
+        offen.remove(n)
+    return out
+
+
+def basis(audit_id: str, spalten: list[dict]) -> dict:
+    """Vorbelegung des Fensters. spalten: [{key: "1".."4" | "gesamt" | "sonst", name, soll (h) | None, s1 (h, bei
+    Erstzertifizierung: Stufe-1-Anteil dieses Standards)}]. Werte je Standort in Stunden."""
+    sd = audits.get_audit(audit_id)["stammdaten"]
+    st = standorte.fuer_dokumente(sd)
+    hinweise = []
+    if not st:
+        st = [{"name": str(sd.get("Organisation") or "Hauptstandort"), "zentrale": True,
+               **{k: str(sd.get(f) or "") for k, f in standorte.SITZ.items() if k != "name"}}]
+        hinweise.append("Im Stammdatenblatt ist keine Standortliste gepflegt – geplant wird nur am Hauptstandort.")
+    orte = []
+    for i, s in enumerate(st):
+        d = {k: standorte._zahl_oder_0(s.get(f"dauer{k}")) for k in range(1, 5)}
+        ges = sum(d.values()) or standorte._zahl_oder_0(s.get("dauer"))
+        kalk = {}
+        for sp in spalten:
+            k = str(sp.get("key"))
+            kalk[k] = d.get(int(k), 0.0) if k in ("1", "2", "3", "4") else (ges if k == "gesamt" else 0.0)
+        orte.append({"key": _schluessel(s) or f"s{i}", "name": s.get("name") or f"Standort {i + 1}",
+                     "ort": " ".join(filter(None, [s.get("plz"), s.get("ort")])), "plz": s.get("plz") or "",
+                     "haupt": bool(s.get("zentrale")) or i == 0, "kalk": kalk})
+    # nur ein Hauptstandort
+    gesehen = False
+    for o in orte:
+        o["haupt"] = o["haupt"] and not gesehen
+        gesehen = gesehen or o["haupt"]
+    rest, gerundet = {}, {o["key"]: {} for o in orte}
+    for sp in spalten:
+        k = str(sp.get("key"))
+        soll = sp.get("soll")
+        soll = float(soll) if soll not in (None, "") else None
+        werte = [o["kalk"][k] for o in orte]
+        s1 = float(sp.get("s1") or 0)
+        # Erstzertifizierung: enthält die Kalkulation die Stufe 1, findet sie am Hauptstandort statt
+        if s1 and soll is not None and abs(sum(werte) - (soll + s1)) < 0.05:
+            werte[0] = max(werte[0] - s1, 0.0)
+            hinweise.append(f"{sp.get('name') or k}: Stufe 1 ({_h(s1)} h) vom Hauptstandort abgezogen – sie ist eigens geplant.")
+        r, rk = runden(werte, soll)
+        for o, x in zip(orte, r):
+            gerundet[o["key"]][k] = x
+        rest[k] = rk
+        if soll is not None and rk < -EPS:
+            hinweise.append(f"{sp.get('name') or k}: Die Zeiten der Standorte liegen um {_h(-rk)} h über der beauftragten "
+                            "Auditzeit – bitte an einem Standort kürzen (Rest auf den Standort ziehen).")
+    for o in orte:
+        o["gerundet"] = gerundet[o["key"]]
+    folge = reihenfolge(orte)
+    return {"standorte": folge, "rest": rest, "hinweise": hinweise}
+
+
+def _h(x: float) -> str:
+    return f"{x:.2f}".rstrip("0").rstrip(",.").replace(".", ",") if x != int(x) else str(int(x))
+
+
+# ------------------------------------------------------------------ Plan bauen
+
+def _min(s: str, vorgabe: int) -> int:
+    m = re.match(r"\s*(\d{1,2})[:.](\d{2})", s or "")
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else vorgabe
+
+
+def _team(sd: dict) -> tuple[list[str], list[str]]:
+    team = [planung.kuerzel(x) for x in planung.team(sd)]
+    keys = ["Auditleiter"] + [f"Auditor{i}" for i in range(1, 7)]
+    lanes = [planung.kuerzel(str(sd.get(k)).strip()) for k in keys if str(sd.get(k) or "").strip() not in ("", "---")]
+    lanes = list(dict.fromkeys(lanes)) or team[:1] or [""]
+    return team, lanes
+
+
+def _stuecke(w: int, laenge: int = SESSION_MAX) -> list[int]:
+    """w Minuten (je Auditor) in Sessions von höchstens laenge Minuten, im 15-Minuten-Raster."""
+    if w <= 0:
+        return []
+    n = max(1, math.ceil(w / laenge))
+    return [x for x in planvorschlag._aufteilen(w, n) if x > 0]
+
+
+def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
+          dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
+    """tage: [{datum, beginn, ende}] (sortiert), orte: [{name, minuten (Auditorenminuten), haupt}] in Planreihenfolge.
+    Ergebnis {tage: [{datum, beginn, zeilen}], hinweise, je_standort}."""
+    team, lanes = _team(sd)
+    L, k_team = len(lanes), max(len(team), 1)
+    alle = ", ".join(team)
+    hinweise = []
+    offen = list(sessions)
+    n = len(tage)
+    budget = [int(round(o["minuten"])) for o in orte]
+    geplant = [0] * len(orte)
+
+    def dqs_ort(name):
+        if not dqs_orte:
+            return name
+        n_ = standorte._n(name)
+        return next((x for x in dqs_orte if n_ and (n_ in standorte._n(x) or standorte._n(x).split("-")[-1] in n_)),
+                    dqs_orte[0] if len(dqs_orte) == 1 else name)
+
+    def zeile(prozess, dauer, auditor, oi=None, **extra):
+        z = {"uid": uuid.uuid4().hex[:10], "prozess": prozess, "dauer": int(dauer), "auditor": auditor, "vorschlag": True,
+             "aus_creator": True, **extra}
+        if oi is not None:
+            if dqs:
+                z["standort"] = dqs_ort(orte[oi]["name"])
+            else:
+                z["ort"] = orte[oi]["name"]
+        if prozess in ("Pause",) or prozess.startswith("Fahrt "):
+            z["auditor"] = alle if dqs else ""
+            if dqs:
+                z["anrechenbar"] = False
+        return z
+
+    def buchen(oi, pm):
+        budget[oi] -= pm
+        geplant[oi] += pm
+
+    # Sessionlänge so, dass möglichst alle Themen (und je weiterem Standort eine Begehung) Platz finden: 45–120 min
+    fach_w = sum(budget) / L - sum(RAHMEN["Abstimmung des Audittages"] + RAHMEN["Tagesabschlussgespräch"]
+                                   + (AUDITORENZEIT if L > 1 else 0) for _ in tage) * k_team / L
+    anzahl = math.ceil((len(sessions) + max(len(orte) - 1, 0) * L) / L) or 1
+    laenge = int(min(SESSION_MAX, max(45, fach_w / anzahl)) // 15 * 15)
+
+    oi = 0
+    out = []
+    begehung = set()
+    ueberlauf = 0
+    for di, tag in enumerate(tage):
+        beginn, ende = _min(tag.get("beginn"), 9 * 60), _min(tag.get("ende"), 17 * 60 + 30)
+        if ende <= beginn:
+            ende = beginn + 8 * 60 + 30
+        letzter = di == n - 1
+        vor = ["Abstimmung des Audittages"] + (["Eröffnungsgespräch"] if di == 0 else [])
+        nach = (["Auditorenzeit"] if L > 1 else []) + (["Abschlussgespräch"] if letzter else ["Tagesabschlussgespräch"])
+        nach_w = sum(RAHMEN[x] for x in nach)
+        while oi < len(orte) - 1 and budget[oi] <= 0:
+            oi += 1
+        zl = []
+        for x in vor:
+            zl.append(zeile(x, RAHMEN[x], alle, oi))
+            buchen(oi, RAHMEN[x] * k_team)
+        cur = beginn + sum(RAHMEN[x] for x in vor)
+        lang = ende - beginn > 6 * 60
+        pause_da = not lang
+
+        def pause_pruefen(d):
+            nonlocal cur, pause_da
+            if not pause_da and cur >= 11 * 60 and (cur >= 12 * 60 or cur + d > 12 * 60 + 45):
+                zl.append(zeile("Pause", planvorschlag.PAUSE, "", oi))
+                cur += planvorschlag.PAUSE
+                pause_da = True
+
+        while True:
+            frei = ende - nach_w - cur - (0 if pause_da else planvorschlag.PAUSE)
+            if letzter:
+                frei = 10 ** 6   # am letzten Tag muss alles hinein (Hinweis, wenn das Tagesende überschritten wird)
+            if frei < 15:
+                break
+            if budget[oi] <= 0:
+                if oi + 1 >= len(orte):
+                    break
+                if fahrzeit and frei <= fahrzeit + 30 and not letzter:
+                    break   # lohnt sich heute nicht mehr – der nächste Standort beginnt am nächsten Tag
+                oi += 1
+                if fahrzeit:
+                    pause_pruefen(fahrzeit)
+                    zl.append(zeile(f"Fahrt zum Standort {orte[oi]['name']}", fahrzeit, "", oi))
+                    cur += fahrzeit
+                continue
+            # Endet der Tag an diesem Standort, gehören die Abschlusssessions des Tages zu seiner Zeit
+            rest_pm = budget[oi]
+            letzter_ort = all(b <= 0 for b in budget[oi + 1:])
+            bedarf_w = math.ceil(rest_pm / L)
+            if letzter_ort or bedarf_w >= frei:
+                bedarf_w = math.ceil(max(rest_pm - nach_w * k_team, 0) / L)
+            w = min(bedarf_w, frei)
+            w = w - w % 5 if w < bedarf_w else w
+            if w <= 0:
+                if letzter_ort or oi + 1 >= len(orte):
+                    break
+                # der Rest reicht nur noch für den Abschluss – der nächste Standort beginnt am nächsten Tag
+                break
+            for d in _stuecke(w, laenge):
+                pause_pruefen(d)
+                for j, k in enumerate(lanes):
+                    if j == 0 and not orte[oi].get("haupt") and oi not in begehung:
+                        name = f"Begehung Standort {orte[oi]['name']}"
+                        begehung.add(oi)
+                    else:
+                        name = offen.pop(0) if offen else (f"Stichproben am Standort {orte[oi]['name']}"
+                                                            if not orte[oi].get("haupt") else "Klärung offener Punkte")
+                    z = zeile(name, d, k, oi)
+                    if j:
+                        z["parallel"] = True
+                    zl.append(z)
+                buchen(oi, d * L)
+                cur += d
+            if w < bedarf_w:
+                break
+            if letzter_ort:
+                break
+        if not pause_da:
+            zl.append(zeile("Pause", planvorschlag.PAUSE, "", oi))
+            cur += planvorschlag.PAUSE
+        for x in nach:
+            zl.append(zeile(x, RAHMEN[x], alle, oi))
+            buchen(oi, RAHMEN[x] * k_team)
+            cur += RAHMEN[x]
+        zl.append(zeile("Ende des Audittages", 0, "", oi))
+        if letzter:
+            ueberlauf = cur - ende
+        if cur > ende + 1:
+            hinweise.append(f"{date.fromisoformat(tag['datum']):%d.%m.%Y}: Der Tag endet erst um {cur // 60:02d}:{cur % 60:02d} "
+                            f"statt {ende // 60:02d}:{ende % 60:02d} – Tagesende verlängern oder einen weiteren Tag wählen.")
+        out.append({"datum": tag["datum"], "beginn": f"{beginn // 60:02d}:{beginn % 60:02d}", "zeilen": zl})
+    # Rundungsreste (z. B. bei drei Auditoren) auf die letzte fachliche Session des letzten Tages
+    diff = sum(budget)
+    if diff and out:
+        fach = [z for z in out[-1]["zeilen"] if z["prozess"] not in RAHMEN and z.get("auditor")
+                and not z["prozess"].startswith("Fahrt ")]
+        if fach and diff % len(lanes) == 0 or (fach and L == 1):
+            gruppe = fach[-L:] if len(fach) >= L else fach
+            for z in gruppe:
+                z["dauer"] = max(z["dauer"] + diff // L, 0)
+            oi_last = len(orte) - 1
+            while oi_last > 0 and geplant[oi_last] == 0:
+                oi_last -= 1
+            geplant[oi_last] += diff
+            budget = [0] * len(budget)
+            diff = 0
+    if diff:
+        hinweise.append(f"{_h(abs(diff) / 60)} h Auditzeit konnten nicht genau verteilt werden – bitte im Plan nachtragen.")
+    if offen:
+        hinweise.append(f"{len(offen)} Thema/Themen passen zeitlich nicht mehr hinein: " + ", ".join(offen))
+    leer = [o["name"] for o, g in zip(orte, geplant) if o["minuten"] > 0 and g <= 0]
+    if leer:
+        hinweise.append("Ohne Zeit im Plan: " + ", ".join(leer))
+    return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf,
+            "je_standort": [{"name": o["name"], "soll_h": round(o["minuten"] / 60, 2), "geplant_h": round(g / 60, 2)}
+                            for o, g in zip(orte, geplant)]}
+
+
+def _fachlich(tag: dict) -> bool:
+    return any(z["prozess"] not in RAHMEN and z.get("auditor") and not z["prozess"].startswith("Fahrt ")
+               for z in tag["zeilen"])
+
+
+def _gekuerzt(tage: list[dict], f: float) -> list[dict]:
+    out = []
+    for t in tage:
+        b, e = _min(t.get("beginn"), 9 * 60), _min(t.get("ende"), 17 * 60 + 30)
+        if e <= b:
+            e = b + 8 * 60 + 30
+        e2 = b + int(round((e - b) * f / 15)) * 15
+        out.append({**t, "ende": f"{e2 // 60:02d}:{e2 % 60:02d}"})
+    return out
+
+
+def bauen_tage(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
+               dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
+    """Wie bauen, aber alle von Ben gewählten Tage werden genutzt: Braucht die Auditzeit weniger als die Zeitfenster,
+    enden die Tage gleichmäßig früher (statt dass die letzten Tage leer bleiben). Nur wenn das nicht reicht, entfallen
+    leere Tage am Ende (mit Hinweis)."""
+    r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+    if len(tage) > 1 and not _fachlich(r["tage"][-1]):
+        lo, hi, best = 0.2, 1.0, None
+        for _ in range(14):
+            f = (lo + hi) / 2
+            rf = bauen(_gekuerzt(tage, f), orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+            if rf["ueberlauf"] <= 0 and all(_fachlich(t) for t in rf["tage"]):
+                best, hi = rf, f
+            elif rf["ueberlauf"] > 0:
+                lo = f
+            else:
+                hi = f
+        if best is not None:
+            best["hinweise"] = [h for h in best["hinweise"] if "endet erst" not in h]
+            best["hinweise"].insert(0, "Die beauftragte Auditzeit füllt die eingestellten Tageszeiten nicht ganz – "
+                                    "die Audittage enden deshalb gleichmäßig früher.")
+            return best
+    weg = []
+    while True:
+        leer = 0
+        for t in reversed(r["tage"]):
+            if _fachlich(t):
+                break
+            leer += 1
+        if not leer or len(tage) - leer < 1:
+            break
+        weg = tage[len(tage) - leer:] + weg
+        tage = tage[:len(tage) - leer]
+        r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+    if weg:
+        r["hinweise"].insert(0, "Die Auditzeit wird an diesen Tagen nicht gebraucht – sie sind nicht eingeplant: "
+                             + ", ".join(f"{date.fromisoformat(t['datum']):%d.%m.%Y}" for t in weg))
+    return r
+
+
+def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float | None = None,
+              fahrzeit: int = FAHRZEIT, ersetzen: bool = False) -> dict:
+    """tage: [{datum, beginn, ende, stufe: "stufe1"|"audit"}]; orte: [{name, stunden, haupt}] in Planreihenfolge
+    (Stufe 2 bzw. Audit). Stufe 1 findet komplett am Hauptstandort statt (soll_s1 Stunden)."""
+    a = audits.get_audit(audit_id)
+    sd = a["stammdaten"]
+    tage = [dict(t) for t in (tage or []) if wordsync.parse_date(str(t.get("datum") or ""))]
+    for t in tage:
+        t["datum"] = wordsync.parse_date(str(t["datum"])).isoformat()
+        t["stufe"] = "stufe1" if t.get("stufe") == "stufe1" else "audit"
+    if not tage:
+        raise audits.Fehler("Bitte zuerst die Audittage auswählen.")
+    orte = [{"name": str(o.get("name") or "").strip() or "Standort", "haupt": bool(o.get("haupt")),
+             "minuten": int(round(float(o.get("stunden") or 0) * 60))} for o in (orte or [])]
+    if any(o["haupt"] for o in orte):   # Ben: das Audit beginnt immer am Hauptstandort
+        orte.sort(key=lambda o: not o["haupt"])
+    elif orte:
+        orte[0]["haupt"] = True
+    noetig, _ = planung.stufe1_noetig(sd)
+    stufen = {}
+    for t in tage:
+        stufen.setdefault(t["stufe"] if noetig else "audit", []).append(t)
+    vorhanden = [t for t in planung.tage(audit_id) if t.get("zeilen")]
+    betroffen = [t for t in vorhanden if (bool(t.get("stufe1")) and noetig and "stufe1" in stufen)
+                 or (not (t.get("stufe1") and noetig) and "audit" in stufen)]
+    if betroffen and not ersetzen:
+        return {"rueckfrage": f"Es sind schon {len(betroffen)} Audittag(e) geplant. Durch den Plan aus dem Auditplan Creator "
+                              "ersetzen? (Die bisherige Planung wird aufbewahrt.)"}
+    dqs = audits.stelle_von(audit_id) == "DQS"
+    dqs_orte = None
+    if dqs:
+        from . import dqs_zeitplan
+        dqs_orte = dqs_zeitplan.standorte(audit_id, sd)
+    sessions, herkunft = planvorschlag.sessions_vorschlag(audit_id, sd)
+    haupt = next((o for o in orte if o["haupt"]), {"name": str(sd.get("Organisation") or "Hauptstandort"), "haupt": True})
+    ergebnis, hinweise = {}, []
+    for st, tl in stufen.items():
+        tl = sorted(tl, key=lambda t: t["datum"])
+        if st == "stufe1":
+            min_s1 = int(round(float(soll_s1) * 60)) if soll_s1 not in (None, "") else 8 * 60 * len(tl)
+            r = bauen_tage(tl, [{**haupt, "minuten": min_s1}], sd, sessions, fahrzeit, dqs, dqs_orte)
+        else:
+            if not orte or sum(o["minuten"] for o in orte) <= 0:
+                raise audits.Fehler("Keine Auditzeit je Standort – bitte im Auditplan Creator die Stunden eintragen.")
+            r = bauen_tage(tl, [o for o in orte if o["minuten"] > 0], sd, sessions, fahrzeit, dqs, dqs_orte)
+        ergebnis[st] = r
+        hinweise += [(("Stufe 1: " if st == "stufe1" else "Stufe 2: ") if len(stufen) > 1 else "") + h for h in r["hinweise"]]
+    if betroffen:
+        eigennotizen._neu(audit_id, "plansicherung", {"zeit": db.now(), "grund": "Auditplan Creator",
+                                                       "tage": [{k: v for k, v in t.items() if k != "_id"} for t in betroffen]})
+        with db.tx() as con:
+            for t in betroffen:
+                con.execute("DELETE FROM items WHERE id=? AND audit_id=? AND kind='audittag'", (t["_id"], audit_id))
+    n_tage = n_zeilen = 0
+    for st, r in ergebnis.items():
+        for t in r["tage"]:
+            eigennotizen._neu(audit_id, "audittag", {**t, "stufe1": st == "stufe1", "aus_vorschlag": True})
+            n_tage += 1
+            n_zeilen += len(t["zeilen"])
+    with db.tx() as con:
+        db.log(con, audit_id, "Auditplan Creator", f"{n_tage} Audittag(e), {len(orte)} Standort(e), Themen aus: {herkunft}"
+               + (f", {len(betroffen)} bisherige(r) Tag(e) ersetzt" if betroffen else ""))
+    audits.write_snapshot(audit_id)
+    return {"tage": n_tage, "zeilen": n_zeilen, "ersetzt": len(betroffen), "herkunft": herkunft, "hinweise": hinweise,
+            "je_standort": (ergebnis.get("audit") or {}).get("je_standort") or []}

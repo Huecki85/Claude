@@ -1377,6 +1377,24 @@ def post_plan_vorschlag(h, body, q, aid):
                                    body.get("soll") or {}, bool(body.get("ersetzen")))
 
 
+# Auditplan Creator (Ben, 19.12.2026): Tageszeiten, Auditzeit je Standort/Standard (halbe Stunden), Restverteilung
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/creator/basis")
+def post_plan_creator_basis(h, body, q, aid):
+    from . import plancreator
+    return plancreator.basis(aid, body.get("spalten") or [])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/creator")
+def post_plan_creator(h, body, q, aid):
+    from . import plancreator
+    try:
+        fahrzeit = max(0, int(body.get("fahrzeit") if body.get("fahrzeit") is not None else plancreator.FAHRZEIT))
+    except (TypeError, ValueError):
+        fahrzeit = plancreator.FAHRZEIT
+    return plancreator.erstellen(aid, body.get("tage") or [], body.get("standorte") or [], body.get("soll_s1"),
+                                 fahrzeit, bool(body.get("ersetzen")))
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/planung/zyklusplan")
 def post_plan_zyklusplan(h, body, q, aid):
     from . import planvorschlag
