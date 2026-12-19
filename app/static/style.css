@@ -969,3 +969,5 @@ dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; 
 .ab-zusatz-info { margin-top: 8px; }
 .pc-tage tr.pc-aus td { color: var(--grau, #8a8a8a); }
 .pc-tage tr.pc-we td:nth-child(2) { font-style: italic; }
+.pc-verf { white-space: nowrap; }
+.pc-verf label { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; font-size: .9em; }

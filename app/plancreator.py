@@ -176,6 +176,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     team, lanes = _team(sd)
     L, k_team = len(lanes), max(len(team), 1)
     alle = ", ".join(team)
+    day_lanes = lanes
     hinweise = []
     offen = list(sessions)
     n = len(tage)
@@ -218,6 +219,16 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     begehung = set()
     ueberlauf = 0
     for di, tag in enumerate(tage):
+        # Ben (19.12.2026): welcher Auditor an welchem Tag verfügbar ist (Kürzel); ohne Angabe alle
+        verf = tag.get("auditoren")
+        verf = None if verf is None else {planung.kuerzel(x) if " " in str(x) else str(x).strip() for x in verf}
+        day_team = [k for k in team if verf is None or k in verf]
+        if not day_team:
+            day_team = list(team)
+            hinweise.append(f"{date.fromisoformat(tag['datum']):%d.%m.%Y}: Kein Auditor als verfügbar markiert – alle eingeplant.")
+        day_lanes = [k for k in lanes if k in day_team] or day_team[:1]
+        L, k_team = len(day_lanes), max(len(day_team), 1)
+        alle = ", ".join(day_team)
         beginn, ende = _min(tag.get("beginn"), 9 * 60), _min(tag.get("ende"), 17 * 60 + 30)
         if ende <= beginn:
             ende = beginn + 8 * 60 + 30
@@ -275,7 +286,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                 break
             for d in _stuecke(w, laenge):
                 pause_pruefen(d)
-                for j, k in enumerate(lanes):
+                for j, k in enumerate(day_lanes):
                     if j == 0 and not orte[oi].get("haupt") and oi not in begehung:
                         name = f"Begehung Standort {orte[oi]['name']}"
                         begehung.add(oi)
@@ -311,7 +322,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     if diff and out:
         fach = [z for z in out[-1]["zeilen"] if z["prozess"] not in RAHMEN and z.get("auditor")
                 and not z["prozess"].startswith("Fahrt ")]
-        if fach and diff % len(lanes) == 0 or (fach and L == 1):
+        if fach and diff % L == 0 or (fach and L == 1):
             gruppe = fach[-L:] if len(fach) >= L else fach
             for z in gruppe:
                 z["dauer"] = max(z["dauer"] + diff // L, 0)

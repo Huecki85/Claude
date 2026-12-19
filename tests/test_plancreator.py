@@ -139,6 +139,20 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(personen_minuten(t), 6 * 60)
         self.assertEqual({z.get("ort") for z in t[0]["zeilen"]}, {"Netz AG"})
 
+    def test_verfuegbarkeit_je_auditor(self):
+        aid = anlegen(Auditor1="Erika Muster")
+        tage = [{"datum": d, "beginn": "09:00", "ende": "17:30", "stufe": "audit", "auditoren": av}
+                for d, av in (("2027-03-08", ["MP", "EM"]), ("2027-03-09", ["MP", "EM"]), ("2027-03-10", ["MP"]))]
+        orte = [{"name": "Netz AG", "stunden": 24, "haupt": True}, {"name": "Netz AG Leitstelle", "stunden": 12}]
+        plancreator.erstellen(aid, tage, orte)
+        geplant = planung.tage(aid)
+        self.assertEqual(personen_minuten(geplant), 36 * 60)
+        dritter = [z for z in geplant[2]["zeilen"] if z.get("auditor")]
+        self.assertTrue(dritter)
+        self.assertTrue(all("EM" not in z["auditor"] for z in dritter))
+        self.assertNotIn("Auditorenzeit", [z["prozess"] for z in geplant[2]["zeilen"]])
+        self.assertTrue(any("EM" in z["auditor"] for z in geplant[0]["zeilen"]))
+
 
 if __name__ == "__main__":
     unittest.main()

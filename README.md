@@ -384,6 +384,8 @@ Auf den Seiten **Stufe 1** und **Stufe 2** (bzw. „Auditplan“) der Auditplanu
 für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2026: nicht in der Gesamtübersicht):
 
 - **Audittage anhaken** (alle Tage des Zeitraums der Stufe; die Auswahl gilt auch in der Gesamtübersicht).
+- **Verfügbarkeit je Auditor und Tag** (Haken je Kürzel, Vorgabe alle): an einem Tag planen nur die verfügbaren Auditoren
+  (parallele Sessions, gemeinsame Rahmensessions, Auditorenzeit nur bei mehr als einem).
 - **Tagesbeginn und Tagesende je Audittag** (Vorgabe 09:00–17:30, „Für alle Tage übernehmen“), Fahrzeit zwischen Standorten (Vorgabe 30 min).
 - **Auditzeit je Standort, aufgeteilt nach Standard** – vorbelegt aus der Standortliste (Kalkulation) und auf halbe Stunden
   gerundet. Die Summe je Standard bleibt bei der beauftragten Auditzeit: wird ein Standort aufgerundet (16,88 h → 17 h),

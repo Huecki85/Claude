@@ -1841,7 +1841,7 @@ async function tabPlanung(t) {
     $$("[data-stufe]", t).forEach(el => el.onclick = e => { e.preventDefault(); S.planStufe = el.dataset.stufe; render(); });
     planKnoepfe();
     // Ben (19.12.2026): Auditplan Creator je Stufe (plancreator.js) – plant nur die Tage dieser Stufe
-    if ($("#plan-creator", t)) $("#plan-creator", t).onclick = () => planCreator({ a, sd, pi, piSpeichern, stufe, zeitraumTage, gewaehlteTage,
+    if ($("#plan-creator", t)) $("#plan-creator", t).onclick = () => planCreator({ a, sd, pi, piSpeichern, stufe, team, zeitraumTage, gewaehlteTage,
       sollStufe, stdZeilen, noetig, istDqs, stufenName: STUFEN_NAME, fertig: () => { planSync(); tabPlanung(t); } });
     $$("[data-spalte]", t).forEach(cb => cb.onchange = async () => {
       await piSpeichern({ spalten: $$("[data-spalte]", t).filter(x => x.checked).map(x => x.dataset.spalte) }); planSync(); render();
