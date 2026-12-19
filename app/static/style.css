@@ -959,3 +959,11 @@ dialog.pc-menge { width: min(440px, 92vw); }
 .pc-rest:active { cursor: grabbing; }
 dialog.pc-dlg input[type=time] { width: auto; }
 dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; }
+/* Einstellungen → Ablageorte (Ben, 19.12.2026) */
+.abl-liste { display: grid; gap: 14px; }
+.abl-ort { border: 1px solid var(--rand); border-radius: 8px; padding: 10px 12px; }
+.abl-kopf { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; }
+.abl-zeile { gap: 8px; margin-top: 6px; }
+.abl-pfad { flex: 1; min-width: 260px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.abl-pfad[readonly] { background: transparent; color: var(--muted, #666); }
+.ab-zusatz-info { margin-top: 8px; }

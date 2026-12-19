@@ -256,6 +256,13 @@ Dokumente des Audits – mit Sicherung, Sperrdatei-Prüfung und Anzeige im Auswi
 | Sicherungen vor jeder Word-Aktualisierung | `<Auditordner>/.auditmanager/sicherungen/` |
 | Originale vor dem Ergänzen fremder Dokumente | `<Auditordner>/.auditmanager/originale/` |
 | Kopie der App-Daten je Audit | `<Auditordner>/.auditmanager/audit.json` |
+| Kopie eigener Abrechnungsbelege (optional) | `<Zusätzliche Ablage für Belege>/<Organisation>/<Jahr>_<Auditname>/` |
+
+Alle Ordner stehen unter Einstellungen → **Ablageorte** (Ben, 19.12.2026): Audit-Ablage, Vorlagenordner,
+zusätzliche Ablage für Belege (z. B. ein iCloud-Ordner) und Screenshot-Ordner. „Ordner wählen …“ öffnet den
+Finder-Dialog, der Pfad ist auch direkt änderbar; beim Ändern werden keine Dateien verschoben. Eigene Belege der
+Auditabrechnung werden beim Ablegen zusätzlich dorthin kopiert (nie überschrieben, gleiche Datei nicht doppelt;
+Belege der Co-Auditoren nicht). Ältere Belege eines Audits kopiert „Jetzt kopieren“ im Reiter Auditabrechnung.
 
 Daten verschiedener Audits werden nie vermischt: Jeder Datensatz trägt die Audit-ID, jede Anfrage
 läuft über `/api/audits/<id>/…`, jeder Auditordner enthält `.auditmanager/audit-id`, und Einträge eines

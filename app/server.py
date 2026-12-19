@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, unternehmen, finder_tags
+from . import ablageorte, abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, unternehmen, finder_tags
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1994,6 +1994,33 @@ def put_abrechnung_bemerkung(h, body, q, aid):
 def post_reise_berechnen(h, body, q):
     return abrechnung.reise_berechnen(body.get("start"), body.get("ziel"), str(body.get("datum") or ""), str(body.get("uhrzeit") or ""),
                                       str(body.get("dienst") or ""), bool(body.get("neu")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/abrechnung/zusatz-nachholen")
+def post_abrechnung_zusatz(h, body, q, aid):
+    return abrechnung.zusatz_nachholen(aid)
+
+
+# ------------------------------------------------------------------ Einstellungen → Ablageorte (Ben, 19.12.2026)
+
+@route("GET", r"/api/ablageorte")
+def get_ablageorte(h, body, q):
+    return ablageorte.liste()
+
+
+@route("PUT", r"/api/ablageorte/(?P<key>\w+)")
+def put_ablageort(h, body, q, key):
+    return ablageorte.setzen(key, str(body.get("wert") or ""))
+
+
+@route("POST", r"/api/ablageorte/(?P<key>\w+)/waehlen")
+def post_ablageort_waehlen(h, body, q, key):
+    return ablageorte.waehlen(key)
+
+
+@route("POST", r"/api/ablageorte/(?P<key>\w+)/finder")
+def post_ablageort_finder(h, body, q, key):
+    return ablageorte.im_finder(key)
 
 
 @route("POST", r"/api/abrechnung/routendienst")

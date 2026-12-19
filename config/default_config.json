@@ -1531,6 +1531,7 @@
     "Auditplan"
   ],
   "screenshot_ordner": "",
+  "belege_zusatzordner": "",
   "_ich_hinweis": "Name aus dem Auditteam, dessen Sessions im Reiter „Meine Notizen“ hervorgehoben werden (leer = Auditleiter).",
   "ki": {
     "stand": 2,
