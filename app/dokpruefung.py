@@ -13,6 +13,8 @@ Umsetzung:
 - Ein Dokumentenprüfungstag hat keine Abstimmung, Eröffnung oder Abschlussgespräche (der Kunde ist nicht dabei), nur
   Prüfsessions je verfügbarem Auditor und ggf. eine Pause. Alle Sessions sind remote und zählen als Auditzeit; die Zeit
   wird vom Hauptstandort (dann von den weiteren Standorten) abgezogen.
+- Ben (20.12.2026, später): nur Prozesse/Themen der Liste (keine ergänzten Prüfthemen); die Zeile heißt wie der Prozess,
+  „Dokumentenprüfung“ steht als Zusammenfassung (oberthema) davor.
 - Ben (20.12.2026): „Es soll nichts frei bleiben, er soll die Zeitfenster planen, die ich angegeben habe.“ Die Tage vor
   Ort werden voll geplant, die Dokumentenprüfung bekommt genau den Rest der beauftragten Zeit, gleichmäßig über ihre Tage.
 """
@@ -24,14 +26,13 @@ from datetime import date
 
 from . import planung
 
-PRAEFIX = "Dokumentenprüfung: "
+PRAEFIX = "Dokumentenprüfung: "   # früher vor dem Thema; seit 20.12.2026 als Zusammenfassung
+OBERTHEMA = "Dokumentenprüfung"
 MIN_SESSION = 45
 # ISO/IEC 27001:2022 – Stellen, an denen dokumentierte Information gefordert ist, und Anhang-A-Controls, deren Nachweis
 # im Kern aus Dokumenten besteht (Leitlinien, Inventar, Verfahren, Pläne, Verträge)
 DOK_KAPITEL = ("4.3", "5.2", "6.1.2", "6.1.3", "6.2", "7.2", "7.5", "8.1", "8.2", "8.3", "9.1", "9.2", "9.3", "10.2",
                "6.1", "A.5.1", "A.5.9", "A.5.10", "A.5.19", "A.5.20", "A.5.24", "A.5.29", "A.5.30", "A.5.31", "A.5.37")
-RISIKO = {"prozess": "Risikomanagement", "kap": ["6.1.2", "6.1.3", "8.2", "8.3"]}
-ASSET = {"prozess": "Verwaltung der Werte (Asset Management)", "kap": ["A.5.9", "A.5.10", "A.5.37"]}
 NICHT = re.compile(r"(?i)interview|begehung|physisch|zone|anlage|betriebsst|leitstand|stichprobe|angriffserkennung")
 WORT = re.compile(r"(?i)risiko|asset|werte|inventar|dokument|lenkung|leitlinie|richtlinie|politik|ziele|kompetenz|"
                   r"internes audit|managementbewertung|management-?review|korrektur|anwendbarkeit|\bsoa\b|kontext|"
@@ -56,34 +57,6 @@ WORT_KAP = ((r"risiko", ["6.1.2", "6.1.3", "8.2", "8.3"]), (r"asset|werte|invent
             (r"personal|mitarbeit", ["A.6.1", "A.6.2", "A.6.5", "A.6.6"]), (r"krypto|verschlüssel", ["A.8.24"]),
             (r"cloud", ["A.5.23"]), (r"datenschutz", ["A.5.34"]), (r"führung|organisation|rolle", ["5.3", "A.5.2"]),
             (r"klassifi", ["A.5.12", "A.5.13"]))
-# Ben: „alles weitere, was für eine Dokumentenprüfung sinnvoll erscheint“ – ergänzt, wenn kein Thema der Liste (auch
-# keines der Vor-Ort-Tage) dieselben Normstellen abdeckt
-ERGAENZUNG = (
-    ("Anwendungsbereich und Erklärung zur Anwendbarkeit (SoA)", ["4.3", "6.1.3"]),
-    ("Informationssicherheitsleitlinie und -ziele", ["5.2", "6.2"]),
-    ("Kompetenznachweise und Schulungen", ["7.2"]),
-    ("Lenkung dokumentierter Information", ["7.5"]),
-    ("Überwachung, Messung und Kennzahlen", ["9.1"]),
-    ("Internes Auditprogramm und Auditberichte", ["9.2"]),
-    ("Managementbewertung", ["9.3"]),
-    ("Nichtkonformitäten und Korrekturmaßnahmen", ["10.2"]),
-    ("Richtlinien und dokumentierte Betriebsverfahren", ["A.5.1", "A.5.37"]),
-    ("Lieferantenvereinbarungen", ["A.5.19", "A.5.20"]),
-    ("Notfallvorsorge und IKT-Bereitschaft", ["A.5.29", "A.5.30"]),
-    ("Rechtliche, gesetzliche und vertragliche Anforderungen", ["A.5.31"]),
-    ("Rollen, Verantwortlichkeiten und Funktionstrennung", ["5.3", "A.5.2", "A.5.3"]),
-    ("Klassifizierung und Kennzeichnung von Informationen", ["A.5.12", "A.5.13"]),
-    ("Informationsübertragung und Vertraulichkeitsvereinbarungen", ["A.5.14", "A.6.6"]),
-    ("Zugangssteuerungs- und Berechtigungskonzept", ["A.5.15", "A.5.18"]),
-    ("Nutzung von Cloud-Diensten", ["A.5.23"]),
-    ("Datenschutz und Schutz personenbezogener Daten", ["A.5.34"]),
-    ("Informationen über Bedrohungen (Threat Intelligence)", ["A.5.7"]),
-    ("Informationssicherheit im Projektmanagement", ["A.5.8"]),
-    ("Kryptografiekonzept und Schlüsselverwaltung", ["A.8.24"]),
-    ("Datensicherungs- und Protokollierungskonzept", ["A.8.13", "A.8.15"]),
-    ("Prozess zur Behandlung von Sicherheitsvorfällen", ["A.5.24", "A.5.26"]),
-    ("Schwachstellen- und Patchmanagement", ["A.8.8"]),
-)
 def _wort_kap(name: str) -> list[str]:
     out = []
     for rx, kap in WORT_KAP:
@@ -102,55 +75,36 @@ def _kapitel(name: str) -> list[str]:
     return [str(k) for k in norm.get("ISO 27001") or []]
 
 
-def auswahl(sessions: list, vor_ort_min: int = 0) -> tuple[list[dict], list]:
+def auswahl(sessions: list, n_dok: int, ausnehmen=None) -> tuple[list[dict], list]:
     """(Kandidaten für die Dokumentenprüfung in Reihenfolge, übrige Sessions). Kandidat: {prozess, kap, quelle}.
-    vor_ort_min: so viele Themen der Liste sollen für die Tage vor Ort bleiben (Risiko und Asset gehen trotzdem in die
-    Dokumentenprüfung); ergänzt werden nur Prüfthemen, deren Normstellen kein Thema der Liste abdeckt."""
-    kand, rest, zurueck = [], [], []
-    for s in sessions:
-        name = s["prozess"] if isinstance(s, dict) else str(s)
-        if NICHT.search(name):
-            rest.append(s)
-            continue
-        kap = _kapitel(name)
-        treffer = [k for k in kap if any(_passt(k, d) for d in DOK_KAPITEL)]
-        if treffer or (not kap and WORT.search(name)):
-            kand.append({"prozess": name, "kap": treffer or _wort_kap(name), "quelle": s})
-        else:
-            rest.append(s)
-
+    Ben (20.12.2026): „Keine Sachen reinschreiben, die nicht in der Prozessliste stehen.“ – nur Themen/Prozesse der Liste,
+    höchstens n_dok: zuerst Risiko- und Asset-Management, dann die mit den meisten Stellen dokumentierter Information.
+    ausnehmen(session) → True: bleibt für die Tage vor Ort (z. B. Managementrahmen, gemeinsam vor Ort)."""
     def rang(k):
         n = k["prozess"].lower()
-        if "risiko" in n or any(_passt(x, d) for x in k["kap"] for d in ("6.1", "8.2", "8.3")):
+        if "risiko" in n or any(_passt(x, d) for x in k["kap"] for d in ("6.1.2", "6.1.3", "8.2", "8.3")):
             return (0, 0)
         if re.search(r"asset|werte|inventar", n) or any(_passt(x, "A.5.9") for x in k["kap"]):
             return (1, 0)
-        return (2, -len(k["kap"]))
-    kand.sort(key=rang)
-    # Vor Ort sollen genug Themen bleiben: die am wenigsten dokumentenlastigen gehen zurück (nicht Risiko/Asset)
-    while len(rest) < vor_ort_min:
-        weg = next((k for k in reversed(kand) if rang(k)[0] == 2), None)
-        if weg is None:
-            break
-        kand.remove(weg)
-        rest.insert(0, weg["quelle"])
-        weg["zurueck"] = True
-        zurueck.append(weg)
-    # Risiko- und Asset-Management gehören immer dazu (Ben)
-    if not kand or rang(kand[0])[0] != 0:
-        kand.insert(0, {**RISIKO, "quelle": None})
-    if not any(rang(k)[0] == 1 for k in kand):
-        kand.insert(1, {**ASSET, "quelle": None})
-    # weitere sinnvolle Prüfthemen, soweit kein Thema der Liste dieselben Normstellen abdeckt (nichts doppelt)
-    abgedeckt = [x for k in kand + zurueck for x in k["kap"]]
-    for x in rest:   # auch die Themen der Vor-Ort-Tage – nichts doppelt
-        n = x["prozess"] if isinstance(x, dict) else str(x)
-        abgedeckt += _kapitel(n) or _wort_kap(n)
-    for name, kap in ERGAENZUNG:
-        if not any(_passt(a, b) for a in kap for b in abgedeckt):
-            kand.append({"prozess": name, "kap": list(kap), "quelle": None})
-            abgedeckt += kap
-    rest = [x for x in sessions if x in rest]   # ursprüngliche Reihenfolge
+        doku = [x for x in k["kap"] if any(_passt(x, d) for d in DOK_KAPITEL)]
+        if doku or WORT.search(n):
+            return (2, -len(doku))
+        return (3, 0)
+
+    alle = []
+    for i, s in enumerate(sessions):
+        name = s["prozess"] if isinstance(s, dict) else str(s)
+        if NICHT.search(name):
+            continue
+        rein = planung.ohne_prozessnummer(name)[0]
+        k = {"prozess": name, "kap": _kapitel(name) or _wort_kap(rein), "quelle": s, "i": i}
+        alle.append(k)
+    risiko_asset = [k for k in alle if rang(k)[0] < 2]
+    sonst = [k for k in alle if rang(k)[0] >= 2 and not (ausnehmen and ausnehmen(k["quelle"]))]
+    kand = sorted(risiko_asset, key=rang) + sorted(sonst, key=lambda k: (rang(k), k["i"]))
+    kand = kand[:max(n_dok, 0)]
+    gewaehlt = {id(k["quelle"]) for k in kand}
+    rest = [x for x in sessions if id(x) not in gewaehlt]
     return kand, rest
 
 
@@ -231,7 +185,8 @@ def bauen(tage: list[dict], kand: list[dict], sd: dict, adresse: str, dqs: bool,
             for j, k in enumerate(p["lanes"]):
                 th = offen.pop(0)
                 genutzt.append(th)
-                z = _zeile(PRAEFIX + th["prozess"], d, k, adresse, dqs, norm=_norm_text(th))
+                z = _zeile(th["prozess"], d, k, adresse, dqs, norm=_norm_text(th))
+                z["oberthema"] = OBERTHEMA   # Ben (20.12.2026): Zusammenfassung vorn, Prozess darunter
                 if j:
                     z["parallel"] = True
                 zl.append(z)

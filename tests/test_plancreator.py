@@ -91,7 +91,11 @@ class CreatorTest(unittest.TestCase):
                     folge.append(z["ort"])
         self.assertEqual(folge, ["Hauptstr. 1\n24768 Rendsburg", "Kai 3\n20095 Hamburg", "Werkweg 2\n80331 München"])
         namen = [z["prozess"] for t in geplant for z in t["zeilen"]]
-        self.assertIn("Begehung Standort Netz AG Leitstelle", namen)
+        # Ben (20.12.2026): Begehung als Zusammenfassung vorn, darunter ein Prozess der Liste
+        beg = [z for t in geplant for z in t["zeilen"] if z.get("oberthema") == "Begehung Standort Netz AG Leitstelle"]
+        self.assertTrue(beg and all(z["prozess"] in [x["thema"] for x in planung.themen()] for z in beg), beg)
+        self.assertFalse([n for n in namen if n.startswith(("Begehung", "Stichproben", "Vertiefung"))
+                          or n == "Klärung offener Punkte"], namen)
         self.assertEqual(geplant[-1]["zeilen"][-2]["prozess"], "Abschlussgespräch")
         # Zeit je Standort wie vorgegeben
         je = {x["name"]: x["geplant_h"] for x in r["je_standort"]}
@@ -335,7 +339,8 @@ class CreatorTest(unittest.TestCase):
             self.assertLessEqual(ende, 17 * 60, t["datum"])
             if t.get("dokpruefung"):   # Dokumentenprüfungstage voll geplant
                 self.assertEqual(ende, 17 * 60, t["datum"])
-                self.assertGreaterEqual(len([z for z in t["zeilen"] if z.get("dokpruefung")]), 2)
+                self.assertGreaterEqual(len([z for z in t["zeilen"] if z.get("dokpruefung")]), 1)
+                self.assertTrue(all(z.get("oberthema") == "Dokumentenprüfung" for z in t["zeilen"] if z.get("dokpruefung")))
                 self.assertTrue(all("ISO 27001" in z.get("norm_dqs", "") for z in t["zeilen"] if z.get("dokpruefung")))
         alle = Counter(z["prozess"].replace("Dokumentenprüfung: ", "") for t in r["tage"] for z in t["zeilen"]
                        if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung ")))
@@ -345,7 +350,9 @@ class CreatorTest(unittest.TestCase):
                    if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung "))]
         mr = [z for z in vor_ort if plancreator.ist_managementrahmen(z["prozess"])]
         self.assertTrue(mr)
-        self.assertTrue(all(z["auditor"] == "BH, GH" and not z.get("parallel") for z in mr), mr)
+        # an Tagen mit beiden Auditoren gemeinsam, nie parallel getrennt
+        zwei = {id(z) for t in r["tage"] if t["datum"] in ("2027-03-08", "2027-03-09", "2027-03-10") for z in t["zeilen"]}
+        self.assertTrue(all(not z.get("parallel") and (z["auditor"] == "BH, GH" or id(z) not in zwei) for z in mr), mr)
         self.assertEqual(vor_ort[:len(mr)], mr)
         self.assertFalse(plancreator.ist_managementrahmen("P04 IT-Betrieb"))
         self.assertFalse(plancreator.ist_managementrahmen("P08 Personal"))

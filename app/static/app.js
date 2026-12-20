@@ -1136,6 +1136,16 @@ function renderAudit() {
 /* ---------------------------------------------------------------- Arbeitsblätter Auditplanung / Teilnehmer */
 const WT = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 const naechsterTag = iso => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+// ISO-Kalenderwoche eines Datums „JJJJ-MM-TT“ (Ben, 20.12.2026: Audittag-Reiter nach KW)
+function kalenderwoche(iso) {
+  const d = new Date(String(iso).slice(0, 10) + "T12:00:00");
+  if (isNaN(d)) return "ohne Datum";
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const wt = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - wt);
+  const j = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - j) / 86400000 + 1) / 7);
+}
 const wochentag = iso => iso ? WT[new Date(iso + "T12:00:00").getDay()] : "";
 // Speichern mit kurzer Verzögerung; danach werden die Dokumente im Hintergrund abgeglichen
 const _speicherTimer = {};
@@ -1709,7 +1719,11 @@ async function tabPlanung(t) {
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
         title="${par ? "Parallel: Dauer wie die Zeile davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
       <td>${ortFeld("standort", z.standort, "Standort (Anschrift) – beim Excel-Export wird daraus „AZ-Ort“ des DQS Audit-Managers")}</td>
-      <td><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Thema/Prozess" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
+      <td>${z.oberthema || z.zusammenfassen ? `<textarea data-k="oberthema" rows="1" class="auto-hoch oberthema" aria-label="Zusammenfassung"
+          placeholder="Zusammenfassung, z. B. Begehung Standort …" title="Zusammenfassung: steht im Auditplan vorn, die Prozesse darunter">${esc(z.oberthema || "")}</textarea>` : ""}
+        <textarea data-k="prozess" rows="1" class="auto-hoch ${z.oberthema ? "unterthema" : ""}" aria-label="Thema/Prozess"
+          placeholder="${z.oberthema ? "Prozesse, einer je Zeile" : ""}" title="${esc((kat[z.prozess]?.inhalt || []).join("\n") || "Mehrere Prozesse: einer je Zeile")}">${esc(z.prozess || "")}</textarea>
+        ${z.oberthema || z.zusammenfassen ? "" : `<button type="button" class="mini ghost" data-zusammen title="Themen zusammenfassen: Zusammenfassung vorn (z. B. „Begehung Standort …“), darunter die Prozesse (einer je Zeile)">＋ Zusammenfassung</button>`}</td>
       <td><textarea data-k="norm_dqs" rows="1" class="auto-hoch norm ${eigen ? "" : "auto"}" aria-label="Regelwerke und Referenzen"
         title="${eigen ? "Eigene Fassung – leeren, um wieder die gewählten Standards zu übernehmen" : "Aus den gewählten Standards (je Regelwerk ein Absatz); überschreibbar"}">${esc(eigen ? z.norm_dqs : auto)}</textarea></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" aria-label="Bereich/Abteilung"></td>
@@ -1733,7 +1747,13 @@ async function tabPlanung(t) {
       }); return out; };
     const dqsRegelwerke = z => {
       if (String(z.norm_dqs || "").trim()) return String(z.norm_dqs).trim();
-      const th = kat[z.prozess] || {};
+      let th = kat[z.prozess] || {};
+      const linien = String(z.prozess || "").split("\n").map(x => x.trim()).filter(Boolean);
+      if (!kat[z.prozess] && linien.length > 1) {   // mehrere Prozesse (Zusammenfassung): Normbezüge vereinigen
+        const norm = {};
+        linien.forEach(x => Object.entries((kat[x] || {}).norm || {}).forEach(([k, v]) => { norm[k] = norm[k] || []; (v || []).forEach(c => { if (!norm[k].includes(c)) norm[k].push(c); }); }));
+        th = Object.keys(norm).length ? { norm } : {};
+      }
       let basis = th.norm && Object.keys(th.norm).length ? Object.fromEntries(Object.entries(th.norm).filter(([, v]) => v && v.length)) : normLesen(z.norm);
       const genannt = new Set(Object.keys(basis));
       Object.entries(ABGEL).forEach(([sp, q]) => {
@@ -1809,9 +1829,14 @@ async function tabPlanung(t) {
       <span class="muted klein">(vorausgewählt nach den auditierten Standards; ${istDqs ? "daraus entsteht je Zeile „Regelwerke und Referenzen“, IT-SiKat 1a/1b = Controls der ISO 27001:2022 und ISO 27019:2024" : "im Auditplan werden die gewählten Spalten je Zeile zusammengefasst"})</span></div>
     <div class="plan-layout ${S.planThemenAus ? "ohne-themen" : ""}">
       <div class="plan-tage">
-      ${tage.length ? `<nav class="tabs tagreiter">${tage.map((tag, n) => `<a href="#" data-tagwahl="${tag._id}" class="${String(tag._id) === String(zeigeTag) ? "aktiv" : ""} ${tagHinweise(tag).length ? "fehler" : ""}"
-        title="Zum Verschieben eine Zeile oder ein Thema auf diesen Reiter ziehen">${n + 1}. Audittag <span class="muted klein">${esc(tag.datum ? `${wochentag(tag.datum).slice(0, 2)} ${deDatum(tag.datum)}` : "ohne Datum")}</span>${tagHinweise(tag).length ? " ⚠" : ""}</a>`).join("")}
-        <a href="#" id="tag-neu-reiter" class="tag-neu" title="Neuen Audittag anlegen">+ Audittag</a></nav>` : ""}
+      ${tage.length ? (() => {   // Ben (20.12.2026): Reiter nach Kalenderwoche – „KW 9“ und dahinter die Tage dieser Woche
+        const reiter = (tag, n) => `<a href="#" data-tagwahl="${tag._id}" class="${String(tag._id) === String(zeigeTag) ? "aktiv" : ""} ${tagHinweise(tag).length ? "fehler" : ""}"
+        title="Zum Verschieben eine Zeile oder ein Thema auf diesen Reiter ziehen">${n + 1}. Audittag <span class="muted klein">${esc(tag.datum ? `${wochentag(tag.datum).slice(0, 2)} ${deDatum(tag.datum)}` : "ohne Datum")}</span>${tagHinweise(tag).length ? " ⚠" : ""}</a>`;
+        const gruppen = [];
+        tage.forEach((tag, n) => { const kw = tag.datum ? kalenderwoche(tag.datum) : "ohne Datum";
+          const g = gruppen.find(x => x.kw === kw); if (g) g.html.push(reiter(tag, n)); else gruppen.push({ kw, html: [reiter(tag, n)] }); });
+        return `<nav class="tagreiter-kw">${gruppen.map((g, i) => `<div class="tabs tagreiter"><span class="kw-label">${esc(typeof g.kw === "number" ? "KW " + g.kw : g.kw)}</span>${g.html.join("")}
+          ${i === gruppen.length - 1 ? `<a href="#" id="tag-neu-reiter" class="tag-neu" title="Neuen Audittag anlegen">+ Audittag</a>` : ""}</div>`).join("")}</nav>`; })() : ""}
       ${tage.map((tag, n) => {
         const zt = planZeiten(tag), h = tagHinweise(tag), summe = (tag.zeilen || []).reduce((s, z, i) => s + (z.parallel && i > 0 ? 0 : zeilenDauer(z) || 0), 0);
         const ende = zt.length ? zt[zt.length - 1][1] || zt[zt.length - 1][0] : "";
@@ -2014,6 +2039,7 @@ async function tabPlanung(t) {
           if (e.target.checked) delete z.anrechenbar; else z.anrechenbar = false;
           speichern(tag, true); render();
         };
+        if ($("[data-zusammen]", tr)) $("[data-zusammen]", tr).onclick = () => { z.zusammenfassen = true; render(); };
         if ($("[data-block]", tr)) $("[data-block]", tr).onchange = e => {
           z.block = e.target.checked;
           if (z.block) {

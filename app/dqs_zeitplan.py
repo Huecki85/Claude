@@ -287,7 +287,7 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
             # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
             norm = planung.dqs_regelwerke(z, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
             rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
-                         str(z.get("prozess") or "").strip(), norm, str(z.get("ort") or "").strip(),
+                         planung.thema_text(z), norm, str(z.get("ort") or "").strip(),
                          str(z.get("partner") or "").strip(), aud,
                          "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
     hinweise = []

@@ -79,7 +79,7 @@ def sessions(audit_id: str, sd: dict) -> list[dict]:
                 if not kz:
                     continue
                 sid = f"S1-{n}.{i}" if stufe1 and noetig else f"{n}.{i}"
-                thema = str(z.get("prozess") or "").strip()
+                thema = planung.thema_text(z, einzeilig=True)   # Zusammenfassung: Prozesse
                 out.append({"id": z["uid"], "nr": sid, "stufe1": bool(stufe1 and noetig), "thema": thema, "kuerzel": kz, "datum": t.get("datum") or "",
                             "zeit": planung._zeit(von, bis), "partner": z.get("partner") or "", "ort": z.get("ort") or "",
                             "vorlage": notizvorlagen.art(thema), "ablauf": notizvorlagen.ist_ablauf(thema, kat),

@@ -481,6 +481,14 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   Themen des Managementrahmens gemeinsam geplant, die „Auditorenzeit“ wird an kurzen Tagen auf 10 % des Tages gekürzt
   (Rest an die Session davor), Pause/Fahrt sind nicht anrechenbar. Im Fenster zeigt „Prüfung Auditplan“ vorab, ob die
   angehakten Tage zum Auditzeitraum passen; nach dem Erstellen meldet `plancreator.pruefung` jedes rote Kriterium.
+- **Nur Prozesse der Liste, Themen zusammenfassen** (Ben, 20.12.2026): Jede fachliche Session enthält Prozesse/Themen
+  der Liste – keine Lückenfüller („Vertiefung“, „Stichproben“, „Klärung offener Punkte“), stattdessen werden Sessions
+  verlängert oder der Auditor kommt zur parallelen Session dazu (`plancreator.nur_prozesse`). Eine Zeile kann eine
+  Zusammenfassung vorn haben (`oberthema`, z. B. „Begehung Standort …“, „Dokumentenprüfung“) und darunter einen oder
+  mehrere Prozesse (einer je Zeile in `prozess`); Dokumente, DQS-Export und Notizen zeigen das über
+  `planung.thema_text`. Im DQS-Plan: Knopf „＋ Zusammenfassung“ in der Spalte Thema/Prozess. Jede Begehung bekommt einen
+  passenden Prozess (vorab zurückgelegt), die Dokumentenprüfung nur Prozesse der Liste (anteilig, mind. einer je Tag).
+- **Audittag-Reiter nach Kalenderwoche** (Ben, 20.12.2026): „KW 9“ und dahinter die Tage dieser Woche.
 - **Prozessnummern** (z. B. „P13“) stehen nie im Auditplan, in Notizen oder Exporten – nur im Reiter „Managementsystem
   und Prozesse“, wo sie gepflegt werden. Beim Erstellen und beim Lesen älterer Pläne werden sie aus dem Thema genommen
   und intern in `prozess_nr` gehalten (`planung.ohne_prozessnummer`).

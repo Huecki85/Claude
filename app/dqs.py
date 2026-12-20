@@ -282,7 +282,8 @@ def remote_anteil(audit_id: str) -> dict:
             s["gesamt"] += m
             if z.get("remote"):
                 s["remote"] += m
-                thema = str(z.get("prozess") or z.get("thema") or "").strip()
+                from . import planung
+                thema = planung.thema_text(z, einzeilig=True) or str(z.get("thema") or "").strip()
                 ort = ", ".join(x.strip() for x in str(z.get("standort") or z.get("ort") or "").replace("(remote)", "").splitlines() if x.strip())
                 if thema:
                     bereiche.append((ort, thema))

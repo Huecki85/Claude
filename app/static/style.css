@@ -189,6 +189,9 @@ input.vorgeschlagen { background: #eaf6ea; transition: background .3s; }
 .tabs.stufenreiter a.aktiv { background: #fff; border-color: var(--blau); border-bottom: 2px solid #fff; color: var(--blau); }
 .tabs.stufenreiter a.gesamt { font-weight: 500; }
 /* Ben (17.12.2026): je Audittag ein Reiter */
+.tagreiter-kw { margin: 0 0 10px; }
+.tagreiter-kw .tabs.tagreiter { margin: 0 0 4px; align-items: flex-end; }
+.tagreiter-kw .kw-label { font-size: 13px; font-weight: 700; color: var(--blau); min-width: 52px; padding: 6px 8px 6px 0; align-self: center; }
 .tabs.tagreiter { margin: 0 0 10px; border-bottom: 2px solid var(--rand); gap: 4px; flex-wrap: wrap; }
 .tabs.tagreiter a { font-size: 14px; font-weight: 600; padding: 6px 14px; border: 1px solid var(--rand); border-bottom: none; border-radius: 8px 8px 0 0; background: #f1f5f9; margin-bottom: -2px; }
 .plantag[hidden] { display: none !important; }
@@ -1022,3 +1025,7 @@ select.adr-wahl:hover, select.adr-wahl:focus { opacity: 1; }
 .veto-blink { animation: vetoBlink 0.55s ease-in-out 4; }
 @keyframes vetoBlink { 50% { background: #ffc9c9; outline-width: 4px; } }
 .warn-text { color: #b35c00; }
+
+/* Ben (20.12.2026): Themen zusammenfassen – Zusammenfassung vorn, Prozesse darunter */
+textarea.oberthema { font-weight: 600; margin-bottom: 3px; }
+textarea.unterthema { margin-left: 12px; width: calc(100% - 12px); }

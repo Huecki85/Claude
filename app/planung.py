@@ -242,6 +242,18 @@ def ohne_prozessnummern_text(text: str) -> str:
     return re.sub(r"(?<![\w.])[A-Z]{1,3}\d{1,3}\s+(?=[A-ZÄÖÜ][a-zäöüß])", "", str(text or ""))
 
 
+def thema_text(z: dict, einzeilig: bool = False) -> str:
+    """Thema einer Planzeile für Dokumente, Export und Notizen (Ben, 20.12.2026: Themen zusammenfassen):
+    Zusammenfassung (übergeordnetes Thema) vorn, darunter die zugeordneten Prozesse (eine Zeile je Prozess)."""
+    ober = str(z.get("oberthema") or "").strip()
+    pr = [x.strip() for x in str(z.get("prozess") or "").splitlines() if x.strip()]
+    if not ober:
+        return ", ".join(pr) if einzeilig else "\n".join(pr)
+    if not pr:
+        return ober
+    return f"{ober}: {', '.join(pr)}" if einzeilig else ober + "".join(f"\n• {x}" for x in pr)
+
+
 def tage(audit_id: str) -> list[dict]:
     ts = _items(audit_id, "audittag")
     for t in ts:   # Ben (20.12.2026): Prozessnummern nicht im Auditplan – ältere Pläne einmal bereinigen
@@ -373,6 +385,14 @@ def dqs_regelwerke(z: dict, kat: dict, spalten: list[str]) -> str:
     if str(z.get("norm_dqs") or "").strip():
         return str(z["norm_dqs"]).strip()
     th = kat.get(str(z.get("prozess") or "").strip()) or {}
+    linien = [x.strip() for x in str(z.get("prozess") or "").splitlines() if x.strip()]
+    if not th and len(linien) > 1:   # mehrere Prozesse (Zusammenfassung): Normbezüge vereinigen
+        norm: dict = {}
+        for x in linien:
+            for k, v in ((kat.get(x) or {}).get("norm") or {}).items():
+                norm.setdefault(k, [])
+                norm[k] += [c for c in v or [] if c not in norm[k]]
+        th = {"norm": norm} if norm else {}
     if th.get("norm"):
         basis = {k: list(v) for k, v in th["norm"].items() if v}
     else:

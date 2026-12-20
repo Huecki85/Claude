@@ -27,7 +27,7 @@ from . import audits, db, eigennotizen, planung, planvorschlag, standorte, words
 
 RASTER = 0.5          # Stunden
 SESSION_MAX = 120     # Minuten je fachlicher Session
-SESSION_MAX_FUELLER = 240   # länger nur, damit keine Lückenfüller entstehen (Ben, 20.12.2026)
+SESSION_MAX_FUELLER = 480   # länger nur, damit keine Lückenfüller entstehen (Ben, 20.12.2026: nur Prozesse der Liste)
 KLAERUNG = "Klärung offener Punkte"
 FAHRZEIT = 30         # Minuten zwischen zwei Standorten am selben Tag
 EPS = 1e-6
@@ -227,6 +227,14 @@ def _gemeinsam_anteil(tage: list[dict], extra_min: int = 0) -> tuple[int, int]:
     return gem, ges + extra_min
 
 
+RX_BEGEHUNG = re.compile(r"(?i)physisch|gebäude|umgebung|produktion|betrieb|werk|netz|infrastruktur|technik|"
+                         r"lager|logistik|rechenzentrum|server|arbeitsplatz")
+
+
+def _name(x) -> str:
+    return x["prozess"] if isinstance(x, dict) else str(x)
+
+
 def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
           dqs: bool = False, dqs_orte: list[str] | None = None, extra_min: int = 0) -> dict:
     """Ben (20.12.2026, zweimal und dann viermal „Klärung offener Punkte“): Die Sessionlänge wird so gewählt, dass die
@@ -261,6 +269,9 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                                          f"nur {mg} Themen des Managementrahmens gemeinsam auditiert, die übrigen getrennt.")
                 break
     einmal_klaerung(r["tage"])
+    erlaubt = {_name(x) for x in sessions}
+    if nur_prozesse(r["tage"], erlaubt):
+        r["hinweise"].append("Einzelne Sessions haben keinen Prozess der Liste – bitte im Plan einen Prozess zuordnen.")
     return r
 
 
@@ -308,6 +319,20 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     n_gem = 0
     tag_remote = False
 
+    # Ben (20.12.2026): jede Begehung bekommt einen Prozess der Liste (passend zum Standort, sonst der nächste) –
+    # vorab zurückgelegt, damit er nicht schon an den Tagen davor verplant ist
+    reserviert = {}
+    if not all(t.get("remote") for t in tage):
+        for oi_r, o in enumerate(orte):
+            if o.get("haupt") or o["minuten"] <= 0:
+                continue
+            i_b = next((i for i, x in enumerate(offen) if isinstance(x, str) and not ist_managementrahmen(x)
+                        and RX_BEGEHUNG.search(x)), None)
+            if i_b is None:
+                i_b = next((i for i in range(len(offen) - 1, -1, -1) if isinstance(offen[i], str)
+                            and not ist_managementrahmen(offen[i])), None)
+            if i_b is not None:
+                reserviert[oi_r] = offen.pop(i_b)
     oi = 0
     out = []
     begehung = set()
@@ -392,13 +417,16 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
                     cur += d
                     continue
                 for j, k in enumerate(day_lanes):
-                    if j == 0 and not orte[oi].get("haupt") and oi not in begehung and not tag_remote:
-                        name = f"Begehung Standort {orte[oi]['name']}"
-                        begehung.add(oi)
-                    else:   # getrennte Sessions: möglichst kein Thema des Managementrahmens (das gehört zusammen)
-                        i_n = next((i for i, x in enumerate(offen) if not ist_managementrahmen(x)), 0)
-                        name = offen.pop(i_n) if offen else None
                     extra = {}
+                    if j == 0 and not orte[oi].get("haupt") and oi not in begehung and not tag_remote:
+                        # Ben (20.12.2026): „Begehung Standort …“ als Zusammenfassung vorn, darunter passende Prozesse
+                        begehung.add(oi)
+                        name = reserviert.pop(oi, None) or (offen.pop(0) if offen else f"Begehung Standort {orte[oi]['name']}")
+                        extra = {"oberthema": f"Begehung Standort {orte[oi]['name']}"}
+                    else:   # getrennte Sessions: möglichst kein Thema des Managementrahmens (das gehört zusammen)
+                        i_n = next((i for i, x in enumerate(offen) if not ist_managementrahmen(x)), 0) \
+                            if len(day_lanes) > 1 else 0
+                        name = offen.pop(i_n) if offen else None
                     if name is None:   # Themen aufgebraucht – Lückenfüller, wird unten mit der Session davor verbunden
                         name = (f"Stichproben am Standort {orte[oi]['name']}" if not orte[oi].get("haupt")
                                 else "Klärung offener Punkte")
@@ -406,7 +434,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
                         n_fueller += 1
                     if isinstance(name, dict):   # Stufe 1: Session mit Normbezug (app/stufe1.py)
                         if name.get("norm"):
-                            extra = {"norm_dqs": name["norm"]} if dqs else {"norm": name["norm"]}
+                            extra = {**extra, **({"norm_dqs": name["norm"]} if dqs else {"norm": name["norm"]})}
                         name = name["prozess"]
                     z = zeile(name, d, k, oi, **extra)
                     if j:
@@ -458,7 +486,8 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     leer = [o["name"] for o, g in zip(orte, geplant) if o["minuten"] > 0 and g <= 0]
     if leer:
         hinweise.append("Ohne Zeit im Plan: " + ", ".join(leer))
-    return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf, "n_fueller": n_fueller, "n_offen": len(offen),
+    return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf, "n_fueller": n_fueller,
+            "n_offen": len(offen) + len(reserviert),
             "n_gem": n_gem,
             "laenge": laenge,
             "je_standort": [{"name": o["name"], "soll_h": round(o["minuten"] / 60, 2), "geplant_h": round(g / 60, 2)}
@@ -563,6 +592,85 @@ def fueller_verbinden(zl: list[dict]) -> list[dict]:
         for z in g:
             z.pop("_fueller", None)
     return [z for g in out for z in g]
+
+
+def nur_prozesse(tage: list[dict], erlaubt: set) -> int:
+    """Ben (20.12.2026): „Stelle sicher, dass in jeder Session auch Prozesse auditiert werden. Keine Sachen
+    reinschreiben, die nicht in der Prozessliste stehen.“ Fachliche Zeilen ohne Prozess der Liste (Lückenfüller wie
+    „Vertiefung: …“, „Stichproben …“, „Klärung offener Punkte“, Begehung ohne Prozess) werden aufgelöst: läuft parallel
+    ein Prozess, kommt der Auditor dazu; sonst verlängert die Zeit die Prozess-Session davor (über die Pause hinweg),
+    sonst die danach – Uhrzeiten und Auditzeit bleiben gleich. Ergebnis: Anzahl der Zeilen, die nicht aufgelöst wurden."""
+    def fach(z):
+        p = str(z.get("prozess") or "")
+        return p and p not in RAHMEN and p != "Pause" and not p.startswith("Fahrt ") and p != "Ende des Audittages" \
+            or p == KLAERUNG
+
+    def ok(z):
+        return str(z.get("prozess") or "") in erlaubt
+
+    offen = 0
+    for t in tage:
+        gruppen: list[list[dict]] = []
+        for z in t.get("zeilen") or []:
+            if z.get("parallel") and gruppen:
+                gruppen[-1].append(z)
+            else:
+                gruppen.append([z])
+        i = 0
+        while i < len(gruppen):
+            g = gruppen[i]
+            schlecht = [z for z in g if fach(z) and not ok(z)]
+            if not schlecht:
+                i += 1
+                continue
+            gut = [z for z in g if fach(z) and ok(z)]
+            if gut:   # parallel läuft ein Prozess: der Auditor kommt dazu
+                for z in schlecht:
+                    ziel = gut[0]
+                    ziel["auditor"] = ", ".join(dict.fromkeys(
+                        [x.strip() for x in (str(ziel.get("auditor") or "") + "," + str(z.get("auditor") or "")).split(",")
+                         if x.strip()]))
+                    g.remove(z)
+                g[0]["parallel"] = False
+                g[0]["dauer"] = max(int(x.get("dauer") or 0) for x in [g[0]] + gut)
+                for x in g[1:]:
+                    x["parallel"] = True
+                i += 1
+                continue
+            if len(schlecht) != len([z for z in g if fach(z)]):
+                i += 1
+                offen += len(schlecht)
+                continue
+            d = int(g[0].get("dauer") or 0)
+            aud = sorted(x.strip() for z in g for x in str(z.get("auditor") or "").split(",") if x.strip())
+
+            def passt(h):
+                return h and all(fach(z) and ok(z) for z in h) and \
+                    sorted(x.strip() for z in h for x in str(z.get("auditor") or "").split(",") if x.strip()) == aud
+
+            ziel = None
+            for j in range(i - 1, -1, -1):   # davor, über die Pause hinweg
+                if passt(gruppen[j]):
+                    ziel = gruppen[j]
+                    break
+                if not (len(gruppen[j]) == 1 and gruppen[j][0]["prozess"] == "Pause"):
+                    break
+            if ziel is None:
+                for j in range(i + 1, len(gruppen)):
+                    if passt(gruppen[j]):
+                        ziel = gruppen[j]
+                        break
+                    if not (len(gruppen[j]) == 1 and gruppen[j][0]["prozess"] == "Pause"):
+                        break
+            if ziel is None:
+                offen += len(schlecht)
+                i += 1
+                continue
+            for z in ziel:
+                z["dauer"] = int(z.get("dauer") or 0) + d
+            gruppen.pop(i)
+        t["zeilen"] = [z for g in gruppen for z in g]
+    return offen
 
 
 def einmal_klaerung(tage: list[dict]) -> None:
@@ -697,8 +805,13 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
     vor_ort_kap -= max(len(orte) - 1, 0) * fahrzeit * max(len(lanes), 1)
     vor_ort_kap = max(vor_ort_kap, 0)
     # Themen für die Tage vor Ort: etwa eine Session von SESSION_MAX je Auditor und Zeitblock
-    vor_ort_min = math.ceil(min(vor_ort_kap, gesamt) / SESSION_MAX) if vor_ort else 0
-    kand, rest = dokpruefung.auswahl(sessions, vor_ort_min)
+    # Ben (20.12.2026): nur Prozesse der Liste – anteilig zur Zeit, mindestens einer je Dokumentenprüfungstag; der
+    # Managementrahmen bleibt für die gemeinsamen Sessions vor Ort
+    dok_tage_min = sum(max(_min(t.get("ende"), 17 * 60 + 30) - _min(t.get("beginn"), 9 * 60) - 30, 0) * n_lanes(t) for t in dok)
+    anteil = min(dok_tage_min / gesamt, 1.0) if gesamt else 1.0
+    n_dok = max(len(dok), round(len([x for x in sessions if not ist_managementrahmen(x)]) * anteil))
+    n_dok = min(n_dok, max(len(sessions) - (1 if vor_ort else 0), 0))
+    kand, rest = dokpruefung.auswahl(sessions, n_dok, ausnehmen=ist_managementrahmen if vor_ort else None)
     adresse = (haupt or {}).get("adresse") or ""
     dok_kap = dokpruefung.bauen(dok, kand, sd, adresse, dqs)["minuten"]
 
@@ -707,15 +820,30 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
         rest_sessions = [s for s in sessions if s in rest or s in nicht]
         o2 = [dict(o) for o in orte]
         m = rd["minuten"]
-        # Zeit der Dokumentenprüfung anteilig von allen Standorten abziehen (30-min-Raster), damit am Hauptstandort Zeit
-        # für den Managementrahmen bleibt (Ben, 20.12.2026); Rundungsrest vom Hauptstandort
-        summe = sum(o["minuten"] for o in o2) or 1
+        # Zeit der Dokumentenprüfung abziehen (Ben, 20.12.2026): am Hauptstandort bleibt genug für den Managementrahmen
+        # (gemeinsam, mittlere Sessionlänge je Thema und Auditor, dazu Eröffnung), der Rest kommt anteilig von den weiteren
+        # Standorten; reicht das nicht, wieder vom Hauptstandort (30-min-Raster)
+        n_mr = len([x for x in rest_sessions if ist_managementrahmen(x)])
+        L_ = max(len(lanes), 1)
+        slots = n_mr * L_ + max(len(rest_sessions) - n_mr, 0) + 1
+        dauer_est = max(sum(o["minuten"] for o in o2) - m, 0) / slots   # mittlere Sessionlänge vor Ort
+        reserve = int((n_mr * dauer_est + 2 * 60) * L_)
         for o in o2:
-            ab = min(o["minuten"], int(m * o["minuten"] / summe) // 30 * 30)
-            o["dok"] = ab
-        rest_m = m - sum(o["dok"] for o in o2)
-        for o in o2:
-            zus = min(o["minuten"] - o["dok"], rest_m)
+            o["dok"] = 0
+        h = next((o for o in o2 if o.get("haupt")), o2[0] if o2 else None)
+        andere = [o for o in o2 if o is not h]
+        frei_h = max(h["minuten"] - reserve, 0) if h else 0
+        vom_h = min(frei_h, m)
+        summe = sum(o["minuten"] for o in andere)
+        rest_m = m - vom_h
+        for o in andere:
+            o["dok"] = min(o["minuten"], int(rest_m * o["minuten"] / summe) // 30 * 30) if summe else 0
+        rest_m = m - vom_h - sum(o["dok"] for o in andere)
+        if h:
+            h["dok"] = min(h["minuten"], vom_h + rest_m)
+            rest_m -= h["dok"] - vom_h
+        for o in andere:
+            zus = min(o["minuten"] - o["dok"], max(rest_m, 0))
             o["dok"] += zus
             rest_m -= zus
         for o in o2:
