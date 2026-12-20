@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-20T10:21",
+ "stand": "2026-12-20T10:24",
  "eintraege": [
+  {
+   "hash": "52b22e8",
+   "datum": "2026-12-20T10:24",
+   "titel": "Mitgelieferte A00F500-Vorlage einchecken (.gitignore-Ausnahme)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": ".gitignore",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "app/vorlagen/A00F500.docx",
+     "plus": 0,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "ed0158b",
    "datum": "2026-12-20T10:21",
