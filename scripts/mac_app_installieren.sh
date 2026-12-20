@@ -33,8 +33,15 @@ echo "1/3 Programm kopieren nach: $PROG"
 mkdir -p "$DATA_DIR"
 rm -rf "$PROG.neu"
 mkdir -p "$PROG.neu"
+# iCloud-Konfliktkopien („audits 2.py“, „README 3.md“) und Platzhalter überspringen: liegen sie nur in der Cloud,
+# wartet das Kopieren endlos auf den Download (Ben, 20.12.2026). Kopiert wird nur, was lokal vorliegt.
 for item in app config requirements.txt README.md "Auditmanager starten.command" scripts; do
-  ditto "$SRC/$item" "$PROG.neu/$item"
+  [ -e "$SRC/$item" ] || continue
+  (cd "$SRC" && find "$item" \( -name '* [0-9]' -o -name '* [0-9].*' -o -name '*.icloud' -o -name '.DS_Store' \) -prune \
+      -o \( -type f -o -type l \) -print) | while IFS= read -r f; do
+    mkdir -p "$PROG.neu/$(dirname "$f")"
+    cp -p "$SRC/$f" "$PROG.neu/$f"
+  done
 done
 rm -rf "$PROG" && mv "$PROG.neu" "$PROG"
 xattr -dr com.apple.quarantine "$PROG" 2>/dev/null || true
