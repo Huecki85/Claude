@@ -406,7 +406,7 @@ def material(audit_id: str, zeilen: list[dict]) -> dict:
         norm = str(zl.get("norm") or "")
         cs = [c for c in _referenzen(norm) if c in controls]
         if not cs:   # ohne Controls im Normbezug: Prozess „P05 …“ im Thema → alle Controls des Prozesses
-            cs = je_prozess.get(_prozess_nr(s.get("thema") or "") or "\x00", [])
+            cs = je_prozess.get(_prozess_nr(zl.get("prozess_nr") or s.get("thema") or "") or "\x00", [])
         for c in cs:
             out[c]["sessions"].append({"id": s["id"], "nr": s.get("nr") or "", "thema": s.get("thema") or "",
                                        "datum": s.get("datum") or "", "partner": s.get("partner") or "",

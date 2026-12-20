@@ -166,7 +166,8 @@ def nachziehen(audit_id: str) -> int:
     orte = dqs_zeitplan.standorte(audit_id, sd)
     n = 0
     for t in planung.tage(audit_id):
-        geaendert = False
+        # Ben (20.12.2026): Prozessnummern nicht im Auditplan (bleiben intern in prozess_nr)
+        geaendert = planung.prozessnummern_abtrennen(t.get("zeilen") or [])
         for z in t.get("zeilen") or []:
             if "anrechenbar" not in z and KEINE_AUDITZEIT.match(str(z.get("prozess") or "").strip()):
                 z["anrechenbar"] = False

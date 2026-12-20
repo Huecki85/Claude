@@ -116,9 +116,11 @@ class PlanvorschlagTest(unittest.TestCase):
         r = planvorschlag.erstellen(aid, {"audit": ["2026-06-15", "2026-06-16"]}, "09:00", {"audit": 12})
         self.assertIn("Auditzyklusplan", r["herkunft"])
         namen = [z["prozess"] for t in planung.tage(aid) for z in t["zeilen"]]
-        self.assertIn("K01 Kontext und ISMS", namen)
-        self.assertIn("P01 Personalsicherheit", namen)
-        self.assertNotIn("K02 Führungs- und Steuerungsprozess", namen)
+        # Ben (20.12.2026): Prozessnummern nicht im Auditplan, intern in prozess_nr
+        self.assertIn("Kontext und ISMS", namen)
+        self.assertIn("Personalsicherheit", namen)
+        self.assertNotIn("Führungs- und Steuerungsprozess", namen)
+        self.assertIn("K01", [z.get("prozess_nr") for t in planung.tage(aid) for z in t["zeilen"]])
         pause = [z for t in planung.tage(aid) for z in t["zeilen"] if z["prozess"] == "Pause"]
         self.assertTrue(all(z.get("anrechenbar") is False for z in pause))
         self.assertEqual(personen_minuten(planung.tage(aid)), 12 * 60)

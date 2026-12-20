@@ -340,6 +340,31 @@ class CreatorTest(unittest.TestCase):
         alle = Counter(z["prozess"].replace("Dokumentenprüfung: ", "") for t in r["tage"] for z in t["zeilen"]
                        if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung ")))
         self.assertEqual({k: v for k, v in alle.items() if v > 1}, {})
+        # Ben (20.12.2026): Managementrahmen (Kapitel 4–10) zuerst und gemeinsam, keine Auditorentrennung
+        vor_ort = [z for t in r["tage"] if not t.get("dokpruefung") for z in t["zeilen"]
+                   if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung "))]
+        mr = [z for z in vor_ort if plancreator.ist_managementrahmen(z["prozess"])]
+        self.assertTrue(mr)
+        self.assertTrue(all(z["auditor"] == "BH, GH" and not z.get("parallel") for z in mr), mr)
+        self.assertEqual(vor_ort[:len(mr)], mr)
+        self.assertFalse(plancreator.ist_managementrahmen("P04 IT-Betrieb"))
+        self.assertFalse(plancreator.ist_managementrahmen("P08 Personal"))
+
+    def test_prozessnummern_nicht_im_auditplan(self):
+        """Ben (20.12.2026): Prozessnummern („P13“, „K03“) dürfen im Auditplan nicht auftauchen, bleiben intern erhalten."""
+        self.assertEqual(planung.ohne_prozessnummer("P13 Recht und Einhaltung (Compliance)"),
+                         ("Recht und Einhaltung (Compliance)", "P13"))
+        self.assertEqual(planung.ohne_prozessnummer("Dokumentenprüfung: K03 Risikomanagement"),
+                         ("Dokumentenprüfung: Risikomanagement", "K03"))
+        for t in ("ISO 27001 Kontext", "A.5.1 Leitlinien", "IT-Betrieb", "BSI 200-2 Methodik"):
+            self.assertEqual(planung.ohne_prozessnummer(t), (t, ""))
+        aid = anlegen()
+        from app import eigennotizen
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-03-08", "beginn": "09:00", "zeilen": [
+            {"uid": "x1", "prozess": "P14 Umgang mit Informationssicherheitsereignissen", "dauer": 45}]})
+        z = planung.tage(aid)[0]["zeilen"][0]
+        self.assertEqual((z["prozess"], z["prozess_nr"]), ("Umgang mit Informationssicherheitsereignissen", "P14"))
+        self.assertEqual(planung.tage(aid)[0]["zeilen"][0]["prozess"], "Umgang mit Informationssicherheitsereignissen")
 
 
 class StandortAdresseTest(unittest.TestCase):

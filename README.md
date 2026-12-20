@@ -471,6 +471,14 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   vom Hauptstandort abgezogen. Ben: „Es soll nichts frei bleiben“ – die Dokumentenprüfungstage werden voll geplant
   (vor Ort bleiben mindestens rund 3 h je Auditor und Tag), was an die Tage vor Ort nicht passt, nimmt die
   Dokumentenprüfung zusätzlich auf; nur wenn die beauftragte Zeit kleiner ist als alle Fenster, enden Tage früher (Hinweis). Allgemein gilt: kein fachliches Thema steht zweimal im Plan (`plancreator.einmal_klaerung`).
+- **Managementrahmen zuerst und gemeinsam** (Ben, 20.12.2026): Themen aus ISO 27001 Kapitel 4–10 (Normbezug der
+  Themenliste, sonst Name: Kontext, Führung, Leitlinie, Ziele, Risiko, Kompetenz, Lenkung, Überwachung, internes Audit,
+  Managementbewertung, Verbesserung …) stehen am Anfang und werden vom ganzen Team in einer Session auditiert
+  (`plancreator.ist_managementrahmen`). Getrennt (parallel je Auditor) wird nur bei den übrigen Themen (Technik,
+  Personal, Einkauf …). Die Zeit der Dokumentenprüfung wird anteilig von allen Standorten abgezogen.
+- **Prozessnummern** (z. B. „P13“) stehen nie im Auditplan, in Notizen oder Exporten – nur im Reiter „Managementsystem
+  und Prozesse“, wo sie gepflegt werden. Beim Erstellen und beim Lesen älterer Pläne werden sie aus dem Thema genommen
+  und intern in `prozess_nr` gehalten (`planung.ohne_prozessnummer`).
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 

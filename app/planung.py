@@ -209,8 +209,46 @@ def _zeit(von: str, bis: str) -> str:
     return f"{von} - {bis}" if von and bis and von != bis else (von or bis)
 
 
+# Ben (20.12.2026): „Die Prozessnummer ist wichtig, darf im Auditplan aber nicht auftauchen. Bitte die Prozessnummern
+# grundsätzlich nicht anzeigen, die dürfen an der Stelle, wo es gepflegt wird, aber durchaus stehen.“
+# „P13 Recht und Einhaltung“ → Thema „Recht und Einhaltung“, Nummer intern in z["prozess_nr"] (für Zuordnungen).
+RX_PROZESSNR = re.compile(r"^(?P<vor>(?:Dokumentenprüfung|Vertiefung|Stichproben zu)\s*:\s*)?"
+                          r"(?P<nr>[A-Z]{1,3}\s?\d{1,3}(?:\.\d{1,2})?)\s*[:.\-–]?\s+(?=[A-Za-zÄÖÜäöü])")
+
+
+def ohne_prozessnummer(text: str) -> tuple[str, str]:
+    """(Text ohne führende Prozessnummer, Nummer oder "")."""
+    t = str(text or "")
+    m = RX_PROZESSNR.match(t)
+    if not m:
+        return t, ""
+    return (m.group("vor") or "") + t[m.end():], m.group("nr").replace(" ", "")
+
+
+def prozessnummern_abtrennen(zeilen: list[dict]) -> bool:
+    """Prozessnummern aus dem Thema der Planzeilen nehmen (bleiben in prozess_nr). True, wenn sich etwas geändert hat."""
+    geaendert = False
+    for z in zeilen or []:
+        name, nr = ohne_prozessnummer(z.get("prozess"))
+        if nr:
+            z["prozess"] = name
+            z.setdefault("prozess_nr", nr)
+            geaendert = True
+    return geaendert
+
+
+def ohne_prozessnummern_text(text: str) -> str:
+    """Prozessnummern auch in Hinweistexten weglassen („… P10 Vorfallmanagement …“)."""
+    return re.sub(r"(?<![\w.])[A-Z]{1,3}\d{1,3}\s+(?=[A-ZÄÖÜ][a-zäöüß])", "", str(text or ""))
+
+
 def tage(audit_id: str) -> list[dict]:
     ts = _items(audit_id, "audittag")
+    for t in ts:   # Ben (20.12.2026): Prozessnummern nicht im Auditplan – ältere Pläne einmal bereinigen
+        if prozessnummern_abtrennen(t.get("zeilen") or []):
+            with db.tx() as con:
+                con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=? AND kind='audittag'",
+                            (db.j({k: v for k, v in t.items() if k != "_id"}), db.now(), t["_id"], audit_id))
     return sorted(ts, key=lambda t: (str(t.get("datum") or "9999"), t["_id"]))
 
 

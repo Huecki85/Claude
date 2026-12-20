@@ -448,6 +448,7 @@ def erstellen(audit_id: str, stufen: dict, beginn: str = "09:00", soll: dict | N
     n_tage = n_zeilen = 0
     for st, r in ergebnis.items():
         for t in r["tage"]:
+            planung.prozessnummern_abtrennen(t["zeilen"])   # Ben: Prozessnummern nicht im Auditplan
             eigennotizen._neu(audit_id, "audittag", {**t, "stufe1": st == "stufe1", "aus_vorschlag": True})
             n_tage += 1
             n_zeilen += len(t["zeilen"])
@@ -455,5 +456,6 @@ def erstellen(audit_id: str, stufen: dict, beginn: str = "09:00", soll: dict | N
         db.log(con, audit_id, "Auditplanvorschlag erstellt", f"{n_tage} Audittag(e), Sessions aus: {herkunft}"
                + (f", {len(betroffen)} bisherige(r) Tag(e) ersetzt" if betroffen else ""))
     audits.write_snapshot(audit_id)
+    hinweise = [planung.ohne_prozessnummern_text(h) for h in hinweise]
     return {"tage": n_tage, "zeilen": n_zeilen, "ersetzt": len(betroffen), "herkunft": herkunft,
             "sessions": len(sessions), "hinweise": hinweise}

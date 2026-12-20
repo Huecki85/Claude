@@ -186,12 +186,38 @@ def _stuecke(w: int, laenge: int = SESSION_MAX) -> list[int]:
     return [x for x in planvorschlag._aufteilen(w, n) if x > 0]
 
 
+# Ben (20.12.2026): „Ich möchte erst mal mit dem Managementrahmen starten, also alles aus Kapitel 4–10, und das auch alles
+# zusammen. Da soll keine Auditorentrennung stattfinden … trennen können wir bei technischen Dingen, bei Personal und
+# Einkauf usw.“ – Themen des Managementrahmens kommen zuerst und werden vom ganzen Team gemeinsam auditiert.
+RX_MANAGEMENTRAHMEN = re.compile(
+    r"(?i)kontext|anwendungsbereich|interessierte|\bführung|leitlinie|politik|\bziele|\bisms\b|managementsystem|"
+    r"risiko|ressourcen|kompetenz|bewusstsein|sensibilis|kommunikation|dokumentenlenkung|dokumentierte|lenkung|"
+    r"überwachung|messung|kennzahl|internes audit|interne audits|managementbewertung|management-?review|verbesserung|"
+    r"korrektur|nichtkonform|rollen|verantwortlichkeit")
+
+
+def ist_managementrahmen(session) -> bool:
+    """Thema aus ISO 27001 Kapitel 4–10 (Normbezug der Themenliste, sonst Name)."""
+    if not isinstance(session, str):
+        return False
+    name = planung.ohne_prozessnummer(session)[0]
+    if name.startswith(("Begehung ", "Fahrt ", "Dokumentenprüfung")) or name in RAHMEN:
+        return False
+    t = next((x for x in planung.themen() if x["thema"] == session or x["thema"] == name), None)
+    kap = [str(k) for k in ((t or {}).get("norm") or {}).get("ISO 27001") or []]
+    if kap:
+        return all(re.match(r"(4|5|6|7|8|9|10)(\.|$)", k) for k in kap)
+    return bool(RX_MANAGEMENTRAHMEN.search(name))
+
+
 def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
           dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
     """Ben (20.12.2026, zweimal und dann viermal „Klärung offener Punkte“): Die Sessionlänge wird so gewählt, dass die
     Themen bis zum Ende reichen – sind sie vorher aufgebraucht, wird mit längeren Sessions neu geplant (bis 4 h), solange
     dabei kein Thema herausfällt. Was dann noch fehlt, verlängert die Themen davor; „Klärung offener Punkte“ steht
     höchstens einmal im Plan."""
+    # Managementrahmen (Kapitel 4–10) zuerst, gemeinsam (Ben, 20.12.2026)
+    sessions = [x for x in sessions if ist_managementrahmen(x)] + [x for x in sessions if not ist_managementrahmen(x)]
     r = _bauen(tage, orte, sd, sessions, fahrzeit, dqs)
     if r["n_fueller"] and not r["n_offen"]:
         lg = r["laenge"]
@@ -242,7 +268,8 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     # Sessionlänge so, dass möglichst alle Themen (und je weiterem Standort eine Begehung) Platz finden: 45–120 min
     fach_w = sum(budget) / L - sum(RAHMEN["Abstimmung des Audittages"] + RAHMEN["Tagesabschlussgespräch"]
                                    + (AUDITORENZEIT if L > 1 else 0) for _ in tage) * k_team / L
-    anzahl = math.ceil((len(sessions) + max(len(orte) - 1, 0) * L) / L) or 1
+    n_gem = len([x for x in sessions if ist_managementrahmen(x)]) if L > 1 else 0
+    anzahl = (n_gem + math.ceil((len(sessions) - n_gem + max(len(orte) - 1, 0) * L) / L)) or 1
     # Stufe 1 (Sessions mit Normbezug): kürzere Sessions erlaubt, damit alle Pflichtpunkte nach ISO/IEC 17021-1 Platz finden
     untergrenze = 30 if any(isinstance(x, dict) for x in sessions) else 45
     if laenge is None:
@@ -324,12 +351,20 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
                 break
             for d in _stuecke(w, laenge):
                 pause_pruefen(d)
+                begehung_faellig = not orte[oi].get("haupt") and oi not in begehung and not tag_remote
+                if (len(day_lanes) > 1 and offen and not begehung_faellig and ist_managementrahmen(offen[0])):
+                    # Managementrahmen: eine Session für das ganze Team, keine Auditorentrennung
+                    zl.append(zeile(offen.pop(0), d, ", ".join(day_lanes), oi, gemeinsam=True))
+                    buchen(oi, d * L)
+                    cur += d
+                    continue
                 for j, k in enumerate(day_lanes):
                     if j == 0 and not orte[oi].get("haupt") and oi not in begehung and not tag_remote:
                         name = f"Begehung Standort {orte[oi]['name']}"
                         begehung.add(oi)
-                    else:
-                        name = offen.pop(0) if offen else None
+                    else:   # getrennte Sessions: möglichst kein Thema des Managementrahmens (das gehört zusammen)
+                        i_n = next((i for i, x in enumerate(offen) if not ist_managementrahmen(x)), 0)
+                        name = offen.pop(i_n) if offen else None
                     extra = {}
                     if name is None:   # Themen aufgebraucht – Lückenfüller, wird unten mit der Session davor verbunden
                         name = (f"Stichproben am Standort {orte[oi]['name']}" if not orte[oi].get("haupt")
@@ -600,11 +635,19 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
         rest_sessions = [s for s in sessions if s in rest or s in nicht]
         o2 = [dict(o) for o in orte]
         m = rd["minuten"]
-        for o in o2:   # Zeit der Dokumentenprüfung vom Hauptstandort, dann von den weiteren Standorten abziehen
-            ab = min(o["minuten"], m)
-            o["minuten"] -= ab
+        # Zeit der Dokumentenprüfung anteilig von allen Standorten abziehen (30-min-Raster), damit am Hauptstandort Zeit
+        # für den Managementrahmen bleibt (Ben, 20.12.2026); Rundungsrest vom Hauptstandort
+        summe = sum(o["minuten"] for o in o2) or 1
+        for o in o2:
+            ab = min(o["minuten"], int(m * o["minuten"] / summe) // 30 * 30)
             o["dok"] = ab
-            m -= ab
+        rest_m = m - sum(o["dok"] for o in o2)
+        for o in o2:
+            zus = min(o["minuten"] - o["dok"], rest_m)
+            o["dok"] += zus
+            rest_m -= zus
+        for o in o2:
+            o["minuten"] -= o["dok"]
         if vor_ort and any(o["minuten"] > 0 for o in o2):
             r = bauen_tage(vor_ort, [o for o in o2 if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte)
         else:
@@ -666,7 +709,7 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
             x["geplant_h"] = round(x["geplant_h"] + h, 2)
     if rd["tage"]:
         hinweise.insert(0, f"Dokumentenprüfung: {len(rd['genutzt'])} Themen an {len(rd['tage'])} Tag(en), "
-                           f"{_h(rd['minuten'] / 60)} h Auditzeit (vom Hauptstandort abgezogen).")
+                           f"{_h(rd['minuten'] / 60)} h Auditzeit (anteilig von den Standorten abgezogen).")
     r["tage"] = sorted(rd["tage"] + r["tage"], key=lambda t: t["datum"])
     r["hinweise"] = hinweise + list(r.get("hinweise") or [])
     return r
@@ -752,6 +795,7 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
     n_tage = n_zeilen = 0
     for st, r in ergebnis.items():
         for t in r["tage"]:
+            planung.prozessnummern_abtrennen(t["zeilen"])   # Ben: Prozessnummern nicht im Auditplan
             eigennotizen._neu(audit_id, "audittag", {**t, "stufe1": st == "stufe1", "aus_vorschlag": True})
             n_tage += 1
             n_zeilen += len(t["zeilen"])
@@ -759,5 +803,6 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
         db.log(con, audit_id, "Auditplan Creator", f"{n_tage} Audittag(e), {len(orte)} Standort(e), Themen aus: {herkunft}"
                + (f", {len(betroffen)} bisherige(r) Tag(e) ersetzt" if betroffen else ""))
     audits.write_snapshot(audit_id)
+    hinweise = [planung.ohne_prozessnummern_text(h) for h in hinweise]
     return {"tage": n_tage, "zeilen": n_zeilen, "ersetzt": len(betroffen), "herkunft": herkunft, "hinweise": hinweise,
             "je_standort": (ergebnis.get("audit") or {}).get("je_standort") or []}

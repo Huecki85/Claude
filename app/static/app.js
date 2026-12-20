@@ -1481,7 +1481,7 @@ async function tabPlanung(t) {
         ${z ? `<div class="row klein">Spalte für dieses Audit: <select id="zyklus-spalte"><option value="">– bitte wählen –</option>
             ${z.spalten.map(x => `<option ${x === z.spalte ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
             <span class="muted">${z.spalte ? `${z.faellig.length} von ${z.prozesse} Prozess(en) fällig${z.spalte_fest ? "" : " (automatisch nach Jahr/Auditart gewählt)"}` : "keine Spalte erkannt"}</span></div>
-          ${z.faellig.length ? `<div class="klein muted">${z.faellig.map(p => esc((p.nr ? p.nr + " " : "") + p.name)).join(" · ")}</div>` : ""}`
+          ${z.faellig.length ? `<div class="klein muted">${z.faellig.map(p => esc(p.name)).join(" · ")}</div>` : ""}`
           : `<p class="muted klein">Ohne Zyklusplan werden alle Prozesse aus „Managementsystem und seine Prozesse“ eingeplant.</p>`}</div>` : ""}
       <div class="row" style="margin-top:8px"><label class="klein">Beginn <input type="time" id="vorschlag-beginn" value="${esc((pi && pi.vorschlag_beginn) || "09:00")}"></label>
         <span class="spacer"></span><button type="button" id="vorschlag-erstellen">🗓 Auditplanung erstellen</button></div>
