@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-20T20:59",
+ "stand": "2026-12-20T21:09",
  "eintraege": [
+  {
+   "hash": "4604fd8",
+   "datum": "2026-12-20T21:09",
+   "titel": "Auditplan Creator: Haken „Dokumentenprüfung“ je Audittag (Themen mit dokumentierter Information, Risiko- und Asset-Management, nichts doppelt); kein fachliches Thema mehr zweimal im Plan",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dokpruefung.py",
+     "plus": 188,
+     "minus": 0
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 78,
+     "minus": 17
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 9,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 28,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "0d36482",
    "datum": "2026-12-20T20:59",
