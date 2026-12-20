@@ -221,6 +221,34 @@ class CreatorTest(unittest.TestCase):
         # Ben (20.12.2026): bewusst nicht angehakt heißt „nicht dabei“ – kein Hinweis
         self.assertFalse(any("Günter Holzhauser" in h for h in r["hinweise"]), r["hinweise"])
 
+    def test_gleiche_firmierung_am_selben_ort(self):
+        # aus der lokalen Änderung auf Bens Mac übernommen (20.12.2026, 19:20). Ben: vier Standorte gleicher Firmierung in derselben PLZ fielen zu einer Zeile zusammen
+        aid = audits.create_draft()["id"]
+        audits.update_stammdaten(aid, {
+            "Organisation": "Muster Werk GmbH", "Strasse": "Talweg 1", "PLZ": "12345", "Ort": "Musterstadt",
+            "Standard1": "ISO 27001", "Auditart1": "Rezertifizierungsaudit", "Auditleiter": "Max Prüfer",
+            "Von": "2027-03-01", "Bis": "2027-03-05", "Beauftragt_Audit1": "40",
+            "Standorte": [
+                {"name": "Muster Werk GmbH", "strasse": "Talweg 1", "plz": "12345", "ort": "Musterstadt", "az": "100", "dauer1": "10"},
+                {"name": "Muster Werk GmbH", "strasse": "Ahornweg 5", "plz": "12345", "ort": "Musterstadt", "az": "101", "dauer1": "10"},
+                {"name": "Muster Werk GmbH", "strasse": "Nordring 9", "plz": "12345", "ort": "Musterstadt", "az": "102", "dauer1": "12"},
+                {"name": "Muster Werk GmbH", "strasse": "Birkenstr. 3", "plz": "12345", "ort": "Musterstadt", "az": "103", "dauer1": "8"},
+            ]})
+        b = plancreator.basis(aid, [{"key": "1", "name": "ISO 27001", "soll": 40}])
+        self.assertEqual(len(b["standorte"]), 4)
+        self.assertEqual(len({o["key"] for o in b["standorte"]}), 4)
+        self.assertTrue(b["standorte"][0]["haupt"])
+        self.assertEqual(sorted(o["gerundet"]["1"] for o in b["standorte"]), [8.0, 10.0, 10.0, 12.0])
+        self.assertIn("Ahornweg 5", " ".join(o["ort"] for o in b["standorte"]))
+        tage = [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "audit"}
+                for d in ("2027-03-01", "2027-03-02", "2027-03-03", "2027-03-04", "2027-03-05")]
+        orte = [{"name": o["name"], "adresse": o["adresse"], "haupt": o["haupt"], "stunden": o["gerundet"]["1"]}
+                for o in b["standorte"]]
+        plancreator.erstellen(aid, tage, orte, fahrzeit=30)
+        anschriften = {z["ort"] for t in planung.tage(aid) for z in t["zeilen"] if z.get("ort")}
+        self.assertEqual(anschriften, {"Talweg 1\n12345 Musterstadt", "Ahornweg 5\n12345 Musterstadt",
+                                       "Nordring 9\n12345 Musterstadt", "Birkenstr. 3\n12345 Musterstadt"})
+
     def test_mehrere_standorte_gleicher_firmierung(self):
         """Ben (20.12.2026, METZ CONNECT): Sitz + 3 Standorte mit gleicher Firmierung und gleichem Ort – alle müssen
         im Creator erscheinen und eigene Anschriften im Plan bekommen."""

@@ -64,8 +64,7 @@ def runden(werte: list[float], soll: float | None) -> tuple[list[float], float]:
 # ------------------------------------------------------------------ Standorte und Vorbelegung
 
 def _schluessel(s: dict) -> str:
-    # Ben (20.12.2026, METZ CONNECT): mehrere Standorte mit gleicher Firmierung und gleichem Ort – Straße und AZ gehören dazu
-    return "|".join(standorte._n(s.get(k)) for k in ("name", "strasse", "plz", "ort", "az"))
+    return "|".join(standorte._n(s.get(k)) for k in ("name", "plz", "ort"))
 
 
 def _plz_zahl(s: dict) -> int | None:
@@ -115,7 +114,12 @@ def basis(audit_id: str, spalten: list[dict]) -> dict:
         for sp in spalten:
             k = str(sp.get("key"))
             kalk[k] = d.get(int(k), 0.0) if k in ("1", "2", "3", "4") else (ges if k == "gesamt" else 0.0)
+        # Ben (20.12.2026, METZ CONNECT): mehrere Standorte mit gleicher Firmierung am selben Ort fielen über den Schlüssel
+        # (Name|PLZ|Ort) zu einer Zeile zusammen. Dann zählen auch Straße und AZ; eindeutige Schlüssel bleiben unverändert,
+        # damit gemerkte Werte anderer Audits gültig bleiben.
         key = _schluessel(s) or f"s{i}"
+        if sum(1 for x in st if _schluessel(x) == _schluessel(s)) > 1:
+            key = "|".join([key, standorte._n(s.get("strasse")), standorte._n(s.get("az"))])
         if key in keys_gesehen:
             key = f"{key}#{i}"
         keys_gesehen.add(key)
