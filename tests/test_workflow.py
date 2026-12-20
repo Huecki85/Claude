@@ -5004,7 +5004,9 @@ Auditsprache: Deutsch
                                        "Auditleiter": "Ben Prüfer", "Von": "2027-03-01", "Bis": "2027-03-01", "DQSAZ": "AZ-5"})
         audits.confirm(aid)
         folder = Path(audits.create_audit_folder(aid)["ordner"])
-        self.assertEqual([x["key"] for x in erzeugt.liste(aid)], [])           # noch nichts erzeugt → kein Reiter
+        vorher = erzeugt.liste(aid)   # DQS: Reiter immer da (zum Erzeugen), aber noch ohne Datei
+        self.assertEqual([x["key"] for x in vorher], list(erzeugt.DQS_IMMER))
+        self.assertEqual({x["anzahl"] for x in vorher}, {0})
         self.assertTrue(dqs_teilnehmer.ausfuellen(aid, nur_vorhanden=True).get("fehlt"))   # Nachziehen legt nichts an
         dqs_teilnehmer.ausfuellen(aid)
         wb = openpyxl.Workbook(); wb.active.append(["Datum", "Beginn"]); wb.active.append(["01.03.2027", "09:00"])
@@ -5013,7 +5015,8 @@ Auditsprache: Deutsch
         (folder / "unterschriebene Dokumente" / "A.pdf").write_bytes(b.getvalue())
         (folder / "unterschriebene Dokumente" / "B.pdf").write_bytes(b.getvalue())
         l = {x["key"]: x for x in erzeugt.liste(aid)}
-        self.assertEqual(set(l), {"cf151", "dqszeitplan", "unterschriften"})
+        self.assertEqual(set(l), set(erzeugt.DQS_IMMER) | {"unterschriften"})
+        self.assertEqual((l["cf151"]["anzahl"], l["dqszeitplan"]["anzahl"], l["dqsprozesse"]["anzahl"]), (1, 1, 0))
         self.assertEqual(l["cf151"]["blatt"], "teilnehmer")
         self.assertEqual(l["unterschriften"]["anzahl"], 2)
         ans = erzeugt.excel_ansicht(aid, "dqszeitplan")

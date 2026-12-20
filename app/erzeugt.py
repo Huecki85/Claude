@@ -77,9 +77,21 @@ def _dateien(audit_id: str) -> dict[str, list[Path]]:
     return out
 
 
+# Ben (20.12.2026): Bei DQS stehen diese Reiter immer unten, auch vor dem Erzeugen – mit dem Knopf zum Erzeugen.
+DQS_IMMER = ("cf151", "dqszeitplan", "dqsprozesse", "abrechnung")
+
+
 def liste(audit_id: str) -> list[dict]:
+    vorhanden = _dateien(audit_id)
+    a = audits.get_audit(audit_id)
+    folder = audits.audit_folder(a)
+    angelegt = a["phase"] == "angelegt" and folder is not None and folder.exists()
+    schluessel = list(vorhanden)
+    if angelegt and (a.get("zertstelle") or "TNC") == "DQS":
+        schluessel = [k for k in DQS_IMMER] + [k for k in vorhanden if k not in DQS_IMMER]
     out = []
-    for key, dateien in _dateien(audit_id).items():
+    for key in schluessel:
+        dateien = vorhanden.get(key) or []
         titel, blatt = ARTEN[key]
         out.append({"key": key, "titel": titel, "blatt": blatt, "anzahl": len(dateien),
                     "dateien": [{"name": p.name, "art": p.suffix.lower().lstrip(".")} for p in dateien]})

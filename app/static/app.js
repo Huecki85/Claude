@@ -2130,6 +2130,7 @@ async function tabCf151(t) {
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Teilnehmerliste CF151</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
       <a href="#/audit/${a.id}/teilnehmer" class="klein">zum Arbeitsblatt Teilnehmer</a>
+      ${A.vorlage && A.ordner ? erzKnopf("cf151", !!A.datei) : ""}
       ${A.datei ? `<button type="button" class="sekundaer" id="cf-oeffnen" title="Im Auditordner öffnen (z. B. zum Unterschreiben)">Öffnen</button>` : ""}</div>
     ${!A.vorlage ? `<div class="hinweis warn">Im DQS-Vorlagenordner liegt keine Teilnehmerliste (PDF „CF151 … Teilnehmerliste“). Bitte dort ablegen.</div>` : `
     <p class="muted klein">DQS-Teilnehmerliste <b>${esc(A.vorlage)}</b>. Leere Kopffelder kommen aus dem Stammdatenblatt (grau vorgeschlagen).
@@ -2166,6 +2167,7 @@ async function tabCf151(t) {
   if (A.geaendert) cf151WarnungKnopf(a, neuLaden);
   else if (A.ordner) aktualisieren(true);   // Liste im Auditordner auf den aktuellen Stand bringen
   if ($("#cf-oeffnen")) $("#cf-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dqs-teilnehmerliste/oeffnen`);
+  if ($("[data-erzneu]", t)) $("[data-erzneu]", t).onclick = async e => { if (await erzErzeugen(a, "cf151", e.target)) { ladeDokReiter(); tabCf151(t); } };
   let kopfT = null;
   $$("input[data-kopf]", t).forEach(i => i.oninput = () => {
     clearTimeout(kopfT);
@@ -2200,20 +2202,58 @@ async function tabCf151(t) {
 }
 // Erzeugte Dokumente in der unteren Reihe (Ben, 20.12.2026): Teilnehmerliste und Auditabrechnung mit eigener Ansicht
 // zum Bearbeiten, Excel-Exporte als Tabelle, PDFs als Vorschau (bei mehreren mit Auswahl).
+// Erzeugen direkt im Dokumentreiter (Ben, 20.12.2026: „in den Dokumentenreitern immer die Buttons für die Dokumenterzeugung“)
+const ERZ_KNOPF = {
+  cf151: ["dqs-teilnehmerliste", "Teilnehmerliste erzeugen", "Teilnehmerliste neu erzeugen"],
+  dqszeitplan: ["planung/dqs-export", "DQS-Auditzeitplan exportieren", "DQS-Auditzeitplan neu exportieren"],
+  dqsprozesse: ["dqs-prozesse/export", "DQS-Prozesse exportieren", "DQS-Prozesse neu exportieren"],
+  abrechnung: ["abrechnung/excel", "Auditabrechnung ausfüllen", "Auditabrechnung neu ausfüllen"],
+};
+async function erzErzeugen(a, key, btn) {
+  const k = ERZ_KNOPF[key]; if (!k) return null;
+  if (btn) btn.disabled = true;
+  try {
+    let r = await api("POST", `/api/audits/${a.id}/${k[0]}`, {});
+    if (key === "cf151" && r.geaendert) {
+      if (!confirm(`${r.hinweise.join(" ")}\n\nTrotzdem neu ausfüllen? Die jetzige Fassung wird vorher gesichert (.auditmanager/sicherungen).`)) return null;
+      r = await api("POST", `/api/audits/${a.id}/${k[0]}`, { ersetzen: true });
+    }
+    const hw = (r && r.hinweise) || [];
+    toast(`„${r.name || r.datei || "Dokument"}“ ${r.unveraendert ? "ist schon aktuell" : "erzeugt"}.${hw.length ? " " + hw.join(" ") : ""}`, !!hw.length, 9000);
+    return r;
+  } catch (e) { toast(e.message, true, 9000); return null; }
+  finally { if (btn) btn.disabled = false; }
+}
+function erzKnopf(key, da) {
+  const k = ERZ_KNOPF[key];
+  return k ? `<button type="button" data-erzneu>${da ? "↻ " + esc(k[2]) : "📄 " + esc(k[1])}</button>` : "";
+}
 async function tabErzeugt(t, key) {
-  if (key === "cf151") return tabCf151(t);
   const a = S.audit;
   let L;
   try { L = await api("GET", `/api/audits/${a.id}/erzeugt`); } catch (e) { t.innerHTML = `<div class="leer">${esc(e.message)}</div>`; return; }
   const x = L.find(y => y.key === key);
   if (!x) { t.innerHTML = `<div class="leer">Dieses Dokument wurde noch nicht erzeugt (oder liegt nicht mehr im Auditordner).</div>`; return; }
   const blattName = (tabsSortiert().find(([k]) => k === x.blatt) || [x.blatt, x.blatt])[1];
+  const nachErzeugen = r => { if (r) { ladeDokReiter(); tabErzeugt(t, key); } };
+  if (!x.anzahl) {
+    t.innerHTML = `<div class="row"><h2 style="margin:0">${esc(x.titel)}</h2><span class="spacer"></span>
+        <a href="#/audit/${a.id}/${esc(x.blatt)}" class="klein">zum Arbeitsblatt ${esc(blattName)}</a></div>
+      <div class="card"><p>Das Dokument liegt noch nicht im Auditordner.</p>${erzKnopf(key, false)}</div>`;
+    const b = $("[data-erzneu]", t); if (b) b.onclick = async () => nachErzeugen(await erzErzeugen(a, key, b));
+    return;
+  }
+  if (key === "cf151") return tabCf151(t);
   const kopf = `<div class="row"><h2 style="margin:0">${esc(x.titel)}</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
       <a href="#/audit/${a.id}/${esc(x.blatt)}" class="klein">zum Arbeitsblatt ${esc(blattName)}</a>
+      ${ERZ_KNOPF[key] ? erzKnopf(key, true) : `<a class="klein" href="#/audit/${a.id}/${esc(x.blatt)}">neu erzeugen im Arbeitsblatt</a>`}
       <button type="button" class="sekundaer" data-erzoffen>Öffnen</button><button type="button" class="sekundaer" data-erzoffen data-finder>Im Finder</button></div>`;
   let wahl = x.dateien[0].name;
-  const knoepfe = () => $$("[data-erzoffen]", t).forEach(b => b.onclick = () =>
-    tryApi("POST", `/api/audits/${a.id}/erzeugt/${key}/oeffnen`, { name: wahl, finder: b.hasAttribute("data-finder") }));
+  const knoepfe = () => {
+    $$("[data-erzoffen]", t).forEach(b => b.onclick = () =>
+      tryApi("POST", `/api/audits/${a.id}/erzeugt/${key}/oeffnen`, { name: wahl, finder: b.hasAttribute("data-finder") }));
+    const b = $("[data-erzneu]", t); if (b) b.onclick = async () => nachErzeugen(await erzErzeugen(a, key, b));
+  };
   if (key === "abrechnung") {
     t.innerHTML = `${kopf}<p class="muted klein">${esc(wahl)} – Änderungen gehen sofort in die Auditabrechnung. Blau = Eingabefeld. Hellgrün = von der App gefüllt,
       gelb = von dir überschrieben (↺ nimmt wieder den App-Wert). Formeln (ƒx) rechnet Excel beim Öffnen. Belege und Reisen im Arbeitsblatt Auditabrechnung.</p>
@@ -2239,7 +2279,7 @@ async function tabErzeugt(t, key) {
     }
     box.innerHTML = `<p class="muted">Keine Vorschau für dieses Format – bitte „Öffnen“.</p>`;
   };
-  t.innerHTML = `${kopf}<p class="muted klein">Erzeugt im Arbeitsblatt ${esc(blattName)}. Neu erzeugen dort; hier die Ansicht der Datei im Auditordner.</p>
+  t.innerHTML = `${kopf}<p class="muted klein">Ansicht der Datei im Auditordner (erzeugt hier oder im Arbeitsblatt ${esc(blattName)}).</p>
     ${auswahl}<div class="card" id="erz-inhalt"></div>`;
   knoepfe();
   $$("[data-erzwahl]", t).forEach(b => b.onclick = () => { wahl = b.dataset.erzwahl; zeigen(); });
@@ -3535,6 +3575,9 @@ async function ladeDokReiter() {
       const leer = $(".muted.klein", nav); if (leer && !liste.length) leer.remove();
       nav.insertAdjacentHTML("beforeend", `<a href="#/audit/${a.id}/iso27001" class="${S.tab === "iso27001" ? "aktiv" : ""}" title="${esc(ck.datei)}: ${ck.gefuellt} von ${ck.gesamt} Pflichtfeldern ausgefüllt">
         ISO 27001-Checkliste<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`);
+    } else if ($("#doktabs") && S.audit && S.audit.id === a.id) {   // Ben (20.12.2026): bei DQS immer da, Erzeugen im Reiter
+      const leer = $(".muted.klein", nav); if (leer && !liste.length) leer.remove();
+      nav.insertAdjacentHTML("beforeend", `<a href="#/audit/${a.id}/iso27001" class="erz-offen ${S.tab === "iso27001" ? "aktiv" : ""}" title="Noch nicht erzeugt – im Reiter anlegen">ISO 27001-Checkliste</a>`);
     }
   }
   let erz = [];
@@ -3542,8 +3585,8 @@ async function ladeDokReiter() {
   if (erz.length && $("#doktabs") && S.audit && S.audit.id === a.id) {
     const leer = $(".muted.klein", nav); if (leer) leer.remove();
     nav.querySelectorAll("a[data-erz]").forEach(x => x.remove());
-    nav.insertAdjacentHTML("beforeend", erz.map(x => `<a data-erz="${esc(x.key)}" href="#/audit/${a.id}/erz-${esc(x.key)}" class="${S.tab === "erz-" + x.key ? "aktiv" : ""}"
-      title="${esc(x.dateien.map(d => d.name).join(", "))}">${esc(x.titel)}${x.anzahl > 1 ? `<span class="badge">${x.anzahl}</span>` : ""}</a>`).join(""));
+    nav.insertAdjacentHTML("beforeend", erz.map(x => `<a data-erz="${esc(x.key)}" href="#/audit/${a.id}/erz-${esc(x.key)}" class="${x.anzahl ? "" : "erz-offen "}${S.tab === "erz-" + x.key ? "aktiv" : ""}"
+      title="${x.anzahl ? esc(x.dateien.map(d => d.name).join(", ")) : "Noch nicht erzeugt – im Reiter erzeugen"}">${esc(x.titel)}${x.anzahl > 1 ? `<span class="badge">${x.anzahl}</span>` : ""}</a>`).join(""));
   }
 }
 
