@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-20T20:51",
+ "stand": "2026-12-20T20:52",
  "eintraege": [
+  {
+   "hash": "3dbcc3e",
+   "datum": "2026-12-20T20:52",
+   "titel": "Auditplan Creator: Schlüssel nur bei gleicher Firmierung um Straße/AZ erweitert (gemerkte Werte bleiben gültig); Test aus Bens lokaler Änderung übernommen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 6,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 28,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "9a73b54",
    "datum": "2026-12-20T20:51",
