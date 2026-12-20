@@ -69,6 +69,7 @@ async function planCreator(ctx) {
     s1aus: Array.isArray(gem.s1aus) ? gem.s1aus : [],
     verf: Object.fromEntries(alleTage.map(d => [d, Array.isArray((gem.verf || {})[d]) ? gem.verf[d] : null])),
     remote: Object.fromEntries(alleTage.map(d => [d, !!(gem.remote || {})[d]])),   // Ben (20.12.2026): Remote je Audittag
+    dok: Object.fromEntries(alleTage.map(d => [d, !!(gem.dok || {})[d]])),   // Ben (20.12.2026): Dokumentenprüfung je Tag
   };
   const ort = k => basis.standorte.find(o => o.key === k);
   // Hauptstandort immer vorn
@@ -88,7 +89,8 @@ async function planCreator(ctx) {
     return (e - b - (e - b > 360 ? 30 : 0)) / 60; };
   const speichern = () => ctx.piSpeichern({ creator: { ...(((ctx.pi && ctx.pi.creator) || {})), tage: { ...(((ctx.pi && ctx.pi.creator) || {}).tage || {}), ...P.tage },
     verf: { ...(((ctx.pi && ctx.pi.creator) || {}).verf || {}), ...P.verf }, werte: P.werte, folge: P.folge, fahrzeit: P.fahrzeit, s1aus: P.s1aus,
-    remote: { ...(((ctx.pi && ctx.pi.creator) || {}).remote || {}), ...P.remote } } });
+    remote: { ...(((ctx.pi && ctx.pi.creator) || {}).remote || {}), ...P.remote },
+    dok: { ...(((ctx.pi && ctx.pi.creator) || {}).dok || {}), ...P.dok } } });
   const auswahlSpeichern = () => ctx.piSpeichern({ vorschlag_tage: { ...((ctx.pi && ctx.pi.vorschlag_tage) || {}), [stufe]: [...gewaehlt].sort() } });
 
   const [dlg, mengeDlg] = pcDialoge();
@@ -150,6 +152,7 @@ async function planCreator(ctx) {
       <div class="tabelle-scroll"><table class="zeiten pc-tage"><thead><tr><th></th><th>Tag</th><th>Tagesbeginn</th><th>Tagesende</th>
         ${team.length > 1 ? `<th title="Welcher Auditor ist an diesem Tag verfügbar?">Verfügbar</th>` : ""}
         <th title="Remote auditiert: alle Sessions des Tages remote, keine Fahrten zwischen Standorten">Remote</th>
+        ${nurStufe1 ? "" : `<th title="Dokumentenprüfung: Der Kunde schickt Dokumente, die geprüft werden – Themen mit dokumentierter Information, Asset- und Risikomanagement; diese Themen kommen an den Tagen vor Ort nicht noch einmal vor">Dokumentenprüfung</th>`}
         <th title="Tagesende − Tagesbeginn, bei mehr als 6 Stunden abzüglich 30 Minuten Mittagspause">Zeitfenster</th></tr></thead><tbody>
         ${alleTage.map(d => { const dt = new Date(d + "T12:00:00"), an = gewaehlt.has(d);
           return `<tr class="${an ? "" : "pc-aus"} ${[0, 6].includes(dt.getDay()) ? "pc-we" : ""}"><td><input type="checkbox" data-pctag="${d}" ${an ? "checked" : ""} aria-label="auditiert"></td>
@@ -160,6 +163,8 @@ async function planCreator(ctx) {
             ${!P.verf[d] || P.verf[d].includes(p.kuerzel) ? "checked" : ""} ${an ? "" : "disabled"}> ${esc(p.kuerzel)}</label>`).join("")}</td>` : ""}
           <td class="mitte"><label class="pc-remote"><input type="checkbox" data-pcremote="${d}" ${P.remote[d] ? "checked" : ""} ${an ? "" : "disabled"}
             aria-label="remote"> ${P.remote[d] ? "ja" : "nein"}</label></td>
+          ${nurStufe1 ? "" : `<td class="mitte"><label class="pc-remote"><input type="checkbox" data-pcdok="${d}" ${P.dok[d] ? "checked" : ""} ${an ? "" : "disabled"}
+            aria-label="Dokumentenprüfung"> ${P.dok[d] ? "ja" : "nein"}</label></td>`}
           <td>${an ? pcH(fenster(d)) + " h" : "–"}</td></tr>`; }).join("")}
         </tbody></table></div>
       <div class="row klein">Für alle Tage: <input type="time" id="pc-alle-b" value="${esc(P.tage[(tl[0] || { datum: alleTage[0] }).datum].beginn)}"> –
@@ -213,6 +218,7 @@ async function planCreator(ctx) {
       if (!neu.some(x => laneK.includes(x)) && laneK.length) { toast("Mindestens ein Auditor muss an diesem Tag verfügbar sein.", true); return render(); }
       P.verf[d] = neu.length === team.length ? null : neu; speichern(); render(); });
     $$("[data-pcremote]", box).forEach(cb => cb.onchange = () => { P.remote[cb.dataset.pcremote] = cb.checked; speichern(); render(); });
+    $$("[data-pcdok]", box).forEach(cb => cb.onchange = () => { P.dok[cb.dataset.pcdok] = cb.checked; speichern(); render(); });
     $$("[data-pcb],[data-pce]", box).forEach(inp => inp.onchange = () => {
       const d = inp.dataset.pcb || inp.dataset.pce; P.tage[d][inp.dataset.pcb ? "beginn" : "ende"] = inp.value; speichern(); render(); });
     const alle = $("[data-pc=alle]", box);
@@ -271,7 +277,8 @@ async function planCreator(ctx) {
     if (offen.length && !confirm(`Die Gesamtauditzeit passt noch nicht zur Beauftragung:\n\n${offen.map(sp => `• ${sp.name}: ${rest(sp) > 0 ? "Rest" : "zu viel"} ${pcH(Math.abs(rest(sp)))} h`).join("\n")}\n\nTrotzdem den Plan erstellen?`)) return;
     const body = {
       tage: tl.map(t => ({ datum: t.datum, stufe: t.stufe, beginn: P.tage[t.datum].beginn, ende: P.tage[t.datum].ende,
-        ...(P.verf[t.datum] ? { auditoren: P.verf[t.datum] } : {}), ...(P.remote[t.datum] ? { remote: true } : {}) })),
+        ...(P.verf[t.datum] ? { auditoren: P.verf[t.datum] } : {}), ...(P.remote[t.datum] ? { remote: true } : {}),
+        ...(!nurStufe1 && P.dok[t.datum] ? { dokpruefung: true } : {}) })),
       standorte: P.folge.map(k => ({ name: ort(k).name, haupt: ort(k).haupt, adresse: ort(k).adresse || "", stunden: summeOrt(k) })),
       soll_s1: nurStufe1 ? ctx.sollStufe("stufe1") : null, fahrzeit: P.fahrzeit,
       stufe1_themen: nurStufe1 && S1 ? (S1.vorschlaege || []).filter(v => !P.s1aus.includes(v.thema)).map(v => ({ prozess: v.thema, norm: v.norm })) : [],

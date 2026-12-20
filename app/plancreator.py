@@ -459,23 +459,27 @@ def fueller_verbinden(zl: list[dict]) -> list[dict]:
 
 
 def einmal_klaerung(tage: list[dict]) -> None:
-    """„Klärung offener Punkte“ höchstens einmal im ganzen Plan (Ben, 20.12.2026). Weitere Zeilen dieses Namens werden
-    mit der fachlichen Session davor (gleicher Auditor, gleicher Tag, auch über die Pause) zusammengelegt; geht das nicht,
-    heißen sie „Vertiefung: <Thema davor>“. Uhrzeiten und Auditzeit bleiben gleich."""
-    gesehen = False
-    letztes: dict[str, str] = {}
+    """Kein fachliches Thema doppelt im ganzen Plan (Ben, 20.12.2026: „zweimal Klärung offener Punkte geht nicht“,
+    „wichtig ist nur, dass da nichts doppelt erscheint“). Gilt für „Klärung offener Punkte“, „Stichproben am Standort …“
+    und jedes andere Thema. Eine weitere Zeile gleichen Namens wird mit der fachlichen Session davor (gleicher Auditor,
+    gleicher Tag, auch über die Pause) zusammengelegt; geht das nicht, heißt sie „Vertiefung: <Thema davor>“ (ein noch
+    nicht benutztes). Uhrzeiten und Auditzeit bleiben gleich. Fahrten und Rahmensessions sind ausgenommen."""
+    def fachlich(p: str) -> bool:
+        return bool(p) and (p == KLAERUNG or p not in RAHMEN) and not p.startswith("Fahrt ")
+
+    benutzt: set = set()
+    themen: dict[str, list[str]] = {}   # je Auditor: bisherige Themen, neuestes zuletzt
+    teil = 0
     for t in tage:
         zl = t.get("zeilen") or []
         neu = []
         for i, z in enumerate(zl):
-            if str(z.get("prozess") or "").strip() != KLAERUNG:
-                p = str(z.get("prozess") or "")
-                if z.get("auditor") and p not in RAHMEN and not p.startswith(("Fahrt ", "Begehung ")):
-                    letztes[str(z.get("auditor"))] = p.replace("Vertiefung: ", "", 1)
-                neu.append(z)
-                continue
-            if not gesehen:
-                gesehen = True
+            p = str(z.get("prozess") or "").strip()
+            if not fachlich(p) or p not in benutzt:
+                if fachlich(p):
+                    benutzt.add(p)
+                    if not p.startswith(("Begehung ", "Vertiefung: ", "Stichproben ")) and p != KLAERUNG:
+                        themen.setdefault(str(z.get("auditor")), []).append(p)
                 neu.append(z)
                 continue
             # direkt davor (über die Pause) eine fachliche Session desselben Auditors? Dann dort anhängen – nur ohne
@@ -487,12 +491,19 @@ def einmal_klaerung(tage: list[dict]) -> None:
             einzeln = not z.get("parallel") and not (i + 1 < len(zl) and zl[i + 1].get("parallel"))
             if (v is not None and einzeln and not v.get("parallel") and v.get("auditor") == z.get("auditor")
                     and not (j + 1 < len(neu) and neu[j + 1].get("parallel"))
-                    and v["prozess"] not in RAHMEN and not v["prozess"].startswith(("Fahrt ", "Begehung "))
+                    and fachlich(v["prozess"]) and not v["prozess"].startswith("Begehung ")
                     and isinstance(v.get("dauer"), int) and isinstance(z.get("dauer"), int)):
                 v["dauer"] += z["dauer"]
                 continue
-            thema = letztes.get(str(z.get("auditor")))
-            z["prozess"] = f"Vertiefung: {thema}" if thema else "Stichproben zu den auditierten Themen"
+            name = next((f"Vertiefung: {x}" for x in reversed(themen.get(str(z.get("auditor")), []))
+                         if f"Vertiefung: {x}" not in benutzt), None)
+            while name is None:
+                teil += 1
+                name = f"Stichproben zu den auditierten Themen (Teil {teil})"
+                if name in benutzt:
+                    name = None
+            z["prozess"] = name
+            benutzt.add(name)
             neu.append(z)
         t["zeilen"] = neu
 
@@ -553,6 +564,56 @@ def bauen_tage(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str]
     return r
 
 
+def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list, fahrzeit: int, dqs: bool,
+                     dqs_orte, haupt: dict) -> dict:
+    """Ben (20.12.2026): Tage mit Haken „Dokumentenprüfung“ bekommen die Themen, für die die Norm dokumentierte
+    Information fordert (dazu Asset- und Risikomanagement); diese Themen fallen aus den Vor-Ort-Tagen heraus."""
+    from . import dokpruefung
+    dok = [t for t in tl if t.get("dokpruefung")]
+    vor_ort = [t for t in tl if not t.get("dokpruefung")]
+    orte = [dict(o) for o in orte if o["minuten"] > 0]
+    if not dok:
+        return bauen_tage(tl, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+    kand, rest = dokpruefung.auswahl(sessions)
+    gesamt = sum(o["minuten"] for o in orte)
+    # Vor-Ort-Tage brauchen mindestens den Rahmen und etwas fachliche Zeit (je Tag rund 3 h je Auditor)
+    _, lanes = _team(sd)
+    max_dok = gesamt - (len(vor_ort) * 3 * 60 * max(len(lanes), 1) if vor_ort else 0)
+    rd = dokpruefung.bauen(dok, kand, sd, (haupt or {}).get("adresse") or "", dqs, max(max_dok, 0))
+    # nicht eingeplante Kandidaten bleiben für die Vor-Ort-Tage (nur echte Themen, keine ergänzten)
+    nicht = [k["quelle"] for k in kand if k not in rd["genutzt"] and k["quelle"] is not None]
+    rest_sessions = [s for s in sessions if s in rest or s in nicht]
+    m = rd["minuten"]
+    for o in orte:   # Zeit der Dokumentenprüfung vom Hauptstandort, dann von den weiteren Standorten abziehen
+        ab = min(o["minuten"], m)
+        o["minuten"] -= ab
+        o["dok"] = ab
+        m -= ab
+    hinweise = list(rd["hinweise"])
+    if vor_ort and any(o["minuten"] > 0 for o in orte):
+        r = bauen_tage(vor_ort, [o for o in orte if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte)
+    else:
+        r = {"tage": [], "hinweise": [], "je_standort": [{"name": o["name"], "soll_h": 0, "geplant_h": 0} for o in orte]}
+        if vor_ort:
+            hinweise.append("Die Dokumentenprüfung braucht die ganze Auditzeit – für die Tage vor Ort bleibt nichts.")
+    dok_h = {o["name"]: o.get("dok", 0) / 60 for o in orte}
+    r["je_standort"] = list(r.get("je_standort") or [])
+    for name, h in dok_h.items():
+        x = next((y for y in r["je_standort"] if y["name"] == name), None)
+        if x is None and h:
+            x = {"name": name, "soll_h": 0, "geplant_h": 0}
+            r["je_standort"].append(x)
+        if x is not None:
+            x["soll_h"] = round(x["soll_h"] + h, 2)
+            x["geplant_h"] = round(x["geplant_h"] + h, 2)
+    if rd["tage"]:
+        hinweise.insert(0, f"Dokumentenprüfung: {len(rd['genutzt'])} Themen an {len(rd['tage'])} Tag(en), "
+                           f"{_h(rd['minuten'] / 60)} h Auditzeit (vom Hauptstandort abgezogen).")
+    r["tage"] = sorted(rd["tage"] + r["tage"], key=lambda t: t["datum"])
+    r["hinweise"] = hinweise + list(r.get("hinweise") or [])
+    return r
+
+
 def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float | None = None,
               fahrzeit: int = FAHRZEIT, ersetzen: bool = False, stufe1_themen: list | None = None) -> dict:
     """tage: [{datum, beginn, ende, stufe: "stufe1"|"audit"}]; orte: [{name, stunden, haupt}] in Planreihenfolge
@@ -607,7 +668,7 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
         else:
             if not orte or sum(o["minuten"] for o in orte) <= 0:
                 raise audits.Fehler("Keine Auditzeit je Standort – bitte im Auditplan Creator die Stunden eintragen.")
-            r = bauen_tage(tl, [o for o in orte if o["minuten"] > 0], sd, sessions, fahrzeit, dqs, dqs_orte)
+            r = _mit_dokpruefung(tl, orte, sd, sessions, fahrzeit, dqs, dqs_orte, haupt)
         # Hinweis, wenn ein Auditor in dieser Stufe keine Zeit hat (z. B. an keinem Tag als verfügbar markiert)
         team_namen = planung.team(sd)
         minuten = {planung.kuerzel(n): 0 for n in team_namen}

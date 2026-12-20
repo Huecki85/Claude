@@ -460,6 +460,13 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   Thema herausfällt. Bleibt dann noch Zeit, verlängert sie die Themen davor (auch über die Pause hinweg); eine weitere
   Zeile heißt „Vertiefung: <Thema>“. Gilt auch für „Auditplanung erstellen“ (`plancreator.einmal_klaerung`).
 - Hat ein als verfügbar angehakter Auditor in einer Stufe keine Auditzeit, nennt der Creator das im Hinweis (nicht angehakt = nicht dabei, kein Hinweis).
+- **Remote und Dokumentenprüfung je Audittag** (Ben, 20.12.2026). Remote: alle Sessions des Tages remote, keine Fahrten
+  und Begehungen. Dokumentenprüfung (`app/dokpruefung.py`): der Kunde schickt Dokumente, die geprüft werden. An diesen Tagen
+  stehen nur Prüfsessions „Dokumentenprüfung: <Thema>“ (remote, ohne Abstimmung/Eröffnung/Abschluss) – zuerst Risiko- und
+  Asset-Management, dann die Themen, für die ISO 27001 dokumentierte Information fordert (4.3, 5.2, 6.1.2/6.1.3, 6.2, 7.2,
+  7.5, 8.1–8.3, 9.1–9.3, 10.2 sowie Leitlinien, Inventar, Verfahren, Lieferantenverträge, Notfall- und Rechtsnachweise aus
+  Anhang A). Diese Themen kommen an den Tagen vor Ort nicht noch einmal vor; höchstens 3 h je Thema, die Zeit wird vom
+  Hauptstandort abgezogen. Allgemein gilt: kein fachliches Thema steht zweimal im Plan (`plancreator.einmal_klaerung`).
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 

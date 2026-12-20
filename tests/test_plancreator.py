@@ -276,6 +276,34 @@ class CreatorTest(unittest.TestCase):
         self.assertFalse([z for z in geplant[-1]["zeilen"] if z["prozess"].startswith("Fahrt ")])
         self.assertFalse(any(z.get("remote") for z in geplant[0]["zeilen"]))
 
+    def test_dokumentenpruefung_ohne_dubletten(self):
+        """Ben (20.12.2026): Haken „Dokumentenprüfung“ – Themen mit dokumentierter Information, Asset- und
+        Risikomanagement; nichts darf doppelt erscheinen, die Auditzeit bleibt gleich."""
+        from collections import Counter
+        for auditor1 in ("", "Erika Muster"):
+            aid = anlegen(**({"Auditor1": auditor1} if auditor1 else {}))
+            tage = [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "audit",
+                     **({"dokpruefung": True} if d in ("2027-03-08", "2027-03-09") else {})}
+                    for d in ("2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12")]
+            orte = [{"name": "Netz AG", "stunden": 24, "haupt": True}, {"name": "Netz AG Leitstelle", "stunden": 13},
+                    {"name": "Netz AG Umspannwerk", "stunden": 8}]
+            r = plancreator.erstellen(aid, tage, orte)
+            geplant = planung.tage(aid)
+            self.assertEqual(personen_minuten(geplant), 45 * 60)
+            dok = [z for t in geplant[:2] for z in t["zeilen"] if z.get("dokpruefung")]
+            namen = [z["prozess"].replace("Dokumentenprüfung: ", "") for z in dok]
+            self.assertEqual(namen[:1], ["Risikomanagement"])
+            self.assertIn("Verwaltung der Werte (Asset Management)", namen)
+            self.assertTrue(all(z.get("remote") and "Dokumentierte Information" in z.get("norm", "") for z in dok))
+            self.assertFalse([z for t in geplant[:2] for z in t["zeilen"] if z["prozess"] in
+                              ("Abstimmung des Audittages", "Eröffnungsgespräch", "Tagesabschlussgespräch")])
+            # kein Thema doppelt – weder in der Dokumentenprüfung noch zwischen Dokumentenprüfung und vor Ort
+            alle = Counter(z["prozess"].replace("Dokumentenprüfung: ", "") for t in geplant for z in t["zeilen"]
+                           if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung ")))
+            self.assertEqual({k: v for k, v in alle.items() if v > 1}, {}, r["hinweise"])
+            self.assertEqual(geplant[2]["zeilen"][1]["prozess"], "Eröffnungsgespräch")
+            self.assertEqual(sum(x["geplant_h"] for x in r["je_standort"]), 45)
+
 
 class StandortAdresseTest(unittest.TestCase):
     """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""
