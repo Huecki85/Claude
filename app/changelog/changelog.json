@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-20T21:41",
+ "stand": "2026-12-20T21:42",
  "eintraege": [
+  {
+   "hash": "26212a5",
+   "datum": "2026-12-20T21:42",
+   "titel": "AGENTS.md: Regel Prozessnummern an die richtige Stelle",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "AGENTS.md",
+     "plus": 1,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "fd45a07",
    "datum": "2026-12-20T21:41",
