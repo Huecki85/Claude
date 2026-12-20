@@ -138,6 +138,40 @@ async function planCreator(ctx) {
         || (s1Status ? "" : `<li class="muted klein">Keine Ergänzungen.</li>`)}</ul>`;
   const box = $(".pc-inhalt", dlg);
 
+  // Ben (20.12.2026): Übersicht „Auditzeit je Auditor“ – Tage und in Klammern die Stunden
+  const pt = h => `${pcH(h / 8)} PT (${pcH(h)} h)`;
+  function sollAuditor(p) {
+    const je = ((ctx.dqsSoll || {}).je_auditor || []).find(x => x.kuerzel === p.kuerzel || x.name === p.name);
+    if (!je) return null;
+    const s1 = Number(je.s1_pt) || 0, au = Number(je.audit_pt) || 0;
+    return 8 * (nurStufe1 ? s1 : (noetig ? au : s1 + au));
+  }
+  function auditorTabelle(tl) {
+    if (!team.length) return "";
+    const zeilen = team.map(p => {
+      const tage = tl.filter(t => !P.verf[t.datum] || P.verf[t.datum].includes(p.kuerzel));
+      const h = tage.reduce((s, t) => s + fenster(t.datum), 0);
+      const dok = tage.filter(t => P.dok[t.datum] && !nurStufe1);
+      const hDok = dok.reduce((s, t) => s + fenster(t.datum), 0);
+      const soll = sollAuditor(p);
+      const diff = soll == null ? null : Math.round((h - soll) * 100) / 100;
+      return { p, tage, h, dok, hDok, soll, diff };
+    });
+    const sum = k => zeilen.reduce((s, z) => s + (z[k] || 0), 0);
+    const hatSoll = zeilen.some(z => z.soll != null);
+    return `<h3>Auditzeit je Auditor <span class="muted klein">(Tage und in Klammern die Stunden; verfügbar = Zeitfenster der angehakten Tage ohne Mittagspause)</span></h3>
+      <div class="tabelle-scroll"><table class="zeiten pc-auditoren"><thead><tr><th>Auditor</th>${hatSoll ? "<th>Beauftragt</th>" : ""}
+        <th>Audittage</th><th>Verfügbar</th>${nurStufe1 ? "" : "<th>davon Dokumentenprüfung</th>"}${hatSoll ? "<th></th>" : ""}</tr></thead><tbody>
+        ${zeilen.map(z => `<tr><td>${esc(z.p.name)} <span class="muted klein">(${esc(z.p.kuerzel)})</span></td>
+          ${hatSoll ? `<td>${z.soll == null ? "–" : pt(z.soll)}</td>` : ""}
+          <td>${z.tage.length} ${z.tage.length === 1 ? "Tag" : "Tage"}</td><td>${pt(z.h)}</td>
+          ${nurStufe1 ? "" : `<td>${z.dok.length ? `${z.dok.length} ${z.dok.length === 1 ? "Tag" : "Tage"} (${pcH(z.hDok)} h)` : "–"}</td>`}
+          ${hatSoll ? `<td>${z.diff == null ? "" : Math.abs(z.diff) < 0.01 ? `<span class="badge ok">passt</span>`
+            : z.diff < 0 ? `<span class="badge err">${pcH(-z.diff)} h zu wenig</span>` : `<span class="badge warn">${pcH(z.diff)} h mehr Fenster</span>`}</td>` : ""}</tr>`).join("")}
+        <tr class="summe"><td>Summe</td>${hatSoll ? `<td>${pt(sum("soll"))}</td>` : ""}<td>${zeilen.reduce((s, z) => s + z.tage.length, 0)} Auditorentage</td>
+          <td>${pt(sum("h"))}</td>${nurStufe1 ? "" : `<td>${pcH(sum("hDok"))} h</td>`}${hatSoll ? "<td></td>" : ""}</tr>
+        </tbody></table></div>`;
+  }
   function render() {
     const tl = tageListe();
     const benoetigt = P.folge.reduce((s, k) => s + summeOrt(k), 0);
@@ -171,6 +205,7 @@ async function planCreator(ctx) {
         <input type="time" id="pc-alle-e" value="${esc(P.tage[(tl[0] || { datum: alleTage[0] }).datum].ende)}">
         <button type="button" class="klein sekundaer" data-pc="alle">übernehmen</button>
         <span class="spacer"></span>${nurStufe1 ? "" : `<label>Fahrzeit zwischen Standorten <input id="pc-fahrzeit" inputmode="numeric" style="width:60px" value="${esc(String(P.fahrzeit))}"> min</label>`}</div>
+      ${auditorTabelle(tl)}
       ${nurStufe1 ? `<p class="klein">Beauftragte Auditzeit Stufe 1: <b>${ctx.sollStufe("stufe1") == null ? "–" : pcH(ctx.sollStufe("stufe1")) + " h"}</b>, komplett am Hauptstandort
         (${esc((haupt || {}).name || "Hauptstandort")}). Zeitfenster der gewählten Tage: <b>${pcH(tl.reduce((s, t) => s + fenster(t.datum), 0))} h</b> je Auditor.</p>` : ""}
 
