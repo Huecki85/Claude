@@ -153,6 +153,7 @@ def _dateien(audit_id: str) -> list[dict]:
 
 
 def anlegen() -> dict:
+    vorlage_sicherstellen()   # leere A00F500 unter Auditvorlagen/TNC/Transferaudit, falls noch keine da ist
     a = audits.create_draft()
     with db.tx() as con:
         con.execute("UPDATE audits SET art='transfer', status='Transfer' WHERE id=?", (a["id"],))
@@ -257,7 +258,7 @@ def uebersicht(audit_id: str) -> dict:
             "felder": [{"key": k, "label": l, "typ": t, "abschnitt": s} for k, l, t, s in FELDER],
             "werte": werte(a), "vorbelegung": vorbelegung(a), "dateien": dateien,
             "dashboard": dashboard(audit_id, f, dateien), "kategorien": KATEGORIEN,
-            "vorlage": str(vorlage_pfad() or ""), "ausgabe": f.get("ausgabe") or {},
+            "vorlage": str((vorlage_sicherstellen() and vorlage_pfad()) or vorlage_pfad() or ""), "ausgabe": f.get("ausgabe") or {},
             "begruendung_eingabe": f.get("begruendung_eingabe") or ""}
 
 
@@ -450,37 +451,92 @@ def datei_entfernen(audit_id: str, iid: int) -> dict:
 
 # ------------------------------------------------------------------ Vorlage A00F500 füllen
 
-def vorlage_pfad() -> Path | None:
-    kandidaten = []
+TRANSFER_ORDNER = "Transferaudit"   # Unterordner des TNC-Vorlagenordners (Ben, 20.12.2026)
+MITGELIEFERT = Path(__file__).resolve().parent / "vorlagen" / f"{VORLAGE}.docx"
+
+
+def vorlagen_ordner() -> Path:
+    """Ablage der Transfer-Vorlage unter den Auditvorlagen: <TNC-Vorlagen>/Transferaudit (Ben, 20.12.2026)."""
+    return audits.template_root("TNC") / TRANSFER_ORDNER
+
+
+def _kandidaten(ordner: Path, rekursiv: bool = False) -> list[Path]:
+    if not ordner.is_dir():
+        return []
+    it = ordner.rglob(f"{VORLAGE}*") if rekursiv else ordner.glob(f"{VORLAGE}*")
+    out = [p for p in it if p.is_file() and p.suffix.lower() in (".docx", ".dotx")
+           and not any(t.startswith(("~$", ".")) for t in p.relative_to(ordner).parts)
+           and "sicherungen" not in p.relative_to(ordner).parts[:-1]]
+    # deutsche Fassung (A00F500 ohne „e“) bevorzugen
+    out.sort(key=lambda p: (bool(re.match(rf"{VORLAGE}e", p.name, re.I)), len(p.name), p.name))
+    return out
+
+
+def vorlage_sicherstellen() -> Path | None:
+    """Liegt unter den Auditvorlagen (TNC/Transferaudit) noch keine A00F500, wird die mitgelieferte leere Vorlage
+    dorthin gelegt – so zieht jedes neue Transferaudit sie automatisch an (Ben, 20.12.2026). Eine vorhandene
+    Vorlage wird nie überschrieben. Ohne erreichbaren Vorlagenordner bleibt es bei der Suche in vorlage_pfad()."""
     try:
+        ordner = vorlagen_ordner()
+        if _kandidaten(ordner):
+            return _kandidaten(ordner)[0]
+        if not MITGELIEFERT.is_file() or not ordner.parent.is_dir():
+            return None
+        ordner.mkdir(exist_ok=True)
+        ziel = ordner / MITGELIEFERT.name
+        tmp = ziel.with_name(ziel.name + ".tmp")
+        shutil.copyfile(MITGELIEFERT, tmp)
+        tmp.replace(ziel)
+        return ziel
+    except OSError as e:
+        print(f"Transfer-Vorlage ablegen: {e}")
+        return None
+
+
+def vorlage_pfad() -> Path | None:
+    """Reihenfolge: Auditvorlagen/TNC/Transferaudit, übriger TNC-Vorlagenordner (alte Ablage), in der App abgelegte
+    Vorlage (Datenordner/vorlagen-transfer), zuletzt die mitgelieferte leere Vorlage."""
+    kandidaten: list[Path] = []
+    try:
+        kandidaten += _kandidaten(vorlagen_ordner())
         root = audits.template_root()
         if root.is_dir():
-            kandidaten += [p for p in root.rglob(f"{VORLAGE}*") if p.suffix.lower() in (".docx", ".dotx")
-                           and not p.name.startswith(("~$", "."))]
+            kandidaten += [p for p in _kandidaten(root, rekursiv=True) if p not in kandidaten]
     except Exception:
         pass
-    eigene = config.data_dir() / "vorlagen-transfer"
-    if eigene.is_dir():
-        kandidaten += [p for p in eigene.glob(f"{VORLAGE}*") if p.suffix.lower() in (".docx", ".dotx")]
-    # deutsche Fassung (A00F500 ohne „e“) bevorzugen
-    kandidaten.sort(key=lambda p: (bool(re.match(rf"{VORLAGE}e", p.name, re.I)), len(p.name)))
+    kandidaten += _kandidaten(config.data_dir() / "vorlagen-transfer")
+    if MITGELIEFERT.is_file():
+        kandidaten.append(MITGELIEFERT)
     return kandidaten[0] if kandidaten else None
 
 
 def vorlage_ablegen(datei: dict) -> dict:
+    """Neue A00F500 aus der App: geht in die Auditvorlagen (TNC/Transferaudit), sonst in den Datenordner.
+    Eine vorhandene Fassung wird vorher gesichert."""
     name = Path(str(datei.get("name") or "")).name
     if not re.match(VORLAGE, name, re.I) or Path(name).suffix.lower() not in (".docx", ".dotx"):
         raise Fehler(f"Bitte die Word-Vorlage {VORLAGE} (.docx/.dotx) ablegen.")
     roh = base64.b64decode(datei.get("daten") or "")
     ziel = config.data_dir() / "vorlagen-transfer"
+    try:
+        if vorlagen_ordner().parent.is_dir():
+            ziel = vorlagen_ordner()
+    except Exception:
+        pass
     ziel.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:   # erst prüfen, dann ablegen
+        probe = Path(td) / f"{VORLAGE}{Path(name).suffix.lower()}"
+        probe.write_bytes(roh)
+        _pruefen(probe)
     p = ziel / f"{VORLAGE}{Path(name).suffix.lower()}"
-    if p.exists():
-        wordsync.backup_file(p, ziel / "sicherungen", p.name)
+    sicherungen = ziel / ".sicherungen"
+    for alt in _kandidaten(ziel):   # andere Fassungen in derselben Ablage hätten sonst weiter Vorrang
+        wordsync.backup_file(alt, sicherungen, alt.name)
+        if alt != p:
+            alt.unlink()
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_bytes(roh)
     tmp.replace(p)
-    _pruefen(p)
     return {"vorlage": str(p)}
 
 

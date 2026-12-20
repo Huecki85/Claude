@@ -6122,7 +6122,7 @@ async function renderTransfer(aid) {
     <span class="spacer"></span>
     ${D.audit.folder ? `<button type="button" class="sekundaer" id="tr-ordner">📂 Ordner öffnen</button>` : ""}
     <button type="button" id="tr-pdf" title="A00F500 aus den Eingaben ausfüllen und als PDF in den Transferordner legen">📄 PDF erzeugen</button></div>
-  ${D.vorlage ? "" : `<div class="hinweis warn">Die Vorlage A00F500 wurde im Vorlagenordner nicht gefunden.
+  ${D.vorlage ? `<p class="klein muted" title="${esc(D.vorlage)}">📄 Vorlage: ${esc(D.vorlage.split("/").slice(-2).join("/"))}</p>` : `<div class="hinweis warn">Die Vorlage A00F500 wurde im Vorlagenordner nicht gefunden.
       <div class="dropzone" id="tr-vorlage" tabindex="0"><input type="file" accept=".docx,.dotx" hidden><span class="dz-text">Vorlage A00F500 (.docx) hierher ziehen oder klicken – sie wird nur gelesen, nie verändert.</span></div></div>`}
   <div class="tr-grid">
     <div class="tr-links">

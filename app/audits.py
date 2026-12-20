@@ -997,6 +997,8 @@ def scan_templates(stelle: str = "TNC", root: Path | None = None) -> tuple[Path,
             continue  # Vorlagen einer anderen Zertifizierungsstelle (alte Ablage ohne Unterordner „TNC“)
         if kritis_ordner and len(rel.parts) > 1 and rel.parts[0].upper() == kritis_ordner:
             continue  # KRITIS-Vorlagen nur im KRITIS-Audit (Ben, 18.12.2026)
+        if not eigener_root and stelle == "TNC" and len(rel.parts) > 1 and rel.parts[0].lower() == "transferaudit":
+            continue  # Vorlage A00F500 nur im Transferaudit (Ben, 20.12.2026)
         if p.suffix.lower() not in TEMPLATE_SUFFIXES:
             continue
         st = p.stat()

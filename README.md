@@ -103,6 +103,17 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
 - Im Audit steht dieselbe Jahresleiste über der ersten Reiterreihe. Ein Jahr mit genau einem Audit öffnet dieses
   (gleicher Reiter), sonst die Unternehmensseite dieses Jahres.
 
+## Transferaudit: Vorlage A00F500 (Ben, 20.12.2026)
+
+- Die leere Checkliste A00F500 liegt unter den Auditvorlagen in `TNC/Transferaudit/A00F500.docx`. Jedes neue
+  Transferaudit zieht sie automatisch an (Vorschau „Im Dokument bearbeiten“ und „PDF erzeugen“).
+- Fehlt sie dort, legt die App beim Anlegen bzw. Öffnen eines Transferaudits die mitgelieferte leere Fassung
+  (`app/vorlagen/A00F500.docx`, aus einer ausgefüllten Checkliste von Ben geleert) hinein. Eine vorhandene Vorlage wird nie
+  überschrieben; eine neue Fassung einfach dort ersetzen oder im Transferaudit ablegen (die alte wird unter
+  `.sicherungen` gesichert).
+- Reihenfolge der Suche: `TNC/Transferaudit`, übriger TNC-Vorlagenordner, Datenordner/vorlagen-transfer, mitgelieferte.
+- Normale TNC-Audits bieten den Unterordner `Transferaudit` nicht zur Dokumentauswahl an.
+
 ## KRITIS-Audit (Ben, 18.12.2026)
 
 Dritte TNC-Auditart neben Audit und Transferaudit (Prüfung nach § 8a BSIG). „+ Neues Unternehmen / Audit“ → TNC →
