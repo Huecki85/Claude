@@ -7,5 +7,3 @@ __pycache__/
 .venv/
 venv/
 
-# mitgelieferte Vorlagen (Ben, 20.12.2026)
-!app/vorlagen/*.docx

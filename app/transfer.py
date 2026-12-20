@@ -259,7 +259,8 @@ def uebersicht(audit_id: str) -> dict:
             "werte": werte(a), "vorbelegung": vorbelegung(a), "dateien": dateien,
             "dashboard": dashboard(audit_id, f, dateien), "kategorien": KATEGORIEN,
             "vorlage": str((vorlage_sicherstellen() and vorlage_pfad()) or vorlage_pfad() or ""), "ausgabe": f.get("ausgabe") or {},
-            "begruendung_eingabe": f.get("begruendung_eingabe") or ""}
+            "begruendung_eingabe": f.get("begruendung_eingabe") or "",
+            "konflikte": f.get("konflikte") or [], "herkunft": f.get("herkunft") or {}}
 
 
 def werte_speichern(audit_id: str, neu: dict) -> dict:
@@ -402,9 +403,145 @@ def beauftragung(audit_id: str, datei: dict) -> dict:
 
 
 def dateien_ablegen(audit_id: str, dateien: list[dict]) -> dict:
+    """Unterlagen ablegen und gleich auslesen: belegte Angaben gehen in leere Felder der A00F500, abweichende Angaben
+    werden als Konflikt zur Bestätigung angezeigt (Ben, 20.12.2026)."""
     _transfer(audit_id)
-    neu = [_ablegen(audit_id, f.get("name"), base64.b64decode(f.get("daten") or "")) for f in dateien or []]
-    return {"neu": neu, **uebersicht(audit_id)}
+    neu, ergebnis = [], {"uebernommen": [], "konflikte": [], "hinweise": []}
+    for f in dateien or []:
+        roh = base64.b64decode(f.get("daten") or "")
+        d = _ablegen(audit_id, f.get("name"), roh)
+        neu.append(d)
+        e = unterlage_auswerten(audit_id, d, roh)
+        for k in ergebnis:
+            ergebnis[k] += e[k]
+    return {"neu": neu, "auslesen": ergebnis, **uebersicht(audit_id)}
+
+
+# ------------------------------------------------------------------ Angaben aus den Unterlagen (Ben, 20.12.2026)
+
+def _leer(k: str, v) -> bool:
+    return (not v) if TYP.get(k) == H else not str(v or "").strip()
+
+
+def _gleich(k: str, a, b) -> bool:
+    if TYP.get(k) == H:
+        return bool(a) == bool(b)
+    if TYP.get(k) == D:
+        from .transfer_auslesen import _datum
+        return _datum(a) == _datum(b) != ""
+    n = lambda x: re.sub(r"[\s,;.]+", " ", str(x or "")).strip().lower()
+    return n(a) == n(b)
+
+
+def unterlage_auswerten(audit_id: str, datei: dict, roh: bytes | None = None) -> dict:
+    """Eine abgelegte Unterlage auslesen (transfer_auslesen) und die Angaben anwenden."""
+    from . import transfer_auslesen
+    if roh is None:
+        roh = datei_pfad(audit_id, int(datei["id"])).read_bytes()
+    try:
+        r = transfer_auslesen.auslesen(datei.get("kategorie") or "", datei.get("name") or "", roh, KATEGORIEN)
+    except Exception as e:   # Auslesen darf das Ablegen nie verhindern
+        print(f"Transferunterlage auslesen: {e}")
+        return {"uebernommen": [], "konflikte": [], "hinweise": [f"{datei.get('name')}: Auslesen fehlgeschlagen ({e})."]}
+    for x in r["angaben"]:
+        x["quelle"] = datei.get("name") or ""
+        x["datei_id"] = datei.get("id")
+    e = vorschlaege_anwenden(audit_id, r["angaben"])
+    e["hinweise"] = r["hinweise"] + e["hinweise"]
+    return e
+
+
+def vorschlaege_anwenden(audit_id: str, angaben: list[dict]) -> dict:
+    """Leeres Feld → übernehmen (Herkunft wird gemerkt). Feld mit anderem Wert (eigene Eingabe, Stammdaten oder andere
+    Unterlage) → Konflikt, nichts wird überschrieben, bis Ben bestätigt. Referenzen (Dateinamen) werden angehängt."""
+    a = _transfer(audit_id)
+    labels = {k: l for k, l, *_ in FELDER}
+    with audits.audit_lock(audit_id):
+        iid, f = _formular(audit_id)
+        w = dict(f.get("werte") or {})
+        aktuell = {**werte(a), **w}
+        herkunft = dict(f.get("herkunft") or {})
+        konflikte = list(f.get("konflikte") or [])
+        uebernommen, neue_konflikte = [], []
+        for x in angaben:
+            k, wert = x.get("feld"), x.get("wert")
+            if k not in TYP or wert in (None, ""):
+                continue
+            if TYP[k] == H:
+                wert = bool(wert)
+            alt = aktuell.get(k)
+            q = {"quelle": x.get("quelle", ""), "beleg": x.get("beleg", ""), "art": x.get("art", "")}
+            if x.get("art") == "referenz" and k.endswith("_ref"):
+                teile = [t.strip() for t in str(alt or "").split(";") if t.strip()]
+                if str(wert) not in teile:
+                    w[k] = aktuell[k] = "; ".join(teile + [str(wert)])
+                    herkunft[k] = q
+                    uebernommen.append({"feld": k, "label": labels[k], "wert": w[k], **q})
+                continue
+            if _gleich(k, alt, wert):
+                herkunft.setdefault(k, q)
+                continue
+            if _leer(k, alt):
+                w[k] = aktuell[k] = wert
+                herkunft[k] = q
+                uebernommen.append({"feld": k, "label": labels[k], "wert": wert, **q})
+                continue
+            if any(c["feld"] == k and _gleich(k, c["neu"], wert) for c in konflikte):
+                continue
+            c = {"id": uuid.uuid4().hex[:10], "feld": k, "label": labels[k], "alt": alt, "neu": wert, **q,
+                 "alt_quelle": (herkunft.get(k) or {}).get("quelle") or ("Stammdaten/Beauftragung" if k not in w else "eigene Eingabe")}
+            konflikte.append(c)
+            neue_konflikte.append(c)
+        # Haken der Auditberichte folgen ihrem Datum
+        for typ in ("rz", "ue1", "ue2"):
+            if w.get(f"{typ}_datum") and not w.get(typ) and herkunft.get(f"{typ}_datum"):
+                w[typ] = True
+                herkunft[typ] = herkunft[f"{typ}_datum"]
+        _formular_speichern(audit_id, {**f, "werte": w, "herkunft": herkunft, "konflikte": konflikte})
+        if uebernommen or neue_konflikte:
+            with db.tx() as con:
+                db.log(con, audit_id, "Transferunterlagen ausgelesen",
+                       f"{len(uebernommen)} Angabe(n) übernommen, {len(neue_konflikte)} Konflikt(e)")
+    return {"uebernommen": uebernommen, "konflikte": neue_konflikte, "hinweise": []}
+
+
+def konflikt_entscheiden(audit_id: str, kid: str, aktion: str) -> dict:
+    """aktion „uebernehmen“: Wert aus der Unterlage eintragen; „behalten“: bisherigen Wert lassen."""
+    if aktion not in ("uebernehmen", "behalten"):
+        raise Fehler("Unbekannte Aktion.")
+    _transfer(audit_id)
+    with audits.audit_lock(audit_id):
+        _, f = _formular(audit_id)
+        konflikte = list(f.get("konflikte") or [])
+        c = next((x for x in konflikte if x.get("id") == kid), None)
+        if not c:
+            raise Fehler("Konflikt nicht gefunden.", 404)
+        konflikte.remove(c)
+        w, herkunft = dict(f.get("werte") or {}), dict(f.get("herkunft") or {})
+        if aktion == "uebernehmen":
+            w[c["feld"]] = c["neu"]
+            herkunft[c["feld"]] = {"quelle": c.get("quelle", ""), "beleg": c.get("beleg", ""), "art": c.get("art", "")}
+            # andere offene Konflikte zum selben Feld mit demselben Wert sind damit erledigt
+            konflikte = [x for x in konflikte if not (x["feld"] == c["feld"] and _gleich(c["feld"], x["neu"], c["neu"]))]
+        _formular_speichern(audit_id, {**f, "werte": w, "herkunft": herkunft, "konflikte": konflikte})
+        with db.tx() as con:
+            db.log(con, audit_id, "Konflikt Transferunterlagen", f"{c['label']}: " +
+                   (f"übernommen aus {c.get('quelle')}" if aktion == "uebernehmen" else "bisheriger Wert behalten"))
+    return uebersicht(audit_id)
+
+
+def neu_auslesen(audit_id: str) -> dict:
+    """Alle Transferunterlagen noch einmal auslesen (z. B. nach geänderter Zuordnung oder KI-Auswahl)."""
+    _transfer(audit_id)
+    ergebnis = {"uebernommen": [], "konflikte": [], "hinweise": []}
+    for d in _dateien(audit_id):
+        try:
+            e = unterlage_auswerten(audit_id, d)
+        except Fehler as x:
+            e = {"uebernommen": [], "konflikte": [], "hinweise": [f"{d.get('name')}: {x}"]}
+        for k in ergebnis:
+            ergebnis[k] += e[k]
+    return {"auslesen": ergebnis, **uebersicht(audit_id)}
 
 
 def datei_aendern(audit_id: str, iid: int, kategorie: str) -> dict:
@@ -413,10 +550,14 @@ def datei_aendern(audit_id: str, iid: int, kategorie: str) -> dict:
     r = db.conn().execute("SELECT data FROM items WHERE id=? AND audit_id=? AND kind='transferdatei'", (iid, audit_id)).fetchone()
     if not r:
         raise Fehler("Datei nicht gefunden.", 404)
+    d = {**db.pj(r["data"], {}), "kategorie": kategorie}
     with db.tx() as con:
-        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?",
-                    (db.j({**db.pj(r["data"], {}), "kategorie": kategorie}), db.now(), iid, audit_id))
-    return uebersicht(audit_id)
+        con.execute("UPDATE items SET data=?, updated_at=? WHERE id=? AND audit_id=?", (db.j(d), db.now(), iid, audit_id))
+    try:
+        e = unterlage_auswerten(audit_id, {**d, "id": iid})
+    except Fehler as x:
+        e = {"uebernommen": [], "konflikte": [], "hinweise": [str(x)]}
+    return {"auslesen": e, **uebersicht(audit_id)}
 
 
 def datei_pfad(audit_id: str, iid: int) -> Path:
@@ -473,8 +614,8 @@ def _kandidaten(ordner: Path, rekursiv: bool = False) -> list[Path]:
 
 
 def vorlage_sicherstellen() -> Path | None:
-    """Liegt unter den Auditvorlagen (TNC/Transferaudit) noch keine A00F500, wird die mitgelieferte leere Vorlage
-    dorthin gelegt – so zieht jedes neue Transferaudit sie automatisch an (Ben, 20.12.2026). Eine vorhandene
+    """Liegt unter den Auditvorlagen (TNC/Transferaudit) noch keine A00F500, wird eine neben dem Programm liegende leere
+    Vorlage (app/vorlagen/A00F500.docx – nicht im Repository, echte Vorlagen gehören nicht hinein) dorthin gelegt – so zieht jedes neue Transferaudit sie automatisch an (Ben, 20.12.2026). Eine vorhandene
     Vorlage wird nie überschrieben. Ohne erreichbaren Vorlagenordner bleibt es bei der Suche in vorlage_pfad()."""
     try:
         ordner = vorlagen_ordner()

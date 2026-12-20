@@ -107,12 +107,30 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
 
 - Die leere Checkliste A00F500 liegt unter den Auditvorlagen in `TNC/Transferaudit/A00F500.docx`. Jedes neue
   Transferaudit zieht sie automatisch an (Vorschau „Im Dokument bearbeiten“ und „PDF erzeugen“).
-- Fehlt sie dort, legt die App beim Anlegen bzw. Öffnen eines Transferaudits die mitgelieferte leere Fassung
-  (`app/vorlagen/A00F500.docx`, aus einer ausgefüllten Checkliste von Ben geleert) hinein. Eine vorhandene Vorlage wird nie
-  überschrieben; eine neue Fassung einfach dort ersetzen oder im Transferaudit ablegen (die alte wird unter
-  `.sicherungen` gesichert).
-- Reihenfolge der Suche: `TNC/Transferaudit`, übriger TNC-Vorlagenordner, Datenordner/vorlagen-transfer, mitgelieferte.
+- Liegt neben dem Programm eine leere Fassung `app/vorlagen/A00F500.docx` (nicht im Repository – echte Vorlagen gehören
+  nicht hinein), legt die App sie beim Anlegen/Öffnen eines Transferaudits nach `TNC/Transferaudit`, wenn dort noch
+  keine A00F500 liegt. Eine vorhandene Vorlage wird nie überschrieben; eine neue Fassung im Transferaudit ablegen (die
+  alte wird unter `.sicherungen` gesichert) oder die Datei im Ordner ersetzen.
+- Reihenfolge der Suche: `TNC/Transferaudit`, übriger TNC-Vorlagenordner, Datenordner/vorlagen-transfer, neben dem Programm.
 - Normale TNC-Audits bieten den Unterordner `Transferaudit` nicht zur Dokumentauswahl an.
+
+## Transferaudit: Unterlagen füllen die A00F500 (Ben, 20.12.2026)
+
+„Wenn ich die Unterlagen hochlade, dann sollen die Daten im A00F500 automatisch ausgefüllt werden. Konflikte sollen
+angezeigt und bestätigt werden. Halte dich an die Fakten, erfinde nichts hinzu.“ (`app/transfer_auslesen.py`)
+
+- Beim Ablegen unter „2. Transferunterlagen“ wird jede Unterlage gelesen (PDF, Word, Excel, Text; ohne Text per
+  Texterkennung). Zertifikate, Auditberichte und NC-Berichte liefern Angaben (ausstellende Stelle, gültig bis, Standards,
+  Geltungsbereich, IAF/EAC, Standorte, Ausschlüsse, Datum/Bericht der (Re-)Zertifizierung und der Überwachungsaudits,
+  Nichtkonformitäten geschlossen, (Q)M-Dokument/Rev.).
+- KI-Einsatzfall `transfer_auslesen` (Seite „Prompts“): je Angabe Wert + wörtliches Zitat. Die App prüft jede Angabe
+  gegen den Dokumenttext; steht das Zitat nicht im Dokument oder der Wert nicht im Zitat, wird sie verworfen. Ohne KI nur
+  sichere Muster („gültig bis“, Normbezeichnungen, Geltungsbereich, Audittyp + Datum).
+- „Dokumente – Referenzen“ = Dateiname der Unterlage (Zertifikat → Gültigkeit, NC-Bericht → Nichtkonformitäten,
+  Auditbericht → Überwachungsaudits); weitere Dateien werden angehängt. Haken (Re)-Zert./Ü1/Ü2 folgen ihrem Datum.
+- Leeres Feld → Wert wird übernommen (Herkunft gemerkt). Abweichender Wert (eigene Eingabe, Beauftragung oder andere
+  Unterlage) → Konflikt unter der Dateiliste mit „Übernehmen“/„Behalten“; nichts wird ohne Bestätigung überschrieben.
+- Geänderte Zuordnung einer Datei liest sie neu aus; „↻ Alle Unterlagen erneut auslesen“ für alle.
 
 ## KRITIS-Audit (Ben, 18.12.2026)
 

@@ -6,13 +6,15 @@ import shutil
 import sys
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import fixtures  # noqa: E402
 import test_workflow as tw  # noqa: E402
 from app import audits, transfer  # noqa: E402
+
+_ALT = transfer.MITGELIEFERT
 
 
 def setUpModule():
@@ -20,6 +22,15 @@ def setUpModule():
         tw.setUpModule()
     except FileExistsError:
         pass
+    # die echte leere Vorlage liegt nicht im Repository – synthetischer Nachbau neben dem „Programm“
+    p = tw.TMP / "programm-vorlagen" / "A00F500.docx"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fixtures.transfercheckliste(p)
+    transfer.MITGELIEFERT = p
+
+
+def tearDownModule():
+    transfer.MITGELIEFERT = _ALT
 
 
 class TransferVorlageTest(unittest.TestCase):
@@ -40,13 +51,7 @@ class TransferVorlageTest(unittest.TestCase):
         self.angelegt.append(a["id"])
         return a
 
-    def test_mitgelieferte_vorlage_ist_leer_und_passt(self):
-        with zipfile.ZipFile(transfer.MITGELIEFERT) as z:
-            xml = z.read("word/document.xml").decode()
-            fuss = z.read("word/footer1.xml").decode()
-        self.assertNotIn('w14:checked w14:val="1"', xml)
-        for t in ("TWL", "Hücker", "Scherr", "DEKRA", "Saarland", "8003079609", "Share Point", "tagesaktuell"):
-            self.assertNotIn(t, xml + fuss)
+    def test_mitgelieferte_vorlage_passt(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(transfer.ausfuellen(transfer.MITGELIEFERT, Path(td) / "p.docx", {}), [])
 

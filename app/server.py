@@ -1945,6 +1945,16 @@ def post_transfer_dateien(h, body, q, aid):
     return transfer.dateien_ablegen(aid, body.get("dateien") or [])
 
 
+@route("POST", r"/api/transfer/(?P<aid>\w+)/auslesen")
+def post_transfer_auslesen(h, body, q, aid):
+    return transfer.neu_auslesen(aid)
+
+
+@route("POST", r"/api/transfer/(?P<aid>\w+)/konflikte/(?P<kid>\w+)")
+def post_transfer_konflikt(h, body, q, aid, kid):
+    return transfer.konflikt_entscheiden(aid, kid, str(body.get("aktion") or ""))
+
+
 @route("PUT", r"/api/transfer/(?P<aid>\w+)/dateien/(?P<iid>\d+)")
 def put_transfer_datei(h, body, q, aid, iid):
     return transfer.datei_aendern(aid, int(iid), str(body.get("kategorie") or ""))

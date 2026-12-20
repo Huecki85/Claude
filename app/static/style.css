@@ -582,6 +582,8 @@ body.mn-fs-offen::after{content:"";position:fixed;inset:0;background:rgba(20,30,
 .tr-haken{display:flex;gap:8px;grid-template-columns:none}
 .tr-dateien td{padding:4px 6px;vertical-align:middle}
 .tr-dateien select{max-width:320px}
+.tr-konflikte{width:100%;border-collapse:collapse;margin-top:6px}
+.tr-konflikte td{padding:6px;vertical-align:top;border-top:1px solid rgba(0,0,0,.08)}
 .ab-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
 .ab-dash{position:sticky;top:12px}
 .ab-dash table{width:100%}

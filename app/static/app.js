@@ -852,6 +852,7 @@ const PROMPT_ORTE = {
   belege_auslesen: ["abrechnung", "#ab-zone"],
   reise_berechnen: ["abrechnung", "#ab-reise-neu"],
   transfer_begruendung: ["@transfer", "#tr-begr"],
+  transfer_auslesen: ["@transfer", "#tr-unterlagen"],
   zusammenfassung_audit: ["zusammenfassung", "[data-ki]"],
   planung_pruefgrundlage: ["@einstellungen", "#pg-zone"],
   planung_stufe1: ["planung", "#plan-creator", "Die Stelle ist der Knopf „🧭 Auditplan Creator“ auf der Seite Stufe 1 der Auditplanung."],
@@ -967,7 +968,7 @@ async function renderPrompts() {
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
     ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Hotelrechnungen: Ergeben die erkannten Positionen genau den Rechnungsbetrag, rechnet die App das Frühstück selbst heraus (je Position mit ihrem Steuersatz); sonst geht der Text an die gewählte KI, und die App prüft deren Positionen nach. Andere Belege gehen nur an die KI, wenn kein Nettobetrag sicher erkannt wird. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
       ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
-    ["Transferaudit", [["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
+    ["Transferaudit", [["transfer_auslesen", "Transferunterlagen auslesen (A00F500)", "Transferaudit → „2. Transferunterlagen“: Beim Ablegen liest die gewählte KI Zertifikate, Auditberichte und NC-Berichte aus. Übernommen wird nur, was wörtlich im Dokument steht (jede Angabe wird gegen den Dokumenttext geprüft). Leere Felder werden gefüllt; weicht eine Angabe von einem vorhandenen Wert ab, erscheint ein Konflikt zur Bestätigung.", true], ["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Zweisprachige Dokumente", [["uebersetzen", "Texte ins Englische übersetzen", "Haken „Dokumente zweisprachig (Deutsch/Englisch)“ im Stammdatenblatt (Auditprofil): Feststellungen, Zusammenfassung, Unternehmensprofil und der Geltungsbereich (Zertifikatsbestellung) werden im Hintergrund übersetzt und im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung nach dem deutschen Text eingefügt.", true]]],
     ["Audittrail", [["audittrail_fragen", "Fragen je Session erstellen", "Reiter „Audittrail“, Knopf „✨ Audittrail erstellen“ bzw. ↻ an einer Session: Thema, Inhalte, Normbezug, Dauer, Stammdaten und Recherche gehen an die gewählte KI; etwa eine Frage je 6 Minuten. Ohne KI entstehen Fragen aus den Inhalten des Themas und den Titeln der Controls.", true],
       ["audittrail_recherche", "Recherche zum Unternehmen", "Reiter „Audittrail“, Knopf „🔎 Recherche“ (läuft auch bei „Audittrail erstellen“): Unternehmensprofil und Anlässe (Vorfälle, Übernahmen, neue Dienstleistungen …) werden zu Fragen in der passenden Session. Eine echte Internetrecherche gibt es nur mit Claude und Haken 🌐; dabei gehen Organisation, Anschrift und Geltungsbereich an Claude.", true],
@@ -6133,7 +6134,8 @@ async function renderTransfer(aid) {
       <div class="card"><h2 style="margin-top:0">2. Transferunterlagen</h2>
         <div class="dropzone" id="tr-unterlagen" tabindex="0"><input type="file" multiple hidden>
           <span class="dz-text">Zertifikate, Auditberichte, NC-Berichte, Kalkulation … hierher ziehen oder klicken. Die App ordnet sie den Pflichtdokumenten zu; die Zuordnung kannst du ändern.</span></div>
-        <div id="tr-dateiliste">${dateiListe()}</div></div>
+        <div id="tr-dateiliste">${dateiListe()}</div>
+        <div id="tr-auslesen"></div></div>
       <div class="card"><div class="row"><h2 style="margin:0">3. Checkliste A00F500</h2><span class="spacer"></span>
           <label class="row klein" style="gap:6px">Ansicht <select id="tr-ansicht" style="width:auto">
             <option value="dokument" ${ansicht === "dokument" ? "selected" : ""} ${D.vorlage ? "" : "disabled"}>Im Dokument bearbeiten</option>
@@ -6144,19 +6146,54 @@ async function renderTransfer(aid) {
     </div>
     <div class="card tr-rechts" id="tr-dash">${dashboard()}</div>
   </div>`;
+  // Angaben aus den Unterlagen: Konflikte bestätigen (Ben, 20.12.2026)
+  const wertText = (k, v) => v === true ? "angehakt" : v === false ? "nicht angehakt" : D.felder.some(f => f.key === k && f.typ === "datum") && /^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v.split("-").reverse().join(".") : String(v || "–");
+  const auslesenBox = () => {
+    const K = D.konflikte || [];
+    const box = $("#tr-auslesen");
+    if (!box) return;
+    box.innerHTML = `${K.length ? `<div class="hinweis warn" style="margin-top:10px"><b>${K.length} Konflikt${K.length === 1 ? "" : "e"} – bitte bestätigen</b>
+        <p class="klein muted" style="margin:4px 0">Die Unterlage nennt einen anderen Wert als die Checkliste. Nichts wird überschrieben, bis du entscheidest.</p>
+        <table class="tr-konflikte"><tbody>${K.map(c => `<tr><td><b>${esc(c.label)}</b></td>
+          <td><div class="klein muted">bisher (${esc(c.alt_quelle || "")}):</div>${esc(wertText(c.feld, c.alt))}</td>
+          <td><div class="klein muted">laut ${esc(c.quelle || "Unterlage")}:</div><b>${esc(wertText(c.feld, c.neu))}</b>${c.beleg ? `<div class="klein muted" title="Fundstelle im Dokument">„${esc(c.beleg)}“</div>` : ""}</td>
+          <td class="nowrap"><button type="button" class="klein" data-trk="${esc(c.id)}" data-aktion="uebernehmen">Übernehmen</button>
+            <button type="button" class="klein ghost" data-trk="${esc(c.id)}" data-aktion="behalten">Behalten</button></td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${D.dateien.length ? `<p class="klein muted" style="margin-top:8px">Beim Ablegen werden Zertifikate, Auditberichte und NC-Berichte ausgelesen; übernommen wird nur, was wörtlich im Dokument steht. <a href="#" id="tr-neu-auslesen">↻ Alle Unterlagen erneut auslesen</a></p>` : ""}`;
+    $$("[data-trk]", box).forEach(b => b.onclick = async () => {
+      const r = await tryApi("POST", `/api/transfer/${aid}/konflikte/${b.dataset.trk}`, { aktion: b.dataset.aktion });
+      if (r) { D = { ...D, ...r }; auslesenBox(); checkliste(); }
+    });
+    if ($("#tr-neu-auslesen")) $("#tr-neu-auslesen").onclick = async e => {
+      e.preventDefault();
+      e.target.textContent = "⏳ Unterlagen werden ausgelesen …";
+      const r = await tryApi("POST", `/api/transfer/${aid}/auslesen`);
+      if (r) { auffrischen(r); checkliste(); meldeAuslesen(r.auslesen); } else auslesenBox();
+    };
+  };
+  const meldeAuslesen = e => {
+    if (!e) return;
+    const teile = [];
+    if (e.uebernommen.length) teile.push(`${e.uebernommen.length} Angabe(n) in die Checkliste übernommen (${[...new Set(e.uebernommen.map(x => x.label))].join(", ")})`);
+    if (e.konflikte.length) teile.push(`${e.konflikte.length} Konflikt(e) zur Bestätigung`);
+    if (!teile.length) teile.push("Keine neuen Angaben in den Unterlagen gefunden");
+    toast(teile.join(" · ") + "." + (e.hinweise.length ? " " + e.hinweise.join(" ") : ""), false, 10000);
+  };
   const auffrischen = r => {
     if (r && r.dashboard) D = { ...D, ...r };
     $("#tr-dash").innerHTML = dashboard();
     $("#tr-dateiliste").innerHTML = dateiListe();
     $("#tr-titel").textContent = titel();
     dateiEreignisse();
+    auslesenBox();
   };
   const dateiEreignisse = () => {
-    $$("[data-trkat]").forEach(s => s.onchange = async () => auffrischen(await tryApi("PUT", `/api/transfer/${aid}/dateien/${s.dataset.trkat}`, { kategorie: s.value })));
+    $$("[data-trkat]").forEach(s => s.onchange = async () => { const r = await tryApi("PUT", `/api/transfer/${aid}/dateien/${s.dataset.trkat}`, { kategorie: s.value }); if (r) { auffrischen(r); checkliste(); meldeAuslesen(r.auslesen); } });
     $$("[data-trweg]").forEach(b => b.onclick = async () => auffrischen(await tryApi("POST", `/api/transfer/${aid}/dateien/${b.dataset.trweg}/entfernen`)));
     $$("[data-troeffnen]").forEach(x => x.onclick = e => { e.preventDefault(); tryApi("POST", `/api/transfer/${aid}/dateien/${x.dataset.troeffnen}/oeffnen`); });
   };
   dateiEreignisse();
+  auslesenBox();
   let offen = {}, timer = null;
   const speichern = async () => {
     clearTimeout(timer); timer = null;
@@ -6292,8 +6329,15 @@ async function renderTransfer(aid) {
     if (r.hinweise && r.hinweise.length) $("#tr-beauf-info").innerHTML = `<div class="hinweis klein">${r.hinweise.map(esc).join("<br>")}</div>`;
   });
   ablageEinrichten($("#tr-unterlagen"), async files => {
+    await speichern();
+    const zone = $("#tr-unterlagen .dz-text"), vorher = zone.textContent;
+    zone.textContent = `⏳ ${files.length} Unterlage(n) werden abgelegt und ausgelesen …`;
     const r = await tryApi("POST", `/api/transfer/${aid}/dateien`, { dateien: await dateienAlsBase64(files) });
-    if (r) { auffrischen(r); if (!$("#tr-ordner")) renderTransfer(aid); }
+    zone.textContent = vorher;
+    if (!r) return;
+    meldeAuslesen(r.auslesen);
+    if (!$("#tr-ordner")) return renderTransfer(aid);
+    auffrischen(r); checkliste();
   });
   if ($("#tr-vorlage")) ablageEinrichten($("#tr-vorlage"), async files => {
     if (await tryApi("POST", "/api/transfer/vorlage", { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage übernommen.")) renderTransfer(aid);
