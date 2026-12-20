@@ -476,6 +476,11 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   Managementbewertung, Verbesserung …) stehen am Anfang und werden vom ganzen Team in einer Session auditiert
   (`plancreator.ist_managementrahmen`). Getrennt (parallel je Auditor) wird nur bei den übrigen Themen (Technik,
   Personal, Einkauf …). Die Zeit der Dokumentenprüfung wird anteilig von allen Standorten abgezogen.
+- **Prüfung Auditplan im Creator** (Ben, 20.12.2026): Der Creator hält die 7 Kriterien der Lampen in der Gesamtübersicht
+  ein – Zeitfenster über 10 h Auditzeit werden auf 10 h begrenzt, bei mehr als 50 % gemeinsamer Zeit werden weniger
+  Themen des Managementrahmens gemeinsam geplant, die „Auditorenzeit“ wird an kurzen Tagen auf 10 % des Tages gekürzt
+  (Rest an die Session davor), Pause/Fahrt sind nicht anrechenbar. Im Fenster zeigt „Prüfung Auditplan“ vorab, ob die
+  angehakten Tage zum Auditzeitraum passen; nach dem Erstellen meldet `plancreator.pruefung` jedes rote Kriterium.
 - **Prozessnummern** (z. B. „P13“) stehen nie im Auditplan, in Notizen oder Exporten – nur im Reiter „Managementsystem
   und Prozesse“, wo sie gepflegt werden. Beim Erstellen und beim Lesen älterer Pläne werden sie aus dem Thema genommen
   und intern in `prozess_nr` gehalten (`planung.ohne_prozessnummer`).

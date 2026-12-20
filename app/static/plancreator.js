@@ -172,6 +172,23 @@ async function planCreator(ctx) {
           <td>${pt(sum("h"))}</td>${nurStufe1 ? "" : `<td>${pcH(sum("hDok"))} h</td>`}${hatSoll ? "<td></td>" : ""}</tr>
         </tbody></table></div>`;
   }
+  // Ben (20.12.2026): „Die Prüfungen zum Auditplan müssen bitte berücksichtigt werden“ – was sich schon vor dem Erstellen
+  // sagen lässt (Rest prüft der Server und meldet es als Hinweis; Lampen in der Gesamtübersicht)
+  function vorabPruefung(tl) {
+    if (!tl.length) return "";
+    const k = [];
+    const erst = tl[0].datum, letzt = tl[tl.length - 1].datum;
+    k.push({ ok: erst === alleTage[0] && letzt === alleTage[alleTage.length - 1], text: "Erster bis letzter Audittag = Auditzeitraum im Stammdatenblatt",
+      info: `angehakt ${deDatum(erst)} – ${deDatum(letzt)}, Stammdaten ${deDatum(alleTage[0])} – ${deDatum(alleTage[alleTage.length - 1])}` });
+    const lang = tl.filter(t => fenster(t.datum) > 10);
+    k.push({ ok: !lang.length, text: "Höchstens 10 h Auditzeit je Auditor und Tag",
+      info: lang.length ? lang.map(t => `${deDatum(t.datum)}: ${pcH(fenster(t.datum))} h – wird auf 10 h begrenzt`).join("; ") : "" });
+    k.push({ ok: null, text: "Gesamtzeit = beauftragt, höchstens 50 % gemeinsam, Auditorenabstimmung ≤ 10 % je Tag, Pause/Fahrt nicht anrechenbar",
+      info: "berücksichtigt der Creator beim Erstellen" });
+    return `<h3>Prüfung Auditplan <span class="muted klein">(Kriterien des DQS-Prüfprotokolls, wie die Lampen in der Gesamtübersicht)</span></h3>
+      <ul class="pc-pruefung klein">${k.map(x => `<li><span class="lampe ${x.ok === true ? "gruen" : x.ok === false ? "rot" : "grau"}"></span> ${esc(x.text)}
+        ${x.info ? `<span class="muted">– ${esc(x.info)}</span>` : ""}</li>`).join("")}</ul>`;
+  }
   function render() {
     const tl = tageListe();
     const benoetigt = P.folge.reduce((s, k) => s + summeOrt(k), 0);
@@ -206,6 +223,7 @@ async function planCreator(ctx) {
         <button type="button" class="klein sekundaer" data-pc="alle">übernehmen</button>
         <span class="spacer"></span>${nurStufe1 ? "" : `<label>Fahrzeit zwischen Standorten <input id="pc-fahrzeit" inputmode="numeric" style="width:60px" value="${esc(String(P.fahrzeit))}"> min</label>`}</div>
       ${auditorTabelle(tl)}
+      ${vorabPruefung(tl)}
       ${nurStufe1 ? `<p class="klein">Beauftragte Auditzeit Stufe 1: <b>${ctx.sollStufe("stufe1") == null ? "–" : pcH(ctx.sollStufe("stufe1")) + " h"}</b>, komplett am Hauptstandort
         (${esc((haupt || {}).name || "Hauptstandort")}). Zeitfenster der gewählten Tage: <b>${pcH(tl.reduce((s, t) => s + fenster(t.datum), 0))} h</b> je Auditor.</p>` : ""}
 

@@ -349,6 +349,20 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(vor_ort[:len(mr)], mr)
         self.assertFalse(plancreator.ist_managementrahmen("P04 IT-Betrieb"))
         self.assertFalse(plancreator.ist_managementrahmen("P08 Personal"))
+        # Ben (20.12.2026): Prüfung Auditplan berücksichtigen – kein Kriterium rot
+        rot = [k for k in plancreator.pruefung(r["tage"], 100 * 60, "2027-03-01", "2027-03-12") if k["ok"] is False]
+        self.assertEqual(rot, [])
+
+    def test_kurzer_tag_auditorenzeit_hoechstens_10_prozent(self):
+        """Prüfung Auditplan Kriterium 5 (Ben: letzter Tag 08:30–11:15 mit zwei Auditoren)."""
+        sd = {"Organisation": "X", "Auditleiter": "Benjamin Hücker", "Auditor1": "Günter Holzhauser"}
+        tage = [{"datum": "2027-03-11", "beginn": "08:30", "ende": "17:00"},
+                {"datum": "2027-03-12", "beginn": "08:30", "ende": "11:15"}]
+        orte = [{"name": "Sitz", "haupt": True, "minuten": 2 * 8 * 60 + 2 * 165, "adresse": "A"}]
+        r = plancreator.bauen(tage, orte, sd, ["P04 IT-Betrieb", "P05 Netzwerk", "P06 Entwicklung", "P07 Personal",
+                                               "P08 Lieferanten", "P09 Vorfälle"], 30, True)
+        rot = [k for k in plancreator.pruefung(r["tage"], orte[0]["minuten"]) if k["ok"] is False]
+        self.assertEqual(rot, [], [(z["prozess"], z["dauer"], z["auditor"]) for t in r["tage"] for z in t["zeilen"]])
 
     def test_prozessnummern_nicht_im_auditplan(self):
         """Ben (20.12.2026): Prozessnummern („P13“, „K03“) dürfen im Auditplan nicht auftauchen, bleiben intern erhalten."""

@@ -210,8 +210,25 @@ def ist_managementrahmen(session) -> bool:
     return bool(RX_MANAGEMENTRAHMEN.search(name))
 
 
+def _gemeinsam_anteil(tage: list[dict], extra_min: int = 0) -> tuple[int, int]:
+    """(gemeinsam auditierte Auditorenminuten, Auditorenminuten gesamt) wie in der Prüfung Auditplan (Kriterium 3)."""
+    ges = gem = 0
+    for t in tage:
+        for z in t.get("zeilen") or []:
+            if z.get("anrechenbar") is False or not z.get("dauer") or z["prozess"].startswith("Fahrt ") \
+                    or z["prozess"] == "Pause":
+                continue
+            n = len([x for x in str(z.get("auditor") or "").split(",") if x.strip()])
+            if not n:
+                continue
+            ges += z["dauer"] * n
+            if n > 1:
+                gem += z["dauer"] * n
+    return gem, ges + extra_min
+
+
 def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
-          dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
+          dqs: bool = False, dqs_orte: list[str] | None = None, extra_min: int = 0) -> dict:
     """Ben (20.12.2026, zweimal und dann viermal „Klärung offener Punkte“): Die Sessionlänge wird so gewählt, dass die
     Themen bis zum Ende reichen – sind sie vorher aufgebraucht, wird mit längeren Sessions neu geplant (bis 4 h), solange
     dabei kein Thema herausfällt. Was dann noch fehlt, verlängert die Themen davor; „Klärung offener Punkte“ steht
@@ -230,12 +247,25 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                 r = r2
             if not r["n_fueller"]:
                 break
+    # Prüfung Auditplan (Ben, 20.12.2026), Kriterium 3: bei mehreren Auditoren höchstens 50 % gemeinsam – sonst werden
+    # weniger Themen des Managementrahmens gemeinsam geplant (die übrigen dann getrennt)
+    gem, ges = _gemeinsam_anteil(r["tage"], extra_min)
+    if ges and gem > ges / 2:
+        for mg in range(r["n_gem"] - 1, -1, -1):
+            r2 = _bauen(tage, orte, sd, sessions, fahrzeit, dqs, laenge=r["laenge"], max_gem=mg)
+            g2, s2 = _gemeinsam_anteil(r2["tage"], extra_min)
+            if g2 <= s2 / 2 or mg == 0:
+                r = r2
+                if mg < len([x for x in sessions if ist_managementrahmen(x)]):
+                    r["hinweise"].append("Prüfung Auditplan: höchstens 50 % der Auditzeit gemeinsam – deshalb werden "
+                                         f"nur {mg} Themen des Managementrahmens gemeinsam auditiert, die übrigen getrennt.")
+                break
     einmal_klaerung(r["tage"])
     return r
 
 
 def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
-           dqs: bool = False, laenge: int | None = None) -> dict:
+           dqs: bool = False, laenge: int | None = None, max_gem: int | None = None) -> dict:
     """tage: [{datum, beginn, ende}] (sortiert), orte: [{name, minuten (Auditorenminuten), haupt}] in Planreihenfolge.
     Ergebnis {tage: [{datum, beginn, zeilen}], hinweise, je_standort}."""
     team, lanes = _team(sd)
@@ -275,6 +305,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     if laenge is None:
         laenge = int(min(SESSION_MAX, max(untergrenze, fach_w / anzahl)) // 15 * 15)
     n_fueller = 0
+    n_gem = 0
     tag_remote = False
 
     oi = 0
@@ -352,7 +383,9 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
             for d in _stuecke(w, laenge):
                 pause_pruefen(d)
                 begehung_faellig = not orte[oi].get("haupt") and oi not in begehung and not tag_remote
-                if (len(day_lanes) > 1 and offen and not begehung_faellig and ist_managementrahmen(offen[0])):
+                if (len(day_lanes) > 1 and offen and not begehung_faellig and ist_managementrahmen(offen[0])
+                        and (max_gem is None or n_gem < max_gem)):
+                    n_gem += 1
                     # Managementrahmen: eine Session für das ganze Team, keine Auditorentrennung
                     zl.append(zeile(offen.pop(0), d, ", ".join(day_lanes), oi, gemeinsam=True))
                     buchen(oi, d * L)
@@ -394,6 +427,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
             cur += RAHMEN[x]
         zl.append(zeile("Ende des Audittages", 0, "", oi))
         zl = fueller_verbinden(zl)
+        _auditorenzeit_begrenzen(zl)
         if letzter:
             ueberlauf = cur - ende
         if cur > ende + 1:
@@ -425,6 +459,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     if leer:
         hinweise.append("Ohne Zeit im Plan: " + ", ".join(leer))
     return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf, "n_fueller": n_fueller, "n_offen": len(offen),
+            "n_gem": n_gem,
             "laenge": laenge,
             "je_standort": [{"name": o["name"], "soll_h": round(o["minuten"] / 60, 2), "geplant_h": round(g / 60, 2)}
                             for o, g in zip(orte, geplant)]}
@@ -432,6 +467,43 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
 
 def _ort_von(z: dict) -> str:
     return str(z.get("standort") or z.get("ort") or "")
+
+
+def _auditorenzeit_begrenzen(zl: list[dict]) -> None:
+    """Prüfung Auditplan (Ben, 20.12.2026), Kriterium 5: „Auditorenabstimmung“ (bei uns „Auditorenzeit“) höchstens 10 %
+    der für den Tag geplanten Auditorenzeit. An kurzen Tagen wird sie gekürzt (5-min-Raster, unter 10 min entfällt sie);
+    die frei gewordene Zeit bekommt die fachliche Session davor (gleiche Auditoren), die Summe bleibt gleich."""
+    az = next((z for z in zl if z["prozess"] == "Auditorenzeit"), None)
+    if az is None:
+        return
+    n = lambda z: len([x for x in str(z.get("auditor") or "").split(",") if x.strip()])
+    ges = sum(z["dauer"] * n(z) for z in zl if z.get("anrechenbar") is not False and n(z)
+              and z["prozess"] != "Pause" and not z["prozess"].startswith("Fahrt "))
+    if az["dauer"] * n(az) <= ges * 0.1:
+        return
+    neu = int(ges * 0.1 / max(n(az), 1)) // 5 * 5
+    if neu < 10:
+        neu = 0
+    frei = az["dauer"] - neu
+    i = zl.index(az)
+    # letzte fachliche Gruppe davor: eine gemeinsame Session oder Session + parallele Sessions
+    j = i - 1
+    while j >= 0 and (zl[j]["prozess"] in RAHMEN or zl[j]["prozess"].startswith("Fahrt ")):
+        j -= 1
+    if j < 0:
+        return
+    k = j
+    while k > 0 and zl[k].get("parallel"):
+        k -= 1
+    gruppe = zl[k:j + 1]
+    if sum(n(z) for z in gruppe) != n(az):
+        return   # Auditoren passen nicht zusammen – lieber nichts verschieben
+    for z in gruppe:
+        z["dauer"] += frei
+    if neu:
+        az["dauer"] = neu
+    else:
+        zl.remove(az)
 
 
 def fueller_verbinden(zl: list[dict]) -> list[dict]:
@@ -560,16 +632,16 @@ def _gekuerzt(tage: list[dict], f: float) -> list[dict]:
 
 
 def bauen_tage(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
-               dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
+               dqs: bool = False, dqs_orte: list[str] | None = None, extra_min: int = 0) -> dict:
     """Wie bauen, aber alle von Ben gewählten Tage werden genutzt: Braucht die Auditzeit weniger als die Zeitfenster,
     enden die Tage gleichmäßig früher (statt dass die letzten Tage leer bleiben). Nur wenn das nicht reicht, entfallen
     leere Tage am Ende (mit Hinweis)."""
-    r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+    r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte, extra_min)
     if len(tage) > 1 and not _fachlich(r["tage"][-1]):
         lo, hi, best = 0.2, 1.0, None
         for _ in range(14):
             f = (lo + hi) / 2
-            rf = bauen(_gekuerzt(tage, f), orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+            rf = bauen(_gekuerzt(tage, f), orte, sd, sessions, fahrzeit, dqs, dqs_orte, extra_min)
             if rf["ueberlauf"] <= 0 and all(_fachlich(t) for t in rf["tage"]):
                 best, hi = rf, f
             elif rf["ueberlauf"] > 0:
@@ -592,7 +664,7 @@ def bauen_tage(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str]
             break
         weg = tage[len(tage) - leer:] + weg
         tage = tage[:len(tage) - leer]
-        r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
+        r = bauen(tage, orte, sd, sessions, fahrzeit, dqs, dqs_orte, extra_min)
     if weg:
         r["hinweise"].insert(0, "Die Auditzeit wird an diesen Tagen nicht gebraucht – sie sind nicht eingeplant: "
                              + ", ".join(f"{date.fromisoformat(t['datum']):%d.%m.%Y}" for t in weg))
@@ -649,7 +721,8 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
         for o in o2:
             o["minuten"] -= o["dok"]
         if vor_ort and any(o["minuten"] > 0 for o in o2):
-            r = bauen_tage(vor_ort, [o for o in o2 if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte)
+            r = bauen_tage(vor_ort, [o for o in o2 if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte,
+                           extra_min=rd["minuten"])
         else:
             r = {"tage": [], "hinweise": [], "je_standort": []}
         # Abweichung vom Zeitfenster (Auditorenminuten): > 0 = Tage enden zu spät, < 0 = Fenster bleibt frei
@@ -715,6 +788,70 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
     return r
 
 
+# Prüfung Auditplan (DQS-Prüfprotokoll, Ben 18.12.2026; im Creator berücksichtigt seit 20.12.2026) – dieselben
+# Kriterien wie die Lampen in der Gesamtübersicht (app.js planPruefung)
+RX_ABSTIMMUNG = re.compile(r"(?i)auditorenabstimmung|auditorenzeit|auditorenbesprechung|teambesprechung|"
+                           r"interne\s+abstimmung|abstimmung\s+(im|des)\s+auditteam")
+RX_ABSCHLUSS_VORB = re.compile(r"(?i)vorbereitung\s+(der|des|zur|zum)?\s*abschluss")
+RX_PAUSE_REISE = re.compile(r"(?i)pause|mittag|reise|fahrt|transfer")
+
+
+def pruefung(tage: list[dict], soll_min: int | None, von: str = "", bis: str = "") -> list[dict]:
+    """[{text, ok, info}] für die 7 Kriterien; ok None = nicht prüfbar."""
+    def n(z):
+        return len([x for x in str(z.get("auditor") or "").split(",") if x.strip()])
+
+    def zaehlt(z):
+        return int(z.get("dauer") or 0) > 0 and z.get("anrechenbar") is not False and n(z) > 0
+
+    tag = lambda t: f"{date.fromisoformat(t['datum']):%d.%m.%Y}"
+    summe = sum(z["dauer"] * n(z) for t in tage for z in t["zeilen"] if zaehlt(z))
+    out = [{"text": "Gesamtzeit = beauftragte Zeit", "ok": None if soll_min is None else abs(summe - soll_min) < 1,
+            "info": f"Plan {_h(summe / 60)} h, beauftragt {_h((soll_min or 0) / 60)} h"}]
+    zuviel = []
+    for t in tage:
+        m = {}
+        for z in t["zeilen"]:
+            if zaehlt(z):
+                for k in [x.strip() for x in z["auditor"].split(",") if x.strip()]:
+                    m[k] = m.get(k, 0) + z["dauer"]
+        zuviel += [f"{k} am {tag(t)}: {_h(v / 60)} h" for k, v in m.items() if v > 600]
+    out.append({"text": "höchstens 10 h Auditzeit je Auditor und Tag", "ok": not zuviel, "info": "; ".join(zuviel)})
+    gem = sum(z["dauer"] * n(z) for t in tage for z in t["zeilen"] if zaehlt(z) and n(z) > 1)
+    mehrere = len({x.strip() for t in tage for z in t["zeilen"] if zaehlt(z) for x in z["auditor"].split(",")}) > 1
+    out.append({"text": "bei mehreren Auditoren höchstens 50 % gemeinsam", "ok": not mehrere or gem <= summe / 2 + 0.5,
+                "info": f"gemeinsam {_h(gem / 60)} h von {_h(summe / 60)} h"})
+    daten = sorted(t["datum"] for t in tage)
+    out.append({"text": "erster bis letzter Audittag = Auditzeitraum im Stammdatenblatt",
+                "ok": None if not von or not daten else (daten[0] == von and daten[-1] == (bis or von)),
+                "info": f"Plan {daten[0] if daten else '–'} – {daten[-1] if daten else '–'}, Stammdaten {von or '–'} – {bis or von or '–'}"})
+    abst = []
+    for t in tage:
+        ges = sum(z["dauer"] * n(z) for z in t["zeilen"] if zaehlt(z))
+        ab = sum(z["dauer"] * max(n(z), 1) for z in t["zeilen"] if RX_ABSTIMMUNG.search(z["prozess"]))
+        if ab and ab > ges * 0.1 + 0.5:
+            abst.append(f"{tag(t)}: {_h(ab / 60)} h von {_h(ges / 60)} h")
+    out.append({"text": "Auditorenabstimmung höchstens 10 % des Tages", "ok": not abst, "info": "; ".join(abst)})
+    vorb = sum(z["dauer"] * max(n(z), 1) for t in tage for z in t["zeilen"] if RX_ABSCHLUSS_VORB.search(z["prozess"]))
+    out.append({"text": "Vorbereitung der Abschlussbesprechung höchstens 10 % der Auditzeit",
+                "ok": vorb <= summe * 0.1 + 0.5, "info": ""})
+    anr = [f"{tag(t)}: {z['prozess']}" for t in tage for z in t["zeilen"] if RX_PAUSE_REISE.search(z["prozess"]) and zaehlt(z)]
+    out.append({"text": "Mittagspause und Reisen nicht anrechenbar", "ok": not anr, "info": "; ".join(anr)})
+    return out
+
+
+def _zehn_stunden(tl: list[dict], hinweise: list) -> None:
+    """Kriterium 2: höchstens 10 h Auditzeit je Auditor und Tag – längere Zeitfenster werden gekürzt (mit Hinweis)."""
+    for t in tl:
+        b, e = _min(t.get("beginn"), 9 * 60), _min(t.get("ende"), 17 * 60 + 30)
+        pause = 30 if e - b > 6 * 60 else 0
+        if e - b - pause > 600:
+            e = b + 600 + pause
+            t["ende"] = f"{e // 60:02d}:{e % 60:02d}"
+            hinweise.append(f"{date.fromisoformat(t['datum']):%d.%m.%Y}: Zeitfenster auf 10 h Auditzeit begrenzt "
+                            f"(Ende {t['ende']}) – Prüfung Auditplan: höchstens 10 h je Auditor und Tag.")
+
+
 def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float | None = None,
               fahrzeit: int = FAHRZEIT, ersetzen: bool = False, stufe1_themen: list | None = None) -> dict:
     """tage: [{datum, beginn, ende, stufe: "stufe1"|"audit"}]; orte: [{name, stunden, haupt}] in Planreihenfolge
@@ -758,8 +895,11 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
     haupt = next((o for o in orte if o["haupt"]), {"name": str(sd.get("Organisation") or "Hauptstandort"), "haupt": True,
                                                    "adresse": standorte.adresse_umbrochen(standorte.sitz(sd))})
     ergebnis, hinweise = {}, []
+    pruef = {}
     for st, tl in stufen.items():
         tl = sorted(tl, key=lambda t: t["datum"])
+        vorab = []
+        _zehn_stunden(tl, vorab)
         if st == "stufe1":
             min_s1 = int(round(float(soll_s1) * 60)) if soll_s1 not in (None, "") else 8 * 60 * len(tl)
             # Ben (20.12.2026): Stufe 1 = Pflichtpunkte nach ISO/IEC 17021-1 9.3.1.2.2 + gewählte Ergänzungen
@@ -784,6 +924,12 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
             if not minuten[planung.kuerzel(n)] and not abgewaehlt:
                 r["hinweise"].append(f"{n} hat in {'Stufe 1' if st == 'stufe1' else 'diesem Audit'} keine Auditzeit, "
                                      "obwohl als verfügbar markiert.")
+        # Prüfung Auditplan wie in der Gesamtübersicht – was rot wäre, steht als Hinweis da
+        soll = min_s1 if st == "stufe1" else sum(o["minuten"] for o in orte)
+        von, bis = planung.zeitraum(sd, st == "stufe1" and noetig)
+        pruef[st] = pruefung(r["tage"], soll, von, bis)
+        r["hinweise"] = vorab + r["hinweise"] + [f"Prüfung Auditplan nicht erfüllt: {k['text']}" + (f" ({k['info']})" if k["info"] else "")
+                                                 for k in pruef[st] if k["ok"] is False]
         ergebnis[st] = r
         hinweise += [(("Stufe 1: " if st == "stufe1" else "Stufe 2: ") if len(stufen) > 1 else "") + h for h in r["hinweise"]]
     if betroffen:
@@ -805,4 +951,4 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
     audits.write_snapshot(audit_id)
     hinweise = [planung.ohne_prozessnummern_text(h) for h in hinweise]
     return {"tage": n_tage, "zeilen": n_zeilen, "ersetzt": len(betroffen), "herkunft": herkunft, "hinweise": hinweise,
-            "je_standort": (ergebnis.get("audit") or {}).get("je_standort") or []}
+            "je_standort": (ergebnis.get("audit") or {}).get("je_standort") or [], "pruefung": pruef}
