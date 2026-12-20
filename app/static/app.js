@@ -1971,6 +1971,9 @@ async function tabPlanung(t) {
       };
       const markieren = e => {
         $$(".drop-vor", t).forEach(x => x.classList.remove("drop-vor")); tbody.classList.remove("drop-ende");
+        $$(".drop-in", t).forEach(x => x.classList.remove("drop-in"));
+        const zZelle = e.target.closest && e.target.closest("td");
+        if (zZelle && $("[data-plneu]", zZelle) && [...e.dataTransfer.types].includes("text/x-thema")) { zZelle.classList.add("drop-in"); return; }
         const i = zielIndex(e), r = $(`tr[data-i="${i}"]`, tbody);
         if (r) r.classList.add("drop-vor"); else tbody.classList.add("drop-ende");
       };
@@ -1978,11 +1981,19 @@ async function tabPlanung(t) {
         if (![...e.dataTransfer.types].some(x => x === "text/x-thema" || x === "text/x-zeile")) return;
         e.preventDefault(); markieren(e);
       };
-      tbody.ondragleave = e => { if (!tbody.contains(e.relatedTarget)) { $$(".drop-vor", tbody).forEach(x => x.classList.remove("drop-vor")); tbody.classList.remove("drop-ende"); } };
+      tbody.ondragleave = e => { if (!tbody.contains(e.relatedTarget)) { $$(".drop-vor, .drop-in", tbody).forEach(x => x.classList.remove("drop-vor", "drop-in")); tbody.classList.remove("drop-ende"); } };
       tbody.ondrop = e => {
         e.preventDefault();
         let idx = zielIndex(e);
         const thema = e.dataTransfer.getData("text/x-thema");
+        // Ben (20.12.2026): Thema von der Seite in eine Zusammenfassung ziehen → weiterer Prozess dieser Zeile
+        const zZelle = e.target.closest && e.target.closest("td");
+        if (thema && zZelle && $("[data-plneu]", zZelle)) {
+          const zz = tag.zeilen[+zZelle.closest("tr").dataset.i];
+          const l = String(zz.prozess || "").split("\n").map(x => x.trim()).filter(Boolean);
+          if (!l.includes(thema)) l.push(thema);
+          zz.prozess = l.join("\n"); aktiverTag = tag._id; speichern(tag, true); return render();
+        }
         if (thema) return einfuegen(tag, idx, neueZeile(thema));
         const quelle = JSON.parse(e.dataTransfer.getData("text/x-zeile") || "null");
         if (!quelle) return;

@@ -1031,3 +1031,4 @@ textarea.oberthema { font-weight: 600; margin-bottom: 3px; }
 textarea.unterthema { margin-left: 12px; width: calc(100% - 12px); }
 .pz-linie { display: flex; gap: 4px; margin: 3px 0 0 12px; }
 .pz-linie input { flex: 1; min-width: 0; }
+td.drop-in { outline: 2px dashed var(--blau); outline-offset: -2px; background: #eef4ff; }

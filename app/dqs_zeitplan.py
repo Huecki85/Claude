@@ -285,11 +285,17 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
                 mehrere += 1
             aud = name_von.get(toks[0].lower(), toks[0]) if toks else ""
             # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
-            norm = planung.dqs_regelwerke(z, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
-            rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
-                         planung.thema_text(z), norm, str(z.get("ort") or "").strip(),
-                         str(z.get("partner") or "").strip(), aud,
-                         "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
+            # Ben (20.12.2026): Die Vorlage des DQS Audit-Managers hat keine Spalte für die Zusammenfassung – jeder
+            # Prozess einer Zusammenfassung wird eine eigene Zeile mit derselben Zeit und denselben Auditoren, ohne den
+            # Text der Zusammenfassung
+            linien = [x.strip() for x in str(z.get("prozess") or "").splitlines() if x.strip()] or [""]
+            for prozess in linien:
+                zp = {**z, "prozess": prozess, "oberthema": ""}
+                norm = planung.dqs_regelwerke(zp, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
+                rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
+                             prozess, norm, str(z.get("ort") or "").strip(),
+                             str(z.get("partner") or "").strip(), aud,
+                             "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
     hinweise = []
     if mehrere:
         hinweise.append(f"{mehrere} Zeile(n) haben mehrere Auditoren – in Excel ist je Zeile nur einer möglich "

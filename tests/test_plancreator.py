@@ -387,6 +387,19 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual((z["prozess"], z["prozess_nr"]), ("Umgang mit Informationssicherheitsereignissen", "P14"))
         self.assertEqual(planung.tage(aid)[0]["zeilen"][0]["prozess"], "Umgang mit Informationssicherheitsereignissen")
 
+    def test_dqs_export_zusammenfassung_je_prozess_eine_zeile(self):
+        """Ben (20.12.2026): Die DQS-Vorlage hat keine Spalte für die Zusammenfassung – jeder Prozess eine eigene Zeile,
+        gleiche Zeit und Auditoren, ohne den Text der Zusammenfassung."""
+        from app import dqs_zeitplan, eigennotizen
+        aid = anlegen()
+        eigennotizen._neu(aid, "audittag", {"datum": "2027-03-08", "beginn": "09:00", "zeilen": [
+            {"uid": "a1", "prozess": "Physische Sicherheit\nPersonalsicherheit", "oberthema": "Begehung Standort Werk 5",
+             "dauer": 90, "auditor": "MP"}]})
+        rows, _ = dqs_zeitplan.export_zeilen(aid, audits.get_audit(aid)["stammdaten"], [])
+        self.assertEqual([r[4] for r in rows], ["Physische Sicherheit", "Personalsicherheit"])
+        self.assertEqual({(r[1], r[2]) for r in rows}, {("09:00", "10:30")})
+        self.assertFalse(any("Begehung" in str(x) for r in rows for x in r))
+
 
 class StandortAdresseTest(unittest.TestCase):
     """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""
