@@ -4917,6 +4917,69 @@ Auditsprache: Deutsch
         self.assertFalse(ziel.read_bytes().endswith(b"%unterschrieben"))
         self.assertTrue(list((folder / audits.MANAGED_DIR / "sicherungen").rglob("CF151*.pdf")))
 
+    def test_109b_dqs_teilnehmerliste_im_reiter(self):
+        """Ben (20.12.2026): CF151 im Reiter Teilnehmer anzeigen und dort ausfüllen (Kopf, Kästchen, Bestätigung)."""
+        import io
+        import pdfplumber
+        from pypdf import PdfWriter
+        from app import dqs_teilnehmer, eigennotizen, vorjahr
+        w = PdfWriter(); seite = w.add_blank_page(width=595, height=842); o = vorjahr._Ueberlagerung()
+        o.text(62, 740, "Company name / Unternehmensname"); o.text(253, 740, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 720, "Ref. No. / AZ"); o.text(253, 720, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 700, "Date / Datum"); o.text(253, 700, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(62, 660, "Name, Title /"); o.text(218, 660, "Position /"); o.text(353, 660, "Opening meeting"); o.text(466, 660, "Closing meeting")
+        for i in range(4):
+            o.ops.append(b"0 0 0 RG 0.5 w 60 %.1f m 540 %.1f l S" % (645 - 32 * i, 645 - 32 * i))
+        for i in range(3):   # Kästchen je Zeile
+            for x in (354, 467):
+                o.ops.append(b"0 0 0 RG 0.5 w %.1f %.1f 10 10 re S" % (x, 645 - 32 * i - 22))
+        o.text(62, 500, "or signature / oder Unterschrift")
+        o.text(62, 470, "Berechtigte Person:"); o.text(204, 470, "\xa0\xa0\xa0\xa0\xa0")
+        o.text(317, 470, "Bemerkung:"); o.text(388, 470, "\xa0\xa0\xa0\xa0\xa0")
+        vorjahr._seite_anwenden(w, seite, o, None)
+        b = io.BytesIO(); w.write(b)
+        tpl = Path(audits.cfg()["vorlagen_ordner"]) / "DQS"
+        tpl.mkdir(exist_ok=True)
+        (tpl / "CF151_List of participants_Teilnehmerliste.pdf").write_bytes(b.getvalue())
+        self.addCleanup((tpl / "CF151_List of participants_Teilnehmerliste.pdf").unlink)
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Reiter GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Ben Prüfer", "Von": "2027-03-01", "Bis": "2027-03-01", "DQSAZ": "AZ-7"})
+        v = dqs_teilnehmer.ansicht(aid)   # vor dem Anlegen: Anzeige ohne Auditordner, Vorschau aus der Vorlage
+        self.assertEqual(v["plaetze"], 3)
+        self.assertFalse(v["ordner"])
+        self.assertEqual(v["kopf_auto"]["firma"], "Reiter GmbH")
+        self.assertEqual([z["name"] for z in v["zeilen"]], ["Ben Prüfer"])
+        with pdfplumber.open(io.BytesIO(dqs_teilnehmer.pdf(aid))) as pdf:
+            self.assertIn("Reiter GmbH", pdf.pages[0].extract_text())
+        audits.set_selection(aid, "CF151_List of participants_Teilnehmerliste.pdf", True)
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        eigennotizen._neu(aid, "teilnehmer", {"name": "Anna A", "funktion": "ISB", "eroeffnung": True})
+        dqs_teilnehmer.team_haken(aid, "Ben Prüfer", "abschluss", True)
+        dqs_teilnehmer.kopf_setzen(aid, {"az": "AZ-8", "person": "Dr. Kunde", "bemerkung": "alles gut"})
+        v = dqs_teilnehmer.ansicht(aid)
+        self.assertTrue(v["ordner"])
+        self.assertTrue(v["zeilen"][0]["abschluss"])
+        self.assertTrue(v["zeilen"][1]["eroeffnung"])
+        r = dqs_teilnehmer.ausfuellen(aid)
+        self.assertEqual(r["teilnehmer"], 2)
+        with pdfplumber.open(folder / "CF151_List of participants_Teilnehmerliste.pdf") as pdf:
+            seite = pdf.pages[0]
+            text = seite.extract_text()
+            kreuze = [c for c in seite.chars if c["text"] == "X"]
+        for t in ("AZ-8", "Dr. Kunde", "alles gut", "Anna A", "01.03.2027"):
+            self.assertIn(t, text)
+        self.assertNotIn("AZ-7", text)
+        self.assertEqual(len(kreuze), 2)
+        self.assertGreater(min(c["x0"] for c in kreuze), 350)
+        self.assertFalse(dqs_teilnehmer.ansicht(aid)["geaendert"])
+        dqs_teilnehmer.kopf_setzen(aid, {"az": ""})   # leer = wieder aus den Stammdaten
+        self.assertFalse(dqs_teilnehmer.ausfuellen(aid).get("unveraendert"))
+        with pdfplumber.open(folder / "CF151_List of participants_Teilnehmerliste.pdf") as pdf:
+            self.assertIn("AZ-7", pdf.pages[0].extract_text())
+
     def test_110_dqs_reisekostenaufstellung(self):
         """Ben (16.12.2026): Auditabrechnung auch bei DQS – Vorlage S5_F050 aus dem DQS-Vorlagenordner, ausgefüllt im Auditordner."""
         import io

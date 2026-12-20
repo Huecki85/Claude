@@ -2028,6 +2028,7 @@ async function tabPlanung(t) {
 
 async function tabTeilnehmer(t) {
   const a = S.audit;
+  if (zertstelle() === "DQS") return tabTeilnehmerDqs(t);
   const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`);
   const sd = a.stammdaten || {}, gesehen = new Set(), team = [];
   ["Auditleiter", ...[1, 2, 3, 4, 5, 6].map(i => `Auditor${i}`), ...[1, 2, 3, 4, 5, 6].map(i => `Experte${i}`)].map(k => [k, "Auditor"]).forEach(([k, f]) => {
@@ -2079,6 +2080,120 @@ async function tabTeilnehmer(t) {
     $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); });
     $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); tabTeilnehmer(t); };
   });
+}
+
+// DQS (Ben, 20.12.2026): Die Teilnehmerliste CF151 wird im Reiter angezeigt und hier ausgefüllt – links die Felder
+// im Aufbau des Dokuments, rechts die ausgefüllte Liste. Jede Änderung schreibt die Liste im Auditordner neu.
+let _cf151T = null;
+async function tabTeilnehmerDqs(t) {
+  const a = S.audit;
+  let A;
+  try { A = await api("GET", `/api/audits/${a.id}/dqs-teilnehmerliste`); }
+  catch (e) { t.innerHTML = `<div class="leer">${esc(e.message)}</div>`; return; }
+  const KOPF = [["firma", "Company name / Unternehmensname"], ["az", "Ref. No. / AZ"], ["datum", "Date / Datum"]];
+  const FUSS = [["plan", "Auditplan (Version/Datum)", "z. B. V1 / 01.03.2027 – die Lücke in der Vorlage ist kurz"], ["person", "Berechtigte Person", ""], ["bemerkung", "Bemerkung", ""]];
+  const zeilen = A.zeilen, n = Math.max(A.plaetze || 13, zeilen.length + 1);
+  const inp = (k, label, hint) => `<label class="cf-feld"><span>${esc(label)}</span><input data-kopf="${k}" value="${esc(A.kopf[k] || "")}" placeholder="${esc(A.kopf_auto[k] || hint || "")}"></label>`;
+  const zeile = (z, i) => {
+    const ueber = A.plaetze && i >= A.plaetze;
+    if (!z) return `<tr class="cf-leer"><td class="muted">${i + 1}</td><td><input data-neu="name" placeholder="Name"></td><td><input data-neu="funktion" placeholder="Position / Funktion"></td><td></td><td></td><td></td></tr>`;
+    const box = f => `<td class="mitte"><input type="checkbox" data-haken="${f}" ${z[f] ? "checked" : ""} aria-label="${f === "eroeffnung" ? "Eröffnungsgespräch" : "Abschlussgespräch"}"></td>`;
+    return `<tr data-zeile="${i}" class="${ueber ? "cf-ueber" : ""}"><td class="muted">${i + 1}</td>
+      ${z.team ? `<td>${esc(z.name)} <span class="muted klein" title="aus dem Stammdatenblatt">Auditteam</span></td><td>${esc(z.funktion)}</td>`
+        : `<td><input data-k="name" value="${esc(z.name)}"></td><td><input data-k="funktion" value="${esc(z.funktion)}"></td>`}
+      ${box("eroeffnung")}${box("abschluss")}
+      <td>${z.team ? "" : `<button type="button" class="klein ghost" data-weg title="Löschen">✕</button>`}</td></tr>`;
+  };
+  t.innerHTML = `
+    <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      ${A.datei ? `<button type="button" class="sekundaer" id="cf-oeffnen" title="Im Auditordner öffnen (z. B. zum Unterschreiben)">Öffnen</button>` : ""}</div>
+    ${!A.vorlage ? `<div class="hinweis warn">Im DQS-Vorlagenordner liegt keine Teilnehmerliste (PDF „CF151 … Teilnehmerliste“). Bitte dort ablegen.</div>` : `
+    <p class="muted klein">DQS-Teilnehmerliste <b>${esc(A.vorlage)}</b>. Leere Kopffelder kommen aus dem Stammdatenblatt (grau vorgeschlagen).
+      Das Auditteam steht automatisch oben. Die Unterschriften bleiben leer. ${A.ordner ? "Jede Änderung wird sofort in die Liste im Auditordner geschrieben." : "Die Liste wird im Auditordner abgelegt, sobald er angelegt ist."}</p>
+    <div id="cf-warn">${A.geaendert ? cf151Warnung() : ""}</div>
+    <div class="cf151">
+      <div class="card cf-form">
+        <h3 style="margin-top:0">List of Participants / Teilnehmerliste</h3>
+        <div class="cf-kopf">${KOPF.map(([k, l]) => inp(k, l)).join("")}</div>
+        <table class="cf-tab"><thead><tr><th>#</th><th>Name, Titel</th><th>Position</th><th title="Einführungsgespräch">Eröffnung</th><th title="Abschlussgespräch">Abschluss</th><th></th></tr></thead>
+          <tbody>${Array.from({ length: n }, (_, i) => zeile(zeilen[i], i)).join("")}</tbody></table>
+        ${zeilen.length > (A.plaetze || 99) ? `<p class="klein" style="color:var(--rot)">Die Vorlage hat ${A.plaetze} Zeilen – die rot markierten Teilnehmer passen nicht mehr hinein.</p>` : ""}
+        <h4>Bestätigung des Kunden</h4>
+        <div class="cf-kopf">${FUSS.map(([k, l, h]) => inp(k, l, h)).join("")}</div>
+        <div class="dropzone" id="tn-ue-zone" tabindex="0" style="margin-top:12px"><input type="file" accept=".docx,.pdf" multiple hidden>
+          <span class="dz-text">Aus verbundenem Audit übernehmen: ausgefüllte Teilnehmerliste (Word oder PDF) hierher ziehen oder klicken – Name und Funktion werden 1:1 übernommen.</span></div>
+      </div>
+      <div class="card cf-pdf"><iframe id="cf-pdf" title="Teilnehmerliste" src="/api/audits/${a.id}/dqs-teilnehmerliste/pdf?t=${Date.now()}"></iframe></div>
+    </div>`}`;
+  if (!A.vorlage) return;
+  const neuLaden = () => { const f = $("#cf-pdf"); if (f) f.src = `/api/audits/${a.id}/dqs-teilnehmerliste/pdf?t=${Date.now()}`; };
+  const aktualisieren = (sofort) => {
+    clearTimeout(_cf151T);
+    _cf151T = setTimeout(async () => {
+      if (A.ordner) {
+        try {
+          const r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, {});
+          $("#cf-warn").innerHTML = r.geaendert ? cf151Warnung() : "";
+          if (r.geaendert) cf151WarnungKnopf(a, neuLaden);
+          else if (r.hinweise && r.hinweise.length) toast(r.hinweise.join(" "), true, 8000);
+        } catch (e) { toast(e.message, true, 8000); }
+      }
+      neuLaden();
+    }, sofort ? 0 : 1500);
+  };
+  if (A.geaendert) cf151WarnungKnopf(a, neuLaden);
+  else if (A.ordner) aktualisieren(true);   // Liste im Auditordner auf den aktuellen Stand bringen
+  if ($("#cf-oeffnen")) $("#cf-oeffnen").onclick = () => tryApi("POST", `/api/audits/${a.id}/dqs-teilnehmerliste/oeffnen`);
+  let kopfT = null;
+  $$("input[data-kopf]", t).forEach(i => i.oninput = () => {
+    clearTimeout(kopfT);
+    const kopf = {}; $$("input[data-kopf]", t).forEach(x => kopf[x.dataset.kopf] = x.value);   // Stand beim Tippen
+    kopfT = setTimeout(async () => {
+      await tryApi("PUT", `/api/audits/${a.id}/dqs-teilnehmerliste/kopf`, { kopf }); zeigeGespeichert(); aktualisieren();
+    }, 600);
+  });
+  $$("tr[data-zeile]", t).forEach(tr => {
+    const z = zeilen[+tr.dataset.zeile];
+    const eintrag = () => { const d = { ...(S._tnEintraege || {})[z.id] || {}, name: z.name, funktion: z.funktion, eroeffnung: z.eroeffnung, abschluss: z.abschluss }; return d; };
+    $$("input[data-k]", tr).forEach(i => i.oninput = () => { z[i.dataset.k] = i.value; speichereEintrag(z.id, eintrag()); aktualisieren(); });
+    $$("input[data-haken]", tr).forEach(i => i.onchange = async () => {
+      z[i.dataset.haken] = i.checked;
+      if (z.team) await tryApi("PUT", `/api/audits/${a.id}/dqs-teilnehmerliste/team`, { name: z.name, feld: i.dataset.haken, wert: i.checked });
+      else await speichereEintrag(z.id, eintrag(), true);
+      zeigeGespeichert(); aktualisieren();
+    });
+    const weg = $("[data-weg]", tr);
+    if (weg) weg.onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${z.id}`); planSync(); tabTeilnehmerDqs(t); };
+  });
+  $$("tr.cf-leer input[data-neu]", t).forEach(i => i.onchange = async () => {
+    if (!i.value.trim()) return;
+    const tr = i.closest("tr"), d = { name: "", funktion: "" };
+    $$("input[data-neu]", tr).forEach(x => d[x.dataset.neu] = x.value.trim());
+    await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: d });
+    planSync(); await tabTeilnehmerDqs(t);
+    const nxt = $$("tr.cf-leer input[data-neu=name]", t)[0]; if (nxt && d.name) nxt.focus();
+  });
+  // weitere Felder der Einträge (z. B. aus verbundenem Audit) beim Speichern erhalten
+  api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`).then(l => { S._tnEintraege = Object.fromEntries(l.map(x => { const d = { ...x }; delete d._id; return [x._id, d]; })); }).catch(() => {});
+  ablageEinrichten($("#tn-ue-zone"), async files => {
+    let r;
+    try { r = await api("POST", `/api/audits/${a.id}/teilnehmer/uebernehmen`, { dateien: await dateienAlsBase64(files) }); }
+    catch (e) { return toast(e.message, true, 9000); }
+    toast(`${r.neu} Teilnehmer übernommen` + (r.uebersprungen.length ? ` · übersprungen: ${r.uebersprungen.join(", ")}` : "") + ".", false, 9000);
+    planSync(); tabTeilnehmerDqs(t);
+  });
+}
+function cf151Warnung() {
+  return `<div class="hinweis warn">Die Teilnehmerliste im Auditordner wurde außerhalb der App geändert (z. B. unterschrieben). Änderungen hier werden deshalb nicht hineingeschrieben.
+    <button type="button" id="cf-ersetzen" class="klein">Trotzdem neu ausfüllen</button> <span class="muted klein">(die jetzige Fassung wird vorher gesichert)</span></div>`;
+}
+function cf151WarnungKnopf(a, neuLaden) {
+  const b = $("#cf-ersetzen"); if (!b) return;
+  b.onclick = async () => {
+    if (!confirm("Die Teilnehmerliste neu ausfüllen? Die jetzige Fassung wird vorher gesichert (.auditmanager/sicherungen).")) return;
+    const r = await tryApi("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, { ersetzen: true });
+    if (r) { $("#cf-warn").innerHTML = ""; toast(`„${r.datei}“ neu ausgefüllt.`); neuLaden(); }
+  };
 }
 
 /* ---------------------------------------------------------------- Arbeitsblatt BNetzA-Dokumente */

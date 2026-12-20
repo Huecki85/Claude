@@ -1625,6 +1625,36 @@ def post_dqs_teilnehmerliste(h, body, q, aid):
     return dqs_teilnehmer.ausfuellen(aid, bool(body.get("ersetzen")))
 
 
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste")
+def get_dqs_teilnehmerliste(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return dqs_teilnehmer.ansicht(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste/pdf")
+def get_dqs_teilnehmerliste_pdf(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return ("__datei__", dqs_teilnehmer.pdf(aid), "application/pdf")
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste/kopf")
+def put_dqs_teilnehmerliste_kopf(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return dqs_teilnehmer.kopf_setzen(aid, body.get("kopf") or {})
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste/team")
+def put_dqs_teilnehmerliste_team(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return dqs_teilnehmer.team_haken(aid, str(body.get("name") or ""), str(body.get("feld") or ""), bool(body.get("wert")))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste/oeffnen")
+def post_dqs_teilnehmerliste_oeffnen(h, body, q, aid):
+    from . import dqs_teilnehmer
+    return dqs_teilnehmer.oeffnen(aid)
+
+
 # ------------------------------------------------------------------ Audittrail (Ben, 15.12.2026)
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/audittrail")
