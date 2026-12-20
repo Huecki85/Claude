@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-20T09:26",
+ "stand": "2026-12-20T09:38",
  "eintraege": [
+  {
+   "hash": "a225bec",
+   "datum": "2026-12-20T09:38",
+   "titel": "Auditplan: „Klärung offener Punkte“ höchstens einmal je Plan (längere Sessions statt Lückenfüller, Rest verlängert die Themen davor), Hinweis bei Auditor ohne Zeit, mehrzeilige Felder auch in verborgenen Audittagen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 6,
+     "minus": 4
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 91,
+     "minus": 7
+    },
+    {
+     "pfad": "app/planvorschlag.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 13,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 47,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "4876038",
    "datum": "2026-12-20T09:26",
