@@ -304,6 +304,43 @@ class CreatorTest(unittest.TestCase):
             self.assertEqual(geplant[2]["zeilen"][1]["prozess"], "Eröffnungsgespräch")
             self.assertEqual(sum(x["geplant_h"] for x in r["je_standort"]), 45)
 
+    def test_dokumentenpruefung_fuellt_die_fenster(self):
+        """Ben (20.12.2026, METZ): nur 6 Themen an 5 Dokumentenprüfungstagen, der letzte Tag endete um 36:30.
+        „Es soll nichts frei bleiben, er soll die Zeitfenster planen, die ich angegeben habe.“"""
+        from collections import Counter
+        sd = {"Organisation": "METZ", "Strasse": "Im Tal 2", "PLZ": "78176", "Ort": "Blumberg",
+              "Auditleiter": "Benjamin Hücker", "Auditor1": "Günter Holzhauser"}
+        ses = ["F01 Führung und Strategie", "K01 Kontext der Organisation", "K03 Risikomanagement",
+               "P02 Verwaltung der Werte (Asset Management)", "P03 Zugangssteuerung", "P04 IT-Betrieb",
+               "P05 Netzwerksicherheit", "P06 Entwicklung", "P07 Physische Sicherheit", "P08 Personal", "P09 Lieferanten",
+               "P10 Vorfallmanagement", "P11 Notfallmanagement", "S01 Internes Audit", "S02 Managementbewertung",
+               "S03 Dokumentenlenkung"]
+        tage = []
+        for d in ("01", "02", "03", "04", "05", "08", "09", "10", "11", "12"):
+            t = {"datum": f"2027-03-{d}", "beginn": "08:30", "ende": "17:00"}
+            if d < "06":
+                t.update(dokpruefung=True, auditoren=["BH"])
+            elif d in ("11", "12"):
+                t["auditoren"] = ["BH"]
+            tage.append(t)
+        orte = [{"name": "Sitz", "haupt": True, "minuten": 44 * 60, "adresse": "Im Tal 2\n78176 Blumberg"},
+                {"name": "Ottilienweg", "minuten": 20 * 60, "adresse": "Ottilienweg 9"},
+                {"name": "Nordwerk", "minuten": 24 * 60, "adresse": "Nordwerk"},
+                {"name": "Vogelherd", "minuten": 12 * 60, "adresse": "Vogelherd 5"}]
+        r = plancreator._mit_dokpruefung(tage, orte, sd, ses, 30, True, [], orte[0])
+        self.assertEqual(personen_minuten(r["tage"]), 100 * 60, r["hinweise"])
+        self.assertFalse([h for h in r["hinweise"] if "endet erst" in h], r["hinweise"])
+        for t in r["tage"]:
+            ende = plancreator._min(t["beginn"], 0) + sum(z["dauer"] for z in t["zeilen"] if not z.get("parallel"))
+            self.assertLessEqual(ende, 17 * 60, t["datum"])
+            if t.get("dokpruefung"):   # Dokumentenprüfungstage voll geplant
+                self.assertEqual(ende, 17 * 60, t["datum"])
+                self.assertGreaterEqual(len([z for z in t["zeilen"] if z.get("dokpruefung")]), 2)
+                self.assertTrue(all("ISO 27001" in z.get("norm_dqs", "") for z in t["zeilen"] if z.get("dokpruefung")))
+        alle = Counter(z["prozess"].replace("Dokumentenprüfung: ", "") for t in r["tage"] for z in t["zeilen"]
+                       if z["prozess"] not in plancreator.RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung ")))
+        self.assertEqual({k: v for k, v in alle.items() if v > 1}, {})
+
 
 class StandortAdresseTest(unittest.TestCase):
     """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""

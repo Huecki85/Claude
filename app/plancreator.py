@@ -574,30 +574,88 @@ def _mit_dokpruefung(tl: list[dict], orte: list[dict], sd: dict, sessions: list,
     orte = [dict(o) for o in orte if o["minuten"] > 0]
     if not dok:
         return bauen_tage(tl, orte, sd, sessions, fahrzeit, dqs, dqs_orte)
-    kand, rest = dokpruefung.auswahl(sessions)
     gesamt = sum(o["minuten"] for o in orte)
-    # Vor-Ort-Tage brauchen mindestens den Rahmen und etwas fachliche Zeit (je Tag rund 3 h je Auditor)
     _, lanes = _team(sd)
-    max_dok = gesamt - (len(vor_ort) * 3 * 60 * max(len(lanes), 1) if vor_ort else 0)
-    rd = dokpruefung.bauen(dok, kand, sd, (haupt or {}).get("adresse") or "", dqs, max(max_dok, 0))
-    # nicht eingeplante Kandidaten bleiben für die Vor-Ort-Tage (nur echte Themen, keine ergänzten)
-    nicht = [k["quelle"] for k in kand if k not in rd["genutzt"] and k["quelle"] is not None]
-    rest_sessions = [s for s in sessions if s in rest or s in nicht]
-    m = rd["minuten"]
-    for o in orte:   # Zeit der Dokumentenprüfung vom Hauptstandort, dann von den weiteren Standorten abziehen
-        ab = min(o["minuten"], m)
-        o["minuten"] -= ab
-        o["dok"] = ab
-        m -= ab
+
+    def n_lanes(t):
+        verf = t.get("auditoren")
+        verf = None if verf is None else {planung.kuerzel(x) if " " in str(x) else str(x).strip() for x in verf}
+        return len([k for k in lanes if verf is None or k in verf]) or 1
+
+    # Schätzung, wie viel an die Tage vor Ort passt (genau ermittelt wird es unten durch Probieren)
+    vor_ort_kap = 0
+    for t in vor_ort:
+        b, e = _min(t.get("beginn"), 9 * 60), _min(t.get("ende"), 17 * 60 + 30)
+        vor_ort_kap += max(e - b - (30 if e - b > 6 * 60 else 0), 0) * n_lanes(t)
+    vor_ort_kap -= max(len(orte) - 1, 0) * fahrzeit * max(len(lanes), 1)
+    vor_ort_kap = max(vor_ort_kap, 0)
+    # Themen für die Tage vor Ort: etwa eine Session von SESSION_MAX je Auditor und Zeitblock
+    vor_ort_min = math.ceil(min(vor_ort_kap, gesamt) / SESSION_MAX) if vor_ort else 0
+    kand, rest = dokpruefung.auswahl(sessions, vor_ort_min)
+    adresse = (haupt or {}).get("adresse") or ""
+    dok_kap = dokpruefung.bauen(dok, kand, sd, adresse, dqs)["minuten"]
+
+    def vor_ort_bauen(rd):
+        nicht = [k["quelle"] for k in kand if k not in rd["genutzt"] and k["quelle"] is not None]
+        rest_sessions = [s for s in sessions if s in rest or s in nicht]
+        o2 = [dict(o) for o in orte]
+        m = rd["minuten"]
+        for o in o2:   # Zeit der Dokumentenprüfung vom Hauptstandort, dann von den weiteren Standorten abziehen
+            ab = min(o["minuten"], m)
+            o["minuten"] -= ab
+            o["dok"] = ab
+            m -= ab
+        if vor_ort and any(o["minuten"] > 0 for o in o2):
+            r = bauen_tage(vor_ort, [o for o in o2 if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte)
+        else:
+            r = {"tage": [], "hinweise": [], "je_standort": []}
+        # Abweichung vom Zeitfenster (Auditorenminuten): > 0 = Tage enden zu spät, < 0 = Fenster bleibt frei
+        diff = 0
+        fenster = {t["datum"]: t for t in vor_ort}
+        for t in r["tage"]:
+            f = fenster.get(t["datum"])
+            if not f:
+                continue
+            ende = _min(t.get("beginn"), 9 * 60) + sum(int(z.get("dauer") or 0) for z in t["zeilen"] if not z.get("parallel"))
+            diff += (ende - _min(f.get("ende"), 17 * 60 + 30)) * n_lanes(f)
+        for f in vor_ort:   # nicht eingeplante Tage bleiben ganz frei
+            if f["datum"] not in {t["datum"] for t in r["tage"]}:
+                diff -= (_min(f.get("ende"), 17 * 60 + 30) - _min(f.get("beginn"), 9 * 60)) * n_lanes(f)
+        return r, o2, diff
+
+    # Ben (20.12.2026): „Es soll nichts frei bleiben, er soll die Zeitfenster planen, die ich angegeben habe.“
+    # Die Dokumentenprüfungstage werden voll geplant (Auditzeit von der Uhr nehmen), die Tage vor Ort bekommen den Rest;
+    # vor Ort bleiben aber mindestens rund 3 h je Auditor und Tag. Passt der Rest nicht an die Tage vor Ort, nimmt die
+    # Dokumentenprüfung mehr auf – probieren, bis es aufgeht.
+    min_vor_ort = sum(3 * 60 * n_lanes(t) for t in vor_ort)
+    ziel = min(dok_kap, max(gesamt - min_vor_ort, 0))
+    best = None
+    for _ in range(8):
+        rd = dokpruefung.bauen(dok, kand, sd, adresse, dqs, ziel)
+        r, o2, diff = vor_ort_bauen(rd)
+        if best is None or abs(diff) < abs(best[3]):
+            best = (rd, r, o2, diff)
+        if abs(diff) < 15 or not vor_ort:
+            break
+        if diff < 0 and ziel >= min(dok_kap, max(gesamt - min_vor_ort, 0)):
+            break   # vor Ort bleibt Zeit frei, die Dokumentenprüfung ist schon so voll wie möglich
+        neu = min(max(ziel + int(math.ceil(diff / 15)) * 15, 0), dok_kap)
+        if neu == ziel:
+            break
+        ziel = neu
+    rd, r, orte, diff = best
     hinweise = list(rd["hinweise"])
-    if vor_ort and any(o["minuten"] > 0 for o in orte):
-        r = bauen_tage(vor_ort, [o for o in orte if o["minuten"] > 0], sd, rest_sessions, fahrzeit, dqs, dqs_orte)
-    else:
-        r = {"tage": [], "hinweise": [], "je_standort": [{"name": o["name"], "soll_h": 0, "geplant_h": 0} for o in orte]}
-        if vor_ort:
-            hinweise.append("Die Dokumentenprüfung braucht die ganze Auditzeit – für die Tage vor Ort bleibt nichts.")
-    dok_h = {o["name"]: o.get("dok", 0) / 60 for o in orte}
+    if vor_ort and not r["tage"]:
+        hinweise.append("Die Dokumentenprüfung braucht die ganze Auditzeit – für die Tage vor Ort bleibt nichts.")
+    if rd["minuten"] < dok_kap - 15:
+        hinweise.append(f"Die beauftragte Auditzeit reicht nicht für alle Zeitfenster – die Dokumentenprüfungstage sind "
+                        f"zusammen {_h((dok_kap - rd['minuten']) / 60)} h kürzer, damit vor Ort je Auditor und Tag "
+                        f"mindestens 3 h bleiben.")
+    elif diff < -15:
+        hinweise.append(f"Die beauftragte Auditzeit reicht nicht für alle Zeitfenster – die Tage vor Ort enden "
+                        f"gleichmäßig früher (zusammen {_h(-diff / 60)} h Auditorenzeit).")
     r["je_standort"] = list(r.get("je_standort") or [])
+    dok_h = {o["name"]: o.get("dok", 0) / 60 for o in orte}
     for name, h in dok_h.items():
         x = next((y for y in r["je_standort"] if y["name"] == name), None)
         if x is None and h:

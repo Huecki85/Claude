@@ -465,8 +465,12 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   stehen nur Prüfsessions „Dokumentenprüfung: <Thema>“ (remote, ohne Abstimmung/Eröffnung/Abschluss) – zuerst Risiko- und
   Asset-Management, dann die Themen, für die ISO 27001 dokumentierte Information fordert (4.3, 5.2, 6.1.2/6.1.3, 6.2, 7.2,
   7.5, 8.1–8.3, 9.1–9.3, 10.2 sowie Leitlinien, Inventar, Verfahren, Lieferantenverträge, Notfall- und Rechtsnachweise aus
-  Anhang A). Diese Themen kommen an den Tagen vor Ort nicht noch einmal vor; höchstens 3 h je Thema, die Zeit wird vom
-  Hauptstandort abgezogen. Allgemein gilt: kein fachliches Thema steht zweimal im Plan (`plancreator.einmal_klaerung`).
+  Anhang A). Fehlen solche Themen in der Themen-/Prozessliste (z. B. DQS-Prozesse ohne Normbezug), werden weitere
+  Prüfthemen ergänzt (SoA, Rollen, Klassifizierung, Krypto, Datensicherung, Schwachstellen …), aber nur, wenn kein Thema
+  der Liste dieselben Normstellen abdeckt. Diese Themen kommen an den Tagen vor Ort nicht noch einmal vor; die Zeit wird
+  vom Hauptstandort abgezogen. Ben: „Es soll nichts frei bleiben“ – die Dokumentenprüfungstage werden voll geplant
+  (vor Ort bleiben mindestens rund 3 h je Auditor und Tag), was an die Tage vor Ort nicht passt, nimmt die
+  Dokumentenprüfung zusätzlich auf; nur wenn die beauftragte Zeit kleiner ist als alle Fenster, enden Tage früher (Hinweis). Allgemein gilt: kein fachliches Thema steht zweimal im Plan (`plancreator.einmal_klaerung`).
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 
