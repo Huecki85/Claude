@@ -6,3 +6,6 @@ __pycache__/
 !tests/**/*.docx
 .venv/
 venv/
+
+# mitgelieferte Vorlagen (Ben, 20.12.2026)
+!app/vorlagen/*.docx
