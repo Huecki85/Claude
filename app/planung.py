@@ -464,8 +464,18 @@ def dqs_soll(audit_id: str) -> dict | None:
     # Ben (19.12.2026): beauftragte Zeit je Auditor (Positionen der Bestellung)
     je = [{"name": e["name"], "kuerzel": kuerzel(e["name"]), "rolle": e.get("rolle", ""), "s1_pt": e.get("stufe1_pt", 0),
            "audit_pt": e.get("audit_pt", 0), "h": e.get("stunden", 0)} for e in best[-1].get("auditoren_stunden") or []]
+    # Ben (20.12.2026, METZ: „warum 30 h Auditzeit zu viel?“): Maßgeblich ist die Aufstellung unten in der Bestellung
+    # (je Auditor und Standort). Die Positionen oben enthalten dort nicht alle Personentage (Co-Auditor fehlte), die
+    # Standortzeiten kommen aber aus der Aufstellung – sonst passen Soll und Standorte nicht zusammen.
+    pos_s1, pos_au = s1, au
+    if best[-1].get("zuordnungen") and je:
+        s1_je = round(sum(float(e["s1_pt"] or 0) for e in je), 3)
+        au_je = round(sum(float(e["audit_pt"] or 0) for e in je), 3)
+        if au_je > 0:
+            s1, au = s1_je, au_je
     return {"bestellung": True, "nr": best[-1].get("bestellnummer") or "", "s1_pt": s1, "audit_pt": au,
-            "s1": s1 * 8, "audit": (s1 + au) * 8, "je_auditor": je}
+            "s1": s1 * 8, "audit": (s1 + au) * 8, "je_auditor": je,
+            "positionen_pt": {"s1": pos_s1, "audit": pos_au}}
 
 
 def _pruefgrundlagen_info() -> list[dict]:

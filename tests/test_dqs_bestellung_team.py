@@ -142,6 +142,21 @@ class DqsBestellungTeamTest(unittest.TestCase):
         self.assertIn("55443322-München", dqs_zeitplan.standorte(aid, sd))
         je = {x["name"]: x["h"] for x in planung.dqs_soll(aid)["je_auditor"]}
         self.assertEqual(je, {"Max Prüfer": 48.0, "Erika Zweit": 28.0})
+        self.assertEqual(planung.dqs_soll(aid)["audit"], 48.0 + 28.0)
+
+    def test_soll_aus_aufstellung_wenn_positionen_unvollstaendig(self):
+        """Ben (20.12.2026, METZ: „warum 30 h zu viel?“): Die Positionen oben nennen nur die eigenen Personentage, die
+        Aufstellung unten das ganze Team – Soll = Aufstellung, passend zu den Standortzeiten."""
+        from unittest import mock
+        aid = audits.create_draft("DQS")["id"]
+        eintrag = {"positionen": [{"phase": "stufe1", "menge": 2, "einheit": "PT"}, {"phase": "audit", "menge": 8.5, "einheit": "PT"}],
+                   "zuordnungen": [{"az": "1"}],
+                   "auditoren_stunden": [{"name": "Benjamin Hücker", "stufe1_pt": 2, "audit_pt": 8.5, "stunden": 84},
+                                         {"name": "Günter Holzhauser", "stufe1_pt": 0, "audit_pt": 4, "stunden": 32}]}
+        with mock.patch.object(best, "liste", return_value=[eintrag]):
+            soll = planung.dqs_soll(aid)
+        self.assertEqual((soll["s1"], soll["audit"] - soll["s1"]), (16, 100))
+        self.assertEqual(soll["positionen_pt"], {"s1": 2, "audit": 8.5})
 
     def test_lector_format_unveraendert(self):
         """Bisheriges Format (nur Auditleiter, ein Standort): alles beim Auditleiter."""
