@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-20T21:42",
+ "stand": "2026-12-20T21:57",
  "eintraege": [
+  {
+   "hash": "d481894",
+   "datum": "2026-12-20T21:57",
+   "titel": "Auditplan Creator berücksichtigt die Prüfung Auditplan (10 h, 50 % gemeinsam, Auditorenzeit ≤ 10 %, Zeitraum)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 155,
+     "minus": 9
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 18,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 14,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "26212a5",
    "datum": "2026-12-20T21:42",
