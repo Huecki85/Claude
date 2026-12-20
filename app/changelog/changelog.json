@@ -1,6 +1,19 @@
 {
- "stand": "2026-12-20T10:24",
+ "stand": "2026-12-20T10:42",
  "eintraege": [
+  {
+   "hash": "2ce1e2f",
+   "datum": "2026-12-20T10:42",
+   "titel": "Installer: iCloud-Konfliktkopien und Platzhalter beim Kopieren überspringen (Hänger bei 1/3)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "scripts/mac_app_installieren.sh",
+     "plus": 8,
+     "minus": 1
+    }
+   ]
+  },
   {
    "hash": "52b22e8",
    "datum": "2026-12-20T10:24",
