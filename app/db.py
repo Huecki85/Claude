@@ -228,6 +228,8 @@ def init() -> None:
         c.execute("ALTER TABLE audits ADD COLUMN variante TEXT NOT NULL DEFAULT ''")
     if "jahr" not in acols:  # beim Anlegen gewähltes Auditjahr (Startmaske/Jahresreiter, Ben 18.12.2026)
         c.execute("ALTER TABLE audits ADD COLUMN jahr TEXT NOT NULL DEFAULT ''")
+    # Ben (20.12.2026): „Transfer“ ist die Art des Audits, kein Status – Transferaudits haben dieselben Status
+    c.execute("UPDATE audits SET status='Entwurf' WHERE art='transfer' AND status='Transfer'")
     c.commit()
     backup_db()
 

@@ -422,11 +422,12 @@ async function renderUebersicht(filter = {}) {
     const [liste, trAlle] = await Promise.all([api("GET", "/api/audits?" + q), api("GET", "/api/transfer").catch(() => [])]);
     // Ben (15.12.2026): kein eigener Reiter „Transferaudits“ mehr – sie stehen hier mit, gekennzeichnet als TNC-Transferaudit
     const such = $("#suche").value.trim().toLowerCase();
-    const trListe = $("#status").value || $("#archiv").checked ? [] : trAlle.filter(x => !such || `${x.organisation || ""} ${x.standards || ""} transferaudit`.toLowerCase().includes(such));
+    const trListe = $("#archiv").checked ? [] : trAlle.filter(x => (!$("#status").value || (x.status || "Entwurf") === $("#status").value)
+      && (!such || `${x.organisation || ""} ${x.standards || ""} transferaudit`.toLowerCase().includes(such)));
     const trZeilen = trListe.map(x => `<tr class="klickbar" data-tr="${x.id}">
         <td><b>${esc(x.organisation || "(noch ohne Organisation)")}</b></td><td>Transferaudit</td><td></td><td>${esc(x.standards || "")}</td><td></td>
         <td><span class="badge" title="Transferaudits gehören zu TNC">TNC · Transfer</span></td>
-        <td><span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}" title="Pflichtdokumente">${x.vollstaendig} von ${x.pflicht} Pflichtdok.</span></td>
+        <td><span class="badge">${esc(x.status || "Entwurf")}</span> <span class="badge ${x.vollstaendig === x.pflicht ? "ok" : "warn"}" title="Pflichtdokumente">${x.vollstaendig} von ${x.pflicht} Pflichtdok.</span></td>
         <td class="muted">${deZeit(x.updated_at)}</td>
         <td class="loesch-zelle"><button type="button" class="ghost klein loesch-x" data-tr-loeschen="${x.id}" title="Transferaudit löschen (mit Rückfrage)">✕</button></td></tr>`).join("");
     $("#liste").innerHTML = liste.length || trListe.length ? `<table><thead><tr><th>Organisation</th><th>Auditname</th><th>Zeitraum</th>
@@ -6359,6 +6360,8 @@ async function renderTransfer(aid) {
   app().innerHTML = `
   <div class="tr-kopf"><div><a href="#/" class="klein">← Auditübersicht</a><h1 style="margin:4px 0 0">Transferaudit: <span id="tr-titel">${esc(titel())}</span></h1></div>
     <span class="spacer"></span>
+    <label class="row klein" style="gap:6px" title="Bearbeitungsstatus – dieselben Status wie bei allen Audits">Status
+      <select id="tr-status" style="width:auto">${S.cfg.listen.auditstatus.map(s => `<option ${s === (D.audit.status || "Entwurf") ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
     ${D.audit.folder ? `<button type="button" class="sekundaer" id="tr-ordner">📂 Ordner öffnen</button>` : ""}
     <button type="button" id="tr-pdf" title="A00F500 aus den Eingaben ausfüllen und als PDF in den Transferordner legen">📄 PDF erzeugen</button></div>
   ${D.vorlage ? `<p class="klein muted" title="${esc(D.vorlage)}">📄 Vorlage: ${esc(D.vorlage.split("/").slice(-2).join("/"))}</p>` : `<div class="hinweis warn">Die Vorlage A00F500 wurde im Vorlagenordner nicht gefunden.
@@ -6583,6 +6586,10 @@ async function renderTransfer(aid) {
     if (await tryApi("POST", "/api/transfer/vorlage", { dateien: await dateienAlsBase64(files.slice(0, 1)) }, "Vorlage übernommen.")) renderTransfer(aid);
   });
   if ($("#tr-ordner")) $("#tr-ordner").onclick = () => tryApi("POST", `/api/audits/${aid}/ordner-oeffnen`);
+  $("#tr-status").onchange = async e => {
+    const r = await tryApi("POST", `/api/audits/${aid}/status`, { status: e.target.value }, "Status gesetzt.");
+    if (r) D.audit.status = r.status; else e.target.value = D.audit.status || "Entwurf";
+  };
   const pdf = async modus => {
     await speichern();
     const b = $("#tr-pdf"); b.disabled = true; b.textContent = "⏳ PDF wird erzeugt …";

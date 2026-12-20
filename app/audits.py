@@ -354,7 +354,9 @@ def create_draft(zertstelle: str = "TNC", organisation: str = "", jahr: str = ""
 
 def set_status(audit_id: str, status: str) -> dict:
     a = get_audit(audit_id)
-    if a["phase"] != "angelegt" and status not in ("Entwurf", "Stammdaten bestätigt"):
+    if status not in (cfg().get("listen") or {}).get("auditstatus", STATUS_FOLGE):
+        raise Fehler(f"Unbekannter Status „{status}“.")
+    if a["phase"] != "angelegt" and status not in ("Entwurf", "Stammdaten bestätigt") and (a.get("art") or "audit") != "transfer":
         raise Fehler("Der Bearbeitungsstatus kann erst nach dem Anlegen des Audits frei gesetzt werden.")
     with db.tx() as con:
         con.execute("UPDATE audits SET status=?, updated_at=? WHERE id=?", (status, db.now(), audit_id))

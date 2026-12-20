@@ -5,7 +5,12 @@
 
 const firmaLink = (stelle, key, jahr) => `#/unternehmen/${stelle}/${encodeURIComponent(key)}${jahr ? "/" + jahr : ""}`;
 const auditLink = (x, tab) => x.art === "transfer" ? `#/transfer/${x.id}` : `#/audit/${x.id}${tab ? "/" + tab : ""}`;
-const statusBadge = x => `<span class="badge ${x.phase === "angelegt" ? "ok" : "warn"}">${esc(x.art === "transfer" ? "Transferaudit" : x.status)}</span>`;
+// Ben (20.12.2026): „Transfer“ ist die Art des Audits, kein Status – Transferaudits haben dieselben Status wie alle Audits
+const statusBadge = x => {
+  const ok = x.art === "transfer" ? !["", "Entwurf", "Stammdaten bestätigt"].includes(x.status || "") : x.phase === "angelegt";
+  return `<span class="badge ${ok ? "ok" : "warn"}">${esc(x.status || "Entwurf")}</span>`;
+};
+const artStatus = x => (x.art === "transfer" ? `<span class="muted klein" title="Art des Audits">Transfer</span> ` : "") + statusBadge(x);
 const zeitraumText = x => x.von ? (x.bis && x.bis !== x.von ? `${deDatum(x.von)} – ${deDatum(x.bis)}` : deDatum(x.von)) : "";
 
 async function renderDashboard(el) {
@@ -27,7 +32,7 @@ async function renderDashboard(el) {
           const akt = f.aktuell[0];
           return `<tr class="klickbar" data-href="${firmaLink(f.stelle, f.key)}" data-such="${esc(f.name.toLowerCase())}">
             <td><b>${esc(f.name)}</b>${f.offene_pruefungen ? ` <span class="badge err" title="Abweichungen zwischen Word und App">${f.offene_pruefungen} prüfen</span>` : ""}</td>
-            <td>${akt ? statusBadge(akt) + (f.aktuell.length > 1 ? ` <span class="muted klein">+${f.aktuell.length - 1}</span>` : "") : `<span class="muted klein">noch keins</span>`}</td>
+            <td>${akt ? artStatus(akt) + (f.aktuell.length > 1 ? ` <span class="muted klein">+${f.aktuell.length - 1}</span>` : "") : `<span class="muted klein">noch keins</span>`}</td>
             <td>${f.naechster_termin ? deDatum(f.naechster_termin) : ""}</td>
             <td class="jahr-chips">${f.jahre.filter(j => f.audits.some(x => x.jahr === j)).map(j => `<span class="chip ${j === U.jahr ? "aktuell" : ""}">${j}</span>`).join("")}</td></tr>`;
         }).join("")}</tbody></table>` : `<div class="leer">Noch keine ${stelle}-Unternehmen.</div>`}

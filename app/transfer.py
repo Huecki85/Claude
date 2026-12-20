@@ -156,7 +156,7 @@ def anlegen() -> dict:
     vorlage_sicherstellen()   # leere A00F500 unter Auditvorlagen/TNC/Transferaudit, falls noch keine da ist
     a = audits.create_draft()
     with db.tx() as con:
-        con.execute("UPDATE audits SET art='transfer', status='Transfer' WHERE id=?", (a["id"],))
+        con.execute("UPDATE audits SET art='transfer', status='Entwurf' WHERE id=?", (a["id"],))
         db.log(con, a["id"], "Transferaudit angelegt")
     return audits.get_audit(a["id"])
 
@@ -171,6 +171,7 @@ def liste(archiv: bool = False) -> list[dict]:
         dash = dashboard(a["id"], f, _dateien(a["id"]))
         out.append({"id": a["id"], "organisation": sd.get("Organisation") or f.get("firma") or "",
                     "standards": _standards(sd), "updated_at": a["updated_at"], "folder": a.get("folder") or "",
+                    "status": a.get("status") or "",
                     "vollstaendig": sum(1 for x in dash if x["ok"] or x["entfaellt"]), "pflicht": len(dash)})
     return out
 
