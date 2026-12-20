@@ -556,6 +556,16 @@ def einstellungen() -> dict:
             "notiz_platzhalter": notizvorlagen.PLATZHALTER}
 
 
+def _dqs_prozessnamen(audit_id: str) -> list[str]:
+    """Prozesse aus „Managementsystem und seine Prozesse“ ohne Nummer – Auswahl beim Zusammenfassen (Ben, 20.12.2026)."""
+    try:
+        from . import dqs_prozesse
+        pr = dqs_prozesse.aufbauen(audit_id).get("prozesse") or []
+    except Exception:
+        return []
+    return [ohne_prozessnummer(str(p.get("prozess") or ""))[0] for p in pr if p.get("prozess")]
+
+
 def info(audit_id: str, sd: dict) -> dict:
     noetig, grund = stufe1_noetig(sd)
     th = themen()
@@ -566,7 +576,8 @@ def info(audit_id: str, sd: dict) -> dict:
         g = dqs_zeitplan.gemerkt(audit_id) or {}
         extra = {"dqs_standorte": dqs_zeitplan.standorte(audit_id, sd), "dqs_auditoren": g.get("auditoren") or [],
                  "dqs_zeitplan": g.get("datei") or "",
-                 "dqs_zyklus": planvorschlag.zyklus_info(audit_id, sd)}
+                 "dqs_zyklus": planvorschlag.zyklus_info(audit_id, sd),
+                 "dqs_prozesse": _dqs_prozessnamen(audit_id)}
     from . import standorte as _so
     return {
         **extra,

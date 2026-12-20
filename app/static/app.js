@@ -1136,6 +1136,8 @@ function renderAudit() {
 /* ---------------------------------------------------------------- Arbeitsblätter Auditplanung / Teilnehmer */
 const WT = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
 const naechsterTag = iso => { const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10); };
+// Ablaufpunkte (Pause, Gespräche, Ende …) bekommen keine Zusammenfassung (Ben, 20.12.2026)
+const istAblaufZeile = p => /^\s*(pause|mittag|ende des audittages|abstimmung des audittages|eröffnungs|abschluss|tagesabschluss|auditorenzeit|auditorenabstimmung|vorgespräch|fahrt|anreise|abreise|reise|ankunft)/i.test(String(p || ""));
 // ISO-Kalenderwoche eines Datums „JJJJ-MM-TT“ (Ben, 20.12.2026: Audittag-Reiter nach KW)
 function kalenderwoche(iso) {
   const d = new Date(String(iso).slice(0, 10) + "T12:00:00");
@@ -1719,11 +1721,16 @@ async function tabPlanung(t) {
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
         title="${par ? "Parallel: Dauer wie die Zeile davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
       <td>${ortFeld("standort", z.standort, "Standort (Anschrift) – beim Excel-Export wird daraus „AZ-Ort“ des DQS Audit-Managers")}</td>
-      <td>${z.oberthema || z.zusammenfassen ? `<textarea data-k="oberthema" rows="1" class="auto-hoch oberthema" aria-label="Zusammenfassung"
-          placeholder="Zusammenfassung, z. B. Begehung Standort …" title="Zusammenfassung: steht im Auditplan vorn, die Prozesse darunter">${esc(z.oberthema || "")}</textarea>` : ""}
-        <textarea data-k="prozess" rows="1" class="auto-hoch ${z.oberthema ? "unterthema" : ""}" aria-label="Thema/Prozess"
-          placeholder="${z.oberthema ? "Prozesse, einer je Zeile" : ""}" title="${esc((kat[z.prozess]?.inhalt || []).join("\n") || "Mehrere Prozesse: einer je Zeile")}">${esc(z.prozess || "")}</textarea>
-        ${z.oberthema || z.zusammenfassen ? "" : `<button type="button" class="mini ghost" data-zusammen title="Themen zusammenfassen: Zusammenfassung vorn (z. B. „Begehung Standort …“), darunter die Prozesse (einer je Zeile)">＋ Zusammenfassung</button>`}</td>
+      <td>${(() => {   // Ben (20.12.2026): Zusammenfassung vorn, darunter Prozesse – mit ＋ weitere hinzufügen
+        const zus = z.oberthema || (z.zusammenfassen && !istAblaufZeile(z.prozess));
+        if (!zus) return `<textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Thema/Prozess" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea>
+          ${istAblaufZeile(z.prozess) ? "" : `<button type="button" class="mini ghost" data-zusammen title="Themen zusammenfassen: Zusammenfassung vorn (z. B. „Begehung Standort …“), darunter mehrere Prozesse">＋ Zusammenfassung</button>`}`;
+        const linien = String(z.prozess || "").split("\n");
+        return `<textarea data-k="oberthema" rows="1" class="auto-hoch oberthema" aria-label="Zusammenfassung"
+          placeholder="Zusammenfassung, z. B. Begehung Standort …" title="Zusammenfassung: steht im Auditplan vorn, die Prozesse darunter">${esc(z.oberthema || "")}</textarea>
+          ${linien.map((x, li) => `<div class="pz-linie"><input data-pline="${li}" list="dl-prozess" value="${esc(x)}" placeholder="Prozess" aria-label="Prozess ${li + 1}">
+            <button type="button" class="mini ghost" data-plweg="${li}" title="Prozess entfernen">✕</button></div>`).join("")}
+          <button type="button" class="mini ghost" data-plneu title="Weiteren Prozess zur Zusammenfassung hinzufügen">＋ Prozess</button>`; })()}</td>
       <td><textarea data-k="norm_dqs" rows="1" class="auto-hoch norm ${eigen ? "" : "auto"}" aria-label="Regelwerke und Referenzen"
         title="${eigen ? "Eigene Fassung – leeren, um wieder die gewählten Standards zu übernehmen" : "Aus den gewählten Standards (je Regelwerk ein Absatz); überschreibbar"}">${esc(eigen ? z.norm_dqs : auto)}</textarea></td>
       <td><input data-k="ort" value="${esc(z.ort || "")}" aria-label="Bereich/Abteilung"></td>
@@ -1821,6 +1828,7 @@ async function tabPlanung(t) {
     <datalist id="dl-standort">${dqsOrte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     <datalist id="dl-ort">${orte.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     <datalist id="dl-thema">${info.themen.map(x => `<option value="${esc(x.thema)}">`).join("")}</datalist>
+    <datalist id="dl-prozess">${[...new Set([...(info.dqs_prozesse || []), ...info.themen.map(x => x.thema)])].map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     ${istDqs ? `<div class="card row klein"><b>DQS-Auditzeitplan (Excel)</b>
       <span class="muted">${info.dqs_zeitplan ? `Vorlage: ${esc(info.dqs_zeitplan)} · ` : "Tipp: den Excel-Export aus dem DQS Audit-Manager oben ablegen, dann kommen Standorte und Auditorenliste genau von dort. "}${dqsOrte.length ? `Standorte: ${esc(dqsOrte.join(", "))}` : ""}</span>
       <span class="spacer"></span><button type="button" class="klein" id="dqs-export" title="Excel im Format des DQS Audit-Managers (Stufe 1 und Stufe 2) in den Auditordner legen">⬇ Excel für den DQS Audit-Manager</button></div>` : ""}
@@ -2039,7 +2047,16 @@ async function tabPlanung(t) {
           if (e.target.checked) delete z.anrechenbar; else z.anrechenbar = false;
           speichern(tag, true); render();
         };
-        if ($("[data-zusammen]", tr)) $("[data-zusammen]", tr).onclick = () => { z.zusammenfassen = true; render(); };
+        if ($("[data-zusammen]", tr)) $("[data-zusammen]", tr).onclick = () => { z.zusammenfassen = true; aktiverTag = tag._id; render(); };
+        const plSetzen = linien => { z.prozess = linien.join("\n"); };
+        $$("[data-pline]", tr).forEach(inp => inp.onchange = () => {
+          const l = String(z.prozess || "").split("\n"); l[+inp.dataset.pline] = inp.value.trim(); plSetzen(l); speichern(tag, true); render(); });
+        $$("[data-plweg]", tr).forEach(b => b.onclick = () => {
+          const l = String(z.prozess || "").split("\n"); l.splice(+b.dataset.plweg, 1); plSetzen(l.length ? l : [""]);
+          aktiverTag = tag._id; speichern(tag, true); render(); });
+        if ($("[data-plneu]", tr)) $("[data-plneu]", tr).onclick = () => {
+          z.prozess = String(z.prozess || "").replace(/\n+$/, "") + "\n"; aktiverTag = tag._id; render();
+          const f = $$(`tr[data-tag="${tag._id}"][data-i="${i}"] [data-pline]`, t).pop(); if (f) f.focus(); };
         if ($("[data-block]", tr)) $("[data-block]", tr).onchange = e => {
           z.block = e.target.checked;
           if (z.block) {
