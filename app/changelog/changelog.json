@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-20T21:09",
+ "stand": "2026-12-20T21:23",
  "eintraege": [
+  {
+   "hash": "855772c",
+   "datum": "2026-12-20T21:23",
+   "titel": "Auditplan Creator: Dokumentenprüfung füllt die Zeitfenster, mehr Prüfthemen, kein Überlauf am letzten Tag",
+   "text": "Ben (METZ): nur 6 Themen an 5 Dokumentenprüfungstagen (3-h-Grenze, DQS-Prozesse ohne Normbezug), Rest landete am\nletzten Tag (endet um 36:30). Jetzt: Dokumentenprüfungstage voll, Rest vor Ort, Überlauf wandert in die\nDokumentenprüfung; Kapitel für DQS-Prozesse per Stichwort; weitere Prüfthemen ohne Dubletten.",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 6,
+     "minus": 2
+    },
+    {
+     "pfad": "app/dokpruefung.py",
+     "plus": 92,
+     "minus": 22
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 78,
+     "minus": 20
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 37,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "4604fd8",
    "datum": "2026-12-20T21:09",
