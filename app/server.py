@@ -1422,7 +1422,21 @@ def post_plan_creator(h, body, q, aid):
     except (TypeError, ValueError):
         fahrzeit = plancreator.FAHRZEIT
     return plancreator.erstellen(aid, body.get("tage") or [], body.get("standorte") or [], body.get("soll_s1"),
-                                 fahrzeit, bool(body.get("ersetzen")))
+                                 fahrzeit, bool(body.get("ersetzen")), body.get("stufe1_themen"))
+
+
+# Stufe 1 im Auditplan Creator (Ben, 20.12.2026): Pflichtpunkte ISO/IEC 17021-1, Ergänzungen aus dem Unternehmensprofil
+@route("GET", r"/api/audits/(?P<aid>\w+)/planung/creator/stufe1")
+def get_plan_creator_stufe1(h, body, q, aid):
+    from . import stufe1
+    audits.get_audit(aid)
+    return stufe1.ansicht(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/planung/creator/stufe1")
+def post_plan_creator_stufe1(h, body, q, aid):
+    from . import stufe1
+    return stufe1.vorschlagen(aid)
 
 
 @route("POST", r"/api/audits/(?P<aid>\w+)/planung/zyklusplan")

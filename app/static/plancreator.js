@@ -66,6 +66,7 @@ async function planCreator(ctx) {
     werte: passt ? JSON.parse(JSON.stringify(gem.werte)) : Object.fromEntries(basis.standorte.map(o => [o.key, { ...o.gerundet }])),
     folge: passt && Array.isArray(gem.folge) && gem.folge.length === keys.length && gem.folge.every(k => keys.includes(k)) ? [...gem.folge] : keys,
     fahrzeit: gem.fahrzeit ?? 30,
+    s1aus: Array.isArray(gem.s1aus) ? gem.s1aus : [],
     verf: Object.fromEntries(alleTage.map(d => [d, Array.isArray((gem.verf || {})[d]) ? gem.verf[d] : null])),
   };
   const ort = k => basis.standorte.find(o => o.key === k);
@@ -85,10 +86,52 @@ async function planCreator(ctx) {
   const fenster = d => { const t = P.tage[d], b = pcMin(t.beginn), e = pcMin(t.ende); if (b == null || e == null || e <= b) return 0;
     return (e - b - (e - b > 360 ? 30 : 0)) / 60; };
   const speichern = () => ctx.piSpeichern({ creator: { ...(((ctx.pi && ctx.pi.creator) || {})), tage: { ...(((ctx.pi && ctx.pi.creator) || {}).tage || {}), ...P.tage },
-    verf: { ...(((ctx.pi && ctx.pi.creator) || {}).verf || {}), ...P.verf }, werte: P.werte, folge: P.folge, fahrzeit: P.fahrzeit } });
+    verf: { ...(((ctx.pi && ctx.pi.creator) || {}).verf || {}), ...P.verf }, werte: P.werte, folge: P.folge, fahrzeit: P.fahrzeit, s1aus: P.s1aus } });
   const auswahlSpeichern = () => ctx.piSpeichern({ vorschlag_tage: { ...((ctx.pi && ctx.pi.vorschlag_tage) || {}), [stufe]: [...gewaehlt].sort() } });
 
   const [dlg, mengeDlg] = pcDialoge();
+
+  // Ben (20.12.2026): Stufe 1 = Pflichtpunkte nach ISO/IEC 17021-1 (9.3.1.2.2) + ISO/IEC 27006-1, dazu ergänzende Themen
+  // aus dem Unternehmensprofil. Fehlt die Recherche zum Unternehmen im Audittrail, startet sie automatisch.
+  let S1 = null, s1Status = "";
+  if (nurStufe1) {
+    try { S1 = await api("GET", `/api/audits/${a.id}/planung/creator/stufe1`); } catch (e) { toast(e.message, true); }
+  }
+  const s1Laden = async () => { try { S1 = await api("GET", `/api/audits/${a.id}/planung/creator/stufe1`); } catch (e) { /* bleibt */ } };
+  async function s1Vorschlaege() {
+    s1Status = "vorschlaege"; if (dlg.open) render();
+    try { S1 = await apiJob("POST", `/api/audits/${a.id}/planung/creator/stufe1`, {}, "Stufe 1: ergänzende Themen vorschlagen", `s1v-${a.id}`); }
+    catch (e) { toast(e.message, true, 9000); }
+    s1Status = ""; if (dlg.open) render();
+  }
+  async function s1Auto() {
+    if (!S1) return;
+    if (!S1.recherche.vorhanden && S1.ki.recherche) {
+      s1Status = "recherche"; if (dlg.open) render();
+      try {
+        if (typeof jobLaeuft === "function" && jobLaeuft(`atr-${a.id}`)) {
+          for (let i = 0; i < 200 && !S1.recherche.vorhanden; i++) { await new Promise(r => setTimeout(r, 3000)); await s1Laden(); }
+        } else await apiJob("POST", `/api/audits/${a.id}/audittrail/recherche`, {}, "Recherche zum Unternehmen", `atr-${a.id}`);
+        await s1Laden();
+      } catch (e) { toast("Recherche zum Unternehmen: " + e.message, true, 9000); }
+      return s1Vorschlaege();
+    }
+    if (!S1.vorschlaege_am || (S1.recherche.vorhanden && !S1.mit_profil)) return s1Vorschlaege();
+  }
+  const s1Html = () => !S1 ? "" : `<h3>Themen für Stufe 1</h3>
+      <p class="muted klein">Pflichtpunkte nach ${esc(S1.quelle)} und ISO/IEC 27006-1 – werden immer eingeplant:</p>
+      <ul class="pc-s1">${S1.pflicht.map(p => `<li title="${esc((p.inhalt || []).join("\n"))}"><span class="badge ok">✓ Pflicht</span> <b>${esc(p.prozess.replace(/^Stufe 1: /, ""))}</b>
+        <span class="muted klein">${esc(p.norm)}</span><div class="klein muted">${esc((p.inhalt || []).join(" · "))}</div></li>`).join("")}</ul>
+      <div class="row"><b class="klein">Ergänzungen für dieses Unternehmen</b>
+        <span class="muted klein">${s1Status === "recherche" ? "⏳ Recherche zum Unternehmen läuft (Audittrail) …"
+          : s1Status === "vorschlaege" ? "⏳ Vorschläge werden erstellt …"
+          : S1.recherche.vorhanden ? `Unternehmensprofil aus der Recherche vom ${esc(deDatum(String(S1.recherche.am).slice(0, 10)))}`
+          : S1.ki.recherche ? "noch keine Recherche" : "keine KI für die Recherche gewählt (Seite „Prompts“) – Vorschläge aus den Stammdaten"}</span>
+        <span class="spacer"></span><button type="button" class="klein sekundaer" data-pc="s1neu" ${s1Status ? "disabled" : ""}>↻ Neu vorschlagen</button></div>
+      ${S1.recherche.profil ? `<details class="klein"><summary>Unternehmensprofil</summary><p>${esc(S1.recherche.profil)}</p></details>` : ""}
+      <ul class="pc-s1">${(S1.vorschlaege || []).map(v => `<li><label><input type="checkbox" data-s1="${esc(v.thema)}" ${P.s1aus.includes(v.thema) ? "" : "checked"}>
+        <b>${esc(v.thema)}</b></label> <span class="muted klein">${esc(v.norm || "")}</span><div class="klein muted">${esc(v.begruendung || "")}</div></li>`).join("")
+        || (s1Status ? "" : `<li class="muted klein">Keine Ergänzungen.</li>`)}</ul>`;
   const box = $(".pc-inhalt", dlg);
 
   function render() {
@@ -121,6 +164,7 @@ async function planCreator(ctx) {
       ${nurStufe1 ? `<p class="klein">Beauftragte Auditzeit Stufe 1: <b>${ctx.sollStufe("stufe1") == null ? "–" : pcH(ctx.sollStufe("stufe1")) + " h"}</b>, komplett am Hauptstandort
         (${esc((haupt || {}).name || "Hauptstandort")}). Zeitfenster der gewählten Tage: <b>${pcH(tl.reduce((s, t) => s + fenster(t.datum), 0))} h</b> je Auditor.</p>` : ""}
 
+      ${nurStufe1 ? s1Html() : ""}
       ${nurStufe1 ? "" : `<h3>Auditzeit je Standort <span class="muted klein">(Stunden, auf halbe Stunden gerundet; grau = Kalkulation)</span></h3>
       <div class="tabelle-scroll"><table class="zeiten pc-orte"><thead><tr><th></th><th>Standort</th>
         ${spalten.map(sp => `<th>${esc(sp.name)}</th>`).join("")}<th>Summe</th></tr></thead><tbody>
@@ -151,6 +195,9 @@ async function planCreator(ctx) {
   }
 
   function binden() {
+    $$("[data-s1]", box).forEach(cb => cb.onchange = () => { const k = cb.dataset.s1;
+      P.s1aus = cb.checked ? P.s1aus.filter(x => x !== k) : [...new Set([...P.s1aus, k])]; speichern(); });
+    if ($("[data-pc=s1neu]", box)) $("[data-pc=s1neu]", box).onclick = () => s1Vorschlaege();
     $$("[data-pc=schliessen]", box).forEach(b => b.onclick = () => dlg.close());
     $$("[data-pctag]", box).forEach(cb => cb.onchange = () => {
       if (cb.checked) gewaehlt.add(cb.dataset.pctag); else gewaehlt.delete(cb.dataset.pctag); auswahlSpeichern(); render(); });
@@ -221,6 +268,7 @@ async function planCreator(ctx) {
         ...(P.verf[t.datum] ? { auditoren: P.verf[t.datum] } : {}) })),
       standorte: P.folge.map(k => ({ name: ort(k).name, haupt: ort(k).haupt, stunden: summeOrt(k) })),
       soll_s1: nurStufe1 ? ctx.sollStufe("stufe1") : null, fahrzeit: P.fahrzeit,
+      stufe1_themen: nurStufe1 && S1 ? (S1.vorschlaege || []).filter(v => !P.s1aus.includes(v.thema)).map(v => ({ prozess: v.thema, norm: v.norm })) : [],
     };
     let r;
     try {
@@ -237,4 +285,5 @@ async function planCreator(ctx) {
 
   render();
   if (!dlg.open) dlg.showModal();
+  if (nurStufe1) s1Auto();
 }

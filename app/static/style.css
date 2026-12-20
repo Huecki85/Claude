@@ -971,3 +971,5 @@ dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; 
 .pc-tage tr.pc-we td:nth-child(2) { font-style: italic; }
 .pc-verf { white-space: nowrap; }
 .pc-verf label { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; font-size: .9em; }
+.pc-s1 { list-style: none; padding-left: 0; margin: 4px 0 10px; }
+.pc-s1 li { padding: 4px 0; border-bottom: 1px solid var(--rand, #e5e7eb); }

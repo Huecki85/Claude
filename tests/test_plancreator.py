@@ -156,3 +156,50 @@ class CreatorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Stufe1Test(unittest.TestCase):
+
+    def test_pflichtpunkte_und_ergaenzungen_ohne_ki(self):
+        from app import stufe1
+        aid = anlegen(ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01", Stufe1Bis="2027-02-01",
+                      Standard2="ITSiKat 1a", Konzern="Netz Holding")
+        a = stufe1.ansicht(aid)
+        self.assertEqual(len(a["pflicht"]), 6)
+        self.assertTrue(all("17021-1" in p["norm"] for p in a["pflicht"]))
+        self.assertFalse(a["recherche"]["vorhanden"])
+        v = stufe1.vorschlagen(aid)["vorschlaege"]
+        themen = [x["thema"] for x in v]
+        self.assertTrue(any("Multi-Site" in t for t in themen))
+        self.assertTrue(any("IT-Sicherheitskatalog" in t for t in themen))
+        self.assertTrue(any("Konzern" in t for t in themen))
+        wahl = [x for x in v if "Konzern" in x["thema"]]
+        r = plancreator.erstellen(aid, [{"datum": "2027-02-01", "beginn": "09:00", "ende": "17:30", "stufe": "stufe1"}],
+                                  [{"name": "Netz AG", "stunden": 0, "haupt": True}], soll_s1=8, stufe1_themen=wahl)
+        namen = [z["prozess"] for t in planung.tage(aid) for z in t["zeilen"]]
+        for p in stufe1.PFLICHT:
+            self.assertIn(p[0], namen)
+        self.assertIn(wahl[0]["thema"], namen)
+        self.assertNotIn("Multi-Site", " ".join(namen))
+        z = next(z for t in planung.tage(aid) for z in t["zeilen"] if z["prozess"] == stufe1.PFLICHT[0][0])
+        self.assertIn("9.3.1.2.2 a)", z["norm"])
+        self.assertFalse([h for h in r["hinweise"] if "passen zeitlich nicht" in h])
+
+    def test_ergaenzungen_mit_ki_nutzen_unternehmensprofil(self):
+        from unittest import mock
+        from app import eigennotizen, ki, stufe1
+        aid = anlegen(ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01", Stufe1Bis="2027-02-01")
+        eigennotizen._neu(aid, "atrecherche", {"profil": "Stadtwerk mit eigenem Rechenzentrum.", "anlaesse": [], "am": "2027-01-10"})
+        gesehen = {}
+
+        def frage(system, prompt, zweck="", schema=None, bilder=None):
+            gesehen["prompt"], gesehen["zweck"] = prompt, zweck
+            return {"vorschlaege": [{"thema": "Betrieb des eigenen Rechenzentrums", "begruendung": "laut Profil", "norm": "ISO 27001 A.7"},
+                                    {"thema": "Dokumentierte Informationen des ISMS", "begruendung": "doppelt", "norm": ""}]}
+        with mock.patch.object(ki, "status", return_value={"bereit": True, "anbieter": "claude"}), \
+                mock.patch.object(ki, "frage", side_effect=frage):
+            v = stufe1.vorschlagen(aid)
+        self.assertEqual(gesehen["zweck"], "planung_stufe1")
+        self.assertIn("Stadtwerk mit eigenem Rechenzentrum", gesehen["prompt"])
+        self.assertEqual([x["thema"] for x in v["vorschlaege"]], ["Betrieb des eigenen Rechenzentrums"])   # Pflichtpunkt nicht doppelt
+        self.assertTrue(v["mit_profil"])

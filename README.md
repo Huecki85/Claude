@@ -397,6 +397,12 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   weiteren Standorts eine „Begehung Standort …“; Fahrten (nicht anrechenbar) bei Standortwechsel am selben Tag.
   Reicht die Auditzeit nicht für die eingestellten Zeitfenster, enden alle Tage gleichmäßig früher; reicht sie nicht
   aus, wird das Tagesende des letzten Tages überschritten (Hinweis). Auf der Seite Stufe 1 wird nur Stufe 1 geplant, komplett am Hauptstandort.
+- **Stufe 1** (Ben, 20.12.2026, `app/stufe1.py`): Immer eingeplant werden die Ziele des Stufe-1-Audits nach ISO/IEC 17021-1:2015,
+  9.3.1.2.2 a)–g) mit den ISMS-Vorgaben der ISO/IEC 27006-1 (Dokumentation, Status/Verständnis, Anwendungsbereich/Standorte/
+  rechtliche Anforderungen, Standortgegebenheiten und Bereitschaft, internes Audit und Managementbewertung, Planung von
+  Stufe 2), je als Session mit Normbezug. Dazu ergänzende Themen für genau dieses Unternehmen (KI-Einsatzfall
+  `planung_stufe1` mit Stammdaten, Standorten und dem Unternehmensprofil aus der Recherche im Audittrail; ohne KI Regeln aus
+  den Stammdaten), per Haken wählbar. Fehlt die Recherche zum Unternehmen, startet sie beim Öffnen automatisch.
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 

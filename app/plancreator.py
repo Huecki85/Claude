@@ -212,7 +212,9 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     fach_w = sum(budget) / L - sum(RAHMEN["Abstimmung des Audittages"] + RAHMEN["Tagesabschlussgespräch"]
                                    + (AUDITORENZEIT if L > 1 else 0) for _ in tage) * k_team / L
     anzahl = math.ceil((len(sessions) + max(len(orte) - 1, 0) * L) / L) or 1
-    laenge = int(min(SESSION_MAX, max(45, fach_w / anzahl)) // 15 * 15)
+    # Stufe 1 (Sessions mit Normbezug): kürzere Sessions erlaubt, damit alle Pflichtpunkte nach ISO/IEC 17021-1 Platz finden
+    untergrenze = 30 if any(isinstance(x, dict) for x in sessions) else 45
+    laenge = int(min(SESSION_MAX, max(untergrenze, fach_w / anzahl)) // 15 * 15)
 
     oi = 0
     out = []
@@ -293,7 +295,12 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                     else:
                         name = offen.pop(0) if offen else (f"Stichproben am Standort {orte[oi]['name']}"
                                                             if not orte[oi].get("haupt") else "Klärung offener Punkte")
-                    z = zeile(name, d, k, oi)
+                    extra = {}
+                    if isinstance(name, dict):   # Stufe 1: Session mit Normbezug (app/stufe1.py)
+                        if name.get("norm"):
+                            extra = {"norm_dqs": name["norm"]} if dqs else {"norm": name["norm"]}
+                        name = name["prozess"]
+                    z = zeile(name, d, k, oi, **extra)
                     if j:
                         z["parallel"] = True
                     zl.append(z)
@@ -336,7 +343,8 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     if diff:
         hinweise.append(f"{_h(abs(diff) / 60)} h Auditzeit konnten nicht genau verteilt werden – bitte im Plan nachtragen.")
     if offen:
-        hinweise.append(f"{len(offen)} Thema/Themen passen zeitlich nicht mehr hinein: " + ", ".join(offen))
+        hinweise.append(f"{len(offen)} Thema/Themen passen zeitlich nicht mehr hinein: "
+                        + ", ".join(x["prozess"] if isinstance(x, dict) else x for x in offen))
     leer = [o["name"] for o, g in zip(orte, geplant) if o["minuten"] > 0 and g <= 0]
     if leer:
         hinweise.append("Ohne Zeit im Plan: " + ", ".join(leer))
@@ -402,7 +410,7 @@ def bauen_tage(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str]
 
 
 def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float | None = None,
-              fahrzeit: int = FAHRZEIT, ersetzen: bool = False) -> dict:
+              fahrzeit: int = FAHRZEIT, ersetzen: bool = False, stufe1_themen: list | None = None) -> dict:
     """tage: [{datum, beginn, ende, stufe: "stufe1"|"audit"}]; orte: [{name, stunden, haupt}] in Planreihenfolge
     (Stufe 2 bzw. Audit). Stufe 1 findet komplett am Hauptstandort statt (soll_s1 Stunden)."""
     a = audits.get_audit(audit_id)
@@ -441,7 +449,10 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
         tl = sorted(tl, key=lambda t: t["datum"])
         if st == "stufe1":
             min_s1 = int(round(float(soll_s1) * 60)) if soll_s1 not in (None, "") else 8 * 60 * len(tl)
-            r = bauen_tage(tl, [{**haupt, "minuten": min_s1}], sd, sessions, fahrzeit, dqs, dqs_orte)
+            # Ben (20.12.2026): Stufe 1 = Pflichtpunkte nach ISO/IEC 17021-1 9.3.1.2.2 + gewählte Ergänzungen
+            from . import stufe1
+            s1_sessions = stufe1.sessions(stufe1_themen or [])
+            r = bauen_tage(tl, [{**haupt, "minuten": min_s1}], sd, s1_sessions, fahrzeit, dqs, dqs_orte)
         else:
             if not orte or sum(o["minuten"] for o in orte) <= 0:
                 raise audits.Fehler("Keine Auditzeit je Standort – bitte im Auditplan Creator die Stunden eintragen.")
