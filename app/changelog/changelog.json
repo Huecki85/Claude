@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-20T22:18",
+ "stand": "2026-12-20T22:30",
  "eintraege": [
+  {
+   "hash": "d7094f1",
+   "datum": "2026-12-20T22:30",
+   "titel": "Zusammenfassung: weitere Prozesse mit ＋ hinzufügen (Auswahl aus der Prozessliste), nicht bei Ablaufpunkten",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/planung.py",
+     "plus": 12,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 23,
+     "minus": 6
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 2,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "e58c39f",
    "datum": "2026-12-20T22:18",
