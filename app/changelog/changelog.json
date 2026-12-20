@@ -1,6 +1,24 @@
 {
- "stand": "2026-12-20T21:23",
+ "stand": "2026-12-20T21:28",
  "eintraege": [
+  {
+   "hash": "4ea34ec",
+   "datum": "2026-12-20T21:28",
+   "titel": "Auditplan Creator: Übersicht Auditzeit je Auditor (Tage und Stunden, beauftragt/verfügbar/Dokumentenprüfung)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/plancreator.js",
+     "plus": 35,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "855772c",
    "datum": "2026-12-20T21:23",
