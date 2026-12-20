@@ -1,6 +1,64 @@
 {
- "stand": "2026-12-20T21:28",
+ "stand": "2026-12-20T21:41",
  "eintraege": [
+  {
+   "hash": "fd45a07",
+   "datum": "2026-12-20T21:41",
+   "titel": "Prozessnummern nicht im Auditplan; Creator: Managementrahmen zuerst und gemeinsam",
+   "text": "Ben: Prozessnummern nur dort, wo die Prozesse gepflegt werden (intern prozess_nr, ältere Pläne werden beim Lesen\nbereinigt). Creator: Themen aus Kapitel 4–10 zuerst, ganzes Team in einer Session; Dokumentenprüfungszeit anteilig.",
+   "dateien": [
+    {
+     "pfad": "AGENTS.md",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "README.md",
+     "plus": 8,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dqs_checkliste.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dqs_plan.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 53,
+     "minus": 8
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 38,
+     "minus": 0
+    },
+    {
+     "pfad": "app/planvorschlag.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 25,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_planvorschlag.py",
+     "plus": 5,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "4ea34ec",
    "datum": "2026-12-20T21:28",
