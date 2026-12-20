@@ -1,6 +1,69 @@
 {
- "stand": "2026-12-20T12:01",
+ "stand": "2026-12-20T12:13",
  "eintraege": [
+  {
+   "hash": "6ecd9fd",
+   "datum": "2026-12-20T12:13",
+   "titel": "Reiter „Veto-Prozess“: Rückmeldungen der Veto-Prüfer ablegen, in Punkte zerlegen und in der Auditdoku rot anzeigen",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 23,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dokfelder.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 68,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 16,
+     "minus": 7
+    },
+    {
+     "pfad": "app/static/index.html",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 20,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/veto.js",
+     "plus": 319,
+     "minus": 0
+    },
+    {
+     "pfad": "app/veto.py",
+     "plus": 958,
+     "minus": 0
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_veto.py",
+     "plus": 234,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "98346d8",
    "datum": "2026-12-20T12:01",
