@@ -1,6 +1,34 @@
 {
- "stand": "2026-12-20T22:30",
+ "stand": "2026-12-20T22:45",
  "eintraege": [
+  {
+   "hash": "4ae21cc",
+   "datum": "2026-12-20T22:45",
+   "titel": "Zusammenfassung: Themen von der Seite hineinziehen; DQS-Export je Prozess eine Zeile ohne Zusammenfassung",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/dqs_zeitplan.py",
+     "plus": 11,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 12,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 13,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "d7094f1",
    "datum": "2026-12-20T22:30",
