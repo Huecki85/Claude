@@ -89,6 +89,29 @@ Ein kleiner Python-Server auf dem Mac (nur über `127.0.0.1` erreichbar) plus Br
    wählen zwischen „Vorhandene behalten“ und „Zusätzlich als neue Fassung“. Ist die Vorlage nach der
    Übernahme geändert worden, wird „neuere Vorlagenfassung“ angezeigt.
 
+## Veto-Prozess (Ben, 20.12.2026)
+
+Arbeitsblatt „Veto-Prozess“ in jedem Audit (TNC, KRITIS, DQS; sichtbar nach dem Anlegen des Auditordners), im
+Transferaudit als Abschnitt „Veto-Prozess“ unten. Umsetzung: `app/veto.py`, `app/static/veto.js`.
+
+- Rückmeldungen der Veto-Prüfer ablegen: E-Mail (.eml; Anhänge werden als eigene Rückmeldung mit abgelegt), PDF, Word,
+  Text. Outlook-.msg kann die App nicht lesen (Hinweis: als .eml oder PDF speichern). Die Datei landet im Datenordner
+  und – nie überschreibend – im Auditordner unter „Veto-Prozess/“. Jede neue Ablage ist eine neue „Runde“.
+- Auswerten zerlegt jede Rückmeldung in Punkte:
+  - Word-Kommentare (mit markierter Stelle) und Änderungen im Überarbeitungsmodus (je Absatz „alt → neu“),
+    PDF-Kommentare (Notiz, Textfeld, Markierung, Durchstreichung … mit dem markierten Text) – ohne KI.
+    Kommentare des Auditleiters selbst zählen nicht.
+  - sonst der Text mit der gewählten KI (Einsatzfall `veto_auswerten`, Seite „Prompts“; die Dateinamen der
+    Auditdokumente gehen mit), ohne KI Aufzählungspunkte bzw. Absätze ohne Anrede, Grußformel und Signatur.
+- Zuordnung je Punkt (änderbar, „↻ Zuordnung neu“): Dokument (kommentierte Datei mit gleichem Namen, Kennung wie
+  A00F207/CF151, „NC 2“, Wörter des Dateinamens), Feld darin (Zitat im Feldwert, genannte Feldbezeichnung, Feldwert im
+  Text) und Arbeitsblatt (erstgenannter Begriff: Feststellung/NC, Auditplan, Teilnehmer, Stammdaten …).
+- Anzeige: Im Dokumentreiter oben eine rote Liste der offenen Punkte; im Dokument sind Feld bzw. Absatz (über das Zitat)
+  rot markiert (⚑). Arbeitsblätter zeigen oben einen Hinweis. Reiter tragen „⚑n“ für offene Punkte.
+- Erledigen: „✓ korrigiert“ oder „✗ nicht ändern“ (mit Stellungnahme). „📋 Antwortliste“ kopiert alle Punkte mit Status
+  und Stellungnahme zum Zurückschicken. Erneutes Auswerten ersetzt nur unbearbeitete Punkte.
+- Die App ändert die Auditdoku nicht selbst – korrigiert wird im Dokument.
+
 ## Startmaske: Dashboard und Unternehmen (Ben, 18.12.2026)
 
 - Die Startseite (Reiter „Start“) zeigt Kennzahlen (Unternehmen, Audits im laufenden Jahr, in Vorbereitung,

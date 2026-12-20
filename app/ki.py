@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "planung_stufe1", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "transfer_auslesen", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "audittrail_vorherige", "audittrail_aenderungen", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "veto_auswerten", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "planung_stufe1", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "transfer_auslesen", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "audittrail_vorherige", "audittrail_aenderungen", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
 WAHL = ("lokal", "claude", "aus")
 
 

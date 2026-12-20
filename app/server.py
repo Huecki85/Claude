@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import ablageorte, abrechnung, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, unternehmen, finder_tags
+from . import ablageorte, abrechnung, veto, kritis, vorheriges_audit, audits, dqs_bewertung, dqs_checkliste, dqs_themen, chat, dokimport, tnc_kalkulation, audittrail, dqs_prozesse, logo, dqs_bestellung, dqs_jat, bericht, bild96, transfer, coauditoren, fs_validieren, fs_ki, unterschriften, vorjahr, fortschritt, bnetza, config, pdfexport, db, dokfelder, eigennotizen, extract, ki, normkatalog, planung, pruefgrundlagen, report, screenshots, uebernahme, vorschau, zusammenfassung, zf_wachsen, unternehmen, finder_tags
 
 STATIC = Path(__file__).resolve().parent / "static"
 ITEM_KINDS = {"kontakt", "notiz", "pruefbereich", "nachweis", "feststellung", "massnahme", "audittag", "teilnehmer", "planungsinfo", "eigennotiz", "eigendatei", "vorschlag"}
@@ -1468,6 +1468,73 @@ def put_eigener_vorschlag(h, body, q, aid, iid):
 
 
 # ------------------------------------------------------------------ Vorjahresfeststellungen
+
+# ------------------------------------------------------------------ Veto-Prozess (Ben, 20.12.2026)
+@route("GET", r"/api/audits/(?P<aid>\w+)/veto")
+def get_veto(h, body, q, aid):
+    return veto.uebersicht(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/veto/zaehler")
+def get_veto_zaehler(h, body, q, aid):
+    return veto.zaehler(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/veto/ziel/(?P<ziel>\w+)")
+def get_veto_ziel(h, body, q, aid, ziel):
+    return veto.fuer_ziel(aid, ziel)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/veto/antwort")
+def get_veto_antwort(h, body, q, aid):
+    return {"text": veto.antwortliste(aid)}
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/dateien")
+def post_veto_dateien(h, body, q, aid):
+    return veto.ablegen(aid, body.get("dateien") or [])
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/veto/dateien/(?P<iid>\d+)/datei")
+def get_veto_datei(h, body, q, aid, iid):
+    p, name = veto.datei_pfad(aid, int(iid))
+    return ("__datei__", p.read_bytes(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/veto/dateien/(?P<iid>\d+)")
+def delete_veto_datei(h, body, q, aid, iid):
+    return veto.datei_loeschen(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/dateien/(?P<iid>\d+)/auswerten")
+def post_veto_auswerten(h, body, q, aid, iid):
+    return veto.auswerten(aid, int(iid))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/auswerten")
+def post_veto_alle(h, body, q, aid):
+    return veto.alle_auswerten(aid, nur_neue=not body.get("alle"))
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/zuordnen")
+def post_veto_zuordnen(h, body, q, aid):
+    return veto.neu_zuordnen(aid)
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/punkte")
+def post_veto_punkt(h, body, q, aid):
+    return veto.punkt_neu(aid, body)
+
+
+@route("PUT", r"/api/audits/(?P<aid>\w+)/veto/punkte/(?P<pid>\d+)")
+def put_veto_punkt(h, body, q, aid, pid):
+    return veto.punkt_aendern(aid, int(pid), body)
+
+
+@route("DELETE", r"/api/audits/(?P<aid>\w+)/veto/punkte/(?P<pid>\d+)")
+def delete_veto_punkt(h, body, q, aid, pid):
+    return veto.punkt_loeschen(aid, int(pid))
+
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/vorjahr")
 def get_vorjahr(h, body, q, aid):

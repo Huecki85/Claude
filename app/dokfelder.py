@@ -446,8 +446,10 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
                     else "Bitte zuerst Firmierung und Anschrift auf der Karte davor eintragen"})
     from . import imp_inhalt   # Zielkonflikte aus dem Dokumentenimport am Feld zeigen (Ben, 17.12.2026)
     ik = imp_inhalt.konflikte_zuordnen(audit_id, doc_id, out)
+    from . import veto   # Punkte aus dem Veto-Prozess am Feld bzw. Absatz zeigen (Ben, 20.12.2026)
+    vp = veto.fuer_dokument(audit_id, doc_id, out)
     return {"id": doc_id, "datei": r["rel_path"], "felder": out, "gefuellt": gef, "gesamt": ges,
-            "status": r["sync_status"], "meldung": r["sync_message"], "importkonflikte": ik}
+            "status": r["sync_status"], "meldung": r["sync_message"], "importkonflikte": ik, "veto": vp}
 
 
 _fs_cache: dict = {}

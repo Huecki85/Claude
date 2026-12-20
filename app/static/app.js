@@ -868,6 +868,7 @@ const PROMPT_ORTE = {
   audittrail_fragen: ["audittrail", "#at-erstellen"],
   audittrail_recherche: ["audittrail", "#at-recherche"],
   audittrail_dokumente: ["audittrail", "#at-zone"],
+  veto_auswerten: ["veto", "#veto-zone"],
   audittrail_vorherige: ["audittrail", "#vj-zone"],
   audittrail_aenderungen: ["audittrail", "#vj-zone"],
   normbezug_bestimmen: ["feststellung", "#nb-bestimmen", "Die Stelle ist „⚖ Normbezug bestimmen“ im Dialog einer Feststellung. Läuft außerdem automatisch im Hintergrund."],
@@ -977,6 +978,7 @@ async function renderPrompts() {
       ["zusammenfassung_audit", "Zusammenfassung des Audits", "Reiter „Auditzusammenfassung“, Knopf „✨ Mit KI formulieren“ bei der Zusammenfassung (und weiteren Freitextstellen). Grundlage: Stammdaten, Feststellungen, Notizen je Session, deine Stichpunkte.", true]]],
     ["Auditabrechnung", [["belege_auslesen", "Belege und Abrechnungen auslesen (Kategorie, Netto, MwSt, Brutto)", "Reiter „Auditabrechnung“ (und Auditabrechnung im Transferaudit): Die App liest jeden abgelegten Beleg zuerst selbst (PDF-Text bzw. Texterkennung). Hotelrechnungen: Ergeben die erkannten Positionen genau den Rechnungsbetrag, rechnet die App das Frühstück selbst heraus (je Position mit ihrem Steuersatz); sonst geht der Text an die gewählte KI, und die App prüft deren Positionen nach. Andere Belege gehen nur an die KI, wenn kein Nettobetrag sicher erkannt wird. Auch für Abrechnungen der Co-Auditoren als PDF. Alle Werte sind danach von Hand änderbar.", true],
       ["reise_berechnen", "Reise berechnen (Verkehrslage und Aufschläge)", "Reiter „Auditabrechnung“ → „＋ Reise eingeben“: Entfernung und Fahrzeit kommen vom gewählten Routenplaner (Apple Karten oder OpenStreetMap, Auswahl im Fenster). Die KI bewertet nur die übliche Verkehrslage und schlägt die Aufschläge auf Strecke und Zeit vor. Nur bei „nur KI-Schätzung“ schätzt sie auch die Entfernung (ungenau).", true]]],
+    ["Veto-Prozess", [["veto_auswerten", "Rückmeldungen der Veto-Prüfer auswerten", "Reiter „Veto-Prozess“ (alle Auditfälle, im Transferaudit unten): Text aus E-Mails, Briefen oder dem Freigabeprotokoll wird in einzelne Punkte zerlegt (Beanstandung, Korrektur, Dokument, Stelle, Zitat). Kommentare und Änderungen in Word/PDF liest die App selbst, ohne KI. Ohne KI werden Aufzählungen bzw. Absätze zu Punkten.", true]]],
     ["Transferaudit", [["transfer_auslesen", "Transferunterlagen auslesen (A00F500)", "Transferaudit → „2. Transferunterlagen“: Beim Ablegen liest die gewählte KI Zertifikate, Auditberichte und NC-Berichte aus. Übernommen wird nur, was wörtlich im Dokument steht (jede Angabe wird gegen den Dokumenttext geprüft). Leere Felder werden gefüllt; weicht eine Angabe von einem vorhandenen Wert ab, erscheint ein Konflikt zur Bestätigung.", true], ["transfer_begruendung", "Begründung des Antrages auf Transfer (A00F500)", "Transferaudit → Checkliste A00F500, Feld „Begründung des Antrages“ (KI-Feld): Sobald du das Feld verlässt, formuliert die gewählte KI deine Eingabe neutral, fachgerecht und normkonform. Deine Eingabe bleibt gespeichert und lässt sich wiederherstellen.", true]]],
     ["Zweisprachige Dokumente", [["uebersetzen", "Texte ins Englische übersetzen", "Haken „Dokumente zweisprachig (Deutsch/Englisch)“ im Stammdatenblatt (Auditprofil): Feststellungen, Zusammenfassung, Unternehmensprofil und der Geltungsbereich (Zertifikatsbestellung) werden im Hintergrund übersetzt und im Auditbericht, in den NK-Dokumenten und in der Zertifikatsbestellung nach dem deutschen Text eingefügt.", true]]],
     ["Audittrail", [["audittrail_fragen", "Fragen je Session erstellen", "Reiter „Audittrail“, Knopf „✨ Audittrail erstellen“ bzw. ↻ an einer Session: Thema, Inhalte, Normbezug, Dauer, Stammdaten und Recherche gehen an die gewählte KI; etwa eine Frage je 6 Minuten. Ohne KI entstehen Fragen aus den Inhalten des Themas und den Titeln der Controls.", true],
@@ -1075,11 +1077,11 @@ async function renderPrompts() {
 // Obere Reihe: Arbeitsblätter (Planung und Aufzeichnungen, fließen in die Dokumente); untere Reihe: Dokumente
 const TABS = [
   ["stammdaten", "Stammdatenblatt"], ["kritis", "KRITIS-Freigabe"], ["kalkulation", "Kalkulation"], ["planung", "Auditplanung"], ["teilnehmer", "Teilnehmer"],
-  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["msbewertung", "Bewertung des Managementsystems"], ["msthemen", "Auditierte Themen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["dokumente", "⚙ Dokumente verwalten"],
+  ["meinenotizen", "Meine Notizen"], ["coauditoren", "Co-Auditoren-Notizen"], ["audittrail", "Audittrail"], ["msprozesse", "Managementsystem und seine Prozesse"], ["msbewertung", "Bewertung des Managementsystems"], ["msthemen", "Auditierte Themen"], ["vorjahr", "Vorjahresfeststellungen"], ["feststellung", "Feststellungen"], ["zusammenfassung", "Auditzusammenfassung"], ["unterschriften", "Digitale Unterschriften"], ["abrechnung", "Auditabrechnung"], ["bnetza", "BNetzA-Dokumente"], ["veto", "Veto-Prozess"], ["dokumente", "⚙ Dokumente verwalten"],
 ];
 
 // DQS-Audits: bisher nur Stammdatenblatt und Dokumentenübersicht (Ben, 15.12.2026)
-const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", msbewertung: "Bewertung des Managementsystems", msthemen: "Auditierte Themen", feststellung: "Feststellungen", abrechnung: "Auditabrechnung", dokumente: "📄 Dokumentenübersicht" };
+const DQS_REITER = { stammdaten: "Stammdatenblatt", planung: "Auditplanung", teilnehmer: "Teilnehmer", meinenotizen: "Meine Notizen", audittrail: "Audittrail", msprozesse: "Managementsystem und seine Prozesse", msbewertung: "Bewertung des Managementsystems", msthemen: "Auditierte Themen", feststellung: "Feststellungen", abrechnung: "Auditabrechnung", veto: "Veto-Prozess", dokumente: "📄 Dokumentenübersicht" };
 function reiterHtml(liste) {
   const a = S.audit;
   if (zertstelle() === "DQS") liste = liste.filter(([k]) => DQS_REITER[k]).map(([k]) => [k, DQS_REITER[k]]);
@@ -1110,13 +1112,14 @@ function renderAudit() {
       <label class="klein" style="display:inline-flex;align-items:center;gap:6px;margin:0">Prüfumfang <select id="kritis-umfang" style="width:auto">${Object.entries(KRITIS_UMFAENGE).map(([k, l]) =>
         `<option value="${k}" ${k === (a.variante || "kritis") ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>` : ""}
     ${!angelegt ? `<div class="steps">${steps.map((s, i) => `<div class="step ${s[1] ? "done" : i === cur ? "current" : ""}">${s[1] ? "✓ " : ""}${s[0]}</div>`).join("")}</div>` : ""}
-    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften")))}</nav>
+    <nav class="tabs blaetter" id="reiter"><span class="reihe-titel">Arbeitsblätter</span>${reiterHtml(tabsSortiert().filter(([k]) => angelegt || (k !== "dokumente" && k !== "bnetza" && k !== "zusammenfassung" && k !== "vorjahr" && k !== "unterschriften" && k !== "veto")))}</nav>
     ${angelegt ? `<nav class="tabs dokreihe"><span class="reihe-titel">Dokumente</span><span id="doktabs" class="doktabs"><span class="muted klein">Dokumente werden geladen …</span></span></nav>` : ""}
     <div id="syncleiste" class="syncleiste"></div>
+    <div id="veto-hinweis"></div>
     <div id="tab"></div>`;
   const t = $("#tab");
   ladeJahresleiste($("#jahresleiste"));   // Ben (18.12.2026): Jahresreiter über der ersten Reiterreihe (startmaske.js)
-  if (angelegt) ladeDokReiter();
+  if (angelegt) { ladeDokReiter(); vetoHinweis(a.id, S.tab); }   // Veto-Prozess (Ben, 20.12.2026)
   if ($("#kritis-umfang")) $("#kritis-umfang").onchange = async ev => {
     const r = await tryApi("POST", `/api/audits/${a.id}/kritis/umfang`, { umfang: ev.target.value },
       angelegt ? "Prüfumfang geändert – die Dokumente im Auditordner bleiben unverändert." : "Prüfumfang geändert – Vorauswahl der Dokumente angepasst.");
@@ -1124,7 +1127,7 @@ function renderAudit() {
   };
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
   else if (S.tab.startsWith("erz-")) tabErzeugt(t, S.tab.slice(4));
-  else ({ stammdaten: tabStammdaten, kritis: tabKritis, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
+  else ({ stammdaten: tabStammdaten, kritis: tabKritis, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, veto: tabVeto, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
 }
@@ -3588,6 +3591,7 @@ async function ladeDokReiter() {
     nav.insertAdjacentHTML("beforeend", erz.map(x => `<a data-erz="${esc(x.key)}" href="#/audit/${a.id}/erz-${esc(x.key)}" class="${x.anzahl ? "" : "erz-offen "}${S.tab === "erz-" + x.key ? "aktiv" : ""}"
       title="${x.anzahl ? esc(x.dateien.map(d => d.name).join(", ")) : "Noch nicht erzeugt – im Reiter erzeugen"}">${esc(x.titel)}${x.anzahl > 1 ? `<span class="badge">${x.anzahl}</span>` : ""}</a>`).join(""));
   }
+  if (S.audit && S.audit.id === a.id) vetoAbzeichen(a.id);   // offene Veto-Punkte je Reiter (Ben, 20.12.2026)
 }
 
 const QUELLE = {
@@ -3802,6 +3806,7 @@ async function tabDokument(t, did) {
       $$("[data-ik-wahl]", vs).forEach(b => b.onclick = ev => { ev.preventDefault(); entscheide(+b.closest("[data-ik]").dataset.ik, b.dataset.ikWahl); });
       vs.scrollTop = st; window.scrollTo(0, wy);
       if (aktivFeld) markiere(aktivFeld, false);
+      vetoMarkieren(v, vs);   // Punkte der Veto-Prüfer rot markieren (Ben, 20.12.2026)
     } catch (e) { vs.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
   };
 
@@ -3848,6 +3853,8 @@ async function tabDokument(t, did) {
           : `<div class="card"><h3 style="margin-top:0">${kopf}</h3>${inner}</div>`;
       }).join("") : `<div class="card leer">${opt.nurLeer ? "Alle Felder sind ausgefüllt." : "Dieses Dokument enthält keine ausfüllbaren Felder."}</div>`;
     window.scrollTo(0, scroll);
+    vetoKopf(v, $("#dok-kopf"), a.id, () => tabDokument(t, did));   // Punkte der Veto-Prüfer (Ben, 20.12.2026)
+    if (opt.ansicht === "liste") vetoMarkieren(v, vs);
     if ($("#opt-leer")) $("#opt-leer").onchange = e => { opt.nurLeer = e.target.checked; localStorage.setItem("nurLeer", opt.nurLeer ? "1" : "0"); zeichne(); };
     if ($("#opt-alle")) $("#opt-alle").onchange = e => { opt.alle = e.target.checked; localStorage.setItem("alleStandards", opt.alle ? "1" : "0"); zeichne(); };
     $("#opt-ansicht").onchange = e => {
@@ -6374,6 +6381,7 @@ async function renderTransfer(aid) {
         <div id="tr-checkliste" style="margin-top:10px"></div>
         <p class="muted klein">Eingaben werden automatisch gespeichert. „Begründung des Antrages“ ist ein KI-Feld: beim Verlassen des Felds formuliert die KI deine Eingabe neutral und fachgerecht. „📄 PDF erzeugen“ füllt eine Kopie der Vorlage und legt Word und PDF in den Transferordner.</p></div>
       <div class="card"><h2 style="margin-top:0">4. Auditabrechnung</h2><div id="tr-abrechnung"></div></div>
+      <div id="tr-veto"></div>
     </div>
     <div class="card tr-rechts" id="tr-dash">${dashboard()}</div>
   </div>`;
@@ -6549,8 +6557,9 @@ async function renderTransfer(aid) {
       felderEreignisse();
     }
   };
-  $("#tr-ansicht").onchange = e => { ansicht = e.target.value; localStorage.setItem("trAnsicht", ansicht); checkliste(); };
-  checkliste();
+  $("#tr-ansicht").onchange = e => { ansicht = e.target.value; localStorage.setItem("trAnsicht", ansicht); checkliste().then(() => vetoTransferMarken(aid)); };
+  checkliste().then(() => vetoTransferMarken(aid));
+  vetoBereich($("#tr-veto"), aid);   // Veto-Prozess auch im Transferaudit (Ben, 20.12.2026)
   ablageEinrichten($("#tr-beauf"), async files => {
     await speichern();
     const r = await tryApi("POST", `/api/transfer/${aid}/beauftragung`, { dateien: await dateienAlsBase64(files.slice(0, 1)) });
