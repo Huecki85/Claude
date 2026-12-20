@@ -212,14 +212,14 @@ class CreatorTest(unittest.TestCase):
         alle = [x["prozess"] for t in tage for x in t["zeilen"]]
         self.assertEqual(alle.count("Klärung offener Punkte"), 1)
 
-    def test_hinweis_auditor_ohne_zeit(self):
+    def test_kein_hinweis_fuer_abgewaehlten_auditor(self):
         aid = anlegen(Auditor1="Günter Holzhauser", ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01",
                       Stufe1Bis="2027-02-02")
         r = plancreator.erstellen(aid, [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "stufe1",
                                          "auditoren": ["MP"]} for d in ("2027-02-01", "2027-02-02")],
                                   [{"name": "Netz AG", "stunden": 0, "haupt": True}], soll_s1=16)
-        self.assertTrue(any("Günter Holzhauser hat in Stufe 1 keine Auditzeit – an keinem Audittag" in h
-                            for h in r["hinweise"]), r["hinweise"])
+        # Ben (20.12.2026): bewusst nicht angehakt heißt „nicht dabei“ – kein Hinweis
+        self.assertFalse(any("Günter Holzhauser" in h for h in r["hinweise"]), r["hinweise"])
 
 
 class StandortAdresseTest(unittest.TestCase):

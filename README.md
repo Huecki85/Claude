@@ -407,7 +407,7 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   die Themen bis zum Ende reichen; gehen sie vorher aus, plant der Creator mit längeren Sessions neu (bis 4 h), solange kein
   Thema herausfällt. Bleibt dann noch Zeit, verlängert sie die Themen davor (auch über die Pause hinweg); eine weitere
   Zeile heißt „Vertiefung: <Thema>“. Gilt auch für „Auditplanung erstellen“ (`plancreator.einmal_klaerung`).
-- Hat ein Auditor in einer Stufe keine Auditzeit (z. B. an keinem Tag als verfügbar angehakt), nennt der Creator das im Hinweis.
+- Hat ein als verfügbar angehakter Auditor in einer Stufe keine Auditzeit, nennt der Creator das im Hinweis (nicht angehakt = nicht dabei, kein Hinweis).
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 

@@ -594,10 +594,11 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
                     if k in minuten:
                         minuten[k] += int(z.get("dauer") or 0)
         for n in team_namen:
-            if not minuten[planung.kuerzel(n)]:
-                grund = (" – an keinem Audittag als verfügbar markiert" if all(
-                    t.get("auditoren") is not None and planung.kuerzel(n) not in t["auditoren"] for t in tl) else "")
-                r["hinweise"].append(f"{n} hat in {'Stufe 1' if st == 'stufe1' else 'diesem Audit'} keine Auditzeit{grund}.")
+            # Ben (20.12.2026): bewusst nicht angehakt = nicht dabei, dann kein Hinweis
+            abgewaehlt = all(t.get("auditoren") is not None and planung.kuerzel(n) not in t["auditoren"] for t in tl)
+            if not minuten[planung.kuerzel(n)] and not abgewaehlt:
+                r["hinweise"].append(f"{n} hat in {'Stufe 1' if st == 'stufe1' else 'diesem Audit'} keine Auditzeit, "
+                                     "obwohl als verfügbar markiert.")
         ergebnis[st] = r
         hinweise += [(("Stufe 1: " if st == "stufe1" else "Stufe 2: ") if len(stufen) > 1 else "") + h for h in r["hinweise"]]
     if betroffen:
