@@ -4980,6 +4980,51 @@ Auditsprache: Deutsch
         with pdfplumber.open(folder / "CF151_List of participants_Teilnehmerliste.pdf") as pdf:
             self.assertIn("AZ-7", pdf.pages[0].extract_text())
 
+    def test_109c_erzeugte_dokumente_als_reiter(self):
+        """Ben (20.12.2026): Per Knopf erzeugte Dokumente erscheinen danach unten in der Reihe „Dokumente“."""
+        import io
+        import openpyxl
+        from pypdf import PdfWriter
+        from app import dqs_teilnehmer, erzeugt, vorjahr
+        w = PdfWriter(); seite = w.add_blank_page(width=595, height=842); o = vorjahr._Ueberlagerung()
+        o.text(62, 740, "Company name / Unternehmensname"); o.text(62, 720, "Ref. No. / AZ"); o.text(62, 700, "Date / Datum")
+        o.text(62, 660, "Name, Title /"); o.text(218, 660, "Position /"); o.text(353, 660, "Opening meeting")
+        for i in range(3):
+            o.ops.append(b"0 0 0 RG 0.5 w 60 %.1f m 540 %.1f l S" % (645 - 32 * i, 645 - 32 * i))
+        o.text(62, 500, "or signature / oder Unterschrift")
+        vorjahr._seite_anwenden(w, seite, o, None)
+        b = io.BytesIO(); w.write(b)
+        tpl = Path(audits.cfg()["vorlagen_ordner"]) / "DQS"
+        tpl.mkdir(exist_ok=True)
+        (tpl / "CF151_List of participants_Teilnehmerliste.pdf").write_bytes(b.getvalue())
+        self.addCleanup((tpl / "CF151_List of participants_Teilnehmerliste.pdf").unlink)
+        aid = audits.create_draft("DQS")["id"]
+        audits.update_stammdaten(aid, {"Organisation": "Reihe GmbH", "Strasse": "Hauptstr. 1", "PLZ": "12345", "Ort": "Musterstadt",
+                                       "Standard1": "ISO 27001", "Stand1": "2022", "Auditart1": "Zertifizierungsaudit",
+                                       "Auditleiter": "Ben Prüfer", "Von": "2027-03-01", "Bis": "2027-03-01", "DQSAZ": "AZ-5"})
+        audits.confirm(aid)
+        folder = Path(audits.create_audit_folder(aid)["ordner"])
+        self.assertEqual([x["key"] for x in erzeugt.liste(aid)], [])           # noch nichts erzeugt → kein Reiter
+        self.assertTrue(dqs_teilnehmer.ausfuellen(aid, nur_vorhanden=True).get("fehlt"))   # Nachziehen legt nichts an
+        dqs_teilnehmer.ausfuellen(aid)
+        wb = openpyxl.Workbook(); wb.active.append(["Datum", "Beginn"]); wb.active.append(["01.03.2027", "09:00"])
+        wb.save(folder / "Auditzeitplan_DQS-Import_Reihe GmbH.xlsx")
+        (folder / "unterschriebene Dokumente").mkdir()
+        (folder / "unterschriebene Dokumente" / "A.pdf").write_bytes(b.getvalue())
+        (folder / "unterschriebene Dokumente" / "B.pdf").write_bytes(b.getvalue())
+        l = {x["key"]: x for x in erzeugt.liste(aid)}
+        self.assertEqual(set(l), {"cf151", "dqszeitplan", "unterschriften"})
+        self.assertEqual(l["cf151"]["blatt"], "teilnehmer")
+        self.assertEqual(l["unterschriften"]["anzahl"], 2)
+        ans = erzeugt.excel_ansicht(aid, "dqszeitplan")
+        self.assertEqual(ans["blaetter"][0]["zeilen"][1], ["01.03.2027", "09:00"])
+        daten, typ = erzeugt.datei(aid, "unterschriften", "B.pdf")
+        self.assertEqual(typ, "application/pdf")
+        with self.assertRaises(audits.Fehler):
+            erzeugt.datei(aid, "unterschriften", "../A00F200.docx")
+        with self.assertRaises(audits.Fehler):
+            erzeugt.datei(aid, "dqsprozesse")
+
     def test_110_dqs_reisekostenaufstellung(self):
         """Ben (16.12.2026): Auditabrechnung auch bei DQS – Vorlage S5_F050 aus dem DQS-Vorlagenordner, ausgefüllt im Auditordner."""
         import io

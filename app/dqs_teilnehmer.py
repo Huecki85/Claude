@@ -304,7 +304,7 @@ def oeffnen(audit_id: str) -> dict:
     return {"ergebnis": audits.open_path(ziel)}
 
 
-def ausfuellen(audit_id: str, ersetzen: bool = False) -> dict:
+def ausfuellen(audit_id: str, ersetzen: bool = False, nur_vorhanden: bool = False) -> dict:
     a = audits.get_audit(audit_id)
     if (a.get("zertstelle") or "TNC") != "DQS":
         raise audits.Fehler("Die Teilnehmerliste CF151 gibt es nur bei DQS-Audits.")
@@ -314,6 +314,8 @@ def ausfuellen(audit_id: str, ersetzen: bool = False) -> dict:
     ziel = _ziel(audit_id, a, v)
     if ziel is None:
         raise audits.Fehler("Bitte zuerst den Auditordner anlegen.")
+    if nur_vorhanden and not ziel.exists():   # Nachziehen nach Änderungen im Arbeitsblatt: nur eine erzeugte Liste
+        return {"fehlt": True, "hinweise": []}
     folder = audits.audit_folder(a)
     daten, plaetze, tn = _pdf_neu(audit_id, a, v)
     hinweise = []

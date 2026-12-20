@@ -1622,7 +1622,32 @@ def post_dqs_prozesse_export(h, body, q, aid):
 @route("POST", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste")
 def post_dqs_teilnehmerliste(h, body, q, aid):
     from . import dqs_teilnehmer
-    return dqs_teilnehmer.ausfuellen(aid, bool(body.get("ersetzen")))
+    return dqs_teilnehmer.ausfuellen(aid, bool(body.get("ersetzen")), bool(body.get("nur_vorhanden")))
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/erzeugt")
+def get_erzeugt(h, body, q, aid):
+    from . import erzeugt
+    return erzeugt.liste(aid)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/erzeugt/(?P<key>\w+)/datei")
+def get_erzeugt_datei(h, body, q, aid, key):
+    from . import erzeugt
+    daten, typ = erzeugt.datei(aid, key, (q.get("name") or [""])[0])
+    return ("__datei__", daten, typ)
+
+
+@route("GET", r"/api/audits/(?P<aid>\w+)/erzeugt/(?P<key>\w+)/excel")
+def get_erzeugt_excel(h, body, q, aid, key):
+    from . import erzeugt
+    return erzeugt.excel_ansicht(aid, key, (q.get("name") or [""])[0])
+
+
+@route("POST", r"/api/audits/(?P<aid>\w+)/erzeugt/(?P<key>\w+)/oeffnen")
+def post_erzeugt_oeffnen(h, body, q, aid, key):
+    from . import erzeugt
+    return erzeugt.oeffnen(aid, key, str(body.get("name") or ""), bool(body.get("finder")))
 
 
 @route("GET", r"/api/audits/(?P<aid>\w+)/dqs-teilnehmerliste")

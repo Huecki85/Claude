@@ -32,9 +32,10 @@
   App, Anrede/Grußformel/Unterschrift/Anlagen entfallen und der Brieftext wird durch die Session-Tabelle der Notizen
   ersetzt (nur solange das Steuerelement „BRIEFTEXT“ noch da ist).
   Außerdem die DQS-Teilnehmerliste CF151 (`app/dqs_teilnehmer.py`, Wunsch Ben 16.12.2026): die Vorlage ist ein PDF ohne
-  Formularfelder; nur auf Knopfdruck wird die unveränderte Vorlage mit Text überlagert (Kopf und Teilnehmerzeilen, erkannt
-  an den Beschriftungen) und in den Auditordner geschrieben – vorhandene Fassung vorher gesichert, außerhalb der App
-  geänderte Fassung nur nach Rückfrage ersetzt.
+  Formularfelder; die unveränderte Vorlage wird mit Text überlagert (Kopf, Teilnehmerzeilen, Kästchen Eröffnung/Abschluss,
+  Bestätigungsteil, erkannt an den Beschriftungen) und in den Auditordner geschrieben – zuerst per Knopf im Arbeitsblatt
+  Teilnehmer, danach (Wunsch Ben 20.12.2026) nach jeder Änderung im Dokumentreiter bzw. Arbeitsblatt; vorhandene Fassung
+  vorher gesichert, außerhalb der App geänderte Fassung nur nach Rückfrage ersetzt.
   Außerdem die DQS-Checkliste ISO 27001 „ISMS_F003 …xlsx“ (`app/dqs_checkliste.py`, Wunsch Ben 18.12.2026): Excel ohne
   Formularfelder; geschrieben werden nur die Zellen D/E/F–I/J der Control-Zeilen (erkannt an der Sortierung „P01-01“ in
   Spalte K) und der Kopf (C1–C5, F1, D7), direkt im XML (Auswahllisten bleiben), mit Sicherung. Rücksync (ausdrücklicher Wunsch Ben 18.12.2026): In Excel geänderte

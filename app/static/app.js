@@ -146,7 +146,15 @@ async function api(method, url, body) {
     e.details = data.details; e.status = r.status;
     throw e;
   }
+  if (method === "POST" && ERZEUGT_RX.test(url.split("?")[0])) dokReiterNachladen();
   return data;
+}
+// Ben (20.12.2026): Was ein Knopf in einem Arbeitsblatt erzeugt, erscheint danach unten in der Reihe „Dokumente“.
+const ERZEUGT_RX = /\/(dqs-teilnehmerliste|planung\/dqs-export|dqs-prozesse\/export|abrechnung\/excel|workflow-doku|unterschriften\/erzeugen|iso-checkliste\/excel|nk-formulare)$/;
+let _dokReiterT = null;
+function dokReiterNachladen() {
+  clearTimeout(_dokReiterT);
+  _dokReiterT = setTimeout(() => { if (S.audit && $("#doktabs")) ladeDokReiter(); }, 400);
 }
 
 /* Hintergrundaufgaben (Ben, 14.12.2026): lange Aktionen laufen auf dem Server weiter, auch wenn du den Reiter
@@ -170,6 +178,7 @@ async function jobsPruefen() {
     const vorher = JOBS.bekannt[j.id];
     JOBS.bekannt[j.id] = j;
     if (j.status === "laeuft") continue;
+    if (vorher && vorher.status === "laeuft") dokReiterNachladen();   // z. B. Workflow-Doku fertig → Reiter unten
     if (vorher && vorher.status !== "laeuft" && vorher.gemeldet) { j.gemeldet = true; continue; }
     // fertig: Ergebnis an den Wartenden geben und melden
     const w = JOBS.warter[j.id];
@@ -1114,6 +1123,7 @@ function renderAudit() {
     if (r) { S.audit = r; renderAudit(); }
   };
   if (S.tab.startsWith("dok-")) tabDokument(t, +S.tab.slice(4));
+  else if (S.tab.startsWith("erz-")) tabErzeugt(t, S.tab.slice(4));
   else ({ stammdaten: tabStammdaten, kritis: tabKritis, kalkulation: tabKalkulation, planung: tabPlanung, teilnehmer: tabTeilnehmer, meinenotizen: tabMeineNotizen, coauditoren: tabCoAuditoren, audittrail: tabAudittrail, msprozesse: tabMsProzesse, msbewertung: tabMsBewertung, msthemen: tabMsThemen, iso27001: tabIsoCheckliste, vorjahr: tabVorjahr, zusammenfassung: tabZusammenfassung, unterschriften: tabUnterschriften, abrechnung: tabAbrechnung, bnetza: tabBnetza, dokumente: tabDokumente, ergebnis: tabErgebnis, protokoll: tabProtokoll }[S.tab]
     || (() => tabEintraege(S.tab)))(t);
   zeigeSyncLeiste();
@@ -2028,7 +2038,6 @@ async function tabPlanung(t) {
 
 async function tabTeilnehmer(t) {
   const a = S.audit;
-  if (zertstelle() === "DQS") return tabTeilnehmerDqs(t);
   const liste = await api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`);
   const sd = a.stammdaten || {}, gesehen = new Set(), team = [];
   ["Auditleiter", ...[1, 2, 3, 4, 5, 6].map(i => `Auditor${i}`), ...[1, 2, 3, 4, 5, 6].map(i => `Experte${i}`)].map(k => [k, "Auditor"]).forEach(([k, f]) => {
@@ -2037,7 +2046,7 @@ async function tabTeilnehmer(t) {
   });
   t.innerHTML = `
     <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
-      ${zertstelle() === "DQS" ? `<button type="button" id="tn-cf151" title="Unternehmensname, AZ, Datum und alle Teilnehmer in die DQS-Teilnehmerliste (CF151) im Auditordner schreiben">📄 Teilnehmerliste CF151 ausfüllen</button>` : ""}
+      ${zertstelle() === "DQS" ? `<button type="button" id="tn-cf151" title="Unternehmensname, AZ, Datum und alle Teilnehmer in die DQS-Teilnehmerliste (CF151) im Auditordner schreiben – danach steht sie unten unter „Dokumente“">📄 Teilnehmerliste CF151 erzeugen</button>` : ""}
       <button class="sekundaer" id="tn-neu">+ Teilnehmer</button></div>
     <p class="muted klein">Gesprächspartner und Teilnehmer der Eröffnungs- und Abschlussbesprechung. Name und Funktion werden in die Teilnehmerliste übernommen
       (die Unterschriftsspalten bleiben leer) und stehen in der Auditplanung als Gesprächspartner zur Auswahl.</p>
@@ -2056,20 +2065,27 @@ async function tabTeilnehmer(t) {
     try { r = await api("POST", `/api/audits/${a.id}/teilnehmer/uebernehmen`, { dateien: await dateienAlsBase64(files) }); }
     catch (e) { return toast(e.message, true, 9000); }
     toast(`${r.neu} Teilnehmer übernommen` + (r.uebersprungen.length ? ` · übersprungen: ${r.uebersprungen.join(", ")}` : "") + ".", false, 9000);
-    planSync(); tabTeilnehmer(t);
+    planSync(); cf151Nachziehen(); tabTeilnehmer(t);
   });
-  if ($("#tn-cf151")) $("#tn-cf151").onclick = async e => {
-    const btn = e.target; btn.disabled = true;
-    try {
-      let r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, {});
-      if (r.geaendert) {
-        if (!confirm(`${r.hinweise.join(" ")}\n\nTrotzdem neu ausfüllen? Die jetzige Fassung wird vorher gesichert (.auditmanager/sicherungen).`)) return;
-        r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, { ersetzen: true });
-      }
-      toast(r.unveraendert ? "Die Teilnehmerliste ist schon aktuell." : `„${r.datei}“ ausgefüllt: ${r.teilnehmer} Teilnehmer.${r.hinweise.length ? " " + r.hinweise.join(" ") : ""}`, !!r.hinweise.length, 9000);
-    } catch (err) { toast(err.message, true, 9000); }
-    finally { btn.disabled = false; }
-  };
+  if ($("#tn-cf151")) {
+    // Liegt die Liste schon im Auditordner, führt der Knopf zum Reiter unten (dort wird sie ausgefüllt)
+    api("GET", `/api/audits/${a.id}/dqs-teilnehmerliste`).then(A => {
+      const b = $("#tn-cf151"); if (!b || !A.datei) return;
+      b.textContent = "📄 Teilnehmerliste CF151 öffnen"; b.title = "Die Teilnehmerliste steht unten unter „Dokumente“";
+    }).catch(() => {});
+    $("#tn-cf151").onclick = async e => {
+      const btn = e.target; btn.disabled = true;
+      try {
+        let r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, {});
+        if (r.geaendert) {
+          if (confirm(`${r.hinweise.join(" ")}\n\nTrotzdem neu ausfüllen? Die jetzige Fassung wird vorher gesichert (.auditmanager/sicherungen).`))
+            r = await api("POST", `/api/audits/${a.id}/dqs-teilnehmerliste`, { ersetzen: true });
+        } else if (!r.unveraendert) toast(`„${r.datei}“ ausgefüllt: ${r.teilnehmer} Teilnehmer.${r.hinweise.length ? " " + r.hinweise.join(" ") : ""}`, !!r.hinweise.length, 9000);
+        location.hash = `#/audit/${a.id}/erz-cf151`;
+      } catch (err) { toast(err.message, true, 9000); }
+      finally { btn.disabled = false; }
+    };
+  }
   $("#tn-neu").onclick = async () => {
     await api("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: { name: "", funktion: "" } });
     await tabTeilnehmer(t);
@@ -2077,15 +2093,22 @@ async function tabTeilnehmer(t) {
   };
   $$("tr[data-id]", t).forEach(tr => {
     const x = liste.find(y => String(y._id) === tr.dataset.id);
-    $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); });
-    $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); tabTeilnehmer(t); };
+    $$("input", tr).forEach(inp => inp.oninput = () => { x[inp.dataset.k] = inp.value; const d = { ...x }; delete d._id; speichereEintrag(x._id, d); cf151Nachziehen(); });
+    $("[data-weg]", tr).onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${x._id}`); planSync(); cf151Nachziehen(); tabTeilnehmer(t); };
   });
 }
 
-// DQS (Ben, 20.12.2026): Die Teilnehmerliste CF151 wird im Reiter angezeigt und hier ausgefüllt – links die Felder
-// im Aufbau des Dokuments, rechts die ausgefüllte Liste. Jede Änderung schreibt die Liste im Auditordner neu.
+// DQS (Ben, 20.12.2026): Die Teilnehmerliste CF151 ist ein Dokument und steht unten in der Reihe „Dokumente“, sobald sie
+// erzeugt ist. Links die Felder im Aufbau des Dokuments, rechts die ausgefüllte Liste; jede Änderung schreibt sie neu.
+let _cf151N = null;
+function cf151Nachziehen() {   // Änderungen im Arbeitsblatt Teilnehmer in eine schon erzeugte Liste übernehmen
+  if (zertstelle() !== "DQS" || !S.audit) return;
+  const aid = S.audit.id;
+  clearTimeout(_cf151N);
+  _cf151N = setTimeout(() => api("POST", `/api/audits/${aid}/dqs-teilnehmerliste`, { nur_vorhanden: true }).catch(() => {}), 1800);
+}
 let _cf151T = null;
-async function tabTeilnehmerDqs(t) {
+async function tabCf151(t) {
   const a = S.audit;
   let A;
   try { A = await api("GET", `/api/audits/${a.id}/dqs-teilnehmerliste`); }
@@ -2105,7 +2128,8 @@ async function tabTeilnehmerDqs(t) {
       <td>${z.team ? "" : `<button type="button" class="klein ghost" data-weg title="Löschen">✕</button>`}</td></tr>`;
   };
   t.innerHTML = `
-    <div class="row"><h2 style="margin:0">Teilnehmer</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+    <div class="row"><h2 style="margin:0">Teilnehmerliste CF151</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      <a href="#/audit/${a.id}/teilnehmer" class="klein">zum Arbeitsblatt Teilnehmer</a>
       ${A.datei ? `<button type="button" class="sekundaer" id="cf-oeffnen" title="Im Auditordner öffnen (z. B. zum Unterschreiben)">Öffnen</button>` : ""}</div>
     ${!A.vorlage ? `<div class="hinweis warn">Im DQS-Vorlagenordner liegt keine Teilnehmerliste (PDF „CF151 … Teilnehmerliste“). Bitte dort ablegen.</div>` : `
     <p class="muted klein">DQS-Teilnehmerliste <b>${esc(A.vorlage)}</b>. Leere Kopffelder kommen aus dem Stammdatenblatt (grau vorgeschlagen).
@@ -2120,8 +2144,6 @@ async function tabTeilnehmerDqs(t) {
         ${zeilen.length > (A.plaetze || 99) ? `<p class="klein" style="color:var(--rot)">Die Vorlage hat ${A.plaetze} Zeilen – die rot markierten Teilnehmer passen nicht mehr hinein.</p>` : ""}
         <h4>Bestätigung des Kunden</h4>
         <div class="cf-kopf">${FUSS.map(([k, l, h]) => inp(k, l, h)).join("")}</div>
-        <div class="dropzone" id="tn-ue-zone" tabindex="0" style="margin-top:12px"><input type="file" accept=".docx,.pdf" multiple hidden>
-          <span class="dz-text">Aus verbundenem Audit übernehmen: ausgefüllte Teilnehmerliste (Word oder PDF) hierher ziehen oder klicken – Name und Funktion werden 1:1 übernommen.</span></div>
       </div>
       <div class="card cf-pdf"><iframe id="cf-pdf" title="Teilnehmerliste" src="/api/audits/${a.id}/dqs-teilnehmerliste/pdf?t=${Date.now()}"></iframe></div>
     </div>`}`;
@@ -2163,25 +2185,65 @@ async function tabTeilnehmerDqs(t) {
       zeigeGespeichert(); aktualisieren();
     });
     const weg = $("[data-weg]", tr);
-    if (weg) weg.onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${z.id}`); planSync(); tabTeilnehmerDqs(t); };
+    if (weg) weg.onclick = async () => { await tryApi("DELETE", `/api/audits/${a.id}/eintraege/${z.id}`); planSync(); tabCf151(t); };
   });
   $$("tr.cf-leer input[data-neu]", t).forEach(i => i.onchange = async () => {
     if (!i.value.trim()) return;
     const tr = i.closest("tr"), d = { name: "", funktion: "" };
     $$("input[data-neu]", tr).forEach(x => d[x.dataset.neu] = x.value.trim());
     await tryApi("POST", `/api/audits/${a.id}/eintraege`, { art: "teilnehmer", daten: d });
-    planSync(); await tabTeilnehmerDqs(t);
+    planSync(); await tabCf151(t);
     const nxt = $$("tr.cf-leer input[data-neu=name]", t)[0]; if (nxt && d.name) nxt.focus();
   });
   // weitere Felder der Einträge (z. B. aus verbundenem Audit) beim Speichern erhalten
   api("GET", `/api/audits/${a.id}/eintraege?art=teilnehmer`).then(l => { S._tnEintraege = Object.fromEntries(l.map(x => { const d = { ...x }; delete d._id; return [x._id, d]; })); }).catch(() => {});
-  ablageEinrichten($("#tn-ue-zone"), async files => {
-    let r;
-    try { r = await api("POST", `/api/audits/${a.id}/teilnehmer/uebernehmen`, { dateien: await dateienAlsBase64(files) }); }
-    catch (e) { return toast(e.message, true, 9000); }
-    toast(`${r.neu} Teilnehmer übernommen` + (r.uebersprungen.length ? ` · übersprungen: ${r.uebersprungen.join(", ")}` : "") + ".", false, 9000);
-    planSync(); tabTeilnehmerDqs(t);
-  });
+}
+// Erzeugte Dokumente in der unteren Reihe (Ben, 20.12.2026): Teilnehmerliste und Auditabrechnung mit eigener Ansicht
+// zum Bearbeiten, Excel-Exporte als Tabelle, PDFs als Vorschau (bei mehreren mit Auswahl).
+async function tabErzeugt(t, key) {
+  if (key === "cf151") return tabCf151(t);
+  const a = S.audit;
+  let L;
+  try { L = await api("GET", `/api/audits/${a.id}/erzeugt`); } catch (e) { t.innerHTML = `<div class="leer">${esc(e.message)}</div>`; return; }
+  const x = L.find(y => y.key === key);
+  if (!x) { t.innerHTML = `<div class="leer">Dieses Dokument wurde noch nicht erzeugt (oder liegt nicht mehr im Auditordner).</div>`; return; }
+  const blattName = (tabsSortiert().find(([k]) => k === x.blatt) || [x.blatt, x.blatt])[1];
+  const kopf = `<div class="row"><h2 style="margin:0">${esc(x.titel)}</h2><span class="muted klein" id="gespeichert"></span><span class="spacer"></span>
+      <a href="#/audit/${a.id}/${esc(x.blatt)}" class="klein">zum Arbeitsblatt ${esc(blattName)}</a>
+      <button type="button" class="sekundaer" data-erzoffen>Öffnen</button><button type="button" class="sekundaer" data-erzoffen data-finder>Im Finder</button></div>`;
+  let wahl = x.dateien[0].name;
+  const knoepfe = () => $$("[data-erzoffen]", t).forEach(b => b.onclick = () =>
+    tryApi("POST", `/api/audits/${a.id}/erzeugt/${key}/oeffnen`, { name: wahl, finder: b.hasAttribute("data-finder") }));
+  if (key === "abrechnung") {
+    t.innerHTML = `${kopf}<p class="muted klein">${esc(wahl)} – Änderungen gehen sofort in die Auditabrechnung. Blau = Eingabefeld. Hellgrün = von der App gefüllt,
+      gelb = von dir überschrieben (↺ nimmt wieder den App-Wert). Formeln (ƒx) rechnet Excel beim Öffnen. Belege und Reisen im Arbeitsblatt Auditabrechnung.</p>
+      <div class="card"><div id="ab-blatt" class="ab-blatt">wird geladen …</div></div>`;
+    knoepfe();
+    return abBlattLaden($("#ab-blatt", t), a.id, () => true);
+  }
+  const url = n => `/api/audits/${a.id}/erzeugt/${key}/datei?name=${encodeURIComponent(n)}&t=${Date.now()}`;
+  const auswahl = x.dateien.length > 1 ? `<div class="erz-liste">${x.dateien.map(d => `<button type="button" class="klein ${d.name === wahl ? "" : "ghost"}" data-erzwahl="${esc(d.name)}">${esc(d.name)}</button>`).join("")}</div>` : "";
+  const zeigen = async () => {
+    const box = $("#erz-inhalt", t);
+    $$("[data-erzwahl]", t).forEach(b => b.className = "klein" + (b.dataset.erzwahl === wahl ? "" : " ghost"));
+    if (/\.pdf$/i.test(wahl)) { box.innerHTML = `<div class="erz-pdf"><iframe title="${esc(wahl)}" src="${url(wahl)}"></iframe></div>`; return; }
+    if (/\.xlsx$/i.test(wahl)) {
+      box.innerHTML = `<div class="muted">wird geladen …</div>`;
+      try {
+        const E = await api("GET", `/api/audits/${a.id}/erzeugt/${key}/excel?name=${encodeURIComponent(wahl)}`);
+        box.innerHTML = E.blaetter.map(b => `<h3>${esc(b.name)}</h3>${b.zeilen.length ? `<div class="erz-xl"><table class="xl"><tbody>${b.zeilen.map((z, i) =>
+          `<tr>${z.map(c => i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c).replace(/\n/g, "<br>")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : `<p class="muted">leer</p>`}
+          ${b.gekuerzt ? `<p class="muted klein">Nur die ersten Zeilen – vollständig in Excel („Öffnen“).</p>` : ""}`).join("");
+      } catch (e) { box.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; }
+      return;
+    }
+    box.innerHTML = `<p class="muted">Keine Vorschau für dieses Format – bitte „Öffnen“.</p>`;
+  };
+  t.innerHTML = `${kopf}<p class="muted klein">Erzeugt im Arbeitsblatt ${esc(blattName)}. Neu erzeugen dort; hier die Ansicht der Datei im Auditordner.</p>
+    ${auswahl}<div class="card" id="erz-inhalt"></div>`;
+  knoepfe();
+  $$("[data-erzwahl]", t).forEach(b => b.onclick = () => { wahl = b.dataset.erzwahl; zeigen(); });
+  zeigen();
 }
 function cf151Warnung() {
   return `<div class="hinweis warn">Die Teilnehmerliste im Auditordner wurde außerhalb der App geändert (z. B. unterschrieben). Änderungen hier werden deshalb nicht hineingeschrieben.
@@ -3474,6 +3536,14 @@ async function ladeDokReiter() {
       nav.insertAdjacentHTML("beforeend", `<a href="#/audit/${a.id}/iso27001" class="${S.tab === "iso27001" ? "aktiv" : ""}" title="${esc(ck.datei)}: ${ck.gefuellt} von ${ck.gesamt} Pflichtfeldern ausgefüllt">
         ISO 27001-Checkliste<span class="badge ${pz === 100 ? "ok" : pz >= 60 ? "warn" : "err"}">${pz} %</span></a>`);
     }
+  }
+  let erz = [];
+  try { erz = await api("GET", `/api/audits/${a.id}/erzeugt`); } catch (e) { erz = []; }
+  if (erz.length && $("#doktabs") && S.audit && S.audit.id === a.id) {
+    const leer = $(".muted.klein", nav); if (leer) leer.remove();
+    nav.querySelectorAll("a[data-erz]").forEach(x => x.remove());
+    nav.insertAdjacentHTML("beforeend", erz.map(x => `<a data-erz="${esc(x.key)}" href="#/audit/${a.id}/erz-${esc(x.key)}" class="${S.tab === "erz-" + x.key ? "aktiv" : ""}"
+      title="${esc(x.dateien.map(d => d.name).join(", "))}">${esc(x.titel)}${x.anzahl > 1 ? `<span class="badge">${x.anzahl}</span>` : ""}</a>`).join(""));
   }
 }
 
@@ -5784,46 +5854,47 @@ const hAuf = x => Math.ceil(Number(x || 0) * 2 - 1e-6) / 2;
 const euro = v => (typeof v === "number" ? v.toLocaleString("de-DE", { style: "currency", currency: "EUR" }) : "–");
 const betragEin = v => (typeof v === "number" ? v.toFixed(2).replace(".", ",") : "");
 
-async function tabAbrechnung(t) { await abrechnungBereich(t, S.audit.id); }
+async function tabAbrechnung(t) { await abrechnungBereich(t, S.audit.id, { dokReiter: true }); }
 
-async function abrechnungBereich(el, aid) {
+function abBlattZeichnen(box, B, aid, hatAusgabe) {
+  const spalten = B.breiten.map(w => `<col style="width:${Math.max(30, w)}px">`).join("");
+  box.innerHTML = `<table class="xl"><colgroup>${spalten}</colgroup><tbody>${B.zeilen.map(z => `<tr>${z.zellen.map(c => {
+    const at = (c.rows > 1 ? ` rowspan="${c.rows}"` : "") + (c.cols > 1 ? ` colspan="${c.cols}"` : "");
+    const dunkel = c.fill && (() => { const n = parseInt(c.fill, 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 110; })();
+    const st = c.fill ? ` style="background:#${esc(c.fill)}${dunkel ? ";color:#fff" : ""}"` : "";
+    const kl = [c.fett ? "fett" : "", c.formel ? "formel" : "", c.quelle ? "q-" + c.quelle : ""].join(" ");
+    if (c.formel) return `<td${at}${st} class="${kl}" title="${esc(c.ref)}: Formel – Excel rechnet beim Öffnen">ƒx</td>`;
+    if (!c.edit) return `<td${at}${st} class="${kl}">${esc(c.text).replace(/\n/g, "<br>")}</td>`;
+    const lang = c.text.length > 40 || c.text.includes("\n") || c.cols > 3;
+    return `<td${at} class="${kl} ein" title="${esc(c.ref)}">${lang ? `<textarea data-xl="${c.ref}" rows="${Math.min(6, Math.max(2, c.rows || 1))}">${esc(c.text)}</textarea>`
+      : `<input data-xl="${c.ref}" value="${esc(c.text)}">`}${c.quelle === "eigen" ? `<button type="button" class="xl-zurueck" data-xlzurueck="${c.ref}" title="Eigenen Wert verwerfen">↺</button>` : ""}</td>`;
+  }).join("")}</tr>`).join("")}</tbody></table>`;
+  const senden = async (ref, body) => {
+    const r = await tryApi("PUT", `/api/audits/${aid}/abrechnung/zelle`, { ref, ...body });
+    if (!r) return;
+    if (r.hinweis) toast(r.hinweis, true, 7000); else toast(hatAusgabe() ? "In die Auditabrechnung geschrieben." : "Gespeichert.");
+    abBlattZeichnen(box, r.ansicht, aid, hatAusgabe);
+  };
+  $$("[data-xl]", box).forEach(i => i.onchange = () => senden(i.dataset.xl, { wert: i.value }));
+  $$("[data-xlzurueck]", box).forEach(b => b.onclick = () => senden(b.dataset.xlzurueck, { zuruecksetzen: true }));
+}
+let _abBlattNr = 0;
+async function abBlattLaden(box, aid, hatAusgabe) {
+  if (!box) return;
+  const nr = ++_abBlattNr;
+  try {
+    const B = await api("GET", `/api/audits/${aid}/abrechnung/ansicht`);
+    if (nr === _abBlattNr && document.body.contains(box)) abBlattZeichnen(box, B, aid, hatAusgabe);
+  } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+}
+
+async function abrechnungBereich(el, aid, opts = {}) {
   let D;
   try { D = await api("GET", `/api/audits/${aid}/abrechnung`); } catch (e) { el.innerHTML = `<div class="hinweis err">${esc(e.message)}</div>`; return; }
   const sd = (S.audit && S.audit.id === aid) ? S.audit.stammdaten : null;
   const neu = r => { if (r && r.belege) { D = r; zeichnen(); zuordnenFragen(); } };
   // Auditabrechnung direkt im Dokument (Ben, 14.12.2026): Hauptblatt als Raster, Eingabefelder wie in Excel
-  let blattNr = 0;
-  const blattZeichnen = (box, B) => {
-    const spalten = B.breiten.map(w => `<col style="width:${Math.max(30, w)}px">`).join("");
-    box.innerHTML = `<table class="xl"><colgroup>${spalten}</colgroup><tbody>${B.zeilen.map(z => `<tr>${z.zellen.map(c => {
-      const at = (c.rows > 1 ? ` rowspan="${c.rows}"` : "") + (c.cols > 1 ? ` colspan="${c.cols}"` : "");
-      const dunkel = c.fill && (() => { const n = parseInt(c.fill, 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 110; })();
-      const st = c.fill ? ` style="background:#${esc(c.fill)}${dunkel ? ";color:#fff" : ""}"` : "";
-      const kl = [c.fett ? "fett" : "", c.formel ? "formel" : "", c.quelle ? "q-" + c.quelle : ""].join(" ");
-      if (c.formel) return `<td${at}${st} class="${kl}" title="${esc(c.ref)}: Formel – Excel rechnet beim Öffnen">ƒx</td>`;
-      if (!c.edit) return `<td${at}${st} class="${kl}">${esc(c.text).replace(/\n/g, "<br>")}</td>`;
-      const lang = c.text.length > 40 || c.text.includes("\n") || c.cols > 3;
-      return `<td${at} class="${kl} ein" title="${esc(c.ref)}">${lang ? `<textarea data-xl="${c.ref}" rows="${Math.min(6, Math.max(2, c.rows || 1))}">${esc(c.text)}</textarea>`
-        : `<input data-xl="${c.ref}" value="${esc(c.text)}">`}${c.quelle === "eigen" ? `<button type="button" class="xl-zurueck" data-xlzurueck="${c.ref}" title="Eigenen Wert verwerfen">↺</button>` : ""}</td>`;
-    }).join("")}</tr>`).join("")}</tbody></table>`;
-    const senden = async (ref, body) => {
-      const r = await tryApi("PUT", `/api/audits/${aid}/abrechnung/zelle`, { ref, ...body });
-      if (!r) return;
-      if (r.hinweis) toast(r.hinweis, true, 7000); else toast(D.ausgabe && D.ausgabe.name ? "In die Auditabrechnung geschrieben." : "Gespeichert.");
-      blattZeichnen(box, r.ansicht);
-    };
-    $$("[data-xl]", box).forEach(i => i.onchange = () => senden(i.dataset.xl, { wert: i.value }));
-    $$("[data-xlzurueck]", box).forEach(b => b.onclick = () => senden(b.dataset.xlzurueck, { zuruecksetzen: true }));
-  };
-  const blattLaden = async () => {
-    const box = $("#ab-blatt", el);
-    if (!box) return;
-    const nr = ++blattNr;
-    try {
-      const B = await api("GET", `/api/audits/${aid}/abrechnung/ansicht`);
-      if (nr === blattNr && document.body.contains(box)) blattZeichnen(box, B);
-    } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
-  };
+  const blattLaden = () => abBlattLaden($("#ab-blatt", el), aid, () => !!(D.ausgabe && D.ausgabe.name));
   const h = v => (typeof v === "number" ? v.toLocaleString("de-DE", { maximumFractionDigits: 2 }) : "–");
   const audSel = (attr, wert, leer) => `<select ${attr}>${leer ? `<option value="">– bitte wählen –</option>` : ""}${D.auditoren.map(n => `<option ${n === wert ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>`;
   // Hotelrechnung: Originalbeträge, herausgerechnetes Frühstück, Prüfstatus, Frühstücksanteil von Hand (Ben, 14.12.2026)
@@ -5937,10 +6008,12 @@ async function abrechnungBereich(el, aid) {
         ${D.ohne_betrag ? `<div class="hinweis warn klein">${D.ohne_betrag} Beleg(e) ohne Nettobetrag – bitte in der Liste ergänzen.</div>` : ""}
         ${D.offen_zuordnen.length ? `<div class="hinweis warn klein">${D.offen_zuordnen.length} Datei(en) noch keinem Auditor zugeordnet. <a href="#" id="ab-zuordnen">Jetzt zuordnen</a></div>` : ""}
       </div></div>
+        ${opts.dokReiter && D.ausgabe && D.ausgabe.name ? `<div class="card" id="ab-blatt-karte"><h2 style="margin-top:0">Im Dokument bearbeiten</h2>
+          <p>Die ausgefüllte Auditabrechnung <b>${esc(D.ausgabe.name)}</b> steht unten unter „Dokumente“: <a href="#/audit/${aid}/erz-abrechnung">Auditabrechnung öffnen</a>.</p></div>` : `
         <div class="card" id="ab-blatt-karte"><div class="row"><h2 style="margin:0">Im Dokument bearbeiten</h2><span class="spacer"></span>
           <span class="klein muted">${D.ausgabe && D.ausgabe.name ? "Änderungen gehen sofort in die Auditabrechnung" : "Änderungen werden beim Ausfüllen übernommen"}</span></div>
           <p class="klein muted">Blau = Eingabefeld. Hellgrün = von der App gefüllt, gelb = von dir überschrieben (↺ nimmt wieder den App-Wert). Formeln (ƒx) rechnet Excel beim Öffnen.</p>
-          <div id="ab-blatt" class="ab-blatt">wird geladen …</div></div>
+          <div id="ab-blatt" class="ab-blatt">wird geladen …</div></div>`}
 `;
     ablageEinrichten($("#ab-zone", el), async files => {
       toast(`${files.length} Beleg(e) werden ausgelesen …`);
