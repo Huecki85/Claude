@@ -320,9 +320,9 @@ def bauen(tage: list[str], sd: dict, sessions: list[str], soll_min: int | None, 
 
     def zeile(prozess, dauer, auditor, **extra):
         z = {"uid": uuid.uuid4().hex[:10], "prozess": prozess, "dauer": dauer, "auditor": auditor, "vorschlag": True, **extra}
+        if standort:   # Ben (20.12.2026): Anschrift des Hauptstandorts, umbrochen auf 20 Zeichen
+            z["standort" if dqs else "ort"] = standort
         if dqs:
-            if standort:
-                z["standort"] = standort
             if prozess == "Pause":
                 z["anrechenbar"] = False
         return z
@@ -422,11 +422,9 @@ def erstellen(audit_id: str, stufen: dict, beginn: str = "09:00", soll: dict | N
         return {"rueckfrage": f"Es sind schon {len(betroffen)} Audittag(e) geplant. Durch den neuen Vorschlag ersetzen? "
                               "(Die bisherige Planung wird aufbewahrt.)"}
     dqs = audits.stelle_von(audit_id) == "DQS"
-    standort = ""
-    if dqs:
-        from . import dqs_zeitplan
-        orte = dqs_zeitplan.standorte(audit_id, sd)
-        standort = orte[0] if len(orte) == 1 else ""
+    # Ben (20.12.2026): in der Spalte „Standort“ steht die Anschrift (Hauptstandort), umbrochen auf 20 Zeichen
+    from . import standorte as _st
+    standort = _st.adresse_umbrochen(_st.sitz(sd))
     sessions, herkunft = sessions_vorschlag(audit_id, sd)
     ergebnis, hinweise = {}, []
     # Stufe 1 und Stufe 2 bekommen dieselbe Liste in derselben Reihenfolge (was nicht passt, steht in den Hinweisen)

@@ -499,8 +499,10 @@ def info(audit_id: str, sd: dict) -> dict:
         extra = {"dqs_standorte": dqs_zeitplan.standorte(audit_id, sd), "dqs_auditoren": g.get("auditoren") or [],
                  "dqs_zeitplan": g.get("datei") or "",
                  "dqs_zyklus": planvorschlag.zyklus_info(audit_id, sd)}
+    from . import standorte as _so
     return {
         **extra,
+        "standort_adressen": _so.adressen(sd),   # Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen
         "dqs_soll": dqs,
         "stufe1": {"noetig": noetig, "grund": grund},
         "zeitraum": {"stufe1": zeitraum(sd, True), "audit": zeitraum(sd, False)},
@@ -1041,7 +1043,7 @@ def session_zeilen(audit_id: str, rel_path: str, sd: dict | None = None, auditor
                     hinweis = "Siehe Notizen " + ", ".join(kz)
                     out.append([sid, hinweis, hinweis])
                     continue
-                ort = str(z.get("ort") or "").strip()
+                ort = ", ".join(x.strip() for x in str(z.get("ort") or "").splitlines() if x.strip())   # Anschrift einzeilig
                 if z.get("remote"):
                     ort = f"{ort} (remote)" if ort else "remote"
                 teile = [str(z.get("prozess") or "").strip()]

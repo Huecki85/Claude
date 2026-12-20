@@ -48,5 +48,8 @@
 - Löschen eines Audits/Transferaudits (✕ in den Übersichtslisten, Wunsch Ben 14.12.2026) nur nach Rückfrage in der
   Oberfläche (`audits.loeschen`): der Ordner wird nur entfernt, wenn seine Kennung `.auditmanager/audit-id` zu genau diesem
   Audit passt, und dann wiederherstellbar in den Papierkorb verschoben (nie `rmtree`); offene Word-Dateien blockieren.
+- Spalte „Standort“ in Auditplänen (TNC und DQS, App und Word): immer die Anschrift (nicht die Firmierung), umbrochen auf
+  höchstens 20 Zeichen je Zeile – `standorte.adresse_umbrochen` verwenden (Ben, 20.12.2026; README „Regel: Spalte Standort“).
+  Beim DQS-Excel-Export wird daraus „AZ-Ort“ (`dqs_zeitplan.az_ort`).
 - Tests: `python3 -m unittest discover -s tests` (nutzen erzeugte Testvorlagen, keine echten Kundendaten).
 - Echte Vorlagen und Auditdaten gehören nicht ins Repository.

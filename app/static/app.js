@@ -1244,6 +1244,7 @@ async function tabPlanung(t) {
   const kat = Object.fromEntries(info.themen.map(x => [x.thema, x]));
   const team = info.team;
   const orte = (sd.Standorte || []).map(x => x.name).filter(Boolean);
+  const adrs = info.standort_adressen || [], adrHaupt = (adrs[0] || {}).adresse || "";
   const tagStufe = tag => noetig && tag.stufe1 ? "stufe1" : "audit";
   const sortiert = l => l.sort((x, y) => String(x.datum || "9999").localeCompare(String(y.datum || "9999")) || x._id - y._id);
   const daten = tag => { const d = { ...tag }; delete d._id; return d; };
@@ -1664,6 +1665,10 @@ async function tabPlanung(t) {
         return `<button type="button" class="aud ${alle || sel.has(p.kuerzel) ? "an" : ""} ${b ? "belegt" : ""}" data-aud="${esc(p.kuerzel)}" ${b ? "disabled" : ""}
           title="${esc(p.name)}${b ? ` – auditiert parallel in Session ${belegt[p.kuerzel]}` : ""}">${esc(p.kuerzel)}</button>`; }).join("")}
         ${toks.filter(x => !istTeam(x) && !kuerzelVon(x)).map(x => `<span class="badge err" title="unbekanntes Kürzel">${esc(x)}</span>`).join("")}</div>`; };
+    // Ben (20.12.2026): In der Spalte „Standort“ steht die Anschrift, umbrochen auf 20 Zeichen (Liste der Standorte zum Einsetzen)
+    const ortFeld = (k, v, titel) => `<textarea data-k="${k}" rows="1" class="auto-hoch standort-adr" aria-label="Standort" title="${esc(titel)}">${esc(v || "")}</textarea>${adrs.length
+      ? `<select class="adr-wahl" data-adr="${k}" title="Anschrift eines Standorts einsetzen" aria-label="Standort wählen"><option value="">▾ Standort einsetzen</option>${adrs.map((a, j) =>
+        `<option value="${j}">${esc((a.zentrale ? "★ " : "") + (a.name || a.adresse.split("\n")[0]))}</option>`).join("")}</select>` : ""}`;
     const zeileDqs = (tag, z, i, [b, e]) => {
       const auto = dqsRegelwerke({ ...z, norm_dqs: "" }), eigen = !!String(z.norm_dqs || "").trim();
       const par = !!(z.parallel && i > 0), nein = z.anrechenbar === false;
@@ -1676,7 +1681,7 @@ async function tabPlanung(t) {
       <td class="zeit">${esc(b)}</td><td class="zeit">${esc(e)}</td>
       <td><input data-k="dauer" class="dauer" value="${esc(dauerText(zeilenDauer(z)))}" placeholder="h:mm" aria-label="Dauer" ${par ? "disabled" : ""}
         title="${par ? "Parallel: Dauer wie die Zeile davor" : "Dauer, z. B. 1:30 oder 90"}"></td>
-      <td><input data-k="standort" value="${esc(z.standort || "")}" list="dl-standort" placeholder="${esc(dqsOrte[0] || "")}" aria-label="Standort" title="Standort wie im DQS Audit-Manager (AZ-Ort)"></td>
+      <td>${ortFeld("standort", z.standort, "Standort (Anschrift) – beim Excel-Export wird daraus „AZ-Ort“ des DQS Audit-Managers")}</td>
       <td><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Thema/Prozess" title="${esc((kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea></td>
       <td><textarea data-k="norm_dqs" rows="1" class="auto-hoch norm ${eigen ? "" : "auto"}" aria-label="Regelwerke und Referenzen"
         title="${eigen ? "Eigene Fassung – leeren, um wieder die gewählten Standards zu übernehmen" : "Aus den gewählten Standards (je Regelwerk ein Absatz); überschreibbar"}">${esc(eigen ? z.norm_dqs : auto)}</textarea></td>
@@ -1733,7 +1738,7 @@ async function tabPlanung(t) {
       <td class="${z.block ? "unterthema" : ""}"><textarea data-k="prozess" rows="1" class="auto-hoch" aria-label="Prozess / Thema" title="${esc(z.inhalt || (kat[z.prozess]?.inhalt || []).join("\n"))}">${esc(z.prozess || "")}</textarea>
         ${z.inhalt ? `<details class="klein muted"><summary>Inhalt lt. Excel</summary><div style="white-space:pre-wrap">${esc(z.inhalt)}</div></details>` : ""}
         ${z.bemerkung ? `<div class="klein muted" title="Bemerkung aus dem Excel-Auditplan">📝 ${esc(z.bemerkung)}</div>` : ""}</td>
-      <td><input data-k="ort" value="${esc(z.ort || "")}" list="dl-ort" aria-label="Standort / Schicht / Org.-Einheit"></td>
+      <td>${ortFeld("ort", z.ort, "Standort (Anschrift) / Schicht / Org.-Einheit")}</td>
       <td class="mitte"><input type="checkbox" data-remote ${z.remote ? "checked" : ""} aria-label="remote" title="remote auditiert"></td>
       <td>${auditorWahl(z, belegtIn(tag, i))}</td>
       <td><input data-k="partner" value="${esc(z.partner || "")}" list="dl-partner" aria-label="Gesprächspartner"></td>
@@ -1832,7 +1837,8 @@ async function tabPlanung(t) {
     const x = kat[name] || {};
     const alle = team.map(p => p.kuerzel).join(", ");
     const z = { uid: Math.random().toString(16).slice(2, 12), prozess: name, dauer: x.dauer ?? 30, auditor: x.art === "ablauf" ? (/pause|ende|transfer/i.test(name) ? "" : alle) : (team.length === 1 ? team[0].kuerzel : "") };
-    if (istDqs) { if (dqsOrte.length === 1) z.standort = dqsOrte[0]; if (/pause|ankunft|anreise|abreise/i.test(name)) z.anrechenbar = false; }
+    if (adrHaupt) z[istDqs ? "standort" : "ort"] = adrHaupt;   // Anschrift des Hauptstandorts (Ben, 20.12.2026)
+    if (istDqs) { if (/pause|ankunft|anreise|abreise/i.test(name)) z.anrechenbar = false; }
     return z;
   };
   const tagVon = id => alleTage.find(x => String(x._id) === String(id));
@@ -1971,6 +1977,10 @@ async function tabPlanung(t) {
           z.norm_sp = z.norm_sp || {};
           if (inp.value.trim()) z.norm_sp[inp.dataset.sp] = inp.value; else delete z.norm_sp[inp.dataset.sp];
           delete z.norm; inp.classList.toggle("auto", !inp.value.trim()); speichern(tag);
+        });
+        $$("[data-adr]", tr).forEach(sel => sel.onchange = () => {
+          if (sel.value === "") return;
+          z[sel.dataset.adr] = adrs[+sel.value].adresse; speichern(tag, true); render();
         });
         $("[data-remote]", tr).onchange = e => { z.remote = e.target.checked; speichern(tag, true); render(); };
         if ($("[data-anrechenbar]", tr)) $("[data-anrechenbar]", tr).onchange = e => {

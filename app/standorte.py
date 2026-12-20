@@ -61,6 +61,67 @@ def anzeige(s: dict) -> str:
     return ", ".join(filter(None, [s.get("name"), s.get("strasse"), ort]))
 
 
+# Ben (20.12.2026): In der Spalte „Standort“ steht im ganzen Auditmanager die Anschrift (nicht die Firmierung),
+# schon umbrochen für eine Spaltenbreite von 20 Zeichen – z. B. „Im Tal 2\n78176 Blumberg“.
+SPALTENBREITE = 20
+
+
+def umbrechen(text, breite: int = SPALTENBREITE) -> str:
+    """Zeilenumbruch nach Wörtern auf höchstens breite Zeichen; vorhandene Umbrüche bleiben, zu lange Wörter werden
+    geteilt."""
+    import textwrap
+    out = []
+    for teil in str(text or "").replace("\r", "").split("\n"):
+        teil = " ".join(teil.split())
+        if teil:
+            out.extend(textwrap.wrap(teil, breite, break_long_words=True, break_on_hyphens=True))
+    return "\n".join(out)
+
+
+def adresse(s: dict) -> str:
+    """Anschrift eines Standorts: Straße und PLZ Ort (ohne Firmierung); fehlt sie, der Name."""
+    teile = [str(s.get("strasse") or "").strip(), " ".join(filter(None, [str(s.get("plz") or "").strip(),
+                                                                         str(s.get("ort") or "").strip()]))]
+    land = str(s.get("land") or "").strip()
+    if land and _n(land) not in ("deutschland", "germany", "de", "d", "brd"):
+        teile.append(land)
+    return ", ".join(t for t in teile if t) or str(s.get("name") or "").strip()
+
+
+def adresse_umbrochen(s: dict, breite: int = SPALTENBREITE) -> str:
+    """Anschrift für die Spalte „Standort“: jede Angabe (Straße, PLZ Ort, Land) auf eigener Zeile, je Zeile höchstens
+    breite Zeichen."""
+    return umbrechen(adresse(s).replace(", ", "\n"), breite)
+
+
+def sitz(sd: dict) -> dict:
+    st = liste(sd)
+    return st[0] if st else {**{k: str(sd.get(f) or "").strip() for k, f in SITZ.items()}, "zentrale": True}
+
+
+def adressen(sd: dict) -> list[dict]:
+    """Alle Standorte (Sitz zuerst) mit umbrochener Anschrift – für die Auswahl in der Auditplanung."""
+    st = fuer_dokumente(sd) or [sitz(sd)]
+    return [{"name": str(s.get("name") or "").strip(), "adresse": adresse_umbrochen(s), "az": str(s.get("az") or "").strip(),
+             "ort": str(s.get("ort") or "").strip(), "zentrale": bool(s.get("zentrale"))} for s in st]
+
+
+def standort_zu(sd: dict, wert) -> dict | None:
+    """Welcher Standort ist gemeint? wert = Anschrift (auch umbrochen), Name oder „AZ-Ort“."""
+    w = _n(wert)
+    if not w:
+        return None
+    st = fuer_dokumente(sd) or [sitz(sd)]
+    for pruef in (lambda s: _n(adresse(s)) == w or _n(adresse_umbrochen(s)) == w,
+                  lambda s: _n(s.get("name")) == w,
+                  lambda s: bool(_n(s.get("strasse"))) and _n(s.get("strasse")) in w and _n(s.get("plz") or s.get("ort")) in w,
+                  lambda s: bool(s.get("az")) and w.startswith(_n(s.get("az")))):
+        t = next((s for s in st if pruef(s)), None)
+        if t:
+            return t
+    return None
+
+
 def _n(t) -> str:
     return re.sub(r"[^a-z0-9äöüß]", "", re.sub(r"str(\.|asse|aße)", "str", str(t or "").lower()))
 

@@ -283,7 +283,7 @@ def remote_anteil(audit_id: str) -> dict:
             if z.get("remote"):
                 s["remote"] += m
                 thema = str(z.get("prozess") or z.get("thema") or "").strip()
-                ort = str(z.get("standort") or z.get("ort") or "").replace("(remote)", "").strip()
+                ort = ", ".join(x.strip() for x in str(z.get("standort") or z.get("ort") or "").replace("(remote)", "").splitlines() if x.strip())
                 if thema:
                     bereiche.append((ort, thema))
     for s in stufen.values():

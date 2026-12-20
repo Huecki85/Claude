@@ -183,21 +183,11 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     budget = [int(round(o["minuten"])) for o in orte]
     geplant = [0] * len(orte)
 
-    def dqs_ort(name):
-        if not dqs_orte:
-            return name
-        n_ = standorte._n(name)
-        return next((x for x in dqs_orte if n_ and (n_ in standorte._n(x) or standorte._n(x).split("-")[-1] in n_)),
-                    dqs_orte[0] if len(dqs_orte) == 1 else name)
-
     def zeile(prozess, dauer, auditor, oi=None, **extra):
         z = {"uid": uuid.uuid4().hex[:10], "prozess": prozess, "dauer": int(dauer), "auditor": auditor, "vorschlag": True,
              "aus_creator": True, **extra}
-        if oi is not None:
-            if dqs:
-                z["standort"] = dqs_ort(orte[oi]["name"])
-            else:
-                z["ort"] = orte[oi]["name"]
+        if oi is not None:   # Ben (20.12.2026): Anschrift statt Firmierung, umbrochen auf 20 Zeichen
+            z["standort" if dqs else "ort"] = orte[oi].get("adresse") or orte[oi]["name"]
         if prozess in ("Pause",) or prozess.startswith("Fahrt "):
             z["auditor"] = alle if dqs else ""
             if dqs:
@@ -293,9 +283,12 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                         name = f"Begehung Standort {orte[oi]['name']}"
                         begehung.add(oi)
                     else:
-                        name = offen.pop(0) if offen else (f"Stichproben am Standort {orte[oi]['name']}"
-                                                            if not orte[oi].get("haupt") else "Klärung offener Punkte")
+                        name = offen.pop(0) if offen else None
                     extra = {}
+                    if name is None:   # Themen aufgebraucht – Lückenfüller, wird unten mit der Session davor verbunden
+                        name = (f"Stichproben am Standort {orte[oi]['name']}" if not orte[oi].get("haupt")
+                                else "Klärung offener Punkte")
+                        extra = {"_fueller": True}
                     if isinstance(name, dict):   # Stufe 1: Session mit Normbezug (app/stufe1.py)
                         if name.get("norm"):
                             extra = {"norm_dqs": name["norm"]} if dqs else {"norm": name["norm"]}
@@ -318,6 +311,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
             buchen(oi, RAHMEN[x] * k_team)
             cur += RAHMEN[x]
         zl.append(zeile("Ende des Audittages", 0, "", oi))
+        zl = fueller_verbinden(zl)
         if letzter:
             ueberlauf = cur - ende
         if cur > ende + 1:
@@ -351,6 +345,65 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf,
             "je_standort": [{"name": o["name"], "soll_h": round(o["minuten"] / 60, 2), "geplant_h": round(g / 60, 2)}
                             for o, g in zip(orte, geplant)]}
+
+
+def _ort_von(z: dict) -> str:
+    return str(z.get("standort") or z.get("ort") or "")
+
+
+def fueller_verbinden(zl: list[dict]) -> list[dict]:
+    """Ben (20.12.2026): „zweimal Klärung offener Punkte geht nicht“. Sind die Themen aufgebraucht, verlängert die
+    restliche Zeit die Session unmittelbar davor (gleicher Standort, gleiche Auditoren); Uhrzeiten und Summen bleiben
+    gleich, weil nur Dauer umgehängt wird; die Zeit wird gleichmäßig auf die Themen davor (über die Pause hinweg, bis
+    zum Rahmen bzw. Standortwechsel) verteilt. Geht das nicht (z. B. nach der Pause), werden aufeinanderfolgende Lückenfüller
+    zu einer Session zusammengefasst; ein Lückenfüller neben einem Thema heißt „Vertiefung: <Thema>“."""
+    gruppen: list[list[dict]] = []
+    for z in zl:
+        if z.get("parallel") and gruppen:
+            gruppen[-1].append(z)
+        else:
+            gruppen.append([z])
+    out: list[list[dict]] = []
+
+    def passt(vor, g):
+        return (len(vor) == len(g) and _ort_von(vor[0]) == _ort_von(g[0])
+                and [z.get("auditor") for z in vor] == [z.get("auditor") for z in g]
+                and all(z["prozess"] not in RAHMEN and z["prozess"] != "Pause" and not z["prozess"].startswith(("Fahrt ", "Begehung "))
+                        for z in vor))
+
+    for g in gruppen:
+        fb = [z.get("_fueller") for z in g]
+        vor = out[-1] if out else None
+        if all(fb) and vor is not None and passt(vor, g):
+            # die Zeit auf die Themen davor (bis zur Pause / zum Rahmen) verteilen, im 15-Minuten-Raster
+            kand = []   # von hinten: Themen desselben Standorts und Teams, über die Pause hinweg bis zum Rahmen
+            for v in reversed(out):
+                if v[0]["prozess"] == "Pause" and len(v) == 1:
+                    continue
+                if not passt(v, g) or v[0].get("_fueller"):
+                    break
+                kand.append(v)
+            kand = kand or [vor]
+            d = g[0]["dauer"]
+            for i in range(d // 15):
+                for a in kand[i % len(kand)]:
+                    a["dauer"] += 15
+            for a in kand[0]:
+                a["dauer"] += d % 15
+            continue
+        if any(fb) and not all(fb):
+            for z in g:
+                if z.get("_fueller"):
+                    thema = next((a["prozess"] for a in (vor or []) if a.get("auditor") == z.get("auditor")
+                                  and not a.get("_fueller") and a["prozess"] not in RAHMEN), "")
+                    if thema and not thema.startswith(("Fahrt ", "Begehung ", "Vertiefung: ")) and thema != "Pause":
+                        z["prozess"] = f"Vertiefung: {thema}"
+                    z.pop("_fueller", None)
+        out.append(g)
+    for g in out:
+        for z in g:
+            z.pop("_fueller", None)
+    return [z for g in out for z in g]
 
 
 def _fachlich(tag: dict) -> bool:
@@ -427,6 +480,9 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
         orte.sort(key=lambda o: not o["haupt"])
     elif orte:
         orte[0]["haupt"] = True
+    for o in orte:   # Ben (20.12.2026): in der Spalte „Standort“ steht die Anschrift, umbrochen auf 20 Zeichen
+        s = standorte.sitz(sd) if o["haupt"] else standorte.standort_zu(sd, o["name"])
+        o["adresse"] = standorte.adresse_umbrochen(s) if s else o["name"]
     noetig, _ = planung.stufe1_noetig(sd)
     stufen = {}
     for t in tage:
@@ -443,7 +499,8 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
         from . import dqs_zeitplan
         dqs_orte = dqs_zeitplan.standorte(audit_id, sd)
     sessions, herkunft = planvorschlag.sessions_vorschlag(audit_id, sd)
-    haupt = next((o for o in orte if o["haupt"]), {"name": str(sd.get("Organisation") or "Hauptstandort"), "haupt": True})
+    haupt = next((o for o in orte if o["haupt"]), {"name": str(sd.get("Organisation") or "Hauptstandort"), "haupt": True,
+                                                   "adresse": standorte.adresse_umbrochen(standorte.sitz(sd))})
     ergebnis, hinweise = {}, []
     for st, tl in stufen.items():
         tl = sorted(tl, key=lambda t: t["datum"])

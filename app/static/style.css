@@ -973,3 +973,11 @@ dialog.pc-dlg .row label { display: inline-flex; align-items: center; gap: 6px; 
 .pc-verf label { display: inline-flex; align-items: center; gap: 3px; margin-right: 10px; font-size: .9em; }
 .pc-s1 { list-style: none; padding-left: 0; margin: 4px 0 10px; }
 .pc-s1 li { padding: 4px 0; border-bottom: 1px solid var(--rand, #e5e7eb); }
+
+/* Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen */
+textarea.standort-adr { width: 21ch; min-width: 21ch; resize: vertical; }
+td:has(> select.adr-wahl) { position: relative; }
+textarea.standort-adr { padding-right: 20px; }
+select.adr-wahl { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; font-size: 11px;
+  border: none; background: transparent; color: var(--muted, #777); cursor: pointer; opacity: .6; }
+select.adr-wahl:hover, select.adr-wahl:focus { opacity: 1; }

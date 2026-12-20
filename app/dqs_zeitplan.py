@@ -220,7 +220,7 @@ def standorte(audit_id: str, sd: dict) -> list[str]:
     for t in planung.tage(audit_id):
         for z in t.get("zeilen") or []:
             s = str(z.get("standort") or "").strip()
-            if s and s not in out:
+            if s and "\n" not in s and so.standort_zu(sd, s) is None and s not in out:   # Anschriften sind keine AZ-Orte
                 out.append(s)
     return out
 
@@ -239,6 +239,28 @@ def _vorlage_bytes(audit_id: str) -> bytes | None:
     return None
 
 
+def az_ort(sd: dict, wert, orte: list[str], vorgabe: str) -> str:
+    """Ben (20.12.2026): In der Auditplanung steht unter „Standort“ die Anschrift (umbrochen). Der DQS Audit-Manager
+    erwartet dort „AZ-Ort“ aus seiner Auswahlliste – beim Export wird die Anschrift darauf zurückgeführt."""
+    from . import standorte as so
+    w = str(wert or "").strip()
+    if not w:
+        return vorgabe
+    if w in orte:
+        return w
+    s = so.standort_zu(sd, w)
+    if s is not None:
+        if s.get("zentrale") and vorgabe:
+            return vorgabe
+        az, ort = str(s.get("az") or "").strip(), str(s.get("ort") or "").strip()
+        if az and ort:
+            return next((x for x in orte if x.startswith(az + "-")), f"{az}-{ort}")
+        treffer = next((x for x in orte if ort and x.lower().endswith("-" + ort.lower())), "")
+        if treffer:
+            return treffer
+    return vorgabe if "\n" in w or s is not None else w
+
+
 def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[list], list[str]]:
     """Zeilen für die Exportdatei und Hinweise (z. B. mehrere Auditoren in einer Zeile)."""
     team_kz = planung._auditoren_kz(sd)
@@ -246,7 +268,8 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
     for n, k in team_kz:
         name_von[k.lower()] = next((x for x in auditoren if planung.kuerzel(x) == k or x.lower() == n.lower()), n)
         name_von[n.lower()] = name_von[k.lower()]
-    vorgabe = (standorte(audit_id, sd) or [""])[0]
+    orte_dqs = standorte(audit_id, sd)
+    vorgabe = (orte_dqs or [""])[0]
     kat = {t["thema"]: t for t in planung.themen()}
     spalten = planung.spalten_auswahl(audit_id, sd)
     rows, mehrere = [], 0
@@ -263,7 +286,7 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
             aud = name_von.get(toks[0].lower(), toks[0]) if toks else ""
             # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
             norm = planung.dqs_regelwerke(z, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
-            rows.append([t["datum"], von, bis, str(z.get("standort") or "").strip() or vorgabe,
+            rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
                          str(z.get("prozess") or "").strip(), norm, str(z.get("ort") or "").strip(),
                          str(z.get("partner") or "").strip(), aud,
                          "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])

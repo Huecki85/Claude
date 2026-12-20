@@ -80,7 +80,7 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(personen_minuten(geplant), 40 * 60)
         erster = geplant[0]["zeilen"]
         self.assertEqual(erster[0]["prozess"], "Abstimmung des Audittages")
-        self.assertEqual(erster[0]["ort"], "Netz AG")
+        self.assertEqual(erster[0]["ort"], "Hauptstr. 1\n24768 Rendsburg")   # Anschrift, umbrochen (Ben, 20.12.2026)
         self.assertEqual(erster[1]["prozess"], "Eröffnungsgespräch")
         self.assertEqual(geplant[0]["beginn"], "08:30")
         # Standorte in der Reihenfolge: Hauptstandort, Leitstelle, Umspannwerk
@@ -89,7 +89,7 @@ class CreatorTest(unittest.TestCase):
             for z in t["zeilen"]:
                 if z.get("ort") and (not folge or folge[-1] != z["ort"]):
                     folge.append(z["ort"])
-        self.assertEqual(folge, ["Netz AG", "Netz AG Leitstelle", "Netz AG Umspannwerk"])
+        self.assertEqual(folge, ["Hauptstr. 1\n24768 Rendsburg", "Kai 3\n20095 Hamburg", "Werkweg 2\n80331 München"])
         namen = [z["prozess"] for t in geplant for z in t["zeilen"]]
         self.assertIn("Begehung Standort Netz AG Leitstelle", namen)
         self.assertEqual(geplant[-1]["zeilen"][-2]["prozess"], "Abschlussgespräch")
@@ -137,7 +137,7 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual(r["tage"], 1)
         self.assertTrue(t[0]["stufe1"])
         self.assertEqual(personen_minuten(t), 6 * 60)
-        self.assertEqual({z.get("ort") for z in t[0]["zeilen"]}, {"Netz AG"})
+        self.assertEqual({z.get("ort") for z in t[0]["zeilen"]}, {"Hauptstr. 1\n24768 Rendsburg"})
 
     def test_verfuegbarkeit_je_auditor(self):
         aid = anlegen(Auditor1="Erika Muster")
@@ -152,6 +152,52 @@ class CreatorTest(unittest.TestCase):
         self.assertTrue(all("EM" not in z["auditor"] for z in dritter))
         self.assertNotIn("Auditorenzeit", [z["prozess"] for z in geplant[2]["zeilen"]])
         self.assertTrue(any("EM" in z["auditor"] for z in geplant[0]["zeilen"]))
+
+    def test_keine_doppelten_lueckenfueller(self):
+        """Ben (20.12.2026): zweimal „Klärung offener Punkte“ hintereinander geht nicht."""
+        aid = anlegen(ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01", Stufe1Bis="2027-02-02")
+        plancreator.erstellen(aid, [{"datum": d, "beginn": "09:00", "ende": "17:30", "stufe": "stufe1"}
+                                    for d in ("2027-02-01", "2027-02-02")],
+                              [{"name": "Netz AG", "stunden": 0, "haupt": True}], soll_s1=16)
+        t = planung.tage(aid)
+        self.assertEqual(personen_minuten(t), 16 * 60)
+        for tag in t:
+            namen = [z["prozess"] for z in tag["zeilen"]]
+            for a, b in zip(namen, namen[1:]):
+                self.assertFalse(a == b, namen)
+            self.assertLessEqual(namen.count("Klärung offener Punkte"), 1, namen)
+
+    def test_lueckenfueller_verlaengert_session_davor(self):
+        z = lambda p, d, **x: {"prozess": p, "dauer": d, "auditor": "MP", "ort": "A", **x}
+        out = plancreator.fueller_verbinden([z("Thema 1", 60), z("Klärung offener Punkte", 60, _fueller=True),
+                                             z("Klärung offener Punkte", 45, _fueller=True), z("Tagesabschlussgespräch", 30)])
+        self.assertEqual([(x["prozess"], x["dauer"]) for x in out], [("Thema 1", 165), ("Tagesabschlussgespräch", 30)])
+        self.assertFalse(any("_fueller" in x for x in out))
+
+
+class StandortAdresseTest(unittest.TestCase):
+    """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""
+
+    def test_umbruch_20_zeichen(self):
+        from app import standorte
+        self.assertEqual(standorte.adresse_umbrochen({"name": "METZ CONNECT GmbH", "strasse": "Im Tal 2", "plz": "78176",
+                                                       "ort": "Blumberg", "land": "Deutschland"}), "Im Tal 2\n78176 Blumberg")
+        t = standorte.adresse_umbrochen({"strasse": "Hauptstraße 123-125 Gebäude B", "plz": "24768", "ort": "Rendsburg",
+                                         "land": "Österreich"})
+        self.assertTrue(all(len(x) <= 20 for x in t.split("\n")), t)
+        self.assertTrue(t.endswith("Österreich"))
+
+    def test_dqs_export_fuehrt_anschrift_auf_az_ort_zurueck(self):
+        from app import dqs_zeitplan
+        sd = {"Organisation": "Netz AG", "Strasse": "Hauptstr. 1", "PLZ": "24768", "Ort": "Rendsburg", "DQSAZ": "123456",
+              "Standorte": [{"name": "Netz AG Leitstelle", "strasse": "Kai 3", "plz": "20095", "ort": "Hamburg", "az": "777"}]}
+        orte = ["123456-Rendsburg", "777-Hamburg"]
+        self.assertEqual(dqs_zeitplan.az_ort(sd, "Hauptstr. 1\n24768 Rendsburg", orte, orte[0]), "123456-Rendsburg")
+        self.assertEqual(dqs_zeitplan.az_ort(sd, "Kai 3\n20095 Hamburg", orte, orte[0]), "777-Hamburg")
+        self.assertEqual(dqs_zeitplan.az_ort(sd, "777-Hamburg", orte, orte[0]), "777-Hamburg")
+        self.assertEqual(dqs_zeitplan.az_ort(sd, "Netz AG", orte, orte[0]), "123456-Rendsburg")
+        self.assertEqual(dqs_zeitplan.az_ort(sd, "", orte, orte[0]), "123456-Rendsburg")
+
 
 
 if __name__ == "__main__":
