@@ -64,7 +64,8 @@ def runden(werte: list[float], soll: float | None) -> tuple[list[float], float]:
 # ------------------------------------------------------------------ Standorte und Vorbelegung
 
 def _schluessel(s: dict) -> str:
-    return "|".join(standorte._n(s.get(k)) for k in ("name", "plz", "ort"))
+    # Ben (20.12.2026, METZ CONNECT): mehrere Standorte mit gleicher Firmierung und gleichem Ort – Straße und AZ gehören dazu
+    return "|".join(standorte._n(s.get(k)) for k in ("name", "strasse", "plz", "ort", "az"))
 
 
 def _plz_zahl(s: dict) -> int | None:
@@ -105,6 +106,8 @@ def basis(audit_id: str, spalten: list[dict]) -> dict:
                **{k: str(sd.get(f) or "") for k, f in standorte.SITZ.items() if k != "name"}}]
         hinweise.append("Im Stammdatenblatt ist keine Standortliste gepflegt – geplant wird nur am Hauptstandort.")
     orte = []
+    namen = [standorte._n(s.get("name")) for s in st]
+    keys_gesehen = set()
     for i, s in enumerate(st):
         d = {k: standorte._zahl_oder_0(s.get(f"dauer{k}")) for k in range(1, 5)}
         ges = sum(d.values()) or standorte._zahl_oder_0(s.get("dauer"))
@@ -112,9 +115,17 @@ def basis(audit_id: str, spalten: list[dict]) -> dict:
         for sp in spalten:
             k = str(sp.get("key"))
             kalk[k] = d.get(int(k), 0.0) if k in ("1", "2", "3", "4") else (ges if k == "gesamt" else 0.0)
-        orte.append({"key": _schluessel(s) or f"s{i}", "name": s.get("name") or f"Standort {i + 1}",
-                     "ort": " ".join(filter(None, [s.get("plz"), s.get("ort")])), "plz": s.get("plz") or "",
-                     "haupt": bool(s.get("zentrale")) or i == 0, "kalk": kalk})
+        key = _schluessel(s) or f"s{i}"
+        if key in keys_gesehen:
+            key = f"{key}#{i}"
+        keys_gesehen.add(key)
+        name = str(s.get("name") or "").strip() or f"Standort {i + 1}"
+        if namen.count(standorte._n(s.get("name"))) > 1 and str(s.get("strasse") or "").strip():
+            name = f"{name} ({str(s.get('strasse')).strip()})"   # gleiche Firmierung: Straße unterscheidet
+        orte.append({"key": key, "name": name, "adresse": standorte.adresse_umbrochen(s),
+                     "ort": ", ".join(filter(None, [str(s.get("strasse") or "").strip(),
+                                                    " ".join(filter(None, [s.get("plz"), s.get("ort")]))])),
+                     "plz": s.get("plz") or "", "haupt": bool(s.get("zentrale")) or i == 0, "kalk": kalk})
     # nur ein Hauptstandort
     gesehen = False
     for o in orte:
@@ -216,6 +227,8 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
             z["auditor"] = alle if dqs else ""
             if dqs:
                 z["anrechenbar"] = False
+        if tag_remote and prozess not in ("Pause", "Ende des Audittages"):
+            z["remote"] = True   # Ben (20.12.2026): Haken „Remote“ am Audittag
         return z
 
     def buchen(oi, pm):
@@ -231,6 +244,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
     if laenge is None:
         laenge = int(min(SESSION_MAX, max(untergrenze, fach_w / anzahl)) // 15 * 15)
     n_fueller = 0
+    tag_remote = False
 
     oi = 0
     out = []
@@ -244,6 +258,8 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
         if not day_team:
             day_team = list(team)
             hinweise.append(f"{date.fromisoformat(tag['datum']):%d.%m.%Y}: Kein Auditor als verfügbar markiert – alle eingeplant.")
+        tag_remote = bool(tag.get("remote"))
+        fz = 0 if tag_remote else fahrzeit   # remote: keine Fahrt zwischen den Standorten
         day_lanes = [k for k in lanes if k in day_team] or day_team[:1]
         L, k_team = len(day_lanes), max(len(day_team), 1)
         alle = ", ".join(day_team)
@@ -280,19 +296,19 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
             if budget[oi] <= 0:
                 if oi + 1 >= len(orte):
                     break
-                if fahrzeit and frei <= fahrzeit + 30 and not letzter:
+                if fz and frei <= fz + 30 and not letzter:
                     break   # lohnt sich heute nicht mehr – der nächste Standort beginnt am nächsten Tag
                 oi += 1
-                if fahrzeit:
-                    pause_pruefen(fahrzeit)
-                    zl.append(zeile(f"Fahrt zum Standort {orte[oi]['name']}", fahrzeit, "", oi))
-                    cur += fahrzeit
+                if fz:
+                    pause_pruefen(fz)
+                    zl.append(zeile(f"Fahrt zum Standort {orte[oi]['name']}", fz, "", oi))
+                    cur += fz
                 continue
             # Endet der Tag an diesem Standort, gehören die Abschlusssessions des Tages zu seiner Zeit
             rest_pm = budget[oi]
             letzter_ort = all(b <= 0 for b in budget[oi + 1:])
             bedarf_w = math.ceil(rest_pm / L)
-            reise_min = fahrzeit + 30 if fahrzeit else 15
+            reise_min = fz + 30 if fz else 15
             if letzter_ort or bedarf_w >= frei or (not letzter and frei - bedarf_w <= reise_min):
                 bedarf_w = math.ceil(max(rest_pm - nach_w * k_team, 0) / L)
             w = min(bedarf_w, frei)
@@ -305,7 +321,7 @@ def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fa
             for d in _stuecke(w, laenge):
                 pause_pruefen(d)
                 for j, k in enumerate(day_lanes):
-                    if j == 0 and not orte[oi].get("haupt") and oi not in begehung:
+                    if j == 0 and not orte[oi].get("haupt") and oi not in begehung and not tag_remote:
                         name = f"Begehung Standort {orte[oi]['name']}"
                         begehung.add(oi)
                     else:
@@ -546,12 +562,15 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
     if not tage:
         raise audits.Fehler("Bitte zuerst die Audittage auswählen.")
     orte = [{"name": str(o.get("name") or "").strip() or "Standort", "haupt": bool(o.get("haupt")),
+             "adresse": str(o.get("adresse") or "").strip(),
              "minuten": int(round(float(o.get("stunden") or 0) * 60))} for o in (orte or [])]
     if any(o["haupt"] for o in orte):   # Ben: das Audit beginnt immer am Hauptstandort
         orte.sort(key=lambda o: not o["haupt"])
     elif orte:
         orte[0]["haupt"] = True
     for o in orte:   # Ben (20.12.2026): in der Spalte „Standort“ steht die Anschrift, umbrochen auf 20 Zeichen
+        if o["adresse"]:
+            continue
         s = standorte.sitz(sd) if o["haupt"] else standorte.standort_zu(sd, o["name"])
         o["adresse"] = standorte.adresse_umbrochen(s) if s else o["name"]
     noetig, _ = planung.stufe1_noetig(sd)

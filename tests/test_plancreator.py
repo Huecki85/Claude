@@ -221,6 +221,33 @@ class CreatorTest(unittest.TestCase):
         # Ben (20.12.2026): bewusst nicht angehakt heißt „nicht dabei“ – kein Hinweis
         self.assertFalse(any("Günter Holzhauser" in h for h in r["hinweise"]), r["hinweise"])
 
+    def test_mehrere_standorte_gleicher_firmierung(self):
+        """Ben (20.12.2026, METZ CONNECT): Sitz + 3 Standorte mit gleicher Firmierung und gleichem Ort – alle müssen
+        im Creator erscheinen und eigene Anschriften im Plan bekommen."""
+        aid = anlegen(Organisation="METZ CONNECT GmbH", Strasse="Im Tal 2", PLZ="78176", Ort="Blumberg", Standorte=[
+            {"name": "METZ CONNECT GmbH", "strasse": "Ottilienweg 9", "plz": "78176", "ort": "Blumberg", "az": "31640247", "dauer1": "8"},
+            {"name": "METZ CONNECT GmbH", "strasse": "Nordwerk 1", "plz": "78176", "ort": "Blumberg", "az": "31640248", "dauer1": "8"},
+            {"name": "METZ CONNECT GmbH", "strasse": "Vogelherd 3", "plz": "78176", "ort": "Blumberg", "az": "31640249", "dauer1": "8"}])
+        b = plancreator.basis(aid, [{"key": "1", "name": "ISO 27001", "soll": 40}])
+        self.assertEqual(len(b["standorte"]), 4)
+        self.assertEqual(len({o["key"] for o in b["standorte"]}), 4)
+        self.assertTrue(b["standorte"][0]["haupt"])
+        self.assertIn("Ottilienweg 9", " ".join(o["name"] for o in b["standorte"]))
+        orte = [{"name": o["name"], "haupt": o["haupt"], "adresse": o["adresse"], "stunden": 10} for o in b["standorte"]]
+        tage = [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "audit", **({"remote": True} if d == "2027-03-12" else {})}
+                for d in ("2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12")]
+        plancreator.erstellen(aid, tage, orte)
+        geplant = planung.tage(aid)
+        adressen = {z.get("ort") for t in geplant for z in t["zeilen"]}
+        for a in ("Im Tal 2\n78176 Blumberg", "Ottilienweg 9\n78176 Blumberg", "Nordwerk 1\n78176 Blumberg",
+                  "Vogelherd 3\n78176 Blumberg"):
+            self.assertIn(a, adressen)
+        # Remote-Tag: alle Sessions remote, keine Fahrt
+        letzter = [z for z in geplant[-1]["zeilen"] if z["prozess"] not in ("Pause", "Ende des Audittages")]
+        self.assertTrue(letzter and all(z.get("remote") for z in letzter))
+        self.assertFalse([z for z in geplant[-1]["zeilen"] if z["prozess"].startswith("Fahrt ")])
+        self.assertFalse(any(z.get("remote") for z in geplant[0]["zeilen"]))
+
 
 class StandortAdresseTest(unittest.TestCase):
     """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""

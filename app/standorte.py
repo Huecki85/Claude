@@ -152,11 +152,14 @@ def ordnen(st: list[dict], sd: dict) -> list[dict]:
         eigen = _n(x.get("plz") or x.get("ort"))
         return not eigen or not org_ort or eigen == org_ort or _n(x.get("ort")) == _n(org["ort"])
 
+    def strasse_passt(x):  # Ben (20.12.2026, METZ CONNECT): gleiche Firmierung am selben Ort, aber andere Straße = eigener Standort
+        return not _n(x.get("strasse")) or not _n(org["strasse"]) or _n(x.get("strasse")) == _n(org["strasse"])
+
     def gleicher_name(x):
-        return bool(org["name"]) and _n(x.get("name")) == _n(org["name"]) and ort_passt(x)
+        return bool(org["name"]) and _n(x.get("name")) == _n(org["name"]) and ort_passt(x) and strasse_passt(x)
 
     def zentrale_ohne_eigene_adresse(x):  # markierte Zentrale am Ort des Sitzes (oder ohne Ort)
-        return bool(x.get("zentrale")) and ort_passt(x)
+        return bool(x.get("zentrale")) and ort_passt(x) and strasse_passt(x)
 
     i = None
     for pruefung in (gleiche_adresse, gleicher_name, zentrale_ohne_eigene_adresse):
