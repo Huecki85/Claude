@@ -1,6 +1,69 @@
 {
- "stand": "2026-12-20T09:05",
+ "stand": "2026-12-20T09:26",
  "eintraege": [
+  {
+   "hash": "4876038",
+   "datum": "2026-12-20T09:26",
+   "titel": "Auditplan: keine doppelten Lückenfüller (Restzeit verlängert die Themen davor); Spalte Standort = Anschrift, umbrochen auf 20 Zeichen, im ganzen Auditmanager; DQS-Export führt die Anschrift auf AZ-Ort zurück",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "AGENTS.md",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "README.md",
+     "plus": 16,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dqs.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dqs_zeitplan.py",
+     "plus": 26,
+     "minus": 3
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 72,
+     "minus": 15
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/planvorschlag.py",
+     "plus": 5,
+     "minus": 7
+    },
+    {
+     "pfad": "app/standorte.py",
+     "plus": 61,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 13,
+     "minus": 3
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 8,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 49,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "978b0a1",
    "datum": "2026-12-20T09:05",
