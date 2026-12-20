@@ -1,6 +1,44 @@
 {
- "stand": "2026-12-20T12:13",
+ "stand": "2026-12-20T12:26",
  "eintraege": [
+  {
+   "hash": "0741265",
+   "datum": "2026-12-20T12:26",
+   "titel": "Transferaudit: „Transfer“ ist die Art, kein Status – gleiche Status wie alle Audits, wählbar im Transferaudit",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "app/audits.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/db.py",
+     "plus": 2,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 9,
+     "minus": 2
+    },
+    {
+     "pfad": "app/static/startmaske.js",
+     "plus": 7,
+     "minus": 2
+    },
+    {
+     "pfad": "app/transfer.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "tests/test_transfer_status.py",
+     "plus": 50,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "6ecd9fd",
    "datum": "2026-12-20T12:13",
