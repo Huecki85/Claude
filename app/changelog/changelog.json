@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-20T09:38",
+ "stand": "2026-12-20T09:55",
  "eintraege": [
+  {
+   "hash": "4dfa8ee",
+   "datum": "2026-12-20T09:55",
+   "titel": "Auditplan Creator: kein Hinweis für bewusst nicht angehakte Auditoren",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 5,
+     "minus": 4
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 3,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "a225bec",
    "datum": "2026-12-20T09:38",
