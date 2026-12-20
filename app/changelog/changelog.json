@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-20T11:40",
+ "stand": "2026-12-20T11:45",
  "eintraege": [
+  {
+   "hash": "0006595",
+   "datum": "2026-12-20T11:45",
+   "titel": "DQS: Teilnehmerliste CF151 im Reiter Teilnehmer anzeigen und dort ausfüllen",
+   "text": "Kopf, Zeilen mit Kästchen Eröffnung/Abschluss, Auditplan-Version, berechtigte Person\nund Bemerkung; jede Änderung schreibt die Liste im Auditordner neu (außer extern geändert).",
+   "dateien": [
+    {
+     "pfad": "app/dqs_teilnehmer.py",
+     "plus": 184,
+     "minus": 23
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 30,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 115,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 12,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 63,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "c315ed0",
    "datum": "2026-12-20T11:40",
