@@ -1,6 +1,64 @@
 {
- "stand": "2026-12-20T21:57",
+ "stand": "2026-12-20T22:18",
  "eintraege": [
+  {
+   "hash": "e58c39f",
+   "datum": "2026-12-20T22:18",
+   "titel": "Auditplanung: Reiter nach KW, Zusammenfassung mit Prozessen, nur Prozesse der Liste im Creator",
+   "text": "Ben: Audittag-Reiter nach Kalenderwoche; Themen zusammenfassen (Zusammenfassung vorn, Prozesse darunter, auch DQS\nund Export); keine Lückenfüller/erfundenen Themen – jede Session hat Prozesse der Liste; Begehung = Zusammenfassung\nmit passendem Prozess; Dokumentenprüfung nur mit Prozessen der Liste; Managementrahmen zuerst (Reserve am Sitz).",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 8,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dokpruefung.py",
+     "plus": 30,
+     "minus": 75
+    },
+    {
+     "pfad": "app/dqs.py",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dqs_zeitplan.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/eigennotizen.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/plancreator.py",
+     "plus": 144,
+     "minus": 16
+    },
+    {
+     "pfad": "app/planung.py",
+     "plus": 20,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 31,
+     "minus": 5
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 10,
+     "minus": 3
+    }
+   ]
+  },
   {
    "hash": "d481894",
    "datum": "2026-12-20T21:57",
