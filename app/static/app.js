@@ -1214,10 +1214,22 @@ function blockLauf(zeilen, i) {
   return [a, e];
 }
 // Textfelder wachsen mit dem Inhalt (Thema komplett lesbar)
+// Ben (20.12.2026): Felder in (noch) verborgenen Audittagen haben keine Höhe – sie werden gemessen, sobald sie sichtbar werden
+const autoHochBeob = typeof ResizeObserver === "function" ? new ResizeObserver(eintraege => eintraege.forEach(e => {
+  const ta = e.target; if (ta.offsetParent !== null && ta._hochF) ta._hochF();
+})) : null;
 function autoHoch(root) {
   $$("textarea.auto-hoch", root).forEach(ta => {
-    const f = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + 2 + "px"; };
+    const f = () => {
+      if (ta.offsetParent === null) return;   // verborgen: später messen
+      const alt = ta.style.height; ta.style.height = "auto";
+      const h = ta.scrollHeight + 2 + "px"; ta.style.height = h;
+      if (alt === h) return;
+    };
+    ta._hochF = f;
+    ta.rows = Math.max(1, String(ta.value || "").split("\n").length);   // ohne Messung wenigstens alle Zeilen
     f(); ta.addEventListener("input", f);
+    if (autoHochBeob) autoHochBeob.observe(ta);
   });
 }
 // Gruppe paralleler Sessions um Zeile i (Basiszeile + direkt folgende Parallelzeilen)

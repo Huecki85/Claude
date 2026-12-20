@@ -402,6 +402,8 @@ def bauen(tage: list[str], sd: dict, sessions: list[str], soll_min: int | None, 
     if offen:
         hinweise.append(f"{len(offen)} Session(s) passen zeitlich nicht mehr hinein (mind. {MIN_SESSION} min je Session): "
                         + ", ".join(offen))
+    from . import plancreator   # „Klärung offener Punkte“ höchstens einmal im Plan (Ben, 20.12.2026)
+    plancreator.einmal_klaerung(out)
     return {"tage": out, "hinweise": hinweise, "lanes": lanes}
 
 

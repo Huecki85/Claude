@@ -27,6 +27,8 @@ from . import audits, db, eigennotizen, planung, planvorschlag, standorte, words
 
 RASTER = 0.5          # Stunden
 SESSION_MAX = 120     # Minuten je fachlicher Session
+SESSION_MAX_FUELLER = 240   # länger nur, damit keine Lückenfüller entstehen (Ben, 20.12.2026)
+KLAERUNG = "Klärung offener Punkte"
 FAHRZEIT = 30         # Minuten zwischen zwei Standorten am selben Tag
 EPS = 1e-6
 RAHMEN = planvorschlag.RAHMEN
@@ -171,6 +173,28 @@ def _stuecke(w: int, laenge: int = SESSION_MAX) -> list[int]:
 
 def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
           dqs: bool = False, dqs_orte: list[str] | None = None) -> dict:
+    """Ben (20.12.2026, zweimal und dann viermal „Klärung offener Punkte“): Die Sessionlänge wird so gewählt, dass die
+    Themen bis zum Ende reichen – sind sie vorher aufgebraucht, wird mit längeren Sessions neu geplant (bis 4 h), solange
+    dabei kein Thema herausfällt. Was dann noch fehlt, verlängert die Themen davor; „Klärung offener Punkte“ steht
+    höchstens einmal im Plan."""
+    r = _bauen(tage, orte, sd, sessions, fahrzeit, dqs)
+    if r["n_fueller"] and not r["n_offen"]:
+        lg = r["laenge"]
+        while lg < SESSION_MAX_FUELLER:
+            lg += 15
+            r2 = _bauen(tage, orte, sd, sessions, fahrzeit, dqs, laenge=lg)
+            if r2["n_offen"]:
+                break
+            if r2["n_fueller"] < r["n_fueller"]:
+                r = r2
+            if not r["n_fueller"]:
+                break
+    einmal_klaerung(r["tage"])
+    return r
+
+
+def _bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fahrzeit: int = FAHRZEIT,
+           dqs: bool = False, laenge: int | None = None) -> dict:
     """tage: [{datum, beginn, ende}] (sortiert), orte: [{name, minuten (Auditorenminuten), haupt}] in Planreihenfolge.
     Ergebnis {tage: [{datum, beginn, zeilen}], hinweise, je_standort}."""
     team, lanes = _team(sd)
@@ -204,7 +228,9 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     anzahl = math.ceil((len(sessions) + max(len(orte) - 1, 0) * L) / L) or 1
     # Stufe 1 (Sessions mit Normbezug): kürzere Sessions erlaubt, damit alle Pflichtpunkte nach ISO/IEC 17021-1 Platz finden
     untergrenze = 30 if any(isinstance(x, dict) for x in sessions) else 45
-    laenge = int(min(SESSION_MAX, max(untergrenze, fach_w / anzahl)) // 15 * 15)
+    if laenge is None:
+        laenge = int(min(SESSION_MAX, max(untergrenze, fach_w / anzahl)) // 15 * 15)
+    n_fueller = 0
 
     oi = 0
     out = []
@@ -289,6 +315,7 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
                         name = (f"Stichproben am Standort {orte[oi]['name']}" if not orte[oi].get("haupt")
                                 else "Klärung offener Punkte")
                         extra = {"_fueller": True}
+                        n_fueller += 1
                     if isinstance(name, dict):   # Stufe 1: Session mit Normbezug (app/stufe1.py)
                         if name.get("norm"):
                             extra = {"norm_dqs": name["norm"]} if dqs else {"norm": name["norm"]}
@@ -342,7 +369,8 @@ def bauen(tage: list[dict], orte: list[dict], sd: dict, sessions: list[str], fah
     leer = [o["name"] for o, g in zip(orte, geplant) if o["minuten"] > 0 and g <= 0]
     if leer:
         hinweise.append("Ohne Zeit im Plan: " + ", ".join(leer))
-    return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf,
+    return {"tage": out, "hinweise": hinweise, "ueberlauf": ueberlauf, "n_fueller": n_fueller, "n_offen": len(offen),
+            "laenge": laenge,
             "je_standort": [{"name": o["name"], "soll_h": round(o["minuten"] / 60, 2), "geplant_h": round(g / 60, 2)}
                             for o, g in zip(orte, geplant)]}
 
@@ -365,20 +393,24 @@ def fueller_verbinden(zl: list[dict]) -> list[dict]:
             gruppen.append([z])
     out: list[list[dict]] = []
 
+    def fachlich(z):   # „Klärung offener Punkte“ steht auch im Rahmenkatalog – als Lückenfüller zählt sie fachlich
+        return z.get("_fueller") or (z["prozess"] not in RAHMEN and not z["prozess"].startswith(("Fahrt ", "Begehung ")))
+
     def passt(vor, g):
         return (len(vor) == len(g) and _ort_von(vor[0]) == _ort_von(g[0])
-                and [z.get("auditor") for z in vor] == [z.get("auditor") for z in g]
-                and all(z["prozess"] not in RAHMEN and z["prozess"] != "Pause" and not z["prozess"].startswith(("Fahrt ", "Begehung "))
-                        for z in vor))
+                and [z.get("auditor") for z in vor] == [z.get("auditor") for z in g] and all(fachlich(z) for z in vor))
+
+    def ist_pause(v):
+        return len(v) == 1 and v[0]["prozess"] == "Pause"
 
     for g in gruppen:
         fb = [z.get("_fueller") for z in g]
-        vor = out[-1] if out else None
+        vor = next((v for v in reversed(out) if not ist_pause(v)), None)   # über die Pause hinweg
         if all(fb) and vor is not None and passt(vor, g):
             # die Zeit auf die Themen davor (bis zur Pause / zum Rahmen) verteilen, im 15-Minuten-Raster
             kand = []   # von hinten: Themen desselben Standorts und Teams, über die Pause hinweg bis zum Rahmen
             for v in reversed(out):
-                if v[0]["prozess"] == "Pause" and len(v) == 1:
+                if ist_pause(v):
                     continue
                 if not passt(v, g) or v[0].get("_fueller"):
                     break
@@ -404,6 +436,45 @@ def fueller_verbinden(zl: list[dict]) -> list[dict]:
         for z in g:
             z.pop("_fueller", None)
     return [z for g in out for z in g]
+
+
+def einmal_klaerung(tage: list[dict]) -> None:
+    """„Klärung offener Punkte“ höchstens einmal im ganzen Plan (Ben, 20.12.2026). Weitere Zeilen dieses Namens werden
+    mit der fachlichen Session davor (gleicher Auditor, gleicher Tag, auch über die Pause) zusammengelegt; geht das nicht,
+    heißen sie „Vertiefung: <Thema davor>“. Uhrzeiten und Auditzeit bleiben gleich."""
+    gesehen = False
+    letztes: dict[str, str] = {}
+    for t in tage:
+        zl = t.get("zeilen") or []
+        neu = []
+        for i, z in enumerate(zl):
+            if str(z.get("prozess") or "").strip() != KLAERUNG:
+                p = str(z.get("prozess") or "")
+                if z.get("auditor") and p not in RAHMEN and not p.startswith(("Fahrt ", "Begehung ")):
+                    letztes[str(z.get("auditor"))] = p.replace("Vertiefung: ", "", 1)
+                neu.append(z)
+                continue
+            if not gesehen:
+                gesehen = True
+                neu.append(z)
+                continue
+            # direkt davor (über die Pause) eine fachliche Session desselben Auditors? Dann dort anhängen – nur ohne
+            # Parallelsessions, damit die Uhrzeiten der anderen Auditoren stimmen
+            j = len(neu) - 1
+            while j >= 0 and neu[j]["prozess"] == "Pause":
+                j -= 1
+            v = neu[j] if j >= 0 else None
+            einzeln = not z.get("parallel") and not (i + 1 < len(zl) and zl[i + 1].get("parallel"))
+            if (v is not None and einzeln and not v.get("parallel") and v.get("auditor") == z.get("auditor")
+                    and not (j + 1 < len(neu) and neu[j + 1].get("parallel"))
+                    and v["prozess"] not in RAHMEN and not v["prozess"].startswith(("Fahrt ", "Begehung "))
+                    and isinstance(v.get("dauer"), int) and isinstance(z.get("dauer"), int)):
+                v["dauer"] += z["dauer"]
+                continue
+            thema = letztes.get(str(z.get("auditor")))
+            z["prozess"] = f"Vertiefung: {thema}" if thema else "Stichproben zu den auditierten Themen"
+            neu.append(z)
+        t["zeilen"] = neu
 
 
 def _fachlich(tag: dict) -> bool:
@@ -514,6 +585,19 @@ def erstellen(audit_id: str, tage: list[dict], orte: list[dict], soll_s1: float 
             if not orte or sum(o["minuten"] for o in orte) <= 0:
                 raise audits.Fehler("Keine Auditzeit je Standort – bitte im Auditplan Creator die Stunden eintragen.")
             r = bauen_tage(tl, [o for o in orte if o["minuten"] > 0], sd, sessions, fahrzeit, dqs, dqs_orte)
+        # Hinweis, wenn ein Auditor in dieser Stufe keine Zeit hat (z. B. an keinem Tag als verfügbar markiert)
+        team_namen = planung.team(sd)
+        minuten = {planung.kuerzel(n): 0 for n in team_namen}
+        for t in r["tage"]:
+            for z in t["zeilen"]:
+                for k in [x.strip() for x in str(z.get("auditor") or "").split(",") if x.strip()]:
+                    if k in minuten:
+                        minuten[k] += int(z.get("dauer") or 0)
+        for n in team_namen:
+            if not minuten[planung.kuerzel(n)]:
+                grund = (" – an keinem Audittag als verfügbar markiert" if all(
+                    t.get("auditoren") is not None and planung.kuerzel(n) not in t["auditoren"] for t in tl) else "")
+                r["hinweise"].append(f"{n} hat in {'Stufe 1' if st == 'stufe1' else 'diesem Audit'} keine Auditzeit{grund}.")
         ergebnis[st] = r
         hinweise += [(("Stufe 1: " if st == "stufe1" else "Stufe 2: ") if len(stufen) > 1 else "") + h for h in r["hinweise"]]
     if betroffen:

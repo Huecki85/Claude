@@ -403,9 +403,11 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   Stufe 2), je als Session mit Normbezug. Dazu ergänzende Themen für genau dieses Unternehmen (KI-Einsatzfall
   `planung_stufe1` mit Stammdaten, Standorten und dem Unternehmensprofil aus der Recherche im Audittrail; ohne KI Regeln aus
   den Stammdaten), per Haken wählbar. Fehlt die Recherche zum Unternehmen, startet sie beim Öffnen automatisch.
-- Sind die Themen aufgebraucht, verlängert die restliche Zeit die Session davor (Ben, 20.12.2026: zweimal hintereinander
-  „Klärung offener Punkte“ gibt es nicht mehr). Nur wo das nicht geht (z. B. nach der Pause), steht einmal „Klärung offener
-  Punkte“ bzw. „Stichproben am Standort …“.
+- **„Klärung offener Punkte“ höchstens einmal im ganzen Plan** (Ben, 20.12.2026). Die Sessionlänge wird so gewählt, dass
+  die Themen bis zum Ende reichen; gehen sie vorher aus, plant der Creator mit längeren Sessions neu (bis 4 h), solange kein
+  Thema herausfällt. Bleibt dann noch Zeit, verlängert sie die Themen davor (auch über die Pause hinweg); eine weitere
+  Zeile heißt „Vertiefung: <Thema>“. Gilt auch für „Auditplanung erstellen“ (`plancreator.einmal_klaerung`).
+- Hat ein Auditor in einer Stufe keine Auditzeit (z. B. an keinem Tag als verfügbar angehakt), nennt der Creator das im Hinweis.
 - Einstellungen bleiben im Audit gespeichert (`planungsinfo.creator`). Eine vorhandene Planung wird nur nach Rückfrage ersetzt
   und aufbewahrt.
 
@@ -417,7 +419,7 @@ Gilt im ganzen Auditmanager (TNC-Spalte „Ort/Standort“, DQS-Spalte „Stando
   außerhalb Deutschlands), jede Angabe auf eigener Zeile und **je Zeile höchstens 20 Zeichen** (Zeilenumbruch nach Wörtern;
   `standorte.adresse_umbrochen`, Breite `standorte.SPALTENBREITE`). Beispiel: „Im Tal 2⏎78176 Blumberg“.
 - Wer füllt sie: Auditplan Creator (je Standort), Auditplanvorschlag und jede neu eingefügte Zeile (Hauptstandort). In der
-  Tabelle ist das Feld mehrzeilig; „▾ Standort“ setzt die Anschrift eines Standorts aus der Standortliste ein (★ = Hauptstandort).
+  Tabelle ist das Feld mehrzeilig und zeigt alle Zeilen (auch in Audittagen, die erst beim Wechsel des Reiters sichtbar werden); „▾ Standort“ setzt die Anschrift eines Standorts aus der Standortliste ein (★ = Hauptstandort).
 - **DQS-Excel-Export:** Der DQS Audit-Manager erwartet „AZ-Ort“ aus seiner Auswahlliste. Die Anschrift wird beim Export auf den
   passenden Eintrag zurückgeführt (`dqs_zeitplan.az_ort`; Hauptstandort = DQS-AZ-Ort des Sitzes, weitere Standorte über ihr AZ).
 - Wo der Standort in Fließtext steht (Notizen-Kopf, Remote-Anteil), wird die Anschrift einzeilig mit Komma geschrieben.

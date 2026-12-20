@@ -174,6 +174,53 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual([(x["prozess"], x["dauer"]) for x in out], [("Thema 1", 165), ("Tagesabschlussgespräch", 30)])
         self.assertFalse(any("_fueller" in x for x in out))
 
+    def test_klaerung_offener_punkte_hoechstens_einmal(self):
+        """Ben (20.12.2026, METZ CONNECT: viermal „Klärung offener Punkte“ nach der Pause). Über viele Konstellationen
+        darf die Session höchstens einmal im ganzen Plan stehen und nie zweimal hintereinander gleich heißen."""
+        from app import stufe1
+        sd = {"Organisation": "METZ", "Strasse": "Im Tal 2", "PLZ": "78176", "Ort": "Blumberg",
+              "Auditleiter": "Benjamin Hücker", "Auditor1": "Günter Holzhauser"}
+        orte = lambda m: [{"name": "METZ", "minuten": m, "haupt": True, "adresse": "Im Tal 2\n78176 Blumberg"}]
+        faelle = 0
+        for n_tage in (1, 2, 3):
+            for stunden in (6, 8, 12, 16, 20, 24):
+                for verf in (["BH"], None):
+                    for ergaenzt in (0, 3):
+                        for dqs in (False, True):
+                            tage = [{"datum": f"2026-12-{21 + i}", "beginn": "08:30", "ende": "17:00",
+                                     **({"auditoren": verf} if verf else {})} for i in range(n_tage)]
+                            ses = stufe1.sessions([{"prozess": f"Ergänzung {i}", "norm": "x"} for i in range(ergaenzt)])
+                            r = plancreator.bauen_tage(tage, orte(stunden * 60), sd, ses, 30, dqs)
+                            alle = [z["prozess"] for t in r["tage"] for z in t["zeilen"]]
+                            self.assertLessEqual(alle.count("Klärung offener Punkte"), 1, (n_tage, stunden, verf, alle))
+                            for t in r["tage"]:
+                                namen = [z["prozess"] for z in t["zeilen"] if not z.get("parallel")]
+                                for a, b in zip(namen, namen[1:]):
+                                    self.assertNotEqual(a, b, (n_tage, stunden, verf, namen))
+                            faelle += 1
+        self.assertEqual(faelle, 144)
+
+    def test_einmal_klaerung_ueber_tage(self):
+        z = lambda p, d: {"prozess": p, "dauer": d, "auditor": "BH"}
+        tage = [{"zeilen": [z("Thema A", 60), z("Pause", 30), z("Klärung offener Punkte", 60)]},
+                {"zeilen": [z("Thema B", 60), z("Pause", 30), z("Klärung offener Punkte", 60), z("Abschlussgespräch", 30)]},
+                {"zeilen": [z("Abstimmung des Audittages", 30), z("Klärung offener Punkte", 60)]}]
+        plancreator.einmal_klaerung(tage)
+        self.assertEqual([(x["prozess"], x["dauer"]) for x in tage[1]["zeilen"]],
+                         [("Thema B", 120), ("Pause", 30), ("Abschlussgespräch", 30)])
+        self.assertEqual(tage[2]["zeilen"][1]["prozess"], "Vertiefung: Thema B")
+        alle = [x["prozess"] for t in tage for x in t["zeilen"]]
+        self.assertEqual(alle.count("Klärung offener Punkte"), 1)
+
+    def test_hinweis_auditor_ohne_zeit(self):
+        aid = anlegen(Auditor1="Günter Holzhauser", ddAuditStufe1="Vor-Ort-Besuch", Stufe1Von="2027-02-01",
+                      Stufe1Bis="2027-02-02")
+        r = plancreator.erstellen(aid, [{"datum": d, "beginn": "08:30", "ende": "17:00", "stufe": "stufe1",
+                                         "auditoren": ["MP"]} for d in ("2027-02-01", "2027-02-02")],
+                                  [{"name": "Netz AG", "stunden": 0, "haupt": True}], soll_s1=16)
+        self.assertTrue(any("Günter Holzhauser hat in Stufe 1 keine Auditzeit – an keinem Audittag" in h
+                            for h in r["hinweise"]), r["hinweise"])
+
 
 class StandortAdresseTest(unittest.TestCase):
     """Ben (20.12.2026): Spalte „Standort“ = Anschrift, umbrochen auf 20 Zeichen."""
