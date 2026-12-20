@@ -1,6 +1,49 @@
 {
- "stand": "2026-12-20T11:45",
+ "stand": "2026-12-20T11:56",
  "eintraege": [
+  {
+   "hash": "3d49afa",
+   "datum": "2026-12-20T11:56",
+   "titel": "Erzeugte Dokumente als Reiter in der unteren Reihe „Dokumente“; Teilnehmerliste CF151 dorthin verlegt",
+   "text": "Teilnehmerliste CF151, DQS-Auditzeitplan/-Prozesse (Import), Auditabrechnung, Workflow-Dokumentation\nund Dokumente zur Unterschrift erscheinen unten, sobald sie im Auditordner liegen.",
+   "dateien": [
+    {
+     "pfad": "AGENTS.md",
+     "plus": 4,
+     "minus": 3
+    },
+    {
+     "pfad": "app/dqs_teilnehmer.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/erzeugt.py",
+     "plus": 130,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 26,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 140,
+     "minus": 67
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 6,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_workflow.py",
+     "plus": 45,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "0006595",
    "datum": "2026-12-20T11:45",
