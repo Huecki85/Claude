@@ -387,18 +387,20 @@ class CreatorTest(unittest.TestCase):
         self.assertEqual((z["prozess"], z["prozess_nr"]), ("Umgang mit Informationssicherheitsereignissen", "P14"))
         self.assertEqual(planung.tage(aid)[0]["zeilen"][0]["prozess"], "Umgang mit Informationssicherheitsereignissen")
 
-    def test_dqs_export_zusammenfassung_je_prozess_eine_zeile(self):
-        """Ben (20.12.2026): Die DQS-Vorlage hat keine Spalte für die Zusammenfassung – jeder Prozess eine eigene Zeile,
-        gleiche Zeit und Auditoren, ohne den Text der Zusammenfassung."""
+    def test_dqs_export_zusammenfassung_in_einer_zeile(self):
+        """Ben (21.12.2026): Hauptthema und Unterthemen in einer Zeile, durch „;“ getrennt; mehrere Auditoren durch Komma."""
         from app import dqs_zeitplan, eigennotizen
-        aid = anlegen()
+        aid = anlegen(Auditor1="Erika Muster")
         eigennotizen._neu(aid, "audittag", {"datum": "2027-03-08", "beginn": "09:00", "zeilen": [
             {"uid": "a1", "prozess": "Physische Sicherheit\nPersonalsicherheit", "oberthema": "Begehung Standort Werk 5",
-             "dauer": 90, "auditor": "MP"}]})
-        rows, _ = dqs_zeitplan.export_zeilen(aid, audits.get_audit(aid)["stammdaten"], [])
-        self.assertEqual([r[4] for r in rows], ["Physische Sicherheit", "Personalsicherheit"])
-        self.assertEqual({(r[1], r[2]) for r in rows}, {("09:00", "10:30")})
-        self.assertFalse(any("Begehung" in str(x) for r in rows for x in r))
+             "dauer": 90, "auditor": "MP, EM"}]})
+        rows, hinweise = dqs_zeitplan.export_zeilen(aid, audits.get_audit(aid)["stammdaten"], [])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][4], "Begehung Standort Werk 5; Physische Sicherheit; Personalsicherheit")
+        self.assertEqual(rows[0][8], "Max Prüfer, Erika Muster")
+        self.assertEqual((rows[0][1], rows[0][2]), ("09:00", "10:30"))
+        self.assertIn("A.7", rows[0][5])
+        self.assertFalse([h for h in hinweise if "mehrere Auditoren" in h])
 
 
 class StandortAdresseTest(unittest.TestCase):

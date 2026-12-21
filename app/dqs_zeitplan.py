@@ -272,7 +272,7 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
     vorgabe = (orte_dqs or [""])[0]
     kat = {t["thema"]: t for t in planung.themen()}
     spalten = planung.spalten_auswahl(audit_id, sd)
-    rows, mehrere = [], 0
+    rows = []
     for t in planung.tage(audit_id):
         if not t.get("datum"):
             continue
@@ -281,25 +281,19 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
             toks = [x.strip() for x in re.split(r"[,;/+&]|\s+und\s+", str(z.get("auditor") or "")) if x.strip()]
             if any(x.lower() == "team" for x in toks):
                 toks = [k for _, k in team_kz]
-            if len(toks) > 1:
-                mehrere += 1
-            aud = name_von.get(toks[0].lower(), toks[0]) if toks else ""
-            # Ben (15.12.2026): „Regelwerke und Referenzen“ mit ausfüllen (eigene Angabe, sonst aus dem Thema)
-            # Ben (20.12.2026): Die Vorlage des DQS Audit-Managers hat keine Spalte für die Zusammenfassung – jeder
-            # Prozess einer Zusammenfassung wird eine eigene Zeile mit derselben Zeit und denselben Auditoren, ohne den
-            # Text der Zusammenfassung
-            linien = [x.strip() for x in str(z.get("prozess") or "").splitlines() if x.strip()] or [""]
-            for prozess in linien:
-                zp = {**z, "prozess": prozess, "oberthema": ""}
-                norm = planung.dqs_regelwerke(zp, kat, spalten)   # je gewähltem Regelwerk ein Absatz (Ben, 15.12.2026)
-                rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
-                             prozess, norm, str(z.get("ort") or "").strip(),
-                             str(z.get("partner") or "").strip(), aud,
-                             "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
+            # Ben (21.12.2026): mehrere Auditoren in der Auditorenspalte durch Komma getrennt
+            aud = ", ".join(dict.fromkeys(name_von.get(x.lower(), x) for x in toks))
+            # Ben (21.12.2026): mehrere Themen in einer Zeile durch „;“ getrennt; bei einer Zusammenfassung zuerst das
+            # Hauptthema, dann die Unterthemen – keine eigenen Zeilen je Unterthema
+            teile = [str(z.get("oberthema") or "").strip()] + \
+                [x.strip() for x in str(z.get("prozess") or "").splitlines() if x.strip()]
+            thema = "; ".join(x for x in teile if x)
+            norm = planung.dqs_regelwerke({**z, "oberthema": ""}, kat, spalten)   # Normbezüge aller Unterthemen
+            rows.append([t["datum"], von, bis, az_ort(sd, z.get("standort"), orte_dqs, vorgabe),
+                         thema, norm, str(z.get("ort") or "").strip(),
+                         str(z.get("partner") or "").strip(), aud,
+                         "Nein" if z.get("anrechenbar") is False else "Ja", "Ja" if z.get("remote") else "Nein"])
     hinweise = []
-    if mehrere:
-        hinweise.append(f"{mehrere} Zeile(n) haben mehrere Auditoren – in Excel ist je Zeile nur einer möglich "
-                        "(eingetragen ist der erste); weitere bitte im DQS Audit-Manager ergänzen.")
     if not rows:
         hinweise.append("Es sind noch keine Audittage mit Datum geplant.")
     return rows, hinweise
@@ -344,6 +338,15 @@ def _xml_ausfuellen(roh: bytes, rows: list[list]) -> bytes:
             neu.append(zeile(n, rows[n - 2]))
         elif n in alte:
             neu.append(zeile(n, leer))
+    # Ben (21.12.2026): mehrere Auditoren (Komma) bzw. Themen („;“) je Zeile – Prüfregeln der Vorlage für die Spalten
+    # Thema (E) und Auditor (I) melden dann keinen Fehler mehr
+    def _dv(m):
+        tag = m.group(0)
+        if re.search(r'sqref="[^"]*\b[EI]\d', tag):
+            tag = re.sub(r'\s+showErrorMessage="[^"]*"', "", tag)
+            tag = tag.replace("<dataValidation ", '<dataValidation showErrorMessage="0" ', 1)
+        return tag
+    s = re.sub(r"<dataValidation [^>]*>", _dv, s)
     s = re.sub(r"<sheetData>.*?</sheetData>|<sheetData/>", lambda _: "<sheetData>" + "".join(neu) + "</sheetData>", s, count=1, flags=re.S)
     s = re.sub(r'<dimension ref="[^"]*"/>', f'<dimension ref="A1:K{max(letzte, len(rows) + 1)}"/>', s, count=1)
     out = io.BytesIO()
@@ -384,7 +387,8 @@ def _neu(rows: list[list], orte: list[str], auditoren: list[str]) -> bytes:
         dv.add("D2:D150")
         ws.add_data_validation(dv)
     if auditoren:
-        dv = DataValidation(type="list", formula1='"' + ",".join(auditoren) + '"', allow_blank=True)
+        # Auswahlliste als Hilfe – mehrere Auditoren (Komma) sind erlaubt, deshalb keine Fehlermeldung (Ben, 21.12.2026)
+        dv = DataValidation(type="list", formula1='"' + ",".join(auditoren) + '"', allow_blank=True, showErrorMessage=False)
         dv.add("I2:I150")
         ws.add_data_validation(dv)
     for col in "JK":
