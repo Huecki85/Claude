@@ -1,6 +1,74 @@
 {
- "stand": "2026-12-21T17:43",
+ "stand": "2026-12-21T18:01",
  "eintraege": [
+  {
+   "hash": "ba39c84",
+   "datum": "2026-12-21T18:01",
+   "titel": "Veto-Prozess: Lehren aus korrigierten Punkten – gelten für alle Audits (KI-Systemprompt, Hinweise in Dokumenten/Arbeitsblättern, bearbeitbar)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/config.py",
+     "plus": 1,
+     "minus": 1
+    },
+    {
+     "pfad": "app/dokfelder.py",
+     "plus": 3,
+     "minus": 1
+    },
+    {
+     "pfad": "app/ki.py",
+     "plus": 18,
+     "minus": 3
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 25,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/app.js",
+     "plus": 2,
+     "minus": 1
+    },
+    {
+     "pfad": "app/static/style.css",
+     "plus": 4,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/veto.js",
+     "plus": 60,
+     "minus": 9
+    },
+    {
+     "pfad": "app/veto.py",
+     "plus": 7,
+     "minus": 0
+    },
+    {
+     "pfad": "app/veto_lehren.py",
+     "plus": 246,
+     "minus": 0
+    },
+    {
+     "pfad": "config/default_config.json",
+     "plus": 1,
+     "minus": 0
+    },
+    {
+     "pfad": "tests/test_veto.py",
+     "plus": 54,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "3da1593",
    "datum": "2026-12-21T17:43",
