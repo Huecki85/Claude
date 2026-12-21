@@ -488,7 +488,7 @@ für diese Stufe (`app/plancreator.py`, `app/static/plancreator.js`; Ben 19.12.2
   mehrere Prozesse (einer je Zeile in `prozess`); Dokumente, DQS-Export und Notizen zeigen das über
   `planung.thema_text`. Im DQS-Plan: Knopf „＋ Zusammenfassung“ in der Spalte Thema/Prozess. Jede Begehung bekommt einen
   passenden Prozess (vorab zurückgelegt), die Dokumentenprüfung nur Prozesse der Liste (anteilig, mind. einer je Tag).
-- **DQS-Excel-Export** (Ben, 21.12.2026): mehrere Auditoren einer Zeile in der Auditorenspalte durch Komma getrennt,
+- **DQS-Excel-Export** (Ben, 21.12.2026): mehrere Auditoren einer Zeile in der Auditorenspalte durch „;“ getrennt (wie in DQS-Beispielplänen),
   mehrere Themen durch „;“; bei einer Zusammenfassung zuerst das Hauptthema, dann die Unterthemen – eine Zeile, keine
   eigenen Zeilen je Unterthema. Die Prüfregeln der Vorlage für Thema und Auditor melden dabei keinen Fehler.
 - **Audittag-Reiter nach Kalenderwoche** (Ben, 20.12.2026): „KW 9“ und dahinter die Tage dieser Woche.

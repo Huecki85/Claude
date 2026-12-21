@@ -397,7 +397,7 @@ class CreatorTest(unittest.TestCase):
         rows, hinweise = dqs_zeitplan.export_zeilen(aid, audits.get_audit(aid)["stammdaten"], [])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][4], "Begehung Standort Werk 5; Physische Sicherheit; Personalsicherheit")
-        self.assertEqual(rows[0][8], "Max Prüfer, Erika Muster")
+        self.assertEqual(rows[0][8], "Max Prüfer; Erika Muster")
         self.assertEqual((rows[0][1], rows[0][2]), ("09:00", "10:30"))
         self.assertIn("A.7", rows[0][5])
         self.assertFalse([h for h in hinweise if "mehrere Auditoren" in h])

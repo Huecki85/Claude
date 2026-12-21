@@ -281,8 +281,8 @@ def export_zeilen(audit_id: str, sd: dict, auditoren: list[str]) -> tuple[list[l
             toks = [x.strip() for x in re.split(r"[,;/+&]|\s+und\s+", str(z.get("auditor") or "")) if x.strip()]
             if any(x.lower() == "team" for x in toks):
                 toks = [k for _, k in team_kz]
-            # Ben (21.12.2026): mehrere Auditoren in der Auditorenspalte durch Komma getrennt
-            aud = ", ".join(dict.fromkeys(name_von.get(x.lower(), x) for x in toks))
+            # Ben (21.12.2026): mehrere Auditoren in der Auditorenspalte durch „; “ getrennt (so in Bens DQS-Beispielplan; Ben schrieb „Komma“)
+            aud = "; ".join(dict.fromkeys(name_von.get(x.lower(), x) for x in toks))
             # Ben (21.12.2026): mehrere Themen in einer Zeile durch „;“ getrennt; bei einer Zusammenfassung zuerst das
             # Hauptthema, dann die Unterthemen – keine eigenen Zeilen je Unterthema
             teile = [str(z.get("oberthema") or "").strip()] + \

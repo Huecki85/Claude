@@ -4473,7 +4473,7 @@ Auditsprache: Deutsch
         self.assertIs(z[1]["anrechenbar"], False)
         self.assertEqual(dqs_plan.stunden(z), 1.0)
         self.assertTrue(ts[1]["zeilen"][0]["remote"])
-        # mehrere Auditoren in einer Zeile: nur einer in Excel, Hinweis
+        # mehrere Auditoren in einer Zeile (Ben, 21.12.2026): alle in die Auditorenspalte, getrennt durch „; “, kein Hinweis
         ts[1]["zeilen"][0]["auditor"] = "EM, MP"
         from app import db
         with db.tx() as con:
@@ -4481,12 +4481,12 @@ Auditsprache: Deutsch
         e = dqs_zeitplan.exportieren(aid)
         self.assertTrue(e["aus_vorlage"])
         self.assertEqual(e["zeilen"], 3)
-        self.assertTrue(any("mehrere Auditoren" in h for h in e["hinweise"]))
+        self.assertFalse(any("mehrere Auditoren" in h for h in e["hinweise"]))
         daten = dqs_zeitplan.lesen(Path(e["pfad"]).read_bytes())
         self.assertEqual(daten["standorte"], ["12345678-Musterstadt"])
         self.assertEqual([(x["datum"], x["von"], x["bis"], x["auditor"], x["anrechenbar"], x["regelwerke"]) for x in daten["zeilen"]],
                          [("2027-02-10", "09:00", "10:00", "Max Prüfer", True, "ISO 27001:2022 4.1"), ("2027-02-10", "12:00", "12:45", "Max Prüfer", False, ""),
-                          ("2027-03-15", "09:00", "11:00", "Erika Muster", True, "")])
+                          ("2027-03-15", "09:00", "11:00", "Erika Muster; Max Prüfer", True, "")])
         with zipfile.ZipFile(io.BytesIO(Path(e["pfad"]).read_bytes())) as zf:
             self.assertIn("xl/worksheets/sheet2.xml", zf.namelist())
         # zweiter Export: vorherige Fassung wird gesichert, nicht still überschrieben
