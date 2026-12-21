@@ -846,6 +846,7 @@ def neu_zuordnen(audit_id: str) -> dict:
 
 def punkt_aendern(audit_id: str, pid: int, body: dict) -> dict:
     p = _eintrag(audit_id, pid, K_PUNKT)
+    vorher = dict(p)
     if "status" in body:
         s = str(body.get("status") or "")
         if s not in STATUS:
@@ -876,6 +877,10 @@ def punkt_aendern(audit_id: str, pid: int, body: dict) -> dict:
             p[k] = str(body.get(k) or "")[:4000]
             p["von_hand"] = True
     eigennotizen._speichern(audit_id, pid, _ohne_id(p))
+    if "status" in body and p["status"] != vorher.get("status", "offen"):
+        from . import veto_lehren   # aus korrigierten Fehlern lernen (Ben, 21.12.2026)
+        veto_lehren.nach_status(audit_id, pid, p["status"], vorher)
+        p = _eintrag(audit_id, pid, K_PUNKT)
     return _punkt_aus(p, _doknamen(audit_id))
 
 
@@ -936,7 +941,9 @@ def uebersicht(audit_id: str) -> dict:
             doks = [{"id": d["id"], "datei": d["datei"]} for d in dokfelder.fuellstaende(audit_id)]
         except Exception:
             doks = []
+    from . import veto_lehren
     return {"dateien": ds, "punkte": ps, "dokumente": doks, "ziele": [[k, l] for k, l in ZIEL_LABEL.items()],
+            "lehren": veto_lehren.alle(), "ki_lehre": ki.status(veto_lehren.Z_LEHRE),
             "ki": ki.status(Z_VETO), "ordner": ORDNER, "transfer": a.get("art") == "transfer",
             "offen": sum(1 for p in ps if p.get("status", "offen") == "offen")}
 

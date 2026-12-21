@@ -76,7 +76,7 @@ def _sdk():
 
 
 # Einsatzfälle (= Prompts auf der Seite „Prompts“); je Einsatzfall wählbar: lokal | claude | aus
-EINSATZFAELLE_FEST = ["screenshot_benennen", "veto_auswerten", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "planung_stufe1", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "transfer_auslesen", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "audittrail_vorherige", "audittrail_aenderungen", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
+EINSATZFAELLE_FEST = ["screenshot_benennen", "veto_auswerten", "veto_lehre", "standorte_auslesen", "feststellungen_abgleich", "notiz_formulieren", "notizen_transkript", "notizen_konsolidieren", "vorschlaege_konsolidieren", "conotizen_auswerten", "vorjahr_auswerten", "bnetza_zuordnung", "bnetza_27019", "planung_pruefgrundlage", "planung_stufe1", "zusammenfassung_firmenprofil", "zusammenfassung_audit", "belege_auslesen", "reise_berechnen", "transfer_begruendung", "transfer_auslesen", "notizen_uebernahme", "uebersetzen", "audittrail_fragen", "audittrail_recherche", "audittrail_dokumente", "audittrail_vorherige", "audittrail_aenderungen", "normbezug_bestimmen", "audit_chat", "chat_prozessdokumente", "chat_prozesse_abgleich", "dqs_bewertung", "dqs_checkliste", "dqs_themen"]
 WAHL = ("lokal", "claude", "aus")
 
 
@@ -674,9 +674,24 @@ def positiv_filtern(liste: list, felder=("beleg", "zitat", "rohtext")) -> list:
     return out
 
 
-def system(json_antwort: bool = True) -> str:
+def lehren_text(hoechstens: int = 30) -> str:
+    """Aktive Lehren aus dem Veto-Prozess (app/veto_lehren.py, Ben 21.12.2026) für jede KI-Anfrage."""
+    try:
+        ls = [x for x in (config.load().get("veto_lehren") or []) if isinstance(x, dict) and x.get("aktiv", True)
+              and str(x.get("regel") or "").strip()]
+    except Exception:
+        return ""
+    if not ls:
+        return ""
+    ls.sort(key=lambda x: -int(x.get("anzahl") or 0))
+    zeilen = [f"- {('[' + x['bereich'] + '] ') if x.get('bereich') else ''}{str(x['regel']).strip()}" for x in ls[:hoechstens]]
+    return (" Lehren aus früheren Veto-Prüfungen der Zertifizierungsstelle – diese Fehler sind schon vorgekommen und "
+            "dürfen nicht wieder passieren; beachte sie, soweit sie den erzeugten Text betreffen:\n" + "\n".join(zeilen) + "\n")
+
+
+def system(json_antwort: bool = True, mit_lehren: bool = True) -> str:
     basis = prompt("allgemein") or SYSTEM.replace(" Antworte ausschließlich mit JSON.", "")
-    return basis + " " + PRIVAT_REGEL + (" Antworte ausschließlich mit JSON." if json_antwort else "")
+    return basis + " " + PRIVAT_REGEL + (lehren_text() if mit_lehren else "") + (" Antworte ausschließlich mit JSON." if json_antwort else "")
 
 
 SCHEMA_TEXT = _obj({"text": _S})

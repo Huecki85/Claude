@@ -1035,3 +1035,7 @@ textarea.unterthema { margin-left: 12px; width: calc(100% - 12px); }
 .pz-linie { display: flex; gap: 4px; margin: 3px 0 0 12px; }
 .pz-linie input { flex: 1; min-width: 0; }
 td.drop-in { outline: 2px dashed var(--blau); outline-offset: -2px; background: #eef4ff; }
+.veto-lehren-hinweis { border-left: 4px solid #f08c00; background: #fff9db; }
+.veto-lehren-hinweis summary { cursor: pointer; }
+table.veto-lehren tr.aus { opacity: .5; }
+table.veto-lehren td { vertical-align: top; }

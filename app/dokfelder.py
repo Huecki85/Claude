@@ -448,8 +448,10 @@ def ansicht(audit_id: str, doc_id: int) -> dict:
     ik = imp_inhalt.konflikte_zuordnen(audit_id, doc_id, out)
     from . import veto   # Punkte aus dem Veto-Prozess am Feld bzw. Absatz zeigen (Ben, 20.12.2026)
     vp = veto.fuer_dokument(audit_id, doc_id, out)
+    from . import veto_lehren   # Hinweise aus früheren Veto-Prüfungen (Ben, 21.12.2026)
+    vl = veto_lehren.fuer_dokument(r["rel_path"])
     return {"id": doc_id, "datei": r["rel_path"], "felder": out, "gefuellt": gef, "gesamt": ges,
-            "status": r["sync_status"], "meldung": r["sync_message"], "importkonflikte": ik, "veto": vp}
+            "status": r["sync_status"], "meldung": r["sync_message"], "importkonflikte": ik, "veto": vp, "veto_lehren": vl}
 
 
 _fs_cache: dict = {}

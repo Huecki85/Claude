@@ -248,6 +248,60 @@ class AblaufTest(unittest.TestCase):
         self.assertEqual(x["punkte"], 1)
         self.assertIn("mündlich", fr.call_args[0][1])
 
+    def test_lehren_aus_korrigierten_punkten(self):
+        from app import veto_lehren
+        config.save({"veto_lehren": []})
+        try:
+            aid, aid2 = self._audit(), self._audit()
+            text = "1. Im Auditbericht fehlt bei Veto Prüfling GmbH der Hinweis auf die Remote-Anteile."
+            ids = []
+            for a in (aid, aid2):
+                r = veto.muendlich(a, text)
+                with mock.patch.object(ki, "status", return_value=AUS):
+                    veto.auswerten(a, r["neu"][0])
+                ids.append(veto.punkte(a)[0]["id"])
+            with mock.patch.object(ki, "status", return_value=AUS):
+                veto.punkt_aendern(aid, ids[0], {"status": "korrigiert"})
+                veto.punkt_aendern(aid2, ids[1], {"status": "korrigiert"})
+            ls = veto_lehren.alle()
+            self.assertEqual(len(ls), 1)                       # gleiche Lehre wird gezählt, nicht verdoppelt
+            self.assertEqual(ls[0]["anzahl"], 2)
+            self.assertNotIn("Veto Prüfling", ls[0]["regel"])  # ohne Kundennamen
+            self.assertEqual(ls[0]["kennung"], "A00F207")
+            self.assertTrue(veto.punkte(aid)[0]["lehre_id"])
+            # wirkt in jeder KI-Anfrage und im passenden Dokument anderer Audits
+            self.assertIn("Remote-Anteile", ki.system())
+            self.assertNotIn("Remote-Anteile", ki.system(mit_lehren=False))
+            aid3 = self._audit()
+            doks = {d["datei"]: d["id"] for d in dokfelder.fuellstaende(aid3)}
+            self.assertEqual(len(dokfelder.ansicht(aid3, doks["A00F207 - Auditbericht-2.docx"])["veto_lehren"]), 1)
+            self.assertEqual(dokfelder.ansicht(aid3, doks["A00F203 - Teilnehmerliste.docx"])["veto_lehren"], [])
+            # ausschalten: nicht mehr in der KI
+            veto_lehren.aendern(ls[0]["id"], {"aktiv": False})
+            self.assertNotIn("Remote-Anteile", ki.system())
+            veto_lehren.aendern(ls[0]["id"], {"aktiv": True})
+            # wieder offen: Quelle fällt weg; ohne Quelle verschwindet die Lehre
+            veto.punkt_aendern(aid, ids[0], {"status": "offen"})
+            self.assertEqual(veto_lehren.alle()[0]["anzahl"], 1)
+            self.assertFalse(veto.punkte(aid)[0].get("lehre_id"))
+            veto.punkt_aendern(aid2, ids[1], {"status": "abgelehnt", "stellungnahme": "passt doch"})
+            self.assertEqual(veto_lehren.alle(), [])
+            # KI formuliert die Regel; Arbeitsblatt-Lehren
+            with mock.patch.object(ki, "status", return_value=AN), \
+                    mock.patch.object(ki, "frage", return_value={"regel": "Teilnehmerliste vor Abgabe unterschreiben lassen.", "bereich": "Teilnehmer"}):
+                p = veto.punkt_neu(aid, {"beanstandung": "Teilnehmer haben nicht unterschrieben"})
+                veto.punkt_aendern(aid, p["id"], {"status": "korrigiert"})
+            self.assertEqual(veto_lehren.alle()[0]["regel"], "Teilnehmerliste vor Abgabe unterschreiben lassen.")
+            self.assertEqual(len(veto_lehren.fuer_ziel("teilnehmer")), 1)
+            x = veto_lehren.neu({"regel": "Geltungsbereich wortgleich zum Zertifikat.", "bereich": "Zertifikatsbestellung"})
+            self.assertTrue(x["von_hand"])
+            with self.assertRaises(audits.Fehler):
+                veto_lehren.aendern(x["id"], {"regel": " "})
+            veto_lehren.loeschen(x["id"])
+            self.assertEqual(len(veto_lehren.alle()), 1)
+        finally:
+            config.save({"veto_lehren": []})
+
     def test_msg_und_pfad(self):
         aid = self._audit()
         r = veto.ablegen(aid, [{"name": "../../Mail.msg", "daten": b64(b"x")}, {"name": "../../böse.txt", "daten": b64(b"Text der Rueckmeldung ist da.")}])

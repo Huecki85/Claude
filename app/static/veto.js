@@ -34,7 +34,7 @@ async function vetoStatusKnopf(aid, p, status, nachher) {
     if (s === null) return;
     body.stellungnahme = s;
   }
-  if (await vetoPunktSetzen(aid, p.id, body, status === "korrigiert" ? "Als korrigiert abgehakt." : status === "abgelehnt" ? "Als „nicht geändert“ vermerkt." : "Wieder offen.")) {
+  if (await vetoPunktSetzen(aid, p.id, body, status === "korrigiert" ? "Als korrigiert abgehakt – daraus wird eine Lehre für künftige Audits." : status === "abgelehnt" ? "Als „nicht geändert“ vermerkt." : "Wieder offen.")) {
     vetoAbzeichen(aid);
     if (nachher) nachher();
   }
@@ -60,6 +60,7 @@ function vetoPunktHtml(D, aid, p) {
         ${p.zitat ? `<blockquote class="veto-zitat">„${esc(p.zitat)}“</blockquote>` : ""}
         ${meta ? `<div class="muted klein">${meta}</div>` : ""}
         ${p.stellungnahme ? `<div class="klein"><b>Stellungnahme:</b> ${esc(p.stellungnahme)}</div>` : ""}
+        ${p.lehre_id ? `<div class="klein"><span class="badge info" title="Aus diesem Fehler wurde eine Lehre für alle Audits (siehe „Lehren“ unten)">📚 Lehre gespeichert</span></div>` : ""}
         ${D.transfer ? "" : `<div class="row klein veto-zuordnung" style="gap:8px;margin-top:4px">
           <label class="row" style="gap:4px">Dokument <select data-vpdok style="width:auto;max-width:260px"><option value="">— keins —</option>
             ${doks.map(d => `<option value="${d.id}" ${d.id === p.doc_id ? "selected" : ""}>${esc(kurzName(d.datei))}</option>`).join("")}</select></label>
@@ -128,7 +129,8 @@ async function vetoBereich(box, aid) {
       ${gruppen.length ? gruppen.map(g => `<h4 class="veto-gruppe">${g.dok ? "📄" : "🗂"} ${esc(g.name)} <span class="badge">${g.punkte.length}</span></h4>
         <ul class="veto-liste">${g.punkte.map(p => vetoPunktHtml(D, aid, p)).join("")}</ul>`).join("")
         : `<p class="muted">${D.punkte.length ? "Alle Punkte sind erledigt." : "Noch keine Punkte – Rückmeldung oben ablegen."}</p>`}
-    </div>`;
+    </div>
+    <div class="card" id="veto-lehren">${vetoLehrenHtml(D)}</div>`;
 
   ablageEinrichten($("#veto-zone", box), async files => {
     const zone = $("#veto-zone .dz-text", box), vorher = zone.textContent;
@@ -178,9 +180,10 @@ async function vetoBereich(box, aid) {
     try { await navigator.clipboard.writeText(r.text); toast("Antwortliste in die Zwischenablage kopiert."); }
     catch (e) { const dlg = $("#info"), f = $("#info-form"); f.innerHTML = `<h2>Antwortliste</h2><textarea rows="16" style="width:100%">${esc(r.text)}</textarea><div class="row"><span class="spacer"></span><button>Schließen</button></div>`; dlg.showModal(); }
   };
+  vetoLehrenEreignisse($("#veto-lehren", box), neu);
   $$("[data-vp]", box).forEach(li => {
     const p = D.punkte.find(x => x.id === +li.dataset.vp);
-    $$("[data-vpst]", li).forEach(b => b.onclick = () => vetoStatusKnopf(aid, p, b.dataset.vpst, neu));
+    $$("[data-vpst]", li).forEach(b => b.onclick = () => vetoStatusKnopf(aid, p, b.dataset.vpst, () => setTimeout(neu, 300)));
     const sd = $("[data-vpdok]", li), sz = $("[data-vpziel]", li);
     if (sd) sd.onchange = async () => { if (await vetoPunktSetzen(aid, p.id, { doc_id: sd.value ? +sd.value : null }, "Zuordnung geändert.")) { vetoAbzeichen(aid); neu(); } };
     if (sz) sz.onchange = async () => { if (await vetoPunktSetzen(aid, p.id, { ziel: sz.value }, "Zuordnung geändert.")) { vetoAbzeichen(aid); neu(); } };
@@ -238,15 +241,18 @@ async function vetoHinweis(aid, tab) {
   if (!box) return;
   box.innerHTML = "";
   if (!tab || tab === "veto" || tab.startsWith("dok-") || tab.startsWith("erz-")) return;
-  let ps;
-  try { ps = await api("GET", `/api/audits/${aid}/veto/ziel/${tab}`); } catch (e) { return; }
-  if (!ps.length || !S.audit || S.audit.id !== aid || S.tab !== tab) return;
+  let ps, ls = [];
+  try { [ps, ls] = await Promise.all([api("GET", `/api/audits/${aid}/veto/ziel/${tab}`), api("GET", `/api/veto/lehren?ziel=${encodeURIComponent(tab)}`).catch(() => [])]); }
+  catch (e) { return; }
+  if (!S.audit || S.audit.id !== aid || S.tab !== tab) return;
+  box.innerHTML = ls.length ? vetoLehrenHinweis(ls) : "";
+  if (!ps.length) return;
   // Punkte, die zu einem Dokument gehören, stehen dort; hier nur die übrigen ausführlich
-  box.innerHTML = `<div class="card veto-banner"><b>⚑ ${ps.length} offene(r) Punkt(e) der Veto-Prüfer zu diesem Arbeitsblatt</b>
+  box.insertAdjacentHTML("afterbegin", `<div class="card veto-banner"><b>⚑ ${ps.length} offene(r) Punkt(e) der Veto-Prüfer zu diesem Arbeitsblatt</b>
     <a class="klein" href="#/audit/${aid}/veto" style="margin-left:8px">Veto-Prozess öffnen</a>
     <ul class="veto-kurz">${ps.map(p => `<li data-vp="${p.id}">${esc(p.beanstandung || "")}${p.korrektur ? ` <span class="muted">→ ${esc(p.korrektur)}</span>` : ""}
       ${p.dokument_datei ? ` <a class="klein" href="#/audit/${aid}/dok-${p.doc_id}" data-vpzeige="${p.id}">(${esc(kurzName(p.dokument_datei))})</a>` : ""}
-      <button type="button" class="mini" data-vpst="korrigiert">✓ korrigiert</button></li>`).join("")}</ul></div>`;
+      <button type="button" class="mini" data-vpst="korrigiert">✓ korrigiert</button></li>`).join("")}</ul></div>`);
   $$("[data-vp]", box).forEach(li => {
     const p = ps.find(x => x.id === +li.dataset.vp);
     $("[data-vpst]", li).onclick = () => vetoStatusKnopf(aid, p, "korrigiert", () => vetoHinweis(aid, tab));
@@ -258,7 +264,8 @@ async function vetoHinweis(aid, tab) {
 // Liste oben im Dokumentreiter
 function vetoKopf(v, kopf, aid, neuLaden) {
   const ps = v.veto || [];
-  kopf.querySelectorAll(".veto-banner").forEach(x => x.remove());
+  kopf.querySelectorAll(".veto-banner, .veto-lehren-hinweis").forEach(x => x.remove());
+  if ((v.veto_lehren || []).length) kopf.insertAdjacentHTML("beforeend", vetoLehrenHinweis(v.veto_lehren));
   if (!ps.length) return;
   kopf.insertAdjacentHTML("beforeend", `<div class="card veto-banner"><b>⚑ ${ps.length} offene(r) Punkt(e) der Veto-Prüfer</b>
     <span class="muted klein">– im Dokument rot markiert; nach dem Korrigieren abhaken.</span>
@@ -334,4 +341,48 @@ async function vetoTransferMarken(aid) {
       ziel.title = "⚑ Veto: " + (p.beanstandung || "");
     });
   }
+}
+
+/* ---------------------------------------------------------------- Lehren (Ben, 21.12.2026: „aus den Fehlern lernen“) */
+function vetoLehrenHinweis(ls) {
+  const offen = ls.length <= 5 || localStorage.getItem("vetoLehrenOffen") === "1";
+  return `<details class="card veto-lehren-hinweis" ${offen ? "open" : ""}><summary><b>💡 ${ls.length} Hinweis(e) aus früheren Veto-Prüfungen</b>
+    <span class="muted klein">– diese Fehler kamen schon vor; bitte hier vermeiden</span></summary>
+    <ul class="veto-kurz">${ls.map(l => `<li>${esc(l.regel)}${l.anzahl > 1 ? ` <span class="badge warn" title="so oft beanstandet">${l.anzahl}×</span>` : ""}</li>`).join("")}</ul></details>`;
+}
+
+function vetoLehrenHtml(D) {
+  const ls = D.lehren || [];
+  const k = D.ki_lehre || {};
+  return `<div class="row"><h3 style="margin:0">📚 Lehren für alle Audits</h3><span class="badge">${ls.filter(l => l.aktiv !== false).length} aktiv</span><span class="spacer"></span>
+      <button type="button" class="mini ghost" id="veto-lehre-neu">＋ Lehre</button></div>
+    <p class="muted klein">Jeder Punkt, den du als „✓ korrigiert“ abhakst, wird zu einer allgemeinen Regel ohne Kundennamen (${k.bereit ? (k.anbieter === "claude" ? "formuliert von Claude" : "formuliert von der lokalen KI") : "ohne KI: die Beanstandung selbst"}).
+      Aktive Lehren gehen in jede KI-Anfrage aller offenen und neuen Audits ein (Feststellungen, Formulierungen, Zusammenfassungen, Validieren)
+      und stehen als Hinweis oben im passenden Dokument bzw. Arbeitsblatt. Text und Bereich kannst du hier ändern.</p>
+    ${ls.length ? `<table class="kompakt veto-lehren"><thead><tr><th>Aktiv</th><th>Lehre</th><th>Bereich / Dokument</th><th>Herkunft</th><th></th></tr></thead><tbody>
+      ${ls.map(l => `<tr data-vl="${esc(l.id)}" class="${l.aktiv === false ? "aus" : ""}">
+        <td><input type="checkbox" data-vlaktiv ${l.aktiv === false ? "" : "checked"} title="In KI-Anfragen und Hinweisen verwenden"></td>
+        <td><textarea data-vlregel rows="2" style="width:100%">${esc(l.regel)}</textarea></td>
+        <td><input data-vlbereich value="${esc(l.bereich || "")}" placeholder="allgemein" style="width:14em"></td>
+        <td class="klein muted" title="${esc((l.quellen || []).map(q => `${q.datum} ${q.organisation}: ${q.text}`).join("\n"))}">${l.anzahl > 1 ? `<span class="badge warn">${l.anzahl}× beanstandet</span><br>` : ""}${esc((l.quellen || []).slice(-1).map(q => `${deDatum(q.datum)} · ${q.organisation}`).join("") || (l.von_hand ? "von Hand" : ""))}</td>
+        <td><button type="button" class="mini ghost" data-vlweg title="Lehre löschen">🗑</button></td></tr>`).join("")}</tbody></table>`
+      : `<p class="muted">Noch keine Lehren. Sie entstehen, sobald du Veto-Punkte als korrigiert abhakst.</p>`}`;
+}
+
+function vetoLehrenEreignisse(box, neu) {
+  if (!box) return;
+  const setze = async (id, body, msg) => { try { await api("PUT", `/api/veto/lehren/${id}`, body); if (msg) toast(msg); } catch (e) { toast(e.message, true, 6000); } };
+  $$("[data-vl]", box).forEach(tr => {
+    const id = tr.dataset.vl;
+    $("[data-vlaktiv]", tr).onchange = e => { tr.classList.toggle("aus", !e.target.checked); setze(id, { aktiv: e.target.checked }, e.target.checked ? "Lehre aktiv." : "Lehre ausgeschaltet."); };
+    $("[data-vlregel]", tr).onchange = e => setze(id, { regel: e.target.value }, "Lehre gespeichert.");
+    $("[data-vlbereich]", tr).onchange = e => setze(id, { bereich: e.target.value }, "Bereich gespeichert.");
+    $("[data-vlweg]", tr).onclick = async () => { if (confirm("Lehre löschen? Sie gilt dann für kein Audit mehr.") && await tryApi("DELETE", `/api/veto/lehren/${id}`, undefined, "Gelöscht.")) neu(); };
+  });
+  $("#veto-lehre-neu", box).onclick = async () => {
+    const r = prompt("Neue Lehre für alle Audits (allgemein formuliert, ohne Kundennamen):");
+    if (!r || !r.trim()) return;
+    const b = prompt("Bereich bzw. Dokument (z. B. Auditbericht, Auditplan, A00F261) – leer = allgemein:", "") || "";
+    if (await tryApi("POST", "/api/veto/lehren", { regel: r.trim(), bereich: b.trim() }, "Lehre angelegt.")) neu();
+  };
 }

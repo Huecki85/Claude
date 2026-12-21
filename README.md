@@ -115,6 +115,13 @@ Transferaudit als Abschnitt „Veto-Prozess“ unten. Umsetzung: `app/veto.py`, 
 - Erledigen: „✓ korrigiert“ oder „✗ nicht ändern“ (mit Stellungnahme). „📋 Antwortliste“ kopiert alle Punkte mit Status
   und Stellungnahme zum Zurückschicken. Erneutes Auswerten ersetzt nur unbearbeitete Punkte.
 - Die App ändert die Auditdoku nicht selbst – korrigiert wird im Dokument.
+- Lehren für alle Audits (Ben, 21.12.2026: „aus den Fehlern lernen für die Zukunft“, `app/veto_lehren.py`): Jeder als
+  „✓ korrigiert“ abgehakte Punkt wird im Hintergrund zu einer allgemeinen Regel ohne Kundennamen (KI-Einsatzfall
+  `veto_lehre`, ohne KI die Beanstandung selbst); gleiche Regeln werden gezählt statt verdoppelt. Gespeichert in der
+  Einstellung `veto_lehren` (gilt für alle Audits). Aktive Lehren hängen an jedem KI-Systemprompt (`ki.lehren_text`) und
+  stehen als „💡 Hinweise aus früheren Veto-Prüfungen“ oben im passenden Dokument (Kennung bzw. Bereich im Dateinamen)
+  bzw. Arbeitsblatt. Verwaltung (Text, Bereich, aktiv, löschen, eigene) im Reiter „Veto-Prozess“ unten. Wird ein Punkt
+  wieder geöffnet, verliert die Lehre diese Quelle (ohne Quelle und unbearbeitet verschwindet sie).
 
 ## Startmaske: Dashboard und Unternehmen (Ben, 18.12.2026)
 

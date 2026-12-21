@@ -1495,6 +1495,31 @@ def post_veto_dateien(h, body, q, aid):
     return veto.ablegen(aid, body.get("dateien") or [])
 
 
+@route("GET", r"/api/veto/lehren")
+def get_veto_lehren(h, body, q):
+    from . import veto_lehren
+    z = (q.get("ziel") or [""])[0]
+    return veto_lehren.fuer_ziel(z) if z else veto_lehren.alle()
+
+
+@route("POST", r"/api/veto/lehren")
+def post_veto_lehre(h, body, q):
+    from . import veto_lehren
+    return veto_lehren.neu(body)
+
+
+@route("PUT", r"/api/veto/lehren/(?P<lid>\w+)")
+def put_veto_lehre(h, body, q, lid):
+    from . import veto_lehren
+    return veto_lehren.aendern(lid, body)
+
+
+@route("DELETE", r"/api/veto/lehren/(?P<lid>\w+)")
+def delete_veto_lehre(h, body, q, lid):
+    from . import veto_lehren
+    return veto_lehren.loeschen(lid)
+
+
 @route("POST", r"/api/audits/(?P<aid>\w+)/veto/muendlich")
 def post_veto_muendlich(h, body, q, aid):
     return veto.muendlich(aid, body.get("text") or "", body.get("pruefer") or "", body.get("datum") or "")
