@@ -6009,13 +6009,18 @@ async function abrechnungBereich(el, aid, opts = {}) {
     const satz = b.fruehstueck_satz || ((b.abzug || [])[0] || {}).satz || 19;
     const felder = `<label class="klein nowrap ab-fr">Frühstück brutto <input data-fr="betrag" inputmode="decimal" value="${betragEin(fb)}" placeholder="0,00"></label>
       <label class="klein nowrap ab-fr">USt <select data-fr="satz">${[7, 19, 0].map(x => `<option value="${x}" ${Number(satz) === x ? "selected" : ""}>${x} %</option>`).join("")}</select></label>`;
-    const offen = b.pruefen || !(b.abzug || []).length || b.status === "Frühstück von Hand geprüft";
-    return `<tr class="ab-hotel${b.pruefen ? " ab-pruefen" : ""}" data-beleg="${b.id}"><td colspan="10">
-      <div>${b.pruefen ? `<span class="badge err">Manuelle Prüfung erforderlich</span>` : b.status ? `<span class="badge ok">${esc(b.status)}</span>` : ""}
+    const abziehen = b.fruehstueck_abziehen !== false;
+    const offen = abziehen && (b.pruefen || !(b.abzug || []).length || b.status === "Frühstück von Hand geprüft");
+    // Schalter Frühstück abziehen Ja/Nein (Ben, 21.12.2026)
+    const schalter = `<span class="ab-fr-schalter" role="group" aria-label="Frühstück abziehen"><span class="klein">Frühstück abziehen</span>
+      <button type="button" class="klein ${abziehen ? "aktiv" : "ghost"}" data-frab="ja">Ja</button><button type="button" class="klein ${abziehen ? "ghost" : "aktiv"}" data-frab="nein">Nein</button></span>`;
+    return `<tr class="ab-hotel${b.pruefen && abziehen ? " ab-pruefen" : ""}" data-beleg="${b.id}"><td colspan="10">
+      <div>${schalter} ${b.pruefen && abziehen ? `<span class="badge err">Manuelle Prüfung erforderlich</span>` : b.status ? `<span class="badge ok">${esc(b.status)}</span>` : ""}
       ${b.original_brutto != null ? `<span class="klein">Originalrechnung: ${euro(b.original_netto)} netto · ${euro(b.original_mwst)} USt · ${euro(b.original_brutto)} brutto</span>` : ""}
-      ${(b.abzug || []).length ? `<span class="klein"> · nicht abrechenbar: ${(b.abzug || []).map(x => `${esc(x.bezeichnung)} ${euro(x.brutto)} (${String(x.satz).replace(".", ",")} %, netto ${euro(x.netto)})`).join(", ")}</span>` : ""}</div>
+      ${(b.abzug || []).length ? `<span class="klein${abziehen ? "" : " muted"}"> · ${abziehen ? "nicht abrechenbar" : "Frühstück (wird mit abgerechnet)"}: ${(b.abzug || []).map(x => `${esc(x.bezeichnung)} ${euro(x.brutto)} (${String(x.satz).replace(".", ",")} %, netto ${euro(x.netto)})`).join(", ")}</span>` : ""}</div>
       ${b.hinweis ? `<div class="klein fehlertext">${esc(b.hinweis)}</div>` : ""}
-      ${offen ? `<div class="ab-fr-zeile">${felder}<span class="klein muted">abgerechnet werden Netto/Brutto oben (ohne Frühstück)</span></div>`
+      ${!abziehen ? `<div class="klein muted">abgerechnet wird die Originalrechnung (mit Frühstück)</div>`
+        : offen ? `<div class="ab-fr-zeile">${felder}<span class="klein muted">abgerechnet werden Netto/Brutto oben (ohne Frühstück)</span></div>`
         : `<details class="ab-fr-hand"><summary class="klein">Frühstück von Hand ändern</summary><div class="ab-fr-zeile">${felder}</div></details>`}</td></tr>`;
   };
   const zeichnen = () => {
@@ -6146,6 +6151,10 @@ async function abrechnungBereich(el, aid, opts = {}) {
       const tr = inp.closest("tr");
       neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${tr.dataset.beleg}`,
         { fruehstueck_brutto: $("[data-fr=betrag]", tr).value, fruehstueck_satz: $("[data-fr=satz]", tr).value }));
+    });
+    $$("tr.ab-hotel [data-frab]", el).forEach(btn => btn.onclick = async () => {
+      neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/belege/${btn.closest("tr").dataset.beleg}`,
+        { fruehstueck_abziehen: btn.dataset.frab === "ja" }));
     });
     $$("tr[data-co] [data-cof]", el).forEach(inp => inp.onchange = async () => {
       neu(await tryApi("PUT", `/api/audits/${aid}/abrechnung/co/${inp.closest("tr").dataset.co}`, { [inp.dataset.cof]: inp.value }));

@@ -293,7 +293,33 @@ def _ki_auslesen(text: str, name: str) -> dict | None:
     return out
 
 
-def _hotel_aus_ki(k: dict) -> dict:
+def saetze_abgleichen(positionen: list[dict], details: list[dict]) -> list[dict]:
+    """Steuersätze der Positionen an die MwSt-Aufstellung der Rechnung anpassen (Ben, 21.12.2026): Ergeben die Positionen
+    je Satz nicht die Brutto-Zeilen der Aufstellung (z. B. KI setzt „Breakfast Food“ mit 19 % an, die Rechnung führt es
+    unter 7 %), wird die Zuordnung gesucht, die zur Aufstellung passt und am wenigsten Sätze ändert."""
+    if not positionen or not details or len(positionen) > 10:
+        return positionen
+    soll = {x["satz"]: x["brutto"] for x in details}
+
+    def passt(saetze):
+        return all(abs(sum(p["brutto"] for p, s in zip(positionen, saetze) if s == satz) - b) <= 0.02
+                   for satz, b in soll.items()) and set(saetze) <= set(soll)
+
+    if passt([p["satz"] for p in positionen]):
+        return positionen
+    import itertools
+    best = None
+    for kombi in itertools.product(list(soll), repeat=len(positionen)):
+        if passt(kombi):
+            n = sum(1 for p, s in zip(positionen, kombi) if p["satz"] != s)
+            if best is None or n < best[0]:
+                best = (n, kombi)
+    if best is None:
+        return positionen
+    return [{**p, "satz": s} for p, s in zip(positionen, best[1])]
+
+
+def _hotel_aus_ki(k: dict, details: list[dict] | None = None) -> dict:
     """Ergebnis der KI für eine Hotelrechnung: die App rechnet das Frühstück selbst aus den Positionen heraus und prüft,
     ob die Positionen den Rechnungsbetrag ergeben; sonst „Manuelle Prüfung erforderlich“."""
     r = k.get("_ki") or {}
@@ -305,6 +331,7 @@ def _hotel_aus_ki(k: dict) -> dict:
             continue
         pos.append({"bezeichnung": str(x.get("bezeichnung") or ""), "satz": satz, "brutto": b,
                     "fruehstueck": _ist_fruehstueck(str(x.get("bezeichnung") or ""), bool(x.get("fruehstueck")))})
+    pos = saetze_abgleichen(pos, details or [])
     orig = {"netto": k.get("netto"), "brutto": k.get("brutto")}
     ki_status = str(r.get("status") or "")
     hinweis = str(r.get("hinweis") or "")
@@ -694,7 +721,7 @@ def _auswerten(p: Path) -> dict:
             k = _ki_auslesen(t, p.name)
             if k:
                 d.update({x: v for x, v in k.items() if v not in (None, "") and x != "_ki"})
-                d.update(_hotel_aus_ki(k))
+                d.update(_hotel_aus_ki(k, steuer_details(t)))
             elif h:
                 d.update(h)
             else:   # weder Positionen noch KI: Gesamtbetrag stehen lassen, aber zur Prüfung kennzeichnen
@@ -804,6 +831,10 @@ def aendern(audit_id: str, iid: int, werte: dict) -> dict:
         d["netto"] = round(d["original_netto"] - d["abzug_netto"], 2)
         d["mwst"] = round(d["brutto"] - d["netto"], 2)
         d["status"], d["pruefen"], d["hinweis"] = "Frühstück von Hand geprüft", False, ""
+        fruehstueck_anwenden(d)
+    if "fruehstueck_abziehen" in werte:   # Schalter Frühstück abziehen Ja/Nein (Ben, 21.12.2026)
+        d["fruehstueck_abziehen"] = werte["fruehstueck_abziehen"] not in (False, "nein", "false", "0", 0)
+        fruehstueck_anwenden(d)
     if "geprueft" in werte:
         d["geprueft"] = bool(werte["geprueft"])
     if "auditor" in werte:
@@ -820,6 +851,29 @@ def aendern(audit_id: str, iid: int, werte: dict) -> dict:
     return uebersicht(audit_id)
 
 
+def fruehstueck_anwenden(d: dict) -> dict:
+    """Hotelbeleg: Frühstück abziehen (Standard) oder die Originalrechnung voll abrechnen (Schalter „Nein“).
+    Der erkannte Frühstücksanteil bleibt in beiden Fällen gespeichert."""
+    if d.get("kategorie") != "Hotel":
+        return d
+    if d.get("original_brutto") is None and d.get("brutto") is not None:
+        d["original_brutto"], d["original_netto"], d["original_mwst"] = d.get("brutto"), d.get("netto"), d.get("mwst")
+    ob, on = d.get("original_brutto"), d.get("original_netto")
+    if ob is None or on is None:
+        return d
+    if d.get("fruehstueck_abziehen", True):
+        d["brutto"] = round(ob - (d.get("abzug_brutto") or 0), 2)
+        d["netto"] = round(on - (d.get("abzug_netto") or 0), 2)
+        if d.get("status") == "Frühstück nicht abgezogen":
+            d["status"] = "Frühstück herausgerechnet" if d.get("abzug") else "ohne Frühstück"
+    else:
+        d["brutto"], d["netto"] = ob, on
+        if not d.get("pruefen"):
+            d["status"] = "Frühstück nicht abgezogen"
+    d["mwst"] = round(d["brutto"] - d["netto"], 2)
+    return d
+
+
 def neu_auslesen(audit_id: str, iid: int) -> dict:
     d = _eintrag(audit_id, iid)
     p = Path(d["pfad"])
@@ -827,7 +881,10 @@ def neu_auslesen(audit_id: str, iid: int) -> dict:
         raise Fehler("Die Belegdatei ist nicht mehr vorhanden.", 404)
     neu = _auswerten(p)
     neu.pop("_text", None)
-    _speichern(audit_id, iid, {**d, **neu})
+    d = {**d, **neu}
+    if d.get("fruehstueck_abziehen") is False:   # Wahl des Schalters bleibt beim neuen Auslesen erhalten
+        fruehstueck_anwenden(d)
+    _speichern(audit_id, iid, d)
     return uebersicht(audit_id)
 
 

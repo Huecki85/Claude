@@ -316,6 +316,12 @@ Finder-Dialog, der Pfad ist auch direkt änderbar; beim Ändern werden keine Dat
 Auditabrechnung werden beim Ablegen zusätzlich dorthin kopiert (nie überschrieben, gleiche Datei nicht doppelt;
 Belege der Co-Auditoren nicht). Ältere Belege eines Audits kopiert „Jetzt kopieren“ im Reiter Auditabrechnung.
 
+Hotelbelege (Ben, 21.12.2026): Je Hotelbeleg schaltet **Frühstück abziehen Ja/Nein** zwischen „abrechenbar ohne
+Frühstück“ (Standard) und der vollen Originalrechnung um; der erkannte Frühstücksanteil bleibt gespeichert, die Wahl
+bleibt auch bei „neu auslesen“ erhalten (`abrechnung.fruehstueck_anwenden`). Hat die Rechnung eine MwSt-Aufstellung,
+werden die Steuersätze der Positionen daran angeglichen (`abrechnung.saetze_abgleichen`), z. B. Frühstücksessen 7 %
+und Getränk 19 %, auch wenn die KI beides mit 19 % gelesen hat.
+
 Daten verschiedener Audits werden nie vermischt: Jeder Datensatz trägt die Audit-ID, jede Anfrage
 läuft über `/api/audits/<id>/…`, jeder Auditordner enthält `.auditmanager/audit-id`, und Einträge eines
 anderen Audits werden abgewiesen.

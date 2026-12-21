@@ -638,6 +638,9 @@ button.loesch-x:hover { color: var(--rot); border-color: var(--rot); }
 .ab-hotel td{background:#fafafa;padding-top:4px;padding-bottom:8px;border-top:0}
 .ab-hotel .badge{margin-right:6px}
 .ab-fr-zeile{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
+.ab-fr-schalter{display:inline-flex;align-items:center;gap:4px;margin-right:10px}
+.ab-fr-schalter button{padding:2px 10px;margin:0}
+.ab-fr-schalter button.aktiv{background:var(--blau);color:#fff;border-color:var(--blau)}
 .ab-fr-zeile .ab-fr{display:inline-flex;align-items:center;gap:6px}
 .ab-fr-zeile input{width:90px}
 .ab-fr-zeile select{width:auto;display:inline-block}
