@@ -1,6 +1,29 @@
 {
- "stand": "2026-12-20T22:45",
+ "stand": "2026-12-21T06:29",
  "eintraege": [
+  {
+   "hash": "5a65768",
+   "datum": "2026-12-21T06:29",
+   "titel": "DQS-Excel-Export: mehrere Auditoren mit Komma, Hauptthema und Unterthemen mit „;“ in einer Zeile, keine Fehlermeldung",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 3,
+     "minus": 0
+    },
+    {
+     "pfad": "app/dqs_zeitplan.py",
+     "plus": 24,
+     "minus": 20
+    },
+    {
+     "pfad": "tests/test_plancreator.py",
+     "plus": 11,
+     "minus": 9
+    }
+   ]
+  },
   {
    "hash": "4ae21cc",
    "datum": "2026-12-20T22:45",
