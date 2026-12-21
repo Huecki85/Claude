@@ -97,6 +97,10 @@ Transferaudit als Abschnitt „Veto-Prozess“ unten. Umsetzung: `app/veto.py`, 
 - Rückmeldungen der Veto-Prüfer ablegen: E-Mail (.eml; Anhänge werden als eigene Rückmeldung mit abgelegt), PDF, Word,
   Text. Outlook-.msg kann die App nicht lesen (Hinweis: als .eml oder PDF speichern). Die Datei landet im Datenordner
   und – nie überschreibend – im Auditordner unter „Veto-Prozess/“. Jede neue Ablage ist eine neue „Runde“.
+- Mündliche Rückmeldungen (Ben, 21.12.2026): Feld „🗣 Mündliche Rückmeldung“ unter dem Ablagefeld – Stichpunkte
+  eintippen oder ein Transkript einfügen, optional Veto-Prüfer und Datum. Wird als „Mündliche Rückmeldung <Datum>
+  (<Prüfer>).txt“ abgelegt und wie jede andere Rückmeldung ausgewertet; die KI bekommt den Hinweis, bei Gesprächen nur
+  die Beanstandungen des Prüfers zu nehmen.
 - Auswerten zerlegt jede Rückmeldung in Punkte:
   - Word-Kommentare (mit markierter Stelle) und Änderungen im Überarbeitungsmodus (je Absatz „alt → neu“),
     PDF-Kommentare (Notiz, Textfeld, Markierung, Durchstreichung … mit dem markierten Text) – ohne KI.

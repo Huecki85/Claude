@@ -52,7 +52,7 @@ function vetoPunktHtml(D, aid, p) {
   const doks = D.dokumente || [];
   const link = vetoZielLink(aid, p);
   const meta = [p.pruefer && `Prüfer: ${esc(p.pruefer)}`, p.datei && `aus ${esc(p.datei)}`, p.stelle && esc(p.stelle),
-    p.herkunft === "kommentar" ? "Kommentar" : p.herkunft === "aenderung" ? "Überarbeitungsmodus" : p.herkunft === "hand" ? "von Hand" : ""].filter(Boolean).join(" · ");
+    p.herkunft === "kommentar" ? "Kommentar" : p.herkunft === "aenderung" ? "Überarbeitungsmodus" : p.herkunft === "muendlich" ? "mündlich" : p.herkunft === "hand" ? "von Hand" : ""].filter(Boolean).join(" · ");
   return `<li class="veto-punkt st-${esc(p.status || "offen")}" data-vp="${p.id}">
     <div class="row" style="gap:8px;align-items:flex-start"><span class="badge ${cls}">${txt}</span>
       <div style="flex:1"><div class="veto-text">${esc(p.beanstandung || "")}</div>
@@ -101,11 +101,19 @@ async function vetoBereich(box, aid) {
         Dokument rot markiert (oben als Liste, am Feld bzw. Absatz) und im Arbeitsblatt als Hinweis. Die Auditdoku selbst ändert die App nicht.</p>
       <div class="dropzone" tabindex="0" id="veto-zone"><input type="file" multiple hidden>
         <span class="dz-text">📥 Rückmeldungen hierher ziehen oder klicken (.eml, .pdf, .docx, .txt …)</span></div>
+      <details class="veto-muendlich" ${localStorage.getItem("vetoMuendlich") === "1" ? "open" : ""}><summary><b>🗣 Mündliche Rückmeldung</b>
+        <span class="muted klein">– Telefonat oder Gespräch: Punkte eintippen oder ein Transkript einfügen</span></summary>
+        <div class="row" style="gap:10px;margin-top:6px;flex-wrap:wrap">
+          <label class="klein">Veto-Prüfer <input id="veto-m-pruefer" style="width:16em" placeholder="Name (optional)"></label>
+          <label class="klein">Datum <input id="veto-m-datum" type="date" value="${new Date().toISOString().slice(0, 10)}" style="width:auto"></label></div>
+        <textarea id="veto-m-text" rows="6" style="width:100%;margin-top:6px" placeholder="z. B.&#10;- Im Auditbericht fehlt der Standort Hamburg im Geltungsbereich&#10;- NC 2: Datum der Korrektur fehlt&#10;… oder das Transkript des Telefonats"></textarea>
+        <div class="row" style="margin-top:6px"><span class="muted klein">Wird wie eine abgelegte Rückmeldung ausgewertet (Textdatei im Auditordner unter „Veto-Prozess/“). Bei einem Transkript nimmt die KI nur die Beanstandungen des Prüfers.</span>
+          <span class="spacer"></span><button type="button" id="veto-m-ok">Übernehmen und auswerten</button></div></details>
       <p class="muted klein" style="margin:4px 0">Auswertung von Text: ${ki.bereit ? (ki.anbieter === "claude" ? "Claude" : "lokale KI") : "ohne KI (Aufzählungen/Absätze)"}
         · Ablage im Auditordner unter „${esc(D.ordner)}“.</p>
       ${D.dateien.length ? `<table class="kompakt veto-dateien"><tbody>${D.dateien.map(d => `<tr>
         <td>${runden.length > 1 ? `<span class="badge grau">Runde ${d.runde || 1}</span> ` : ""}<a href="/api/audits/${aid}/veto/dateien/${d.id}/datei" target="_blank">${esc(d.name)}</a>
-          ${d.aus ? `<span class="muted klein">(Anhang von ${esc(d.aus)})</span>` : ""}
+          ${d.aus ? `<span class="muted klein">(Anhang von ${esc(d.aus)})</span>` : ""}${d.muendlich ? ` <span class="badge info">🗣 mündlich</span>` : ""}
           ${d.hinweis ? `<div class="klein warn-text">⚠ ${esc(d.hinweis)}</div>` : ""}</td>
         <td class="klein">${d.status === "ausgewertet" ? `<span class="badge ok">${d.punkte || 0} Punkt(e)</span> <span class="muted">${esc(VETO_MODUS[d.modus] || d.modus || "")}</span>` : `<span class="badge warn">noch nicht ausgewertet</span>`}</td>
         <td class="nowrap"><button type="button" class="mini" data-vdaus="${d.id}">${d.status === "ausgewertet" ? "↻ Erneut auswerten" : "Auswerten"}</button>
@@ -133,6 +141,16 @@ async function vetoBereich(box, aid) {
     if (r.neu.length) await vetoAuswerten(aid, {});
     neu();
   });
+  const md = $(".veto-muendlich", box);
+  md.ontoggle = () => localStorage.setItem("vetoMuendlich", md.open ? "1" : "0");
+  $("#veto-m-ok", box).onclick = async () => {
+    const b = $("#veto-m-ok", box), text = $("#veto-m-text", box).value.trim();
+    if (!text) { toast("Bitte die Rückmeldung eintragen.", true); return; }
+    b.disabled = true; b.textContent = "⏳ wird übernommen …";
+    const r = await tryApi("POST", `/api/audits/${aid}/veto/muendlich`, { text, pruefer: $("#veto-m-pruefer", box).value, datum: $("#veto-m-datum", box).value });
+    if (r) { await vetoAuswerten(aid, {}); neu(); return; }
+    b.disabled = false; b.textContent = "Übernehmen und auswerten";
+  };
   $$("[data-vdaus]", box).forEach(b => b.onclick = async () => {
     b.disabled = true; b.textContent = "⏳ …";
     try {

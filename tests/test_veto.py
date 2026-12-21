@@ -220,6 +220,34 @@ class AblaufTest(unittest.TestCase):
         p = next(p for p in veto.punkte(aid) if p["beanstandung"] == "Teilnehmer fehlen")
         self.assertEqual(p["doc_id"], doks["A00F203 - Teilnehmerliste.docx"])
 
+    def test_muendliche_rueckmeldung(self):
+        aid = self._audit()
+        with self.assertRaises(audits.Fehler):
+            veto.muendlich(aid, "   ")
+        r = veto.muendlich(aid, "- Die Teilnehmerliste ist nicht unterschrieben.\n- Im Auditbericht fehlt der Standort Hamburg.",
+                           "Erika Veto", "2026-12-21")
+        self.assertEqual(len(r["neu"]), 1)
+        d = next(x for x in veto.uebersicht(aid)["dateien"] if x["id"] == r["neu"][0])
+        self.assertEqual(d["name"], "Mündliche Rückmeldung 2026-12-21 (Erika Veto).txt")
+        self.assertTrue(d["muendlich"])
+        self.assertTrue((Path(audits.get_audit(aid)["folder"]) / veto.ORDNER / d["name"]).is_file())
+        with mock.patch.object(ki, "status", return_value=AUS):
+            e = veto.alle_auswerten(aid)
+        self.assertEqual(e["punkte"], 2)
+        ps = veto.punkte(aid)
+        self.assertTrue(all(p["pruefer"] == "Erika Veto" and p["herkunft"] == "muendlich" for p in ps))
+        doks = {x["datei"]: x["id"] for x in dokfelder.fuellstaende(aid)}
+        self.assertEqual(next(p for p in ps if "Teilnehmerliste" in p["beanstandung"])["doc_id"], doks["A00F203 - Teilnehmerliste.docx"])
+        with self.assertRaises(audits.Fehler):   # bytegleich schon abgelegt
+            veto.muendlich(aid, "- Die Teilnehmerliste ist nicht unterschrieben.\n- Im Auditbericht fehlt der Standort Hamburg.", "Erika Veto", "2026-12-21")
+        # Transkript mit KI: Hinweis auf mündliche Rückmeldung geht mit
+        r = veto.muendlich(aid, "Prüfer: Bei der NC 2 fehlt das Datum. Auditor: Okay, mache ich.")
+        antwort = {"punkte": [{"beanstandung": "Bei der NC 2 fehlt das Datum.", "korrektur": "", "dokument": "", "stelle": "", "zitat": "", "pruefer": ""}]}
+        with mock.patch.object(ki, "status", return_value=AN), mock.patch.object(ki, "frage", return_value=antwort) as fr:
+            x = veto.auswerten(aid, r["neu"][0])
+        self.assertEqual(x["punkte"], 1)
+        self.assertIn("mündlich", fr.call_args[0][1])
+
     def test_msg_und_pfad(self):
         aid = self._audit()
         r = veto.ablegen(aid, [{"name": "../../Mail.msg", "daten": b64(b"x")}, {"name": "../../böse.txt", "daten": b64(b"Text der Rueckmeldung ist da.")}])

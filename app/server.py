@@ -1495,6 +1495,11 @@ def post_veto_dateien(h, body, q, aid):
     return veto.ablegen(aid, body.get("dateien") or [])
 
 
+@route("POST", r"/api/audits/(?P<aid>\w+)/veto/muendlich")
+def post_veto_muendlich(h, body, q, aid):
+    return veto.muendlich(aid, body.get("text") or "", body.get("pruefer") or "", body.get("datum") or "")
+
+
 @route("GET", r"/api/audits/(?P<aid>\w+)/veto/dateien/(?P<iid>\d+)/datei")
 def get_veto_datei(h, body, q, aid, iid):
     p, name = veto.datei_pfad(aid, int(iid))

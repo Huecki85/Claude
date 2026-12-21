@@ -174,6 +174,34 @@ def ablegen(audit_id: str, dateien: list[dict], aus: str = "") -> dict:
     return {"neu": neu, "doppelt": doppelt, "fehler": fehler}
 
 
+MUENDLICH_HINWEIS = (
+    "Diese Rückmeldung kam mündlich (Telefonat oder Gespräch): eigene Stichpunkte des Auditors oder ein Transkript. "
+    "Nimm nur, was der Veto-Prüfer beanstandet oder zu korrigieren bittet, als Punkt auf – keine Rückfragen, Zustimmungen, "
+    "Erklärungen des Auditors oder Gesprächsorganisation. Bei einem Transkript ohne Sprecherangabe gilt: Aufforderungen und "
+    "Beanstandungen stammen vom Veto-Prüfer.")
+
+
+def muendlich(audit_id: str, text: str, pruefer: str = "", datum: str = "") -> dict:
+    """Mündliche Rückmeldung (Ben, 21.12.2026): Stichpunkte oder Transkript werden wie eine abgelegte Rückmeldung
+    gespeichert (Textdatei im Datenordner und im Auditordner „Veto-Prozess/“) und danach ausgewertet."""
+    text = str(text or "").strip()
+    if not text:
+        raise audits.Fehler("Bitte die mündliche Rückmeldung eintragen (Stichpunkte oder Transkript).")
+    pruefer = re.sub(r"\s+", " ", str(pruefer or "")).strip()[:80]
+    datum = str(datum or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", datum):
+        datum = db.now()[:10]
+    name = f"Mündliche Rückmeldung {datum}" + (f" ({pruefer})" if pruefer else "") + ".txt"
+    r = ablegen(audit_id, [{"name": name, "daten": base64.b64encode(text.encode("utf-8")).decode()}])
+    if r["doppelt"] and not r["neu"]:
+        raise audits.Fehler("Genau diese Rückmeldung ist schon abgelegt.")
+    for iid in r["neu"]:
+        d = _eintrag(audit_id, iid, K_DATEI)
+        d.update(muendlich=True, pruefer=pruefer, datum=datum)
+        eigennotizen._speichern(audit_id, iid, _ohne_id(d))
+    return r
+
+
 def in_auditordner(audit_id: str, a: dict | None = None) -> int:
     """Rückmeldungen in den Auditordner „Veto-Prozess/“ kopieren – nie überschreiben (gleicher Inhalt → nichts,
     anderer Inhalt → „Name (2).ext“)."""
@@ -725,6 +753,8 @@ def auswerten(audit_id: str, iid: int, ctx: _Kontext | None = None) -> dict:
             try:
                 doks = [Path(x["datei"]).name for x in ctx.doks] if not ctx.transfer else ["A00F500 Transfer-Checkliste"]
                 kontext = f"Organisation: {(ctx.a.get('stammdaten') or {}).get('Organisation', '')}"
+                if d.get("muendlich"):
+                    kontext += "\n" + MUENDLICH_HINWEIS
                 punkte = ki_punkte(inhalt["text"], doks, kontext)
                 modus = st.get("anbieter") or "ki"
             except ki.KiFehler as ex:
@@ -732,11 +762,11 @@ def auswerten(audit_id: str, iid: int, ctx: _Kontext | None = None) -> dict:
         if not modus:
             punkte = lokal_punkte(inhalt["text"])
             modus = "lokal"
-        von = inhalt.get("absender") or ""
+        von = inhalt.get("absender") or d.get("pruefer") or ""
         for x in punkte:
             if not x.get("pruefer") and von:
                 x["pruefer"] = re.sub(r"\s*<[^>]+>", "", von).strip().strip('"')
-            x.setdefault("herkunft", "text")
+            x.setdefault("herkunft", "muendlich" if d.get("muendlich") else "text")
     else:
         hinweis = "Kein Text gefunden (z. B. eingescanntes PDF ohne Textebene) – bitte als Text/Word ablegen oder Punkte von Hand anlegen."
         modus = "leer"
