@@ -1,6 +1,39 @@
 {
- "stand": "2026-12-21T17:35",
+ "stand": "2026-12-21T17:43",
  "eintraege": [
+  {
+   "hash": "3da1593",
+   "datum": "2026-12-21T17:43",
+   "titel": "Veto-Prozess: Feld „Mündliche Rückmeldung“ (Stichpunkte oder Transkript, mit Prüfer und Datum)",
+   "text": "",
+   "dateien": [
+    {
+     "pfad": "README.md",
+     "plus": 4,
+     "minus": 0
+    },
+    {
+     "pfad": "app/server.py",
+     "plus": 5,
+     "minus": 0
+    },
+    {
+     "pfad": "app/static/veto.js",
+     "plus": 20,
+     "minus": 2
+    },
+    {
+     "pfad": "app/veto.py",
+     "plus": 32,
+     "minus": 2
+    },
+    {
+     "pfad": "tests/test_veto.py",
+     "plus": 28,
+     "minus": 0
+    }
+   ]
+  },
   {
    "hash": "f50bdec",
    "datum": "2026-12-21T17:35",
